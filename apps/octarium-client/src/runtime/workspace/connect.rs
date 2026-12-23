@@ -5,16 +5,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::BackendSnapshot;
+use octarium_api::{BackendSnapshot, ErrorCode};
 use octarium_sync::PoisonExt;
+use octarium_ui_core::runtime::{
+    activity::RevalidateReason, scope::DetachReason, worker::WorkerEvent,
+};
 use octarium_ui_workspace::{
+    observation::WorkspaceObserver,
     selection::validate_snapshot,
     snapshot::{Snapshot, Status},
 };
 
 use crate::{
+    LinkHealthSnapshot,
     ipc::backend::RemoteWorkspace,
-    runtime::{Observation, TaskOutcome, Worker, daemons, failure::Failure},
+    logging::FailureCause,
+    runtime::{Observation, TaskOutcome, Worker, daemons, failure::Failure, lifecycle::WorkerTurn},
 };
 
 impl Observation {
@@ -25,10 +31,7 @@ impl Observation {
         let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
-        let observer = octarium_ui_workspace::observation::WorkspaceObserver::subscribe(
-            &backend,
-            workspace.key().clone(),
-        )?;
+        let observer = WorkspaceObserver::subscribe(&backend, workspace.key().clone())?;
         if let Some(snapshot) = observer.snapshot() {
             validate_snapshot(snapshot, &service, workspace.key())?;
         }
@@ -51,11 +54,32 @@ impl Observation {
 impl Worker {
     /// Nonblocking display-only refresh; never reconnect or migrate receipt custody.
     pub(in crate::runtime) fn refresh_server_hostname(&mut self) -> bool {
-        let control = if let Some(key) = &self.model.selected {
-            self.daemons
-                .control_for_backend(&self.backend, &key.backend)
-        } else {
-            self.backend.control()
+        let active_backend = self
+            .model
+            .selected
+            .as_ref()
+            .map(|key| &key.backend)
+            .or_else(|| {
+                self.model
+                    .registry_service
+                    .as_ref()
+                    .map(|service| &service.backend)
+            });
+        let control = match active_backend {
+            Some(backend) if self.daemons.owns_backend(backend) => {
+                self.daemons.control_for_backend(&self.backend, backend)
+            }
+            Some(backend) => self
+                .daemons
+                .control_for_backend(&self.backend, backend)
+                .or_else(|_| {
+                    if self.daemons.primary_backend().is_none() && self.model.selected.is_none() {
+                        self.backend.control()
+                    } else {
+                        Err("Daemon connection unavailable")
+                    }
+                }),
+            None => self.backend.control(),
         };
         let hostname = match control {
             Ok(control) => match control.server_hostname_snapshot() {
@@ -74,7 +98,7 @@ impl Worker {
     /// Poll primary/secondary daemon heartbeats, dead-link recovery and multi-daemon state.
     pub(in crate::runtime) fn poll_link_health_and_daemons(
         &mut self,
-        primary_health: Option<crate::LinkHealthSnapshot>,
+        primary_health: Option<LinkHealthSnapshot>,
     ) -> bool {
         let active_backend = self
             .model
@@ -92,10 +116,23 @@ impl Worker {
             primary_health,
             &self.reconnect,
             active_backend.as_ref(),
+            self.activity,
+            &self.policy,
             &mut self.model,
             self.tasks.waker(),
         );
         let mut changed = report.changed;
+        self.surface_mutations
+            .sync_backends(self.daemons.surface_capable_requests(&self.backend));
+        if let Some(health) = primary_health
+            && health.wake_verified_seq > self.primary_wake_verified_seq
+        {
+            self.primary_wake_verified_seq = health.wake_verified_seq;
+            self.maybe_emit_revalidate(RevalidateReason::LinkVerified);
+        }
+        if !report.wake_verified_backends.is_empty() {
+            self.maybe_emit_revalidate(RevalidateReason::LinkVerified);
+        }
         if let Some(observation) = &self.observation {
             let obs_health = observation.workspace.client().link_health();
             if daemons::is_dead_link(Some(obs_health)) {
@@ -139,6 +176,10 @@ impl Worker {
                 changed = true;
             }
         }
+        if !report.reconnected_secondary.is_empty() {
+            self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
+            changed = true;
+        }
         for backend in report.reconnected_secondary {
             if let Some(key) = self
                 .model
@@ -180,27 +221,27 @@ impl Worker {
     }
 
     pub(in crate::runtime) fn connect(&mut self, request: u64) -> Result<(), Failure> {
-        let reconnecting_primary = self.daemons.primary_backend().is_some()
+        let reconnecting_primary = self.daemons.last_primary_backend().is_some()
             || self.model.selected.is_some()
             || self.model.service.is_some()
             || self.has_observed_content;
-        let previous_backend = self.daemons.primary_backend().cloned().or_else(|| {
-            self.model
-                .registry_service
-                .as_ref()
-                .or(self.model.service.as_ref())
-                .map(|service| service.backend.clone())
-        });
-        let selected_on_secondary = self
+        let previous_backend = self.daemons.last_primary_backend().cloned();
+        let secondary_active = self
             .model
             .selected
             .as_ref()
-            .is_some_and(|key| self.daemons.owns_backend(&key.backend));
-        let reconnecting = reconnecting_primary && !selected_on_secondary;
+            .is_some_and(|key| self.daemons.owns_backend(&key.backend))
+            || (self.model.selected.is_none()
+                && self
+                    .model
+                    .registry_service
+                    .as_ref()
+                    .is_some_and(|service| self.daemons.owns_backend(&service.backend)));
+        let reconnecting = reconnecting_primary && !secondary_active;
         if reconnecting && self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
-        if !selected_on_secondary {
+        if !secondary_active {
             self.tasks.cancel_where(|_| true);
             {
                 let mut outcomes = self.task_outcomes.lock_or_recover();
@@ -215,9 +256,9 @@ impl Worker {
             }
             // Reconnection revokes preparation authority, not original request custody.
             let detach_reason = if reconnecting {
-                octarium_ui_core::runtime::scope::DetachReason::LinkLost
+                DetachReason::LinkLost
             } else {
-                octarium_ui_core::runtime::scope::DetachReason::Reset
+                DetachReason::Reset
             };
             self.withdraw_workspace_bindings(detach_reason)
                 .map_err(Failure::from)?;
@@ -229,7 +270,7 @@ impl Worker {
             }
         }
         self.backend.disconnect();
-        if !selected_on_secondary {
+        if !secondary_active {
             if reconnecting {
                 // Keep the same user-visible workspace and all retained readings.
                 // Only link and observation authority are revoked until the new
@@ -255,7 +296,7 @@ impl Worker {
         {
             self.backend.disconnect();
             return Err(Failure::new(
-                crate::logging::FailureCause::Api(octarium_api::ErrorCode::WrongBackend),
+                FailureCause::Api(ErrorCode::WrongBackend),
                 "The daemon endpoint now belongs to a different backend.",
             ));
         }
@@ -273,9 +314,12 @@ impl Worker {
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
             .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
+        if reconnecting {
+            self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
+        }
         self.with_workspace_runtime(|worker, ws| {
             let scope_healthy = worker.scope_healthy();
-            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+            let mut turn = WorkerTurn {
                 stop: &worker.stop,
                 request: &worker.request,
                 active_request: worker.model.request,
@@ -283,12 +327,9 @@ impl Worker {
                 tasks: &mut worker.tasks,
                 ui_wake: &worker.ui_wake,
             };
-            ws.workers_mut().event(
-                octarium_ui_core::runtime::worker::WorkerEvent::Connected,
-                &mut turn,
-            );
+            ws.workers_mut().event(WorkerEvent::Connected, &mut turn);
         });
-        if selected_on_secondary {
+        if secondary_active {
             self.reconnect.clear();
             self.model.reconnect = self.reconnect.snapshot();
             return Ok(());

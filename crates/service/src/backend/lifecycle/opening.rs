@@ -1,21 +1,28 @@
 //! Saved opening workers and retained request completions owned by the backend.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         mpsc::{self, Receiver, Sender},
     },
+    time::Instant,
 };
 
-use octarium_agent_protocol::{ModelCatalog as OfflineSettings, SavedOpening};
+use octarium_agent_protocol::{
+    AgentCatalog, ModelCatalog, NativeSessionRef, RecordedSelection, SavedHistoryWindow,
+    SavedOpening, SavedSession,
+};
 use octarium_api::{
     BackendError, ErrorCode, QueryResult,
-    identity::{SessionKey, WorkspaceKey},
+    identity::{ResourceKey, SessionKey, WorkspaceKey},
+    snapshots::{OpeningSnapshot, ReadingWindow},
 };
+use octarium_domain::{SessionId, session::history::HistoryBatch};
 
-use crate::{
-    backend::{QueryCompletion, queue::completion::CommandCompletion},
-    domain::SessionId,
+use crate::backend::{
+    QueryCompletion,
+    history::pages::{Fence, PinnedIndex},
+    queue::completion::CommandCompletion,
 };
 pub(in crate::backend) struct OpeningState {
     next: u64,
@@ -24,17 +31,17 @@ pub(in crate::backend) struct OpeningState {
     producers: Arc<Mutex<OpeningProducers>>,
     pending: HashMap<u64, Pending>,
     previews: HashMap<u64, PreviewPending>,
-    preview_finished: std::collections::VecDeque<PreviewPending>,
+    preview_finished: VecDeque<PreviewPending>,
     preview_retired: bool,
     preview_fatal: Option<BackendError>,
     discovery: u64,
-    pub(in crate::backend) native: HashMap<SessionId, octarium_agent_protocol::NativeSessionRef>,
-    pub(in crate::backend) discovered: HashMap<SessionId, octarium_agent_protocol::SavedSession>,
+    pub(in crate::backend) native: HashMap<SessionId, NativeSessionRef>,
+    pub(in crate::backend) discovered: HashMap<SessionId, SavedSession>,
     pub(in crate::backend) sessions: HashMap<SessionId, RetainedOpening>,
     pub(in crate::backend) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
     /// Source-stamp probe interval for dormant tail windows.
-    cold_refresh: Option<std::time::Instant>,
+    cold_refresh: Option<Instant>,
     #[cfg(test)]
     hold_next_saved_registration: bool,
 }
@@ -56,11 +63,11 @@ pub(in crate::backend) struct RetainedOpening {
 
 pub(in crate::backend) enum ColdReadingState {
     NativeIndex(ColdHistory),
-    DurableWindow(octarium_api::snapshots::ReadingWindow),
+    DurableWindow(ReadingWindow),
 }
 
 impl ColdReadingState {
-    pub(in crate::backend) fn window(&self) -> octarium_api::snapshots::ReadingWindow {
+    pub(in crate::backend) fn window(&self) -> ReadingWindow {
         match self {
             Self::NativeIndex(cold) => cold.window,
             Self::DurableWindow(window) => *window,
@@ -69,22 +76,18 @@ impl ColdReadingState {
 }
 
 pub(in crate::backend) struct ColdHistory {
-    pub pin: crate::backend::history::pages::PinnedIndex,
+    pub pin: PinnedIndex,
     pub messages: Vec<String>,
-    pub window: octarium_api::snapshots::ReadingWindow,
+    pub window: ReadingWindow,
     /// Selection recorded by the same revision, reused when Pi promotes the
     /// window to a full reducer state.
-    pub selection: octarium_agent_protocol::RecordedSelection,
+    pub selection: RecordedSelection,
 }
 
 enum LoadedHistory {
     Full(Box<SavedOpening>),
-    Cold(
-        crate::backend::history::pages::PinnedIndex,
-        octarium_agent_protocol::RecordedSelection,
-        octarium_agent_protocol::SavedHistoryWindow,
-    ),
-    Hydrated(octarium_domain::session::history::HistoryBatch),
+    Cold(PinnedIndex, RecordedSelection, SavedHistoryWindow),
+    Hydrated(HistoryBatch),
 }
 
 enum Pending {
@@ -99,26 +102,23 @@ enum Outcome {
     PageCleanup,
     DurableRuntimeHistory {
         key: SessionKey,
-        native: octarium_agent_protocol::NativeSessionRef,
-        batch: Box<octarium_domain::session::history::HistoryBatch>,
-        reading_window: Option<octarium_api::snapshots::ReadingWindow>,
+        native: NativeSessionRef,
+        batch: Box<HistoryBatch>,
+        reading_window: Option<ReadingWindow>,
         meta_epoch: u64,
     },
     Preview(u64, Result<QueryResult, BackendError>),
     Project(u64, Result<QueryResult, BackendError>),
     WorkspaceSearch(u64, Result<QueryResult, BackendError>),
-    Discovery(
-        u64,
-        Result<Vec<octarium_agent_protocol::SavedSession>, String>,
-    ),
+    Discovery(u64, Result<Vec<SavedSession>, String>),
     History(
         SessionKey,
         u64,
         u64,
         Box<Result<LoadedHistory, BackendError>>,
-        Arc<dyn octarium_agent_protocol::AgentCatalog>,
+        Arc<dyn AgentCatalog>,
     ),
-    Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
+    Catalog(SessionKey, u64, u64, Result<ModelCatalog, String>),
 }
 
 impl PreviewPending {
@@ -136,10 +136,10 @@ impl PreviewPending {
 
 struct PreviewPending {
     key: SessionKey,
-    page_fence: Option<crate::backend::history::pages::Fence>,
+    page_fence: Option<Fence>,
     exact_history: bool,
     /// Exact saved reads publish only when the pinned revision still matches.
-    pin: Option<crate::backend::history::pages::PinnedIndex>,
+    pin: Option<PinnedIndex>,
     completion: QueryCompletion,
     // An original terminal request can be observed without proposing any new
     // result. Active readers instead fill this when their accounted job returns.
@@ -149,8 +149,8 @@ struct PreviewPending {
 #[derive(Default)]
 struct OpeningProducers {
     next: u64,
-    running: std::collections::HashSet<u64>,
-    unclaimed: std::collections::HashSet<u64>,
+    running: HashSet<u64>,
+    unclaimed: HashSet<u64>,
     broken: bool,
 }
 struct OpeningResult {
@@ -163,12 +163,12 @@ struct OpeningProducer {
     submitted: bool,
     preview_failure: Option<Sender<OpeningResult>>,
 }
-fn opening_producer_lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
+fn opening_producer_lock_error<T>(error: TryLockError<T>) -> BackendError {
     match error {
-        std::sync::TryLockError::WouldBlock => {
+        TryLockError::WouldBlock => {
             BackendError::new(ErrorCode::Busy, "opening producer accounting is busy")
         }
-        std::sync::TryLockError::Poisoned(_) => BackendError::new(
+        TryLockError::Poisoned(_) => BackendError::new(
             ErrorCode::WorkerFailed,
             "opening producer accounting is poisoned",
         ),
@@ -257,10 +257,10 @@ impl OpeningState {
     }
     fn producer(&self) -> Result<OpeningProducer, BackendError> {
         let mut state = self.producers.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
+            TryLockError::WouldBlock => {
                 BackendError::new(ErrorCode::Busy, "opening producer accounting is busy")
             }
-            std::sync::TryLockError::Poisoned(_) => BackendError::new(
+            TryLockError::Poisoned(_) => BackendError::new(
                 ErrorCode::WorkerFailed,
                 "opening producer accounting is poisoned",
             ),
@@ -287,18 +287,13 @@ impl OpeningState {
             .lock()
             .is_ok_and(|mut state| state.unclaimed.remove(&id))
     }
-    pub(in crate::backend) fn snapshot(
-        &self,
-        id: &SessionId,
-    ) -> Option<octarium_api::snapshots::OpeningSnapshot> {
-        self.sessions
-            .get(id)
-            .map(|opening| octarium_api::snapshots::OpeningSnapshot {
-                incarnation: opening.incarnation,
-                history_loading: opening.history_loading,
-                history_error: opening.history_error.clone(),
-                source_revision: opening.source_revision,
-            })
+    pub(in crate::backend) fn snapshot(&self, id: &SessionId) -> Option<OpeningSnapshot> {
+        self.sessions.get(id).map(|opening| OpeningSnapshot {
+            incarnation: opening.incarnation,
+            history_loading: opening.history_loading,
+            history_error: opening.history_error.clone(),
+            source_revision: opening.source_revision,
+        })
     }
 
     pub(in crate::backend) fn new() -> Self {
@@ -310,7 +305,7 @@ impl OpeningState {
             rx,
             pending: HashMap::new(),
             previews: HashMap::new(),
-            preview_finished: std::collections::VecDeque::new(),
+            preview_finished: VecDeque::new(),
             preview_retired: false,
             preview_fatal: None,
             discovery: 0,
@@ -336,9 +331,7 @@ pub(in crate::backend) fn session_error(
     detail: impl Into<String>,
 ) -> BackendError {
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-        key.clone(),
-    )));
+    error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
     error
 }
 

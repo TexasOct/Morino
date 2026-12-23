@@ -1,8 +1,10 @@
 //! Source-owned tool adaptation. No native item keys escape into generic UI logic.
+use std::time::Duration;
+
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
-    message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
+    message::{ContentBlock, MessageDuration, MessageRole, NormalizedMessage, PayloadCoverage},
     tool::{TerminalObservation, TerminalOrigin, ToolCategory, ToolPresentation},
 };
 use serde_json::{Value, json};
@@ -65,6 +67,12 @@ pub(crate) fn validate_terminal(item: &Value) -> Result<(), String> {
 }
 
 pub(crate) fn presentation(item: &Value) -> ToolPresentation {
+    let mut value = describe(item);
+    value.state = facts(item).and_then(|(_, _, _, failed)| activity(item, failed));
+    value
+}
+
+fn describe(item: &Value) -> ToolPresentation {
     let mut value = ToolPresentation::default();
     match item["type"].as_str() {
         Some("commandExecution") => {
@@ -169,7 +177,11 @@ pub(crate) fn presentation(item: &Value) -> ToolPresentation {
         }
         _ => {}
     }
-    value.state = facts(item).and_then(|(_, _, _, failed)| match item["status"].as_str() {
+    value
+}
+
+fn activity(item: &Value, failed: bool) -> Option<ActivityState> {
+    match item["status"].as_str() {
         Some("inProgress" | "in_progress") => Some(ActivityState::Running),
         Some("interrupted") => Some(ActivityState::Interrupted),
         Some("declined") => Some(ActivityState::Cancelled),
@@ -180,11 +192,11 @@ pub(crate) fn presentation(item: &Value) -> ToolPresentation {
             ActivityState::Succeeded
         }),
         // These native item variants have no status. A recorded completion is
-        // supplied by messages()/ended(), not guessed from their payload.
+        // A recorded completion supplies the state for status-less items.
         _ => None,
-    });
-    value
+    }
 }
+
 /// Preserve observed file execution output separately from the authoritative
 /// terminal diff. Callers validate its exact item identity and byte bound.
 fn with_observed_output(mut result: Value, observed: Option<&str>) -> Value {
@@ -197,56 +209,85 @@ fn with_observed_output(mut result: Value, observed: Option<&str>) -> Value {
     result
 }
 
-pub(crate) fn completed_presentation(item: &Value) -> Option<ToolPresentation> {
-    validate_terminal(item).ok()?;
-    facts(item)?;
-    let mut value = presentation(item);
-    if value.state.is_none() {
-        // Only these status-less native variants have a completion receipt
-        // instead of a status field. Never certify a future/malformed status.
-        if item.get("status").is_some()
-            || !matches!(item["type"].as_str(), Some("webSearch" | "imageView"))
-        {
-            return None;
-        }
-        value.state = Some(ActivityState::Succeeded);
-    }
-    Some(value)
+pub(crate) struct CompletedTool {
+    name: String,
+    args: Value,
+    result: Value,
+    failed: bool,
+    presentation: ToolPresentation,
+    state: ActivityState,
 }
 
-pub(crate) fn annotations(
-    item: &Value,
-    id: &str,
-    observed: Option<&str>,
-    completed: bool,
-) -> Vec<SessionEvent> {
-    let Some((tool_name, _, result, _)) = facts(item) else {
-        return vec![];
-    };
-    let presentation = if completed {
-        let Some(value) = completed_presentation(item) else {
-            return vec![];
+impl CompletedTool {
+    pub(crate) fn parse(item: &Value) -> Result<Option<Self>, String> {
+        validate_terminal(item)?;
+        let Some((name, args, result, failed)) = facts(item) else {
+            return Ok(None);
         };
-        value
-    } else {
-        let mut value = presentation(item);
-        value.state = Some(ActivityState::Running);
-        value
-    };
-    vec![
+        let state = match activity(item, failed) {
+            Some(state) => state,
+            None if item.get("status").is_none()
+                && matches!(item["type"].as_str(), Some("webSearch" | "imageView")) =>
+            {
+                ActivityState::Succeeded
+            }
+            None => return Ok(None),
+        };
+        let mut presentation = describe(item);
+        presentation.state = Some(state);
+        Ok(Some(Self {
+            name,
+            args,
+            result,
+            failed,
+            presentation,
+            state,
+        }))
+    }
+
+    pub(crate) fn with_output(mut self, observed: Option<&str>) -> Self {
+        self.result = with_observed_output(self.result, observed);
+        self
+    }
+
+    pub(crate) fn events(self, item: &Value, id: &str) -> [SessionEvent; 3] {
+        let [presentation, output] =
+            annotations(id, &self.name, &self.result, self.presentation, true);
+        let end = SessionEvent::ToolEnd {
+            state: self.state,
+            tool_call_id: id.into(),
+            tool_name: self.name,
+            result: self.result,
+            is_error: self.failed,
+            execution_duration: item["durationMs"].as_u64().map(Duration::from_millis),
+            projection: None,
+        };
+        [presentation, output, end]
+    }
+}
+
+fn annotations(
+    id: &str,
+    tool_name: &str,
+    result: &Value,
+    presentation: ToolPresentation,
+    completed: bool,
+) -> [SessionEvent; 2] {
+    [
         SessionEvent::ToolPresentationUpdated {
             tool_call_id: id.into(),
-            tool_name: tool_name.clone(),
+            tool_name: tool_name.into(),
             presentation,
         },
         SessionEvent::ToolOutputUpdated {
             tool_call_id: id.into(),
-            tool_name,
-            blocks: output(&with_observed_output(result, observed)),
+            tool_name: tool_name.into(),
+            blocks: output(result),
             final_output: completed,
         },
     ]
 }
+
 pub(crate) fn output(result: &Value) -> Vec<ContentBlock> {
     result["content"]
         .as_array()
@@ -257,31 +298,35 @@ pub(crate) fn output(result: &Value) -> Vec<ContentBlock> {
 pub(crate) fn key(thread: &str, turn: &str, id: &str) -> String {
     serde_json::to_string(&json!([thread, turn, id])).expect("string tuple serializes")
 }
-pub(crate) fn started(item: &Value, id: &str) -> Option<SessionEvent> {
-    facts(item).map(|(tool_name, args, _, _)| SessionEvent::ToolStart {
+pub(crate) fn started(item: &Value, id: &str) -> Option<[SessionEvent; 3]> {
+    let (tool_name, args, result, _) = facts(item)?;
+    let mut value = describe(item);
+    value.state = Some(ActivityState::Running);
+    let [presentation, output] = annotations(id, &tool_name, &result, value, false);
+    let start = SessionEvent::ToolStart {
         tool_call_id: id.into(),
         tool_name,
         args,
-    })
+    };
+    Some([start, presentation, output])
 }
-pub(crate) fn ended(item: &Value, id: &str, observed: Option<&str>) -> Option<SessionEvent> {
-    let state = completed_presentation(item)?.state?;
-    facts(item).map(|(tool_name, _, result, is_error)| SessionEvent::ToolEnd {
-        state,
-        tool_call_id: id.into(),
-        tool_name,
-        result: with_observed_output(result, observed),
-        is_error,
-        execution_duration: item["durationMs"]
-            .as_u64()
-            .map(std::time::Duration::from_millis),
-        projection: None,
-    })
-}
+
+#[cfg(test)]
 pub(crate) fn messages(
     item: &Value,
     id: &str,
     observed: Option<&str>,
+) -> Option<Vec<NormalizedMessage>> {
+    let tool = CompletedTool::parse(item)
+        .ok()?
+        .map(|tool| tool.with_output(observed));
+    project_messages(item, id, tool.as_ref())
+}
+
+pub(crate) fn project_messages(
+    item: &Value,
+    id: &str,
+    tool: Option<&CompletedTool>,
 ) -> Option<Vec<NormalizedMessage>> {
     if item["type"] == "functionCallOutput" {
         let name = item["name"].as_str()?;
@@ -303,19 +348,25 @@ pub(crate) fn messages(
         // call/start/end or join it to another item by name or text.
         message.coverage = coverage(item);
         message.state = Some(ActivityState::Succeeded);
-        let mut presentation = presentation(item);
+        let mut presentation = describe(item);
         presentation.state = message.state;
         message.result_presentation = Some(presentation);
         return Some(vec![message]);
     }
-    let facts_presentation = completed_presentation(item)?;
-    let (name, args, result, failed) = facts(item)?;
+    let CompletedTool {
+        name,
+        args,
+        result,
+        failed,
+        presentation: facts_presentation,
+        ..
+    } = tool?;
     let mut call = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
             id: id.into(),
             name: name.clone(),
-            arguments: args.into(),
+            arguments: args.clone().into(),
             argument_buffer: String::new(),
         }],
         item.clone(),
@@ -324,23 +375,17 @@ pub(crate) fn messages(
     call.state = facts_presentation.state;
     call.tool_presentations
         .insert(id.into(), facts_presentation.clone());
-    let result = with_observed_output(result, observed);
-    let blocks = result["content"]
-        .as_array()
-        .map(|content| content.iter().map(crate::content::block).collect())
-        .unwrap_or_default();
+    let blocks = output(result);
     let mut response = NormalizedMessage::new(MessageRole::ToolResult, blocks, item.clone());
     response.tool_call_id = Some(id.into());
-    response.tool_name = Some(name);
-    response.is_error = failed;
+    response.tool_name = Some(name.clone());
+    response.is_error = *failed;
     response.state = facts_presentation.state;
-    response.reported_duration = item["durationMs"].as_u64().map(|duration| {
-        octarium_domain::session::message::MessageDuration::ToolExecution(
-            std::time::Duration::from_millis(duration),
-        )
-    });
+    response.reported_duration = item["durationMs"]
+        .as_u64()
+        .map(|duration| MessageDuration::ToolExecution(Duration::from_millis(duration)));
     response.coverage = coverage(item);
-    response.result_presentation = Some(facts_presentation);
+    response.result_presentation = Some(facts_presentation.clone());
     Some(vec![call, response])
 }
 
@@ -511,7 +556,7 @@ mod tests {
                 ContentBlock::Unknown(item["output"][2].clone().into())
             );
             assert!(started(&item, "scoped").is_none());
-            assert!(ended(&item, "scoped", None).is_none());
+            assert!(CompletedTool::parse(&item).unwrap().is_none());
             assert_eq!(result.coverage.additional(), &[json!({"future":true})]);
         }
     }

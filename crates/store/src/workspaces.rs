@@ -1,11 +1,6 @@
-//! Workspace orchestration and the v3 GPUI dock wire adapter.
+//! Workspace registry and project identity helpers.
 pub(crate) mod api;
-pub mod dock;
-pub mod mount;
 pub mod registry;
-pub mod restore;
-pub mod service;
-pub mod switch;
 
 pub use api::{
     CapturedRegistryRemoval, RegistryAccess, RegistryRemovalFailure, RegistryRemovalReceipt,

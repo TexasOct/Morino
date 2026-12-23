@@ -1,5 +1,8 @@
 use std::{fs::File, io::Write as _};
 
+use octarium_domain::{
+    ConversationSnapshot, ConversationState, HistoryApplyMode, session::history::HistoryBatch,
+};
 use serde_json::json;
 
 use super::*;
@@ -31,8 +34,6 @@ fn ids(page: &HistoryPage) -> Vec<&str> {
 
 #[test]
 fn cold_window_preserves_the_exact_visible_suffix_and_opening_facts() {
-    use octarium_domain::{ConversationSnapshot, ConversationState, HistoryApplyMode};
-
     let body = br#"{"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"First question"}}
 {"type":"session_info","id":"name","parentId":"root","name":"Saved name"}
 {"type":"model_change","id":"model","parentId":"name","provider":"native","modelId":"model-a"}
@@ -337,8 +338,6 @@ fn mutation_invalidates_both_the_branch_and_existing_continuations() {
 
 #[test]
 fn branch_evidence_matches_full_projection_for_mixed_native_kinds() {
-    use octarium_domain::{ConversationSnapshot, ConversationState, HistoryApplyMode};
-
     for replacement in [json!(null), json!("not a clear")] {
         let records = [
             json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"root"}}),
@@ -521,8 +520,6 @@ fn ambiguous_identities_are_refused_and_unproven_ancestry_is_not_reported_as_emp
 
 #[test]
 fn cold_window_allows_tool_calls_results_compaction_and_matches_full_reducer() {
-    use octarium_domain::{ConversationState, HistoryApplyMode, session::history::HistoryBatch};
-
     let records = [
         json!({"type":"message","id":"e0","parentId":null,"message":{"role":"system","content":"sys","usage":{"input":11,"cacheRead":2}}}),
         json!({"type":"message","id":"e1","parentId":"e0","message":{"role":"user","content":"read main.rs"}}),
@@ -602,7 +599,7 @@ fn indexed_pages_certify_known_native_links_and_exclude_unknown_records() {
     let expected = SessionId::new("s");
     let workspace = Path::new("/workspace");
 
-    let mut indexed = super::super::port::open_index(
+    let mut indexed = super::super::port::open_index_port(
         &path,
         &expected,
         workspace,
@@ -626,7 +623,7 @@ fn indexed_pages_certify_known_native_links_and_exclude_unknown_records() {
         .collect();
     assert_eq!(certified_ids, ["e0", "e1", "e2"]);
 
-    let mut regular = super::super::port::open(
+    let mut regular = super::super::port::open_port(
         &path,
         &expected,
         workspace,

@@ -38,7 +38,7 @@ pub trait Worker: 'static {
 }
 
 /// A started worker, owned by the client for the process lifetime.
-pub trait WorkerHandle: std::any::Any + 'static {
+pub trait WorkerHandle: Any + 'static {
     fn shutdown(&self);
 }
 

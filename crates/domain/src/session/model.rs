@@ -1,5 +1,7 @@
 //! Pure session model value types shared across client, store, and agent layers.
 
+use std::fmt::{Display, Formatter};
+
 use serde::{Deserialize, Serialize, Serializer, de::Deserializer};
 
 /// Reasoning effort. Unknown values round-trip so a newer agent keeps working
@@ -62,8 +64,8 @@ impl From<ThinkingLevel> for String {
     }
 }
 
-impl std::fmt::Display for ThinkingLevel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ThinkingLevel {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }

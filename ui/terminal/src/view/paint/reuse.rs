@@ -28,6 +28,8 @@ impl<T> Reuse<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use super::*;
     #[test]
     fn repeated_color_builds_once_and_collisions_replace_without_aliasing() {
@@ -49,8 +51,8 @@ mod tests {
     }
     #[test]
     fn truecolor_stream_is_bounded_and_draw_scope_releases_every_resource() {
-        let alive = std::rc::Rc::new(std::cell::Cell::new(0));
-        struct Resource(std::rc::Rc<std::cell::Cell<usize>>);
+        let alive = Rc::new(Cell::new(0));
+        struct Resource(Rc<Cell<usize>>);
         impl Drop for Resource {
             fn drop(&mut self) {
                 self.0.set(self.0.get() - 1);

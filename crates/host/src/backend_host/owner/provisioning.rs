@@ -1,6 +1,7 @@
 //! Forward a consuming original only through its already-retained workspace.
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, identity::RuntimeLease};
+use octarium_service::{LocalBackend, ReservedPromptAcceptance};
 use octarium_store::workspaces::WorkspaceDispatchWinner;
 
 use super::{LocalBackendOwner, SlotState, WorkspaceAcquireToken};
@@ -18,7 +19,7 @@ impl LocalBackendOwner {
         lease: RuntimeLease,
         opening_incarnation: u64,
         winner: WorkspaceDispatchWinner,
-    ) -> Result<octarium_service::ReservedPromptAcceptance, BackendError> {
+    ) -> Result<ReservedPromptAcceptance, BackendError> {
         if winner.reservation().destination != lease.session {
             return Err(BackendError::new(
                 ErrorCode::WrongBackend,
@@ -37,7 +38,7 @@ impl LocalBackendOwner {
         token: &WorkspaceAcquireToken,
         expected_service: &ServiceId,
         winner: WorkspaceDispatchWinner,
-    ) -> Result<octarium_service::ReservedPromptAcceptance, BackendError> {
+    ) -> Result<ReservedPromptAcceptance, BackendError> {
         self.reserved_backend(token, &winner)?
             .start_reserved_prompt(expected_service, winner)
     }
@@ -46,7 +47,7 @@ impl LocalBackendOwner {
         &self,
         token: &WorkspaceAcquireToken,
         winner: &WorkspaceDispatchWinner,
-    ) -> Result<&octarium_service::LocalBackend, BackendError> {
+    ) -> Result<&LocalBackend, BackendError> {
         self.admit(&token.workspace)?;
         if token.owner != self.owner || winner.generation() != self.generation() {
             return Err(BackendError::new(
@@ -92,15 +93,6 @@ impl LocalBackendOwner {
             return Err(BackendError::new(
                 ErrorCode::Closed,
                 "workspace host is retiring",
-            ));
-        }
-        if host.transition.is_some()
-            || host.candidate_cleanup.is_some()
-            || host.predecessor.is_some()
-        {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "workspace host is transitioning",
             ));
         }
         if host.workspace.as_ref() != Some(&token.workspace) {

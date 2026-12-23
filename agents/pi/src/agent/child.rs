@@ -1,17 +1,24 @@
 //! Child evidence uses the same message and execution adapters as the parent.
 //! Consumers receive typed facts; raw envelopes remain Copy/source evidence.
-use octarium_domain::session::{
-    event::SessionEvent,
-    message::{ContentBlock, MessageDuration},
-    subagents::{
-        ChildHistorySource, ChildMessageEvidence, ChildSessionHistory, InspectionMessage,
-        InspectionMessageKind,
-        observation::{ObservationInspectReply, ObservationStreamMessage, ObservationStreamPhase},
+use std::path::Path;
+
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        message::{ContentBlock, MessageDuration, NormalizedMessage},
+        subagents::{
+            ChildHistorySource, ChildMessageEvidence, ChildSessionHistory, InspectionMessage,
+            InspectionMessageKind,
+            observation::{
+                ObservationInspectReply, ObservationStreamMessage, ObservationStreamPhase,
+            },
+        },
     },
 };
-fn normalize_evidence(
-    message: &octarium_domain::session::subagents::InspectionMessage,
-) -> octarium_domain::session::message::NormalizedMessage {
+
+use crate::protocol::DecodedRecord;
+fn normalize_evidence(message: &InspectionMessage) -> NormalizedMessage {
     if let Some(raw) = &message.raw_message {
         return crate::protocol::normalize_message(raw.clone());
     }
@@ -61,8 +68,7 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
     let mut execution = Vec::new();
     let mut append_message = true;
     if let Some(raw) = &message.tool_event
-        && let crate::protocol::DecodedRecord::Event(event) =
-            crate::protocol::decode_record(raw.clone())
+        && let DecodedRecord::Event(event) = crate::protocol::decode_record(raw.clone())
     {
         let event = SessionEvent::from(*event);
         if matches!(
@@ -233,10 +239,10 @@ pub(crate) fn locate_history(history: Option<&mut ChildSessionHistory>, source: 
     else {
         return;
     };
-    if path.len() <= 16384 && std::path::Path::new(path).is_absolute() {
+    if path.len() <= 16384 && Path::new(path).is_absolute() {
         history.locator = Some(ChildHistorySource {
             path: path.into(),
-            session: octarium_domain::SessionId(id.into()),
+            session: SessionId(id.into()),
         });
     }
 }

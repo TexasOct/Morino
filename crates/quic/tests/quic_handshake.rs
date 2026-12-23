@@ -1,9 +1,8 @@
 use std::{sync::mpsc, thread, time::Duration};
 
 use octarium_protocol::{
-    ChannelId, ClientIdentity as ProtocolClientIdentity, Epoch, FrameKind, Hello, Limits,
-    PROTOCOL_VERSION, ServerIdentity as ProtocolServerIdentity, WireSchemaRange, decode_payload,
-    encode, encode_payload,
+    self as protocol, ChannelId, Epoch, FrameKind, Hello, Limits, PROTOCOL_VERSION,
+    WireSchemaRange, decode_payload, encode, encode_payload,
 };
 use octarium_quic::{
     ClientAuthority, ClientIdentity, ClientKey, QuicClient, QuicClientSession, QuicServer,
@@ -16,7 +15,7 @@ fn protocol_hello() -> Hello {
         version: PROTOCOL_VERSION,
         wire_schema_min: 10,
         wire_schema_max: 10,
-        client: ProtocolClientIdentity {
+        client: protocol::ClientIdentity {
             name: "octarium-quic-tests".to_owned(),
             version: "0.0.0".to_owned(),
         },
@@ -25,8 +24,8 @@ fn protocol_hello() -> Hello {
     }
 }
 
-fn protocol_server() -> ProtocolServerIdentity {
-    ProtocolServerIdentity {
+fn protocol_server() -> protocol::ServerIdentity {
+    protocol::ServerIdentity {
         backend_id: "quic-test".to_owned(),
         epoch: Epoch(1),
         hostname: None,

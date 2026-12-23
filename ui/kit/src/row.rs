@@ -1,10 +1,12 @@
 //! Unified section headings, key-value rows, responsive settings rows, collapsible headers, and toolbars.
 
-use crate::style::{self, ColorRole, ModernStyled, dimension, motion, space, typography, weight};
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
-use crate::button::{ButtonSize, ButtonTone, button};
+use crate::{
+    button::{ButtonSize, ButtonTone, button},
+    style::{self, ColorRole, ModernStyled, dimension, motion, space, typography, weight},
+};
 
 /// Uppercase sidebar / settings navigation group heading.
 pub fn section_heading(title: impl Fn() -> String + 'static) -> View {
@@ -36,46 +38,15 @@ pub fn key_value_row(
         .gap(px(dimension::AGENT_FACT_GAP))
         .py(px(dimension::AGENT_FACT_INSET_Y))
         .modern_type(typography::AGENT_FACT)
+        .style_when(style::is_touch_layout, |s| {
+            s.modern_type(typography::MOBILE_META)
+        })
         .child(
             text(key)
                 .flex_none()
                 .text_color(style::color(ColorRole::Muted)),
         )
         .child(text(value).flex_1().min_w(px(0.0)).text_right())
-}
-
-/// Responsive two-column setting row (`title` + optional `hint` on left, `control` on right).
-pub fn setting_row(
-    title: impl Fn() -> String + 'static,
-    hint: Option<impl Fn() -> String + 'static>,
-    control: impl IntoElement,
-) -> View {
-    let mut labels = view().flex_col().flex_1().min_w(px(0.0)).child(
-        text(title)
-            .modern_type(typography::SETTINGS_TITLE)
-            .font_weight(weight::EMPHASIS)
-            .text_color(style::color(ColorRole::Text)),
-    );
-    if let Some(hint) = hint {
-        labels = labels.child(
-            text(hint)
-                .modern_type(typography::SETTINGS_INTRO)
-                .text_color(style::color(ColorRole::Muted))
-                .mt(px(space::XS)),
-        );
-    }
-
-    view()
-        .flex_row()
-        .items_start()
-        .gap(px(dimension::SETTINGS_ROW_GAP))
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .style_when(
-            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-            |s| s.flex_col().items_stretch(),
-        )
-        .child(labels)
-        .child(control)
 }
 
 /// Collapsible section header row with leading chevron and truncated secondary label.
@@ -88,23 +59,34 @@ pub fn collapsible_header(
         .w_full()
         .justify_start()
         .px(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(|| px(style::mobile_touch_target()))
+                .px(px(space::SM))
+                .gap(px(space::SM))
+        })
         .min_w(px(0.0))
         .accessibility_label(move || Some(label().into()))
         .on_press(on_toggle)
         .child(
-            style::icon("chevron-right")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
-                .text_color(style::color(ColorRole::Quiet))
-                .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
-                .style_when(style::animations_active, |s| {
-                    s.transition().duration(motion::FEEDBACK_MS).ease_out()
-                })
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                "chevron-right",
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_XS,
+            )
+            .text_color(style::color(ColorRole::Quiet))
+            .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
+            .style_when(style::animations_active, |s| {
+                s.transition().duration(motion::FEEDBACK_MS).ease_out()
+            })
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(label)
                 .modern_secondary()
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                        .text_color(style::color(ColorRole::Muted))
+                })
                 .font_weight(weight::SELECTED_ROW)
                 .flex_1()
                 .truncate(),
@@ -119,6 +101,4 @@ pub fn pane_toolbar() -> View {
         .w_full()
         .items_center()
         .gap(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
 }

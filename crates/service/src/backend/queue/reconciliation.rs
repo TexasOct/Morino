@@ -5,17 +5,22 @@
 use std::{
     collections::{HashMap, VecDeque},
     hash::{Hash, Hasher},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::AgentResponse;
 use octarium_api::{
-    BackendError, ErrorCode,
-    commands::QueuePayload,
+    BackendError, ErrorCode, QueueRecoveryOwner,
+    commands::{QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot},
     identity::{QueueItemId, RequestId, RuntimeLease},
+    snapshots::QueueItemSnapshot,
 };
+use octarium_domain::SessionId;
+
+use crate::OUTCOME_CAPACITY;
 
 /// Match the existing retained queue observer count, with a separate budget.
-const MAX_RESERVATIONS: usize = crate::OUTCOME_CAPACITY;
+const MAX_RESERVATIONS: usize = OUTCOME_CAPACITY;
 /// The existing image-capable RPC record ceiling is 384 MiB. Reserve both the
 /// original sources, late/hub copies and bounded typed physical proof storage.
 /// This is an independent aggregate ledger ceiling, not permission to evict.
@@ -28,7 +33,8 @@ const MAX_RESERVED_BYTES: usize = 2 * 1024 * 1024 * 1024 - 256 * 1024 * 1024;
 pub(in crate::backend) const PHYSICAL_PROOF_RESERVATION_BYTES: usize =
     2 * 384 * 1024 * 1024 + 1024 * 1024;
 const MAX_OWNER_BYTES: usize = 64 * 1024;
-const MAX_ACKNOWLEDGED: usize = crate::OUTCOME_CAPACITY;
+const MAX_ACKNOWLEDGED: usize = OUTCOME_CAPACITY;
+const PREFERRED_OWNER_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::backend) struct RecoveryOwner {
@@ -70,12 +76,14 @@ struct Reservation {
     /// Once Some, this batch cannot be extended or replaced.
     late: Option<Vec<QueuePayload>>,
     physical: Option<PhysicalPhase>,
-    claim: Option<(octarium_api::QueueRecoveryOwner, RequestId)>,
+    claim: Option<(QueueRecoveryOwner, RequestId)>,
+    preferred_owner: Option<QueueRecoveryOwner>,
+    resolved_at: Option<Instant>,
 }
 
 struct Acknowledged {
     transfer: RecoveryOwner,
-    consumer: octarium_api::QueueRecoveryOwner,
+    consumer: QueueRecoveryOwner,
     claim: RequestId,
 }
 
@@ -87,11 +95,22 @@ pub(in crate::backend) struct ReconciliationLedger {
 }
 
 impl ReconciliationLedger {
+    #[cfg(test)]
     pub fn reserve(
         &mut self,
         owner: RecoveryOwner,
         sources: Vec<SourceOccurrence>,
         deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.reserve_with_preferred(owner, sources, deadline, None)
+    }
+
+    pub fn reserve_with_preferred(
+        &mut self,
+        owner: RecoveryOwner,
+        sources: Vec<SourceOccurrence>,
+        deadline: Instant,
+        preferred_owner: Option<QueueRecoveryOwner>,
     ) -> Result<(), BackendError> {
         owner.lease.service.validate_request(&owner.operation)?;
         owner
@@ -149,14 +168,9 @@ impl ReconciliationLedger {
         let total = self
             .bytes
             .checked_add(bytes)
-            .filter(|n| *n <= MAX_RESERVED_BYTES);
-        if self.entries.len() >= MAX_RESERVATIONS || total.is_none() {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "queue recovery capacity reached",
-            ));
-        }
-        self.bytes = total.expect("validated budget");
+            .filter(|n| *n <= MAX_RESERVED_BYTES && self.entries.len() < MAX_RESERVATIONS)
+            .ok_or_else(|| BackendError::new(ErrorCode::Busy, "queue recovery capacity reached"))?;
+        self.bytes = total;
         self.entries.insert(
             owner,
             Reservation {
@@ -168,6 +182,8 @@ impl ReconciliationLedger {
                 late: None,
                 physical: None,
                 claim: None,
+                preferred_owner,
+                resolved_at: None,
             },
         );
         Ok(())
@@ -208,7 +224,7 @@ impl ReconciliationLedger {
         entry.clear_sources = ids.to_vec();
     }
 
-    pub fn owns_session(&self, id: &crate::domain::SessionId) -> bool {
+    pub fn owns_session(&self, id: &SessionId) -> bool {
         self.entries
             .iter()
             .any(|(key, entry)| &key.lease.session.session == id && entry.physical.is_some())
@@ -233,6 +249,7 @@ impl ReconciliationLedger {
             // effect, never that accepted input was unsent.
             entry.physical = None;
             if entry.late.is_none() {
+                entry.resolved_at = Some(Instant::now());
                 entry.late = Some(Vec::new());
             }
             if entry.late.as_ref().is_some_and(Vec::is_empty) {
@@ -241,7 +258,7 @@ impl ReconciliationLedger {
         }
     }
 
-    pub fn retains_session(&self, id: &crate::domain::SessionId) -> bool {
+    pub fn retains_session(&self, id: &SessionId) -> bool {
         self.entries
             .keys()
             .any(|key| &key.lease.session.session == id)
@@ -257,7 +274,7 @@ impl ReconciliationLedger {
         &mut self,
         owner: &RecoveryOwner,
         kind: &str,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) -> Result<(), BackendError> {
         let entry = self.entries.get(owner).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "physical queue owner missing")
@@ -313,7 +330,7 @@ impl ReconciliationLedger {
     fn resolve_clear(
         &mut self,
         owner: &RecoveryOwner,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) -> Result<(), BackendError> {
         use octarium_api::commands::PromptMode;
         let decoded = response.cleared();
@@ -382,6 +399,7 @@ impl ReconciliationLedger {
                 });
             }
         }
+        entry.resolved_at = Some(Instant::now());
         entry.late = Some(late);
         entry.physical = None;
         if entry.late.as_ref().is_some_and(Vec::is_empty) {
@@ -390,10 +408,7 @@ impl ReconciliationLedger {
         Ok(())
     }
 
-    pub fn flight_projection(
-        &self,
-        lease: &RuntimeLease,
-    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
+    pub fn flight_projection(&self, lease: &RuntimeLease) -> Vec<QueueItemSnapshot> {
         self.entries
             .iter()
             .filter(|(owner, _)| &owner.lease == lease)
@@ -402,7 +417,7 @@ impl ReconciliationLedger {
                     return None;
                 };
                 let source = entry.sources.iter().find(|s| &s.id == id)?;
-                Some(octarium_api::snapshots::QueueItemSnapshot {
+                Some(QueueItemSnapshot {
                     item: id.clone(),
                     text: source.payload.text.clone(),
                     mode: source.payload.mode,
@@ -465,6 +480,7 @@ impl ReconciliationLedger {
                 "invalid late queue source",
             ));
         }
+        entry.resolved_at = Some(Instant::now());
         entry.late = Some(
             proven
                 .iter()
@@ -487,14 +503,14 @@ impl ReconciliationLedger {
         self.entries.get(owner)?.late.as_deref()
     }
 
-    pub fn snapshots(&self) -> Vec<octarium_api::commands::QueueRecoverySnapshot> {
+    pub fn snapshots(&self) -> Vec<QueueRecoverySnapshot> {
         let mut snapshots: Vec<_> = self
             .entries
             .iter()
             .filter_map(|(owner, entry)| {
                 let payloads = entry.late.as_ref().filter(|p| !p.is_empty())?;
-                Some(octarium_api::commands::QueueRecoverySnapshot {
-                    key: octarium_api::commands::QueueRecoveryKey {
+                Some(QueueRecoverySnapshot {
+                    key: QueueRecoveryKey {
                         operation: owner.operation.clone(),
                         lease: owner.lease.clone(),
                     },
@@ -515,7 +531,7 @@ impl ReconciliationLedger {
     pub fn claim(
         &mut self,
         owner: &RecoveryOwner,
-        consumer: &octarium_api::QueueRecoveryOwner,
+        consumer: &QueueRecoveryOwner,
         request: &RequestId,
     ) -> Result<RequestId, BackendError> {
         let entry = self.entries.get_mut(owner).ok_or_else(|| {
@@ -525,6 +541,18 @@ impl ReconciliationLedger {
             return Err(BackendError::new(
                 ErrorCode::Busy,
                 "queue effect remains unresolved",
+            ));
+        }
+        if let Some(preferred) = &entry.preferred_owner
+            && !preferred.same_owner(consumer)
+            && !preferred.is_revoked()
+            && entry
+                .resolved_at
+                .is_none_or(|at| at.elapsed() < PREFERRED_OWNER_GRACE)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue recovery is reserved for its originating client",
             ));
         }
         if let Some((current, token)) = &entry.claim {
@@ -558,7 +586,7 @@ impl ReconciliationLedger {
     pub fn acknowledge(
         &mut self,
         owner: &RecoveryOwner,
-        consumer: &octarium_api::QueueRecoveryOwner,
+        consumer: &QueueRecoveryOwner,
         claim: &RequestId,
     ) -> Result<(), BackendError> {
         if let Some(ack) = self.acknowledged.iter().find(|ack| ack.transfer == *owner) {
@@ -606,14 +634,16 @@ impl ReconciliationLedger {
 
 #[cfg(test)]
 mod tests {
+    use std::{num::NonZeroU64, time::Duration};
+
     use octarium_api::{
+        QueueRecoveryOwner,
         commands::PromptMode,
         identity::{BackendId, ServiceId, SessionKey, WorkspaceKey},
     };
-    use octarium_domain::session::PromptImage;
+    use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
     use super::*;
-    use crate::domain::{SessionId, workspace::WorkspaceId};
 
     fn owner(sequence: u64) -> RecoveryOwner {
         let service = ServiceId {
@@ -639,10 +669,7 @@ mod tests {
 
     fn source(owner: &RecoveryOwner, sequence: u64) -> SourceOccurrence {
         SourceOccurrence {
-            id: QueueItemId::new(
-                owner.lease.clone(),
-                std::num::NonZeroU64::new(sequence).unwrap(),
-            ),
+            id: QueueItemId::new(owner.lease.clone(), NonZeroU64::new(sequence).unwrap()),
             payload: QueuePayload {
                 text: " exact \n".into(),
                 mode: PromptMode::FollowUp,
@@ -658,7 +685,7 @@ mod tests {
     #[test]
     fn source_occurrences_not_payload_equality_determine_one_immutable_late_batch() {
         let owner = owner(1);
-        let consumer = octarium_api::QueueRecoveryOwner::default();
+        let consumer = QueueRecoveryOwner::default();
         let token = owner.operation.clone();
         let tail = source(&owner, 1);
         let flight = source(&owner, 2);
@@ -710,7 +737,6 @@ mod tests {
 
     #[test]
     fn exclusive_claims_keep_stable_tokens_and_reclaim_only_withdrawn_consumers() {
-        use octarium_api::QueueRecoveryOwner;
         let transfer = owner(1);
         let first = QueueRecoveryOwner::default();
         let second = QueueRecoveryOwner::default();
@@ -780,7 +806,7 @@ mod tests {
 
     #[test]
     fn capacity_refuses_without_eviction_and_ack_tombstones_are_separately_bounded() {
-        let consumer = octarium_api::QueueRecoveryOwner::default();
+        let consumer = QueueRecoveryOwner::default();
         let mut ledger = ReconciliationLedger::default();
         let mut admitted = 0;
         for sequence in 1..=MAX_RESERVATIONS as u64 {
@@ -825,5 +851,51 @@ mod tests {
             ErrorCode::NotFound
         );
         assert!(ledger.entries.is_empty());
+    }
+
+    #[test]
+    fn preferred_owner_blocks_foreign_claim_until_revoked() {
+        let mut ledger = ReconciliationLedger::default();
+        let origin = QueueRecoveryOwner::default();
+        let foreign = QueueRecoveryOwner::default();
+        let transfer = owner(42);
+        ledger
+            .reserve_with_preferred(
+                transfer.clone(),
+                vec![],
+                Instant::now() + Duration::from_secs(10),
+                Some(origin.clone()),
+            )
+            .unwrap();
+        ledger.resolve(&transfer, &[]).unwrap();
+
+        let err = ledger
+            .claim(&transfer, &foreign, &transfer.operation)
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Busy);
+
+        // Revoking the preferred consumer lets another live consumer claim.
+        origin.revoke();
+        let token = ledger
+            .claim(&transfer, &foreign, &transfer.operation)
+            .unwrap();
+        ledger.acknowledge(&transfer, &foreign, &token).unwrap();
+
+        // While live, the preferred consumer claims immediately.
+        let origin2 = QueueRecoveryOwner::default();
+        let transfer2 = owner(43);
+        ledger
+            .reserve_with_preferred(
+                transfer2.clone(),
+                vec![],
+                Instant::now() + Duration::from_secs(10),
+                Some(origin2.clone()),
+            )
+            .unwrap();
+        ledger.resolve(&transfer2, &[]).unwrap();
+        let token2 = ledger
+            .claim(&transfer2, &origin2, &transfer2.operation)
+            .unwrap();
+        ledger.acknowledge(&transfer2, &origin2, &token2).unwrap();
     }
 }

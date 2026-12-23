@@ -1,7 +1,19 @@
+use std::time::Duration;
+
 use serde_json::Value;
 
-use super::message::{
-    ExtensionNotificationLevel, ExtensionRequest, MessageDelta, NormalizedMessage,
+use super::{
+    activity::{ActivityState, ToolActivityProjection},
+    conversation::DiagnosticOrigin,
+    history::SessionEntry,
+    hook::{HookObservation, HookRetention},
+    message::{
+        ContentBlock, ExtensionNotificationLevel, ExtensionRequest, MessageDelta, NormalizedMessage,
+    },
+    plan::SessionPlan,
+    subagents::SubagentEvent,
+    tool::ToolPresentation,
+    usage::UsageSnapshot,
 };
 
 /// Adapter-normalized retry scheduling facts. Unknown or malformed source
@@ -26,13 +38,13 @@ pub enum SessionEvent {
         will_retry: bool,
     },
     AgentSettled,
-    PlanUpdated(super::plan::SessionPlan),
+    PlanUpdated(SessionPlan),
     /// Absolute counters; replay and duplicate events never add usage.
-    UsageUpdated(super::usage::UsageSnapshot),
+    UsageUpdated(UsageSnapshot),
     /// Exact source operation observation, independent of an optional summary.
     CompactionObserved {
         source_id: String,
-        state: super::activity::ActivityState,
+        state: ActivityState,
         raw: Value,
     },
     TurnStart,
@@ -50,17 +62,17 @@ pub enum SessionEvent {
     },
     /// Committed source entry observed outside an authoritative history response.
     EntryAppended {
-        entry: super::history::SessionEntry,
+        entry: SessionEntry,
     },
     ToolPresentationUpdated {
         tool_call_id: String,
         tool_name: String,
-        presentation: super::tool::ToolPresentation,
+        presentation: ToolPresentation,
     },
     ToolOutputUpdated {
         tool_call_id: String,
         tool_name: String,
-        blocks: Vec<super::message::ContentBlock>,
+        blocks: Vec<ContentBlock>,
         /// Output observed at an actual tool-end boundary, not a history receipt.
         final_output: bool,
     },
@@ -79,7 +91,7 @@ pub enum SessionEvent {
     ToolStateUpdated {
         tool_call_id: String,
         tool_name: String,
-        state: super::activity::ActivityState,
+        state: ActivityState,
     },
     /// The producer still owns (or has settled) a returned command process.
     ToolProcessExitPending {
@@ -87,16 +99,16 @@ pub enum SessionEvent {
         tool_name: String,
         pending: bool,
     },
-    HookObserved(super::hook::HookObservation),
-    HookRetentionUpdated(super::hook::HookRetention),
+    HookObserved(HookObservation),
+    HookRetentionUpdated(HookRetention),
     ToolEnd {
-        state: super::activity::ActivityState,
+        state: ActivityState,
         tool_call_id: String,
         tool_name: String,
         result: Value,
         is_error: bool,
-        execution_duration: Option<std::time::Duration>,
-        projection: Option<super::activity::ToolActivityProjection>,
+        execution_duration: Option<Duration>,
+        projection: Option<ToolActivityProjection>,
     },
     QueueUpdate {
         steering: Vec<String>,
@@ -107,7 +119,7 @@ pub enum SessionEvent {
         raw: Value,
     },
     RetryEnd {
-        state: super::activity::ActivityState,
+        state: ActivityState,
         success: bool,
         raw: Value,
     },
@@ -115,7 +127,7 @@ pub enum SessionEvent {
         raw: Value,
     },
     CompactionEnd {
-        state: super::activity::ActivityState,
+        state: ActivityState,
         result: Option<NormalizedMessage>,
         aborted: bool,
         will_retry: bool,
@@ -128,7 +140,7 @@ pub enum SessionEvent {
     ExtensionRequestResolved {
         id: String,
     },
-    Subagents(super::subagents::SubagentEvent),
+    Subagents(SubagentEvent),
     SessionLiveness(super::subagents::SessionLiveness),
     ExtensionNotification {
         message: String,
@@ -165,7 +177,7 @@ pub enum SessionEvent {
     },
     Diagnostic {
         message: String,
-        origin: super::conversation::DiagnosticOrigin,
+        origin: DiagnosticOrigin,
     },
     Unknown {
         event_type: Option<String>,

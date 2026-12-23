@@ -1,7 +1,8 @@
 use octarium_domain::settings::file_tree::{
-    FileTreePreferenceChange as Change, FileTreeSortDirection as Direction,
-    FileTreeSortField as Field,
+    FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
+    FileTreeSortField as SortField,
 };
+use octarium_i18n::I18n;
 
 use super::*;
 
@@ -69,23 +70,23 @@ fn explicit_toolbar_sort_menu_and_toggles_dispatch_deltas_on_the_same_root() {
         assert_eq!(intents.len(), 3);
         assert!(matches!(
             intents[0].action,
-            FilesAction::SetPreferences(Change::SortField(Field::Type))
+            FilesAction::SetPreferences(FileTreePreferenceChange::SortField(SortField::Type))
         ));
         assert!(matches!(
             intents[1].action,
-            FilesAction::SetPreferences(Change::ToggleDirection)
+            FilesAction::SetPreferences(FileTreePreferenceChange::ToggleDirection)
         ));
         assert!(matches!(
             intents[2].action,
-            FilesAction::SetPreferences(Change::ToggleHidden)
+            FilesAction::SetPreferences(FileTreePreferenceChange::ToggleHidden)
         ));
         assert!(intents.iter().all(|intent| intent.scope == intents[0].scope
             && intent.key == crate::TreeProjectionKey::Node(FilesTreePath::Root)));
     });
     ui.update(|model| {
         model.update(|model| {
-            model.files.preferences.field = Field::Modified;
-            model.files.preferences.direction = Direction::Descending;
+            model.files.preferences.field = SortField::Modified;
+            model.files.preferences.direction = SortDirection::Descending;
             model.files.preferences.show_hidden = false;
         })
     });
@@ -116,7 +117,7 @@ fn unsupported_folder_reason_tracks_locale_on_the_same_disabled_control() {
             });
         });
     });
-    let mut chinese_copy = octarium_i18n::I18n::new(SupportedLocale::ZhCn);
+    let mut chinese_copy = I18n::new(SupportedLocale::ZhCn);
     let chinese = format!(
         "{} · {}",
         chinese_copy.tr(MessageId::FileNewFolder, &[]),

@@ -67,6 +67,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "inbox" => "outline/inbox.svg",
     "info" => "outline/info-circle.svg",
     "inspector" => "outline/layout-sidebar-right.svg",
+    "layers" => "outline/stack-2.svg",
     "layout-dashboard" => "outline/layout-dashboard.svg",
     "link" => "outline/link.svg",
     "list" => "outline/list.svg",
@@ -89,6 +90,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "paperclip" => "outline/paperclip.svg",
     "pause" => "outline/player-pause.svg",
     "pencil" => "outline/pencil.svg",
+    "play" => "outline/player-play.svg",
     "plus" => "outline/plus.svg",
     "refresh-cw" => "outline/refresh.svg",
     "replace" => "outline/replace.svg",
@@ -112,6 +114,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "triangle-alert" => "outline/alert-triangle.svg",
     "undo-2" => "outline/arrow-back-up.svg",
     "unfold" => "outline/unfold.svg",
+    "unlink" => "outline/unlink.svg",
     "user" => "outline/user.svg",
     "window-close" => "outline/x.svg",
     "window-maximize" => "outline/square.svg",
@@ -196,6 +199,7 @@ mod tests {
             "sun",
             "moon",
             "list",
+            "layers",
             "circle-gauge",
             "image",
             "close",
@@ -207,7 +211,7 @@ mod tests {
 
     #[test]
     fn host_and_project_action_icons_are_registered() {
-        for name in ["arrow-left", "archive", "undo-2", "trash"] {
+        for name in ["arrow-left", "archive", "undo-2", "trash", "unlink"] {
             assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
         }
     }

@@ -1,12 +1,14 @@
 //! Typed tool-state controls and the actual shared session/child renderer.
-use std::{collections::HashSet, time::Duration};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use nsh_core::{
     ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, ViewStyle, element::Root,
 };
+use octarium_domain::ActivityState;
+use octarium_ui_kit as ui_kit;
 
 use super::*;
-use crate::{domain::ActivityState, locale, rows::ActivityVisual};
+use crate::{locale, rows::ActivityVisual};
 
 fn tool(state: ActivityState) -> TranscriptRow {
     let mut tool = row(2100, 1, "tool payload");
@@ -79,7 +81,7 @@ fn ToolChain() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -154,7 +156,7 @@ fn RunningTool(props: RunningProps, _: Scope<NoEvent>) -> impl IntoElement {
     let source = signal(value);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -398,7 +400,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
                 assert_eq!(mounted.frames[&id].size.width.0, 0.0);
             }
         }
-        let success_pair = octarium_ui_kit::design::color(ColorRole::Success);
+        let success_pair = ui_kit::design::color(ColorRole::Success);
         let success = if dark {
             success_pair.dark
         } else {
@@ -431,7 +433,9 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             mounted.origin(child_outcome).0 >= x + mounted.frames[&duration].size.width.0,
             "duration precedes outcome"
         );
-        assert!((mounted.origin(child_outcome).1 - y).abs() < dimension::ACTIVITY_ICON);
+        assert!(
+            (mounted.origin(child_outcome).1 - y).abs() < crate::style::dimension::ACTIVITY_ICON
+        );
         core.component_event(
             mounted.labels["queue tools"],
             nsh_core::EventKind::Press,
@@ -544,7 +548,7 @@ fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoEleme
     let source = signal(group);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -557,9 +561,9 @@ fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoEleme
 }
 
 fn role_color(role: ColorRole, dark: bool) -> nsh_core::Color {
-    let pair = octarium_ui_kit::design::color(role);
+    let pair = ui_kit::design::color(role);
     let color = if dark { pair.dark } else { pair.light };
-    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)];
+    let alpha = ui_kit::design::opacity(role)[usize::from(dark)];
     nsh_core::Color::rgba(
         (color >> 16) as u8,
         (color >> 8) as u8,
@@ -624,7 +628,8 @@ fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_o
                 {
                     assert!(
                         mounted.frames[&id].size.height.0 == 0.0
-                            || mounted.origin(id).1 >= header_y + dimension::TOOL_ROW_MIN,
+                            || mounted.origin(id).1
+                                >= header_y + crate::style::dimension::TOOL_ROW_MIN,
                         "no group terminal outcome: {label}, {state:?}"
                     );
                 }
@@ -691,7 +696,7 @@ fn GroupCeiling(props: GroupCeilingProps, _: Scope<NoEvent>) -> impl IntoElement
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -717,7 +722,7 @@ fn TallTool() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -752,12 +757,12 @@ fn expanded_groups_scroll_at_a_ceiling_but_plain_bodies_flow() {
         let height = m.frames[&scroll].size.height.0;
         if capped {
             assert!(
-                (height - dimension::TOOL_GROUP_MAX).abs() < 1.0,
+                (height - crate::style::dimension::TOOL_GROUP_MAX).abs() < 1.0,
                 "30 children cap the group at {height}"
             );
         } else {
             assert!(
-                height > 0.0 && height < dimension::TOOL_GROUP_MAX,
+                height > 0.0 && height < crate::style::dimension::TOOL_GROUP_MAX,
                 "two children keep the group content sized at {height}"
             );
         }
@@ -801,7 +806,7 @@ fn CollapsibleGroupFixture() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -934,4 +939,123 @@ fn group_disclosure_animates_via_clipped_height_reveal_without_corner_shrink() {
     if let Some(scroll_frame) = collapsed_scroll_frame {
         assert_eq!(scroll_frame.size, open_scroll_frame.size);
     }
+}
+
+#[component]
+fn FailedCommandGroup() -> impl IntoElement {
+    use crate::{
+        groups::ActivityGroups,
+        presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, InformationModel},
+        rows,
+    };
+
+    let failed_command = DisplayRow {
+        sent_at: None,
+        key: DisplayKey(1),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Terminal,
+            label: Some("bash".into()),
+            summary: Default::default(),
+            sections: Vec::new(),
+            expandable: false,
+            error: true,
+            state: Some(ActivityState::Failed),
+            timing: None,
+            execution_duration: Some(Duration::from_millis(42)),
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&[failed_command], |_| false);
+    let projected = rows::project(2105, &groups, &SessionLocale::new(Default::default()), None);
+    assert!(projected[0].command_group);
+    let source = signal(projected.into_iter().next().unwrap());
+    let current = computed(move || vec![source.get()]);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    message_row(
+        source.read_only(),
+        signal(HashMap::new()),
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    )
+}
+
+#[test]
+fn failed_command_stays_inside_group_without_header_error_badge() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<FailedCommandGroup>(|| ()));
+    let mut mounted = Mounted::default();
+    mounted.collect(&mut core);
+
+    let header_id = *mounted
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("Ran 1 command"))
+        .expect("group header")
+        .1;
+    let danger = role_color(ColorRole::Danger, false);
+
+    // Collapsed header stays neutral: no danger icon/color and no "1" error badge.
+    assert!(
+        !mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "collapsed group header must not render a danger indicator"
+    );
+    assert!(
+        !mounted
+            .texts
+            .iter()
+            .any(|(id, text)| mounted.within(*id, header_id)
+                && text == "1"
+                && mounted.frames[id].size.width.0 > 0.0),
+        "collapsed group header must not render an error count badge"
+    );
+
+    // Expand: header remains neutral while the failed command child keeps its danger indicator.
+    assert!(core.component_event(
+        header_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    mounted.collect(&mut core);
+    assert!(
+        !mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "expanded group header must not render a danger indicator"
+    );
+    assert!(
+        !mounted
+            .texts
+            .iter()
+            .any(|(id, text)| mounted.within(*id, header_id)
+                && text == "1"
+                && mounted.frames[id].size.width.0 > 0.0),
+        "expanded group header must not render an error count badge"
+    );
+    assert!(
+        mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| !mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "failed command child keeps its danger indicator when expanded"
+    );
 }

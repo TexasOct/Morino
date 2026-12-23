@@ -4,11 +4,25 @@ use nsh_core::prelude::*;
 use octarium_api::commands::ExtensionAnswer;
 use octarium_domain::session::message::ExtensionMethod;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    button::ButtonTone,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        space, typography,
+        weight::MEDIUM,
+    },
+};
 
 use super::{Translations, tr};
-use crate::composer::state::Composer;
-use crate::controller::ExtensionView;
+use crate::{
+    composer::state::Composer,
+    controller::ExtensionView,
+    style::{
+        dimension::COMPOSER_INSET_X,
+        typography::{COMPOSER_HINT, COMPOSER_PICKER},
+    },
+};
 
 pub(super) fn question(state: Composer, copy: Translations) -> impl IntoElement {
     let current = state.current();
@@ -54,7 +68,14 @@ fn card(
     copy: Translations,
 ) -> impl IntoElement {
     let selected = signal::<Option<usize>>(None);
-    let draft_text = signal(signal_view.get_untracked().request.prefill.clone().unwrap_or_default());
+    let draft_text = signal(
+        signal_view
+            .get_untracked()
+            .request
+            .prefill
+            .clone()
+            .unwrap_or_default(),
+    );
     let submitting = signal(false);
     effect(move || {
         let current = signal_view.get();
@@ -69,7 +90,14 @@ fn card(
     });
     let method = move || signal_view.get().request.method;
     let title = move || signal_view.get().request.title.clone().unwrap_or_default();
-    let message = move || signal_view.get().request.message.clone().unwrap_or_default();
+    let message = move || {
+        signal_view
+            .get()
+            .request
+            .message
+            .clone()
+            .unwrap_or_default()
+    };
 
     let header = view()
         .flex_row()
@@ -78,15 +106,21 @@ fn card(
         .gap(px(space::XS))
         .min_w(px(0.0))
         .child(
-            style::icon("message-square")
-                .size(px(dimension::COMPACT_ICON))
-                .text_color(style::color(ColorRole::Muted))
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                "message-square",
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_SM,
+            )
+            .text_color(style::color(ColorRole::Muted))
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(move || tr(copy, MessageId::SessionExtensionRequest, &[]))
-                .modern_type(typography::COMPOSER_PICKER)
-                .font_weight(style::weight::MEDIUM)
+                .modern_type(COMPOSER_PICKER)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_SEGMENT)
+                })
+                .font_weight(MEDIUM)
                 .text_color(style::color(ColorRole::Muted)),
         )
         .child(
@@ -97,7 +131,10 @@ fn card(
                 .bg(style::wash_surface())
                 .child(
                     text(move || tr(copy, method_label(method()), &[]))
-                        .modern_type(typography::COMPOSER_HINT)
+                        .modern_type(COMPOSER_HINT)
+                        .style_when(style::is_touch_layout, |s| {
+                            s.modern_type(typography::MOBILE_META)
+                        })
                         .text_color(style::color(ColorRole::Muted)),
                 ),
         )
@@ -106,7 +143,8 @@ fn card(
             move || signal_view.get().deadline_remaining_ms.is_some(),
             move || {
                 text(move || {
-                    let seconds = signal_view.get()
+                    let seconds = signal_view
+                        .get()
                         .deadline_remaining_ms
                         .map(|ms| ms / 1000)
                         .unwrap_or(0);
@@ -116,7 +154,7 @@ fn card(
                         &[("count", UiValue::Unsigned(seconds))],
                     )
                 })
-                .modern_type(typography::COMPOSER_HINT)
+                .modern_type(COMPOSER_HINT)
                 .text_color(style::color(ColorRole::Quiet))
             },
         ));
@@ -128,7 +166,8 @@ fn card(
             let _ = &options_state;
             each(
                 move || {
-                    signal_view.get()
+                    signal_view
+                        .get()
                         .request
                         .options
                         .into_iter()
@@ -149,15 +188,7 @@ fn card(
                         .min_w(px(0.0))
                         .min_h(px(dimension::CONTROL_HEIGHT))
                         .px(px(space::SM))
-                        .rounded(px(style::shape::CONTROL))
-                        .border(px(dimension::BORDER))
-                        .border_color(move || {
-                            if checked() {
-                                style::tint(ColorRole::Accent, 0.45).into()
-                            } else {
-                                style::line_border()
-                            }
-                        })
+                        .rounded(px(CONTROL))
                         .bg(move || {
                             if checked() {
                                 style::tile_surface()
@@ -174,9 +205,12 @@ fn card(
                         .child(when(
                             move || checked(),
                             || {
-                                style::icon("check")
-                                    .size(px(dimension::COMPACT_ICON))
-                                    .text_color(style::color(ColorRole::Accent))
+                                style::adaptive_icon(
+                                    "check",
+                                    dimension::COMPACT_ICON,
+                                    dimension::MOBILE_ICON_SM,
+                                )
+                                .text_color(style::color(ColorRole::Accent))
                             },
                         ))
                         .child(
@@ -192,59 +226,62 @@ fn card(
     );
 
     let confirm_source = state.clone();
-    let confirm = when(move || method() == ExtensionMethod::Confirm, move || {
-        let decline_state = confirm_source.clone();
-        let confirm_state = confirm_source.clone();
-        let cancel_state = confirm_source.clone();
-        view()
-            .flex_row()
-            .items_center()
-            .flex_wrap()
-            .gap(px(space::SM))
-            .min_w(px(0.0))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionCancel, &[]),
-                "close",
-                octarium_ui_kit::button::ButtonTone::Secondary,
-                editable,
-                move || {
-                    submit(
-                        &cancel_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Cancel,
-                    )
-                },
-            ))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionDecline, &[]),
-                "close",
-                octarium_ui_kit::button::ButtonTone::DangerSoft,
-                editable,
-                move || {
-                    submit(
-                        &decline_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Confirm(false),
-                    )
-                },
-            ))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionConfirm, &[]),
-                "check",
-                octarium_ui_kit::button::ButtonTone::Primary,
-                editable,
-                move || {
-                    submit(
-                        &confirm_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Confirm(true),
-                    )
-                },
-            ))
-    });
+    let confirm = when(
+        move || method() == ExtensionMethod::Confirm,
+        move || {
+            let decline_state = confirm_source.clone();
+            let confirm_state = confirm_source.clone();
+            let cancel_state = confirm_source.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(px(space::SM))
+                .min_w(px(0.0))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionCancel, &[]),
+                    "close",
+                    ButtonTone::Secondary,
+                    editable,
+                    move || {
+                        submit(
+                            &cancel_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Cancel,
+                        )
+                    },
+                ))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionDecline, &[]),
+                    "close",
+                    ButtonTone::DangerSoft,
+                    editable,
+                    move || {
+                        submit(
+                            &decline_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Confirm(false),
+                        )
+                    },
+                ))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionConfirm, &[]),
+                    "check",
+                    ButtonTone::Primary,
+                    editable,
+                    move || {
+                        submit(
+                            &confirm_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Confirm(true),
+                        )
+                    },
+                ))
+        },
+    );
 
     let entry_source = state.clone();
     let entry = when(
@@ -254,9 +291,7 @@ fn card(
             let multiline = method() == ExtensionMethod::Editor;
             let field = octarium_ui_kit::input::text_field()
                 .value(move || draft_text.get())
-                .placeholder(move || {
-                    tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[])
-                })
+                .placeholder(move || tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[]))
                 .readonly(move || !editable())
                 .on_change(move |value: &str| draft_text.set(value.to_owned()));
             let field = if multiline {
@@ -278,24 +313,19 @@ fn card(
                         .child(action_button(
                             move || tr(copy, MessageId::SessionCancel, &[]),
                             "close",
-                            octarium_ui_kit::button::ButtonTone::Secondary,
+                            ButtonTone::Secondary,
                             editable,
                             {
                                 let state = state.clone();
                                 move || {
-                                    submit(
-                                        &state,
-                                        signal_view,
-                                        submitting,
-                                        ExtensionAnswer::Cancel,
-                                    )
+                                    submit(&state, signal_view, submitting, ExtensionAnswer::Cancel)
                                 }
                             },
                         ))
                         .child(action_button(
                             move || tr(copy, MessageId::SessionSubmit, &[]),
                             "check",
-                            octarium_ui_kit::button::ButtonTone::Primary,
+                            ButtonTone::Primary,
                             move || editable() && !draft_text.get().trim().is_empty(),
                             move || {
                                 submit(
@@ -325,7 +355,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionCancel, &[]),
                     "close",
-                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    ButtonTone::Secondary,
                     editable,
                     move || {
                         submit(
@@ -339,13 +369,14 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionSubmit, &[]),
                     "check",
-                    octarium_ui_kit::button::ButtonTone::Primary,
+                    ButtonTone::Primary,
                     move || editable() && selected.get().is_some(),
                     move || {
                         let Some(index) = selected.get_untracked() else {
                             return;
                         };
-                        let label = signal_view.get_untracked()
+                        let label = signal_view
+                            .get_untracked()
                             .request
                             .options
                             .get(index)
@@ -366,47 +397,52 @@ fn card(
         .test_id("composer-extension-question")
         .flex_col()
         .gap(px(space::SM))
-        .px(px(dimension::COMPOSER_INSET_X))
+        .px(px(COMPOSER_INSET_X))
         .py(px(space::MD))
         .style_when(style::is_touch_layout, |s| {
-            s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+            s.p(px(space::MD))
+                .pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+                .gap(px(space::MOBILE_TOOLBAR_GAP))
         })
-        .rounded(px(style::shape::SHELF_CARD))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
+        .adaptive_rounded(SHELF_CARD, MOBILE_CARD)
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
         .min_w(px(0.0))
         .child(header)
-        .child(when(move || !title().is_empty(), move || {
-            text(title)
-                .modern_type(typography::COMPOSER_PICKER)
-                .font_weight(style::weight::MEDIUM)
-                .text_color(style::color(ColorRole::Text))
-                .min_w(px(0.0))
-        }))
-        .child(when(move || !message().is_empty(), move || {
-            text(message)
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Body))
-                .min_w(px(0.0))
-        }))
+        .child(when(
+            move || !title().is_empty(),
+            move || {
+                text(title)
+                    .modern_type(COMPOSER_PICKER)
+                    .font_weight(MEDIUM)
+                    .text_color(style::color(ColorRole::Text))
+                    .min_w(px(0.0))
+            },
+        ))
+        .child(when(
+            move || !message().is_empty(),
+            move || {
+                text(message)
+                    .modern_secondary()
+                    .text_color(style::color(ColorRole::Body))
+                    .min_w(px(0.0))
+            },
+        ))
         .child(options)
         .child(confirm)
         .child(entry)
         .child(select_footer)
-        .child(when(move || !status.with(|s| s.is_empty()), move || {
-            text(move || status.get())
-                .modern_secondary()
-                .min_w(px(0.0))
-        }))
+        .child(when(
+            move || !status.with(|s| s.is_empty()),
+            move || text(move || status.get()).modern_secondary().min_w(px(0.0)),
+        ))
 }
 
 fn action_button(
     label: impl Fn() -> String + Clone + 'static,
     icon: &'static str,
-    tone: octarium_ui_kit::button::ButtonTone,
+    tone: ButtonTone,
     enabled: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {

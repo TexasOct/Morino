@@ -1,15 +1,13 @@
 //! Merge live observations at their reducer-owned positions, not at the tail.
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{
-    domain::{
-        ActivityKind, ActivityState, TimelineItem,
-        session::message::{ContentBlock, MessageRole, MessageVisibility},
-    },
-    input::{LiveMessage, TranscriptRead},
+use octarium_domain::{
+    ActivityKind, ActivityState, TimelineItem,
+    session::message::{ContentBlock, MessageRole, MessageVisibility},
 };
 
 use super::{DisplayBody, DisplayRow, Presentation, SectionKind, SourceKey, message};
+use crate::input::{LiveMessage, TranscriptRead};
 
 // Aggregated results share one source key across several sparse blocks. Keep
 // the earliest known observation; a later/unknown block is not a new row start.
@@ -171,12 +169,6 @@ impl Presentation {
                 continue;
             }
             let covered = canonical
-                .filter(|_| {
-                    !matches!(
-                        metadata.role,
-                        MessageRole::ToolResult | MessageRole::BashExecution
-                    )
-                })
                 .map(|canonical| {
                     draft
                         .blocks

@@ -1,19 +1,17 @@
 //! Dialog incarnation authority; request details and deadlines stay in domain.
 use std::{collections::HashMap, num::NonZeroU64, time::Instant};
 
-use octarium_agent_protocol::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
+use octarium_agent_protocol::{AgentRuntimeHost, ExtensionReply, intent};
 use octarium_api::{
     BackendError, CommandResult, ErrorCode,
     commands::ExtensionAnswer,
     identity::{ExtensionRequestVersion, RuntimeLease},
 };
-use octarium_domain::session::message::ExtensionMethod;
+use octarium_domain::{
+    ConversationPhase, RuntimeState, SessionId, session::message::ExtensionMethod,
+};
 
 use crate::backend::LocalBackendWorker;
-use crate::domain::ConversationPhase;
-use crate::domain::RuntimeState;
-use crate::domain::SessionId;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 #[derive(Default)]
 pub(in crate::backend) struct ExtensionState {
@@ -46,7 +44,7 @@ impl ExtensionState {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn extension_version(
         &self,
         id: &SessionId,
@@ -148,14 +146,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let payload = match (pending.method.clone(), answer) {
-            (_, ExtensionAnswer::Cancel) => AgentAnswer::Cancelled,
+            (_, ExtensionAnswer::Cancel) => intent::ExtensionAnswer::Cancelled,
             (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(confirmed)) => {
-                AgentAnswer::Confirmed(confirmed)
+                intent::ExtensionAnswer::Confirmed(confirmed)
             }
             (
                 ExtensionMethod::Select | ExtensionMethod::Input | ExtensionMethod::Editor,
                 ExtensionAnswer::Text(value),
-            ) => AgentAnswer::Value(value),
+            ) => intent::ExtensionAnswer::Value(value),
             _ => {
                 return Err(BackendError::new(
                     ErrorCode::InvalidInput,

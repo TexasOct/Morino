@@ -1,10 +1,10 @@
 //! Automatic dispatch authority is independent of UI/prompt admission.
-use octarium_agent_protocol::Receipt;
+use octarium_agent_protocol::{QueueDispatchGate, Receipt};
 use octarium_domain::session::{DraftMode, presentation::ComposerMode};
 
 use super::*;
 
-fn granted(h: &mut Harness, id: &SessionId) -> (u64, octarium_agent_protocol::QueueDispatchGate) {
+fn granted(h: &mut Harness, id: &SessionId) -> (u64, QueueDispatchGate) {
     h.open(&id.0);
     let generation = h.run_start(id);
     let runtime = h.service.test_runtime();
@@ -57,7 +57,7 @@ fn exact_stop_cannot_be_undone_by_a_later_ready_projection() {
     }
     // Even a terminal timeout is unknown physical outcome, not permission to
     // resume this generation. The exact stop ledger survives.
-    h.service.apply_stop_outcome(RuntimeStopOutcome::TimedOut {
+    h.service.apply_stop_outcome(AgentStopOutcome::TimedOut {
         session_id: id.clone(),
         generation,
     });
@@ -84,7 +84,7 @@ fn generation_exit_and_permanent_lifecycle_barriers_deny_retained_gate_clones() 
                 assert!(h.service.note_exited(&id, generation));
             }
             "stop" => {
-                assert!(h.service.apply_stop_outcome(RuntimeStopOutcome::Stopped {
+                assert!(h.service.apply_stop_outcome(AgentStopOutcome::Stopped {
                     session_id: id.clone(),
                     generation,
                     code: Some(0)

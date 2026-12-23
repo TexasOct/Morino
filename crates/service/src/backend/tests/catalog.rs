@@ -1,7 +1,8 @@
 use octarium_agent_protocol::{
-    AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef, SavedHistory,
-    SavedOpening, SavedSession,
+    AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, ModelIdentity,
+    NativeSessionRef, RecordedSelection, SavedHistory, SavedOpening, SavedSession, ThinkingLevel,
 };
+use octarium_domain::session::history::HistoryBatch;
 
 use super::*;
 
@@ -61,21 +62,17 @@ impl AgentCatalog for MemoryCatalog {
             native: native.clone(),
             binding: None,
             history: SavedHistory {
-                batch: octarium_domain::session::history::HistoryBatch {
+                batch: HistoryBatch {
                     entries: vec![],
                     leaf_id: Some("independent-leaf".into()),
                     usage: None,
                     hooks: vec![],
                     hook_retention: None,
                 },
-                selection: octarium_agent_protocol::RecordedSelection {
-                    model: Some(octarium_agent_protocol::ModelIdentity::new("p", "a")),
-                    preceding_model_change: Some(octarium_agent_protocol::ModelIdentity::new(
-                        "router", "auto",
-                    )),
-                    thinking: Some(octarium_agent_protocol::ThinkingLevel::Unknown(
-                        "future".into(),
-                    )),
+                selection: RecordedSelection {
+                    model: Some(ModelIdentity::new("p", "a")),
+                    preceding_model_change: Some(ModelIdentity::new("router", "auto")),
+                    thinking: Some(ThinkingLevel::Unknown("future".into())),
                     has_messages: true,
                     options: Vec::new(),
                 },
@@ -123,16 +120,12 @@ fn injected_catalog_opens_opaque_saved_handle_without_pi_files_or_runtime() {
     let recorded = resource.settings.recorded.as_ref().unwrap();
     assert_eq!(
         recorded.preceding_model_change,
-        Some(octarium_agent_protocol::ModelIdentity::new(
-            "router", "auto"
-        ))
+        Some(ModelIdentity::new("router", "auto"))
     );
     assert!(recorded.has_messages);
     assert_eq!(
         recorded.thinking,
-        Some(octarium_agent_protocol::ThinkingLevel::Unknown(
-            "future".into()
-        ))
+        Some(ThinkingLevel::Unknown("future".into()))
     );
     assert_eq!(
         h.worker.state.sessions.opening.native[&key.session],

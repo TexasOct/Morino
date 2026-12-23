@@ -1,13 +1,11 @@
+use octarium_domain::RuntimeState;
+use octarium_pi::{
+    process::RuntimeEventKind,
+    protocol::{DecodedRecord, PiEvent, decode_record},
+};
 use serde_json::json;
 
-use crate::{
-    domain::RuntimeState,
-    pi::{
-        process::RuntimeEventKind,
-        protocol::{DecodedRecord, PiEvent, decode_record},
-    },
-    sessions::resource::tests::{event, resource},
-};
+use crate::resource::tests::{event, resource};
 
 #[test]
 fn background_message_starts_preserve_delivery_state_and_drafts() {

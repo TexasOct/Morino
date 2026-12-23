@@ -248,6 +248,8 @@ pub fn trim_prepend_bytes(
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use octarium_domain::session::{
         history::{EntryMeta, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -269,7 +271,7 @@ mod tests {
         }
     }
 
-    fn chain(prefix: &str, ids: std::ops::Range<usize>) -> Vec<SessionEntry> {
+    fn chain(prefix: &str, ids: Range<usize>) -> Vec<SessionEntry> {
         ids.map(|id| entry(&format!("{prefix}{id}"))).collect()
     }
 

@@ -1,4 +1,10 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    env::consts::{ARCH, OS},
+    ffi::OsString,
+    fmt::{Display, Formatter},
+    path::PathBuf,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 
@@ -162,8 +168,8 @@ impl BuildInfo {
             dirty: None,
             distribution: Distribution::Unknown,
             compilation: Compilation::Unknown,
-            os: std::env::consts::OS,
-            arch: std::env::consts::ARCH,
+            os: OS,
+            arch: ARCH,
         })
     }
 
@@ -197,8 +203,8 @@ pub enum OptionsError {
     InvalidBuildInfo,
 }
 
-impl std::fmt::Display for OptionsError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for OptionsError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
@@ -359,7 +365,7 @@ impl LoggingOptions {
         Self::from_lookup(|key| std::env::var_os(key))
     }
 
-    pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+    pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<OsString>) -> Self {
         let mut options = Self::default();
         if let Some(value) = get("MORINO_LOG_PROFILE") {
             if let Some(profile) = value

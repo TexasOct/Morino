@@ -1,27 +1,27 @@
 //! Controls for the real history receipt owner, not a guessed user/reply pairing.
+use octarium_agent_protocol::{HistoryAnchor, SessionIntent};
+use octarium_api::SessionKey;
+use octarium_domain::{ConversationState, TimelineItem};
+
 use super::*;
 
-fn texts(h: &Harness, key: &octarium_api::SessionKey) -> Vec<String> {
+fn texts(h: &Harness, key: &SessionKey) -> Vec<String> {
     h.worker.state.sessions.sessions[&key.session]
         .conversation()
         .timeline
         .iter()
         .filter_map(|item| match item {
-            crate::domain::TimelineItem::Message(message)
-            | crate::domain::TimelineItem::HistoryMessage(message) => Some(message.plain_text()),
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                Some(message.plain_text())
+            }
             _ => None,
         })
         .collect()
 }
 
-fn message_event(
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    kind: &str,
-    message: &Value,
-) -> RuntimeEvent {
+fn message_event(key: &SessionKey, generation: u64, kind: &str, message: &Value) -> RuntimeEvent {
     let DecodedRecord::Event(decoded) =
-        crate::pi::protocol::decode_record(json!({"type":kind,"message":message}))
+        octarium_pi::protocol::decode_record(json!({"type":kind,"message":message}))
     else {
         panic!("message event")
     };
@@ -60,8 +60,8 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
                 .worker
                 .send_history_read(
                     &key.session,
-                    octarium_agent_protocol::SessionIntent::ReadHistory {
-                        anchor: octarium_agent_protocol::HistoryAnchor::After("root".into()),
+                    SessionIntent::ReadHistory {
+                        anchor: HistoryAnchor::After("root".into()),
                     },
                 )
                 .unwrap()
@@ -137,7 +137,7 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
                 .clone();
             assert_eq!(snapshot.last_entry_id.as_deref(), Some("u"));
             // An immutable observation can be adopted without losing that order.
-            let mut adopted = crate::domain::ConversationState::default();
+            let mut adopted = ConversationState::default();
             adopted.replace_observation((&snapshot).into());
             assert_eq!(adopted.timeline, snapshot.timeline);
             h.worker.inner.pump();
@@ -146,8 +146,8 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
                 .worker
                 .send_history_read(
                     &key.session,
-                    octarium_agent_protocol::SessionIntent::ReadHistory {
-                        anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                    SessionIntent::ReadHistory {
+                        anchor: HistoryAnchor::Head,
                     },
                 )
                 .unwrap()

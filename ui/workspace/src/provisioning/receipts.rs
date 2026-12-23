@@ -1,4 +1,6 @@
 //! Correlation and settlement for the durable provisioning receipts.
+use std::fmt::{Display, Formatter};
+
 use octarium_api::{
     BackendError, BackendId, ErrorCode, ServiceId, SessionKey,
     workspace::{
@@ -6,7 +8,9 @@ use octarium_api::{
             WorkspaceDraftExecution, WorkspaceDraftIntent, WorkspaceDraftProposal,
             WorkspaceDraftProvisioningOriginal, WorkspaceDraftReservation, WorkspaceDraftSettings,
         },
-        provisioning::{WorkspaceReservationRecord, WorkspaceReservationState},
+        provisioning::{
+            WorkspaceProvisioningClient, WorkspaceReservationRecord, WorkspaceReservationState,
+        },
     },
 };
 use octarium_domain::{SessionId, workspace::WorkspaceId};
@@ -22,8 +26,8 @@ pub enum ReceiptError {
     Operation(BackendError),
     Unavailable(String),
 }
-impl std::fmt::Display for ReceiptError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ReceiptError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Operation(error) => write!(f, "the daemon refused the operation: {error}"),
             Self::Unavailable(detail) => f.write_str(detail),
@@ -139,7 +143,7 @@ impl ReservationOriginal {
     }
     /// The target backend is captured with the original; a replacement control
     /// lane on the same backend may inspect it at a new epoch.
-    pub fn backend(&self) -> &octarium_api::BackendId {
+    pub fn backend(&self) -> &BackendId {
         &self.original.intent.target.backend
     }
 
@@ -160,10 +164,7 @@ impl ReservationOriginal {
                 }
                 match reply.record {
                     Some(record) => {
-                        let client =
-                            octarium_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
-                                OMITTED_CLIENT,
-                            )
+                        let client = WorkspaceProvisioningClient::parse(OMITTED_CLIENT)
                             .expect("literal omitted client");
                         match record.to_api(client) {
                             Ok(record)
@@ -277,10 +278,8 @@ impl ExecutionOriginal {
         if let Some(record) = reply.record {
             // Decode once at this boundary, dropping the omitted daemon-owned
             // namespace. Equality includes every durable reservation field.
-            let client = octarium_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
-                OMITTED_CLIENT,
-            )
-            .expect("literal omitted client");
+            let client =
+                WorkspaceProvisioningClient::parse(OMITTED_CLIENT).expect("literal omitted client");
             match record.to_api(client).map(WorkspaceReservation::from) {
                 Ok(record) if record == self.reservation => {}
                 _ => {
@@ -336,6 +335,8 @@ pub fn draft_execution(id: &RequestId) -> Result<WorkspaceDraftExecution, Backen
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_api::{
         WorkspaceKey,
         workspace::drafts::{
@@ -343,9 +344,11 @@ mod tests {
             WorkspaceDraftTarget, WorkspaceProvisioningId,
         },
     };
+    use octarium_domain::workspace::ProjectId;
     use octarium_wire::{
         WIRE_SCHEMA_VERSION,
         error::{WireBackendError, WireErrorCode},
+        workspace::provisioning::{WireWorkspaceDraftAgent, WireWorkspaceDraftAttachment},
     };
 
     use super::*;
@@ -363,10 +366,7 @@ mod tests {
         let target = WorkspaceDraftTarget {
             worktree_base: None,
             backend: service(7).backend,
-            project: octarium_domain::workspace::ProjectId::from_persisted_path(
-                std::path::Path::new("/tmp/project"),
-            )
-            .unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
             agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
             settings: WorkspaceDraftSettings {
                 model: Some(WorkspaceDraftModel {
@@ -441,7 +441,8 @@ mod tests {
                     record.membership_epoch += 1;
                     response.execution = accepted(7);
                     if let WireWorkspaceExecutionState::AcceptedInProcess {
-                        dispatch_revision, ..
+                        dispatch_revision,
+                        ..
                     } = &mut response.execution
                     {
                         *dispatch_revision += 1;
@@ -485,10 +486,9 @@ mod tests {
                         .push('2');
                 }
                 8 => {
-                    record.original.intent.target.agent =
-                        octarium_wire::workspace::provisioning::WireWorkspaceDraftAgent::Session {
-                            agent: "other".into(),
-                        };
+                    record.original.intent.target.agent = WireWorkspaceDraftAgent::Session {
+                        agent: "other".into(),
+                    };
                     record.effective_agent = "other".into();
                 }
                 9 => {
@@ -500,7 +500,7 @@ mod tests {
                     response.operation = operation;
                 }
                 10 => record.original.intent.payload.attachments.push(
-                    octarium_wire::workspace::provisioning::WireWorkspaceDraftAttachment::TextFile {
+                    WireWorkspaceDraftAttachment::TextFile {
                         name: "extra".into(),
                         text: "text".into(),
                     },

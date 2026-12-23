@@ -5,7 +5,7 @@ use octarium_domain::workspace::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{BackendStateError, BackendStateV3, MAX_NAME_BYTES};
+use super::{BackendState, BackendStateError, MAX_NAME_BYTES};
 
 /// Local service-to-store seam, deliberately not serializable or a client command.
 /// The caller must prove native-accepted user text (not transport Delivered) for
@@ -55,7 +55,7 @@ pub enum WorkspaceAutoNameOutcome {
     DeferredUnrepresentable,
 }
 
-impl BackendStateV3 {
+impl BackendState {
     /// Allocate and register a project-local placeholder in the same mutation.
     pub fn allocate_placeholder_workspace(
         &mut self,

@@ -25,10 +25,6 @@ pub mod remote_tls;
 mod session;
 mod transport;
 
-/// PTY endpoint name for the shared framed-lane ownership contract.
-/// Authentication and PTY flow control belong to the connector and its driver,
-/// not to a second I/O representation.
-pub use lane::FrameLane as OutputLane;
 pub use lane::{DuplexTransport, FrameLane};
 pub use lanes::{
     MemoryTransport, TcpAcceptor, TcpTransport, UnixAcceptor, UnixTransport, connect_tcp,

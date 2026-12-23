@@ -8,7 +8,7 @@
 //! Dropping a lane detaches; only [`Pty::close`] ends the daemon process.
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use crate::runtime::{TerminalSize, TerminalStartError};
@@ -76,6 +76,11 @@ pub trait Pty: Send + 'static {
     fn event_driven(&self) -> bool {
         false
     }
+    /// Reopen the binary output stream at `cursor` without replaying input.
+    /// Returns `Ok(false)` when the lease/scope is gone or reattach is unsupported.
+    fn reattach_output(&self, _cursor: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Publish progress only after VT consumption, excluding synchronized bytes.
     fn parsed(&self, _next: u64) -> Result<(), String> {
         Ok(())
@@ -124,6 +129,13 @@ pub trait PtyOpen: Send + Sync + 'static {
     }
     /// Refresh the mapping of an existing terminal id without spawning.
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String>;
+    /// Stage an encoded clipboard image on the daemon host and return its path.
+    fn stage_image(&self, _mime_type: &str, _bytes: &[u8]) -> Result<String, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "daemon does not support image staging",
+        ))
+    }
 }
 
 /// A cloneable opening capability.

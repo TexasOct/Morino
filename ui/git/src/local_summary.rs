@@ -1,12 +1,25 @@
-//! Sidebar summaries for registered workspaces on the local filesystem.
+//! Sidebar summaries for registered workspaces across local and remote daemons.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use octarium_api::WorkspaceKey;
+use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
+use octarium_ui_core::{
+    ipc::request::{RequestError, Requests},
+    runtime::scope::BackendRequests,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    git::{
+        MAX_GIT_SUMMARY_WORKSPACES, OPERATION_GIT_SUMMARIES, WireGitSummariesReply,
+        WireGitSummariesRequest,
+    },
+    ids::WireWorkspaceKey,
+};
 
 use crate::reader::WorkspaceGitSummary;
 
@@ -17,9 +30,32 @@ pub struct WorkspaceLocation<'a> {
     pub local: bool,
 }
 
+#[derive(Clone)]
+struct Target {
+    key: WorkspaceKey,
+    root: PathBuf,
+    local: bool,
+    requests: Option<Arc<Requests>>,
+}
+
+impl PartialEq for Target {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.root == other.root
+            && self.local == other.local
+            && match (&self.requests, &other.requests) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for Target {}
+
 #[derive(Default)]
 pub struct Sweep {
-    targets: Option<Vec<(WorkspaceKey, PathBuf)>>,
+    targets: Option<Vec<Target>>,
     scanned_at: Option<Instant>,
     generation: u64,
 }
@@ -31,11 +67,12 @@ impl Sweep {
     }
 
     /// Replace the scheduled sweep when its targets or freshness change.
-    /// `replace(None)` cancels obsolete work when no local targets remain.
+    /// `replace(None)` cancels obsolete work when no scannable targets remain.
     pub fn refresh<'a>(
         &mut self,
         connected: bool,
         workspaces: impl Iterator<Item = WorkspaceLocation<'a>>,
+        backend_requests: &[BackendRequests],
         now: Instant,
         replace: impl FnOnce(Option<Scan>),
     ) {
@@ -43,8 +80,19 @@ impl Sweep {
             return;
         }
         let targets = workspaces
-            .filter(|workspace| workspace.local && workspace.root.is_dir())
-            .map(|workspace| (workspace.key.clone(), workspace.root.to_path_buf()))
+            .filter_map(|workspace| {
+                let requests = backend_requests
+                    .iter()
+                    .find(|entry| entry.backend == workspace.key.backend)
+                    .map(|entry| entry.requests.clone());
+                let scannable = requests.is_some() || (workspace.local && workspace.root.is_dir());
+                scannable.then(|| Target {
+                    key: workspace.key.clone(),
+                    root: workspace.root.to_path_buf(),
+                    local: workspace.local,
+                    requests,
+                })
+            })
             .collect::<Vec<_>>();
         const INTERVAL: Duration = Duration::from_secs(60);
         if self.targets.as_deref() == Some(targets.as_slice())
@@ -85,7 +133,7 @@ impl Sweep {
 
 pub struct Scan {
     generation: u64,
-    targets: Vec<(WorkspaceKey, PathBuf)>,
+    targets: Vec<Target>,
 }
 
 pub struct CompletedSweep {
@@ -97,13 +145,75 @@ impl Scan {
     pub async fn run(self) -> Option<CompletedSweep> {
         tokio::task::spawn_blocking(move || {
             let mut entries = Vec::new();
-            let mut cache = HashMap::new();
-            for (key, path) in &self.targets {
-                let result = cache
-                    .entry(path.as_path())
-                    .or_insert_with(|| probe_path(path));
+            let mut local_cache: HashMap<PathBuf, Option<WorkspaceGitSummary>> = HashMap::new();
+            let mut remote_groups: HashMap<BackendId, (Arc<Requests>, Vec<Target>)> =
+                HashMap::new();
+            let mut fallback_locals = Vec::new();
+
+            for target in self.targets {
+                if let Some(requests) = target.requests.clone() {
+                    remote_groups
+                        .entry(target.key.backend.clone())
+                        .or_insert_with(|| (requests, Vec::new()))
+                        .1
+                        .push(target);
+                } else if target.local && target.root.is_dir() {
+                    fallback_locals.push(target);
+                }
+            }
+
+            for (_backend, (requests, group)) in remote_groups {
+                for chunk in group.chunks(MAX_GIT_SUMMARY_WORKSPACES) {
+                    let payload = match serde_json::to_value(WireGitSummariesRequest {
+                        schema: WIRE_SCHEMA_VERSION,
+                        workspaces: chunk
+                            .iter()
+                            .map(|target| WireWorkspaceKey::from(&target.key))
+                            .collect(),
+                    }) {
+                        Ok(value) => value,
+                        Err(_) => continue,
+                    };
+                    match requests.call::<WireGitSummariesReply>(OPERATION_GIT_SUMMARIES, payload) {
+                        Ok(reply) if octarium_wire::schema_is_supported(reply.schema) => {
+                            for entry in reply.summaries {
+                                let Ok(key) = entry.workspace.to_api() else {
+                                    continue;
+                                };
+                                entries.push((
+                                    key,
+                                    entry.root.to_path_buf(),
+                                    WorkspaceGitSummary {
+                                        branch: entry.branch,
+                                        worktree: entry.worktree.to_path_buf(),
+                                        linked_worktree: entry.linked_worktree,
+                                    },
+                                ));
+                            }
+                        }
+                        Err(RequestError::Unsupported(_)) => {
+                            fallback_locals.extend(
+                                chunk.iter().filter(|t| t.local && t.root.is_dir()).cloned(),
+                            );
+                        }
+                        Err(RequestError::Operation(error))
+                            if error.code == ErrorCode::Unsupported =>
+                        {
+                            fallback_locals.extend(
+                                chunk.iter().filter(|t| t.local && t.root.is_dir()).cloned(),
+                            );
+                        }
+                        Ok(_) | Err(_) => {}
+                    }
+                }
+            }
+
+            for target in fallback_locals {
+                let result = local_cache
+                    .entry(target.root.clone())
+                    .or_insert_with(|| probe_path(&target.root));
                 if let Some(summary) = result {
-                    entries.push((key.clone(), path.clone(), summary.clone()));
+                    entries.push((target.key, target.root, summary.clone()));
                 }
             }
             (!entries.is_empty()).then_some(CompletedSweep {
@@ -159,6 +269,9 @@ fn probe_path(path: &Path) -> Option<WorkspaceGitSummary> {
 mod tests {
     use octarium_api::BackendId;
     use octarium_domain::workspace::WorkspaceId;
+    use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use octarium_transport::{Transport, TransportError};
+    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound};
 
     use super::*;
 
@@ -194,16 +307,75 @@ mod tests {
         };
         let mut sweep = Sweep::default();
         let now = Instant::now();
-        sweep.refresh(false, workspaces(), now, |_| panic!("disconnected sweep"));
-        sweep.refresh(true, workspaces(), now, |scan| {
-            assert_eq!(scan.unwrap().targets, vec![(local.clone(), dir.clone())]);
+        sweep.refresh(false, workspaces(), &[], now, |_| {
+            panic!("disconnected sweep")
         });
-        sweep.refresh(true, workspaces(), now, |_| panic!("duplicate sweep"));
+        sweep.refresh(true, workspaces(), &[], now, |scan| {
+            let targets: Vec<_> = scan
+                .unwrap()
+                .targets
+                .into_iter()
+                .map(|target| (target.key, target.root))
+                .collect();
+            assert_eq!(targets, vec![(local.clone(), dir.clone())]);
+        });
+        sweep.refresh(true, workspaces(), &[], now, |_| panic!("duplicate sweep"));
         sweep.invalidate();
-        sweep.refresh(true, workspaces(), now, |scan| assert!(scan.is_some()));
-        sweep.refresh(true, workspaces().skip(1), now, |scan| {
+        sweep.refresh(true, workspaces(), &[], now, |scan| assert!(scan.is_some()));
+        sweep.refresh(true, workspaces().skip(1), &[], now, |scan| {
             assert!(scan.is_none())
         });
+    }
+
+    #[test]
+    fn refresh_includes_remote_workspaces_when_backend_lane_exists() {
+        struct DummyTransport;
+        impl Transport for DummyTransport {
+            fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
+                Ok(())
+            }
+            fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+                Err(TransportError::Closed)
+            }
+        }
+        let backend = BackendId::parse("remote-git").unwrap();
+        let key = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let root = PathBuf::from("/nonexistent-remote-repo");
+        let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
+        let outbound = Arc::new(Outbound::new(
+            Box::new(DummyTransport),
+            Limits::default(),
+            lane,
+        ));
+        let server = ServerIdentity {
+            backend_id: backend.as_str().to_owned(),
+            epoch: Epoch(1),
+            hostname: None,
+        };
+        let requests = Arc::new(Requests::new(outbound, server));
+        let backend_requests = [BackendRequests { backend, requests }];
+        let mut sweep = Sweep::default();
+        sweep.refresh(
+            true,
+            [WorkspaceLocation {
+                key: &key,
+                root: &root,
+                local: false,
+            }]
+            .into_iter(),
+            &backend_requests,
+            Instant::now(),
+            |scan| {
+                let targets = scan.expect("remote scan").targets;
+                assert_eq!(targets.len(), 1);
+                assert_eq!(targets[0].key, key);
+                assert_eq!(targets[0].root, root);
+                assert!(targets[0].requests.is_some());
+            },
+        );
     }
 
     #[test]

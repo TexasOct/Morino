@@ -8,14 +8,25 @@ use nsh_core::{
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     occlusion::KeyboardRelease,
-    style::{self, ColorRole, ModernStyled, dimension, typography},
+    style::{self, ColorRole, ModernStyled, typography},
 };
 
 use super::{
     super::{Translations, tr},
     ComposerPickerOption,
 };
-use crate::composer::state::PickerSearch;
+use crate::{
+    composer::state::PickerSearch,
+    style::{
+        dimension::{
+            PICKER_HINT_INSET_BOTTOM, PICKER_HINT_INSET_TOP, PICKER_HINT_INSET_X,
+            PICKER_HINT_MARGIN_TOP, PICKER_SEARCH_GAP, PICKER_SEARCH_ICON, PICKER_SEARCH_INSET_X,
+            PICKER_SEARCH_INSET_Y, PICKER_SEARCH_MARGIN_BOTTOM, PICKER_SEARCH_MARGIN_TOP,
+            PICKER_SEARCH_MARGIN_X,
+        },
+        typography::PICKER_HINT,
+    },
+};
 
 type Row = (ElementRef, Rc<dyn Fn() -> bool>);
 
@@ -140,24 +151,19 @@ impl ModelSearch {
             })
             .flex_row()
             .items_center()
-            .gap(px(dimension::PICKER_SEARCH_GAP))
-            .mx(px(dimension::PICKER_SEARCH_MARGIN_X))
-            .mt(px(dimension::PICKER_SEARCH_MARGIN_TOP))
-            .mb(px(dimension::PICKER_SEARCH_MARGIN_BOTTOM))
-            .px(px(dimension::PICKER_SEARCH_INSET_X))
-            .py(px(dimension::PICKER_SEARCH_INSET_Y))
+            .gap(px(PICKER_SEARCH_GAP))
+            .mx(px(PICKER_SEARCH_MARGIN_X))
+            .mt(px(PICKER_SEARCH_MARGIN_TOP))
+            .mb(px(PICKER_SEARCH_MARGIN_BOTTOM))
+            .px(px(PICKER_SEARCH_INSET_X))
+            .py(px(PICKER_SEARCH_INSET_Y))
             .rounded(px(style::shape::PICKER_SEARCH))
             .bg(style::wash_surface())
-            .border(px(dimension::BORDER))
-            .border_color(AdaptiveColor::TRANSPARENT)
-            .style_when(
-                move || focused.get(),
-                |style| style.border_color(style::color(ColorRole::InputBorder)),
-            )
+            .style_when(move || focused.get(), |s| s.bg(style::focus_surface()))
             .child(
                 style::icon("search")
-                    .w(px(dimension::PICKER_SEARCH_ICON))
-                    .h(px(dimension::PICKER_SEARCH_ICON))
+                    .w(px(PICKER_SEARCH_ICON))
+                    .h(px(PICKER_SEARCH_ICON))
                     .text_color(style::color(ColorRole::Quiet)),
             )
             .child(
@@ -188,13 +194,11 @@ impl ModelSearch {
 
     pub(super) fn footer(copy: Translations) -> impl IntoElement {
         text(move || tr(copy, MessageId::SessionModelKeys, &[]))
-            .modern_type(typography::PICKER_HINT)
+            .modern_type(PICKER_HINT)
             .text_color(style::color(ColorRole::Quiet))
-            .mt(px(dimension::PICKER_HINT_MARGIN_TOP))
-            .px(px(dimension::PICKER_HINT_INSET_X))
-            .pt(px(dimension::PICKER_HINT_INSET_TOP))
-            .pb(px(dimension::PICKER_HINT_INSET_BOTTOM))
-            .border_t(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .mt(px(PICKER_HINT_MARGIN_TOP))
+            .px(px(PICKER_HINT_INSET_X))
+            .pt(px(PICKER_HINT_INSET_TOP))
+            .pb(px(PICKER_HINT_INSET_BOTTOM))
     }
 }

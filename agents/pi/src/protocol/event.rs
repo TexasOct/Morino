@@ -1,18 +1,25 @@
-mod schema;
-pub use schema::{EventWire, KnownEventWire};
-use serde_json::Value;
+use std::time::Duration;
 
-use crate::{
-    domain::session::{
+use octarium_domain::{
+    self as domain,
+    session::{
         conversation::DiagnosticOrigin,
-        event::SessionEvent,
+        event::{RetryInfo, SessionEvent},
+        history::SessionEntry,
         message::{
             ExtensionNotificationLevel, ExtensionRequest, MessageDelta, MessageRole,
             NormalizedMessage,
         },
+        subagents::SubagentEvent,
     },
-    pi::activity::{adapt_custom_message, adapt_tool_result},
 };
+
+use super::ThinkingLevel;
+mod schema;
+pub use schema::{EventWire, KnownEventWire};
+use serde_json::Value;
+
+use crate::activity::{adapt_custom_message, adapt_tool_result};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PiEvent {
@@ -20,7 +27,7 @@ pub enum PiEvent {
         name: Option<String>,
     },
     ThinkingLevelChanged {
-        level: super::ThinkingLevel,
+        level: ThinkingLevel,
     },
     AgentStart,
     AgentEnd {
@@ -42,7 +49,7 @@ pub enum PiEvent {
     },
     /// A persisted entry observation, not a message completion or history receipt.
     EntryAppended {
-        entry: crate::domain::session::history::SessionEntry,
+        entry: SessionEntry,
     },
     ToolStart {
         tool_call_id: String,
@@ -59,7 +66,7 @@ pub enum PiEvent {
         tool_name: String,
         result: Value,
         is_error: bool,
-        execution_duration: Option<std::time::Duration>,
+        execution_duration: Option<Duration>,
     },
     QueueUpdate {
         steering: Vec<String>,
@@ -83,10 +90,10 @@ pub enum PiEvent {
         raw: Value,
     },
     ExtensionRequest(ExtensionRequest),
-    Subagents(crate::domain::session::subagents::SubagentEvent),
+    Subagents(SubagentEvent),
     SessionLiveness {
         session_id: String,
-        value: crate::domain::session::subagents::SessionLiveness,
+        value: domain::session::subagents::SessionLiveness,
         raw: Value,
     },
     ExtensionNotification {
@@ -172,7 +179,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         PiEvent::TurnEnd { raw } => SessionEvent::TurnEnd { raw },
         PiEvent::MessageStart { mut message } => {
             prepare_message(&mut message);
-            message.state = Some(crate::domain::session::activity::ActivityState::Running);
+            message.state = Some(domain::session::activity::ActivityState::Running);
             SessionEvent::MessageStart { message }
         }
         PiEvent::MessageUpdate { delta } => SessionEvent::MessageUpdate { delta },
@@ -228,7 +235,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             follow_up,
         },
         PiEvent::RetryStart { raw } => SessionEvent::RetryStart {
-            retry: crate::domain::session::event::RetryInfo {
+            retry: RetryInfo {
                 attempt: raw.get("attempt").and_then(Value::as_u64),
                 max_attempts: raw.get("maxAttempts").and_then(Value::as_u64),
                 delay_ms: raw.get("delayMs").and_then(Value::as_u64),
@@ -237,9 +244,9 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         },
         PiEvent::RetryEnd { success, raw } => SessionEvent::RetryEnd {
             state: if success {
-                crate::domain::ActivityState::Succeeded
+                domain::ActivityState::Succeeded
             } else {
-                crate::domain::ActivityState::Failed
+                domain::ActivityState::Failed
             },
             success,
             raw,
@@ -254,13 +261,13 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         } => {
             let result = result.and_then(super::normalize_compaction_result);
             let state = if aborted {
-                crate::domain::ActivityState::Cancelled
+                domain::ActivityState::Cancelled
             } else if will_retry {
-                crate::domain::ActivityState::Queued
+                domain::ActivityState::Queued
             } else if error_message.is_some() || result.is_none() {
-                crate::domain::ActivityState::Failed
+                domain::ActivityState::Failed
             } else {
-                crate::domain::ActivityState::Succeeded
+                domain::ActivityState::Succeeded
             };
             SessionEvent::CompactionEnd {
                 state,

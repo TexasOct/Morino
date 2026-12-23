@@ -1,7 +1,8 @@
 //! Source-owned presentation facts. Categories never authorize execution.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
+use serde::{Deserialize, Serialize};
+
+use super::activity::ActivityState;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToolCategory {
     Read,
     Write,
@@ -18,7 +19,7 @@ pub enum ToolCategory {
 }
 
 /// Observed terminal facts, not an execution or input-waiting authority.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalObservation {
     /// Provider process handle, not necessarily an operating-system PID.
     pub process_id: Option<String>,
@@ -28,7 +29,7 @@ pub struct TerminalObservation {
     pub last_input: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TerminalOrigin {
     Agent,
     UserShell,
@@ -36,7 +37,7 @@ pub enum TerminalOrigin {
     Interaction,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ToolPresentation {
     pub category: ToolCategory,
@@ -47,6 +48,6 @@ pub struct ToolPresentation {
     /// Exact invocation payloads eligible for neighboring fence correspondence.
     /// These are presentation evidence, never proof of execution or success.
     pub execution_sources: Vec<String>,
-    pub state: Option<super::activity::ActivityState>,
+    pub state: Option<ActivityState>,
     pub terminal: Option<TerminalObservation>,
 }

@@ -6,12 +6,17 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{ColorRole, dimension};
+use octarium_ui_kit::style::ColorRole;
 
-use super::ComposerOptions;
-use crate::composer::{
-    binding::Proposal,
-    protocol::{AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure},
+use super::{ComposerOptions, Translations};
+use crate::{
+    composer::{
+        binding::Proposal,
+        protocol::{
+            AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure,
+        },
+    },
+    style::dimension::{COMPOSER_LINE_MIN, COMPOSER_NATIVE_TOP},
 };
 
 /// Observations only, never permission to save, submit or acquire a session.
@@ -78,8 +83,7 @@ fn source_editor_inner(
         ui_font_family,
         focus,
     } = options;
-    let composer_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
+    let composer_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
     let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
@@ -111,7 +115,7 @@ fn source_editor_inner(
         .flex_none()
         .w_full()
         .h(move || px(height.get()))
-        .pt(px(dimension::COMPOSER_NATIVE_TOP))
+        .pt(px(COMPOSER_NATIVE_TOP))
         .child(octarium_ui_kit::native::present(
             native(crate::composer::NATIVE_COMPONENT)
                 .prop("occluded", move || {
@@ -174,6 +178,25 @@ fn source_editor_inner(
         ))
 }
 
+/// UIKit already owns the live selection when the same draft is echoed.
+/// An explicit insertion or a different draft still needs a native write.
+#[cfg(any(target_os = "ios", test))]
+fn ios_selection_write(
+    same_source: bool,
+    same_text: bool,
+    request: &crate::composer::protocol::EditorRequest,
+) -> Option<crate::composer::protocol::Selection> {
+    use crate::composer::protocol::Selection;
+    if request.selection.is_some() || (same_source && same_text) {
+        return request.selection;
+    }
+    let end = request.text.encode_utf16().count();
+    Some(Selection {
+        anchor: end,
+        head: end,
+    })
+}
+
 /// UIKit has no AppKit editor view: the composer is NSH's own multiline text
 /// input, and this host turns its value, selection and return key into the same
 /// adoption/edit/send observations the retained binding already consumes.
@@ -193,10 +216,8 @@ fn source_editor_inner(
         ui_font_family,
     } = options;
     let _ = height;
-    let desktop_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
-    let mobile_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::MOBILE_COMPOSER);
+    let desktop_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
+    let mobile_type = octarium_ui_kit::style::ui_type(crate::style::typography::MOBILE_COMPOSER);
     let composer_type = move || {
         if octarium_ui_kit::style::is_mobile_layout() {
             mobile_type()
@@ -206,9 +227,9 @@ fn source_editor_inner(
     };
     let ios_max_height = move || {
         if keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD {
-            dimension::MOBILE_COMPOSER_TYPING_MAX
+            crate::style::dimension::MOBILE_COMPOSER_TYPING_MAX
         } else {
-            dimension::MOBILE_COMPOSER_MAX_HEIGHT
+            crate::style::dimension::MOBILE_COMPOSER_MAX_HEIGHT
         }
     };
     let SourceEditor {
@@ -250,13 +271,19 @@ fn source_editor_inner(
         {
             return;
         }
-        let length = request.text.encode_utf16().count();
-        let caret = request.selection.unwrap_or(Selection {
-            anchor: length,
-            head: length,
-        });
-        text.set(request.text.clone());
-        selection.set(caret);
+        let same_source = adopting
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, source, _)| source == &next.source);
+        let same_text = text.with_untracked(|current| current == &request.text);
+        let write = ios_selection_write(same_source, same_text, &request);
+        let caret = write.unwrap_or_else(|| selection.get_untracked());
+        if !same_text {
+            text.set(request.text.clone());
+        }
+        if write.is_some() {
+            selection.set(caret);
+        }
         editable.set(request.editable);
         *adopting.borrow_mut() = Some((
             request.request_id,
@@ -280,7 +307,12 @@ fn source_editor_inner(
         // the proposal: report it once the commit is out, as the native host
         // does from its own callback.
         spawn(async move {
-            field.set_selection(caret.anchor as u32, caret.head as u32);
+            if write.is_some()
+                && selection.get_untracked() == caret
+                && text.with_untracked(|value| value == &adoption.current.text)
+            {
+                field.set_selection(caret.anchor as u32, caret.head as u32);
+            }
             event(SourceEditorEvent::Editor(adoption));
         });
     });
@@ -291,10 +323,10 @@ fn source_editor_inner(
         .flex_col()
         .flex_none()
         .w_full()
-        .px(px(dimension::COMPOSER_INSET_X))
-        .pt(px(dimension::COMPOSER_INSET_TOP))
-        .pb(px(dimension::COMPOSER_INSET_BOTTOM))
-        .min_h(px(dimension::COMPOSER_LINE_MIN))
+        .px(px(crate::style::dimension::COMPOSER_INSET_X))
+        .pt(px(crate::style::dimension::COMPOSER_INSET_TOP))
+        .pb(px(crate::style::dimension::COMPOSER_INSET_BOTTOM))
+        .min_h(px(COMPOSER_LINE_MIN))
         .max_h(move || px(ios_max_height()))
         .child(
             nsh_core::element::input()
@@ -327,8 +359,8 @@ fn source_editor_inner(
                 .min_h(move || px(composer_type().line_height))
                 .max_h(move || {
                     px((ios_max_height()
-                        - dimension::COMPOSER_INSET_TOP
-                        - dimension::COMPOSER_INSET_BOTTOM)
+                        - crate::style::dimension::COMPOSER_INSET_TOP
+                        - crate::style::dimension::COMPOSER_INSET_BOTTOM)
                         .max(composer_type().line_height))
                 })
                 .on_composition_change(move |ev: &nsh_core::element::Composition| {
@@ -388,7 +420,7 @@ fn native_color(role: ColorRole) -> serde_json::Value {
 
 /// Decorative copy only; the native editor owns visibility and layout.
 pub(super) fn editor_placeholder(
-    copy: super::Translations,
+    copy: Translations,
     queue: impl Fn() -> bool + 'static,
 ) -> impl Fn() -> String {
     use octarium_i18n::message::MessageId;
@@ -429,9 +461,9 @@ fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEven
 
 pub(super) fn native_textarea_height(total: f32) -> f32 {
     if !total.is_finite() {
-        return dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP;
+        return COMPOSER_LINE_MIN - COMPOSER_NATIVE_TOP;
     }
-    (total - dimension::COMPOSER_NATIVE_TOP).max(0.0)
+    (total - COMPOSER_NATIVE_TOP).max(0.0)
 }
 
 #[cfg(test)]
@@ -445,6 +477,18 @@ mod tests {
         },
         protocol::{EditorSnapshot, EventKind, Selection},
     };
+
+    #[test]
+    fn ios_draft_echo_leaves_the_native_caret_and_range_alone() {
+        let mut request = proposal("中🙂文").request;
+        request.selection = None;
+        assert_eq!(ios_selection_write(true, true, &request), None);
+        let end = Some(Selection { anchor: 4, head: 4 });
+        assert_eq!(ios_selection_write(false, true, &request), end);
+        assert_eq!(ios_selection_write(true, false, &request), end);
+        request.selection = Some(Selection { anchor: 1, head: 3 });
+        assert_eq!(ios_selection_write(true, true, &request), request.selection);
+    }
 
     #[test]
     fn a_keyless_source_still_requires_exact_correlated_native_adoption() {

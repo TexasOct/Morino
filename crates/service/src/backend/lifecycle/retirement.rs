@@ -2,28 +2,28 @@
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
-    sync::Arc,
+    sync::{Arc, TryLockError},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, ErrorCode, Query, QueryResult,
     identity::{RequestId, ServiceId},
     requests::{RequestPhase, RequestQueue, RequestReceiver, RequestSequence, RetainedOutcome},
 };
 
-use crate::OUTCOME_CAPACITY;
-use crate::backend::{LocalBackend, LocalBackendWorker, QueryRequest};
+use crate::{
+    OUTCOME_CAPACITY,
+    backend::{LocalBackend, LocalBackendWorker, QueryRequest},
+};
 
 pub(in crate::backend) fn closed() -> BackendError {
     BackendError::new(ErrorCode::Closed, "backend admission is retired")
 }
-pub(in crate::backend) fn lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
+pub(in crate::backend) fn lock_error<T>(error: TryLockError<T>) -> BackendError {
     match error {
-        std::sync::TryLockError::WouldBlock => {
-            BackendError::new(ErrorCode::Busy, "backend admission is busy")
-        }
-        std::sync::TryLockError::Poisoned(_) => {
+        TryLockError::WouldBlock => BackendError::new(ErrorCode::Busy, "backend admission is busy"),
+        TryLockError::Poisoned(_) => {
             BackendError::new(ErrorCode::WorkerFailed, "backend admission is poisoned")
         }
     }
@@ -99,7 +99,7 @@ impl LocalBackend {
         Ok(())
     }
 }
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub fn begin_retirement(&mut self) {
         self.state.services.runtime.begin_retirement();
         self.retire_reserved_intake();

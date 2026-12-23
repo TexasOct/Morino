@@ -6,8 +6,10 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_i18n::message::MessageId;
-use octarium_i18n::{I18n, message::UiValue};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiValue},
+};
 
 /// The callback reads the window's resolved locale reactively. Arguments are
 /// backend diagnostics or values; MessageId remains the only copy authority.

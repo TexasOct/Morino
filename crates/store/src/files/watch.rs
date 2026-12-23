@@ -11,7 +11,7 @@ use std::{
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use octarium_sync::PoisonExt;
 
-use super::WorkspaceService;
+use super::{WorkspaceError, WorkspaceService};
 
 const MAX_DIRS: usize = 256;
 const DEBOUNCE: Duration = Duration::from_millis(80);
@@ -307,7 +307,7 @@ fn register_scope(
         }
         match service.list_dir(relative) {
             Ok(_) => {}
-            Err(super::WorkspaceError::Missing | super::WorkspaceError::Denied)
+            Err(WorkspaceError::Missing | WorkspaceError::Denied)
                 if !relative.as_os_str().is_empty() =>
             {
                 continue;
@@ -358,7 +358,7 @@ fn register_scope(
             Ok(_) => {
                 watched.insert(relative.clone());
             }
-            Err(super::WorkspaceError::Missing | super::WorkspaceError::Denied)
+            Err(WorkspaceError::Missing | WorkspaceError::Denied)
                 if !relative.as_os_str().is_empty() =>
             {
                 let _ = native.unwatch(&service.root().join(relative));

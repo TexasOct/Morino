@@ -10,6 +10,7 @@ use octarium_protocol::{
 };
 use octarium_transport::{Transport, TransportError};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody};
+use serde_json::Value;
 
 use super::{
     super::writer::{TestPongQueue, WRITER_QUEUE, WRITER_QUEUE_BYTES, WriteClass, Writer},
@@ -226,7 +227,7 @@ fn small_receipts_pass_queued_bulk_frames_and_yield_after_a_burst() {
     for sequence in 10..=15 {
         lane.writer.send_receipt(OperationResult::new(
             RequestId::new("test", Epoch(1), sequence),
-            Outcome::completed(serde_json::Value::Null),
+            Outcome::completed(Value::Null),
         ));
     }
     lane.release();
@@ -262,7 +263,7 @@ fn large_receipts_stay_on_the_bulk_fifo() {
     );
     lane.writer.send_receipt(OperationResult::new(
         RequestId::new("test", Epoch(1), 2),
-        Outcome::completed(serde_json::Value::String("x".repeat(32 * 1024))),
+        Outcome::completed(Value::String("x".repeat(32 * 1024))),
     ));
     lane.release();
     assert_eq!(lane.next(), (FrameKind::Chunk, vec![1]));

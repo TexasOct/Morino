@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use octarium_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
 use octarium_logging::{IdentityKind, LogContext, LoggingOptions};
 use octarium_telemetry::{INVENTORY, agent_key_label, service_context};
 
@@ -20,13 +22,13 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     )
     .unwrap();
     let logger = guard.logger();
-    let service = octarium_api::ServiceId {
-        backend: octarium_api::BackendId::parse("PRIVATE_backend").unwrap(),
+    let service = ServiceId {
+        backend: BackendId::parse("PRIVATE_backend").unwrap(),
         epoch: 1,
     };
-    let workspace = octarium_api::WorkspaceKey {
+    let workspace = WorkspaceKey {
         backend: service.backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_workspace").unwrap(),
+        workspace: WorkspaceId::parse("PRIVATE_workspace").unwrap(),
     };
     let session = "PRIVATE_session";
     let canonical = service_context(&logger, &service, Some(&workspace), Some(session));
@@ -50,7 +52,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     for replacement in [
         service_context(
             &logger,
-            &octarium_api::ServiceId {
+            &ServiceId {
                 epoch: 2,
                 ..service.clone()
             },
@@ -60,11 +62,8 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
         service_context(
             &logger,
             &service,
-            Some(&octarium_api::WorkspaceKey {
-                workspace: octarium_domain::workspace::WorkspaceId::parse(
-                    "PRIVATE_other_workspace",
-                )
-                .unwrap(),
+            Some(&WorkspaceKey {
+                workspace: WorkspaceId::parse("PRIVATE_other_workspace").unwrap(),
                 ..workspace.clone()
             }),
             Some(session),

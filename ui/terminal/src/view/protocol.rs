@@ -4,18 +4,23 @@
 //! background and underline ink, wide/zero-width flags, combining scalars, the
 //! custom palette, the cursor shape and the selection range. Nothing is flattened
 //! into plain text.
+use std::time::{Duration, Instant};
+
 use alacritty_terminal::{
     selection::SelectionRange,
     term::{cell::Flags, color::COUNT},
     vte::ansi::{Color, CursorShape},
 };
+use octarium_domain::settings::fonts::TerminalLineHeight;
 use serde::{Deserialize, Serialize};
 
-use crate::frame::TerminalFrame;
+use super::links::OscLink;
+use crate::{frame::TerminalFrame, images::Placement, memory::DisplayMemory};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{memory::DisplayMemory, runtime::TerminalSize};
 
     fn valid(command: Command) -> bool {
         Event {
@@ -49,13 +54,13 @@ mod tests {
     fn capacity_diagnostic_reports_backing_capacity_without_serializing_content() {
         let term = alacritty_terminal::Term::new(
             alacritty_terminal::term::Config::default(),
-            &crate::runtime::TerminalSize::default(),
+            &TerminalSize::default(),
             alacritty_terminal::event::VoidListener,
         );
         let mut frame =
             Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1, Vec::new()).unwrap();
         frame.cells[0].text.reserve(100);
-        let mut stats = crate::memory::DisplayMemory::default();
+        let mut stats = DisplayMemory::default();
         frame.measure(&mut stats);
         assert!(stats.frame);
         assert_eq!(
@@ -95,10 +100,10 @@ pub struct Frame {
     pub offset: usize,
     pub mode: u32,
     pub cells: Vec<Cell>,
-    pub links: Vec<super::links::OscLink>,
+    pub links: Vec<OscLink>,
     /// Decoded images the viewport shows; their pixels stay in the store.
     #[serde(default)]
-    pub images: Vec<crate::images::Placement>,
+    pub images: Vec<Placement>,
     pub cursor: Cursor,
     pub selection: Option<Selection>,
     /// Preserve dynamic-override provenance across idle theme changes.
@@ -112,7 +117,7 @@ pub struct Font {
     pub family: Option<String>,
     pub size: Option<f64>,
     #[serde(default)]
-    pub line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
+    pub line_height_scale: TerminalLineHeight,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,7 +192,7 @@ impl Frame {
         mount: u64,
         sequence: u64,
         generation: u64,
-        images: Vec<crate::images::Placement>,
+        images: Vec<Placement>,
     ) -> Result<Self, String> {
         let rows = u16::try_from(frame.rows()).map_err(|_| "Terminal rows exceed limit")?;
         let columns =
@@ -332,17 +337,16 @@ impl Frame {
         Ok(())
     }
 
-    pub fn measure(&self, stats: &mut crate::memory::DisplayMemory) {
+    pub fn measure(&self, stats: &mut DisplayMemory) {
         stats.frame = true;
         if stats
             .sampled_at
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5))
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
         {
-            stats.sampled_at = Some(std::time::Instant::now());
+            stats.sampled_at = Some(Instant::now());
             stats.vec_capacity_bytes = self.cells.capacity() * std::mem::size_of::<Cell>()
                 + self.overrides.capacity() * std::mem::size_of::<Option<[u8; 3]>>();
-            stats.vec_capacity_bytes +=
-                self.links.capacity() * std::mem::size_of::<super::links::OscLink>();
+            stats.vec_capacity_bytes += self.links.capacity() * std::mem::size_of::<OscLink>();
             stats.text_capacity_bytes = self
                 .cells
                 .iter()
@@ -442,6 +446,11 @@ pub enum Command {
     Text(String),
     /// Clipboard text, encoded with the terminal's bracketed-paste mode.
     Paste(String),
+    /// A locally staged clipboard image awaiting daemon staging before paste.
+    PasteLocalImage {
+        mime: String,
+        path: String,
+    },
     /// A pointer report or a viewport selection, never both for one press.
     Mouse {
         column: u16,
@@ -498,6 +507,9 @@ impl Event {
             && match &self.command {
                 Command::Text(text) => !text.is_empty() && text.len() <= MAX_TEXT,
                 Command::Paste(text) => !text.is_empty() && text.len() <= MAX_PASTE,
+                Command::PasteLocalImage { mime, path } => {
+                    !mime.is_empty() && mime.len() <= 64 && !path.is_empty() && path.len() <= 4096
+                }
                 Command::Key { key, character, .. } => {
                     key.len() <= 64 && character.as_ref().is_none_or(|text| text.len() <= 64)
                 }

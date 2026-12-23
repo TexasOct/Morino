@@ -11,8 +11,9 @@ use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::{
-    controller::mailbox::Watermarks, reading::history::projection::HistoryView,
-    reading::row::SessionRow, reading::viewport_cache, window::tab::SessionTabSnapshot,
+    controller::mailbox::Watermarks,
+    reading::{history::projection::HistoryView, row::SessionRow, viewport_cache},
+    window::tab::SessionTabSnapshot,
 };
 
 /// The full session snapshot one window renders.
@@ -22,6 +23,9 @@ use crate::{
 /// deltas to itself.
 #[derive(Clone, Default, PartialEq)]
 pub struct SessionsPublication {
+    /// True once an authoritative `BackendSnapshot` has landed for the active
+    /// `(request, service, workspace)` scope and is not refreshing or closed.
+    pub snapshot_ready: bool,
     pub watermarks: Watermarks,
     pub sessions: Vec<SessionRow>,
     pub history: HashMap<SessionKey, HistoryView>,

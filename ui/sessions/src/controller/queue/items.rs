@@ -4,11 +4,16 @@ use std::{collections::HashMap, sync::Arc};
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey,
-    commands::{QueueItemAction, QueueItemReceipt, QueueRecoveryKey},
-    identity::QueueItemId,
-    snapshots::SessionSnapshot,
+    commands::{
+        PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueueRecoveryKey,
+    },
+    identity::{QueueItemId, RuntimeLease},
+    snapshots::{QueueItemSnapshot, SessionSnapshot},
 };
-use octarium_domain::RuntimeState;
+use octarium_domain::{
+    RuntimeState,
+    session::queue::{QueuePauseReason, QueueState},
+};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 
 use super::control::{StopTarget, valid_request};
@@ -17,19 +22,26 @@ use crate::controller::drafts::composer::Composers;
 #[derive(Clone, PartialEq, Eq)]
 pub struct QueueCard {
     pub item: QueueItemId,
-    pub mode: octarium_api::commands::PromptMode,
+    pub mode: PromptMode,
     pub text: String,
     pub image_count: usize,
     pub mutable: bool,
     pub resume: bool,
     pub priority: bool,
     pub send_now: bool,
+    pub can_move_up: bool,
+    pub can_move_down: bool,
 }
 #[derive(Clone, PartialEq)]
 pub struct QueueView {
     pub target: Option<StopTarget>,
     pub cards: Vec<QueueCard>,
     pub paused: bool,
+    pub pause_reason: Option<QueuePauseReason>,
+    pub resumable: bool,
+    pub clearable: bool,
+    pub busy: bool,
+    pub mutating_item: Option<QueueItemId>,
     pub steering: bool,
     pub status: UiText,
 }
@@ -45,6 +57,11 @@ impl Default for QueueView {
             target: None,
             cards: Vec::new(),
             paused: false,
+            pause_reason: None,
+            resumable: false,
+            clearable: false,
+            busy: false,
+            mutating_item: None,
             steering: false,
             status: UiText::verbatim(""),
         }
@@ -56,10 +73,15 @@ impl QueueView {
             && self.cards.iter().any(|card| {
                 card.item == intent.item
                     && card.mutable
-                    && match intent.action {
+                    && match &intent.action {
                         QueueItemAction::Resume => card.resume,
                         QueueItemAction::Priority => card.priority,
                         QueueItemAction::SendNow => card.send_now,
+                        QueueItemAction::MoveUp => card.can_move_up,
+                        QueueItemAction::MoveDown => card.can_move_down,
+                        QueueItemAction::ReplaceText { text } => {
+                            !text.trim().is_empty() || card.image_count > 0
+                        }
                         QueueItemAction::Edit | QueueItemAction::Delete => true,
                     }
             })
@@ -75,6 +97,9 @@ struct Original {
     receipt: Option<QueueItemReceipt>,
     restored: bool,
     revision: u64,
+    submitted_cursor: Option<u64>,
+    submitted_queue: Vec<QueueItemSnapshot>,
+    submitted_queue_state: Option<QueueState>,
     status: UiText,
 }
 #[derive(Default)]
@@ -91,6 +116,14 @@ impl Items {
         snapshot: &SessionSnapshot,
         service: Option<&ServiceId>,
     ) -> QueueView {
+        self.view_at(snapshot, service, None)
+    }
+    pub(crate) fn view_at(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        cursor_revision: Option<u64>,
+    ) -> QueueView {
         let target = service.and_then(|s| StopTarget::from_snapshot(s, snapshot));
         let original = self
             .originals
@@ -99,21 +132,30 @@ impl Items {
             .find(|o| target.as_ref().is_some_and(|t| o.target.lease == t.lease));
         // Await a newer authoritative snapshot as well as terminal receipt; never
         // synthesize survivors or optimistically remove a caption.
+        let awaiting_snapshot = original.is_some_and(|o| {
+            o.revision != 0
+                && snapshot.revision <= o.revision
+                && !cursor_revision
+                    .zip(o.submitted_cursor)
+                    .is_some_and(|(now, before)| now > before)
+                && snapshot.queue == o.submitted_queue
+                && snapshot.queue_state == o.submitted_queue_state
+        });
         let blocked = self
             .originals
             .iter()
             .filter(|o| target.as_ref().is_some_and(|t| o.target.lease == t.lease))
             .any(|o| o.blocked || !o.restored)
-            || original.is_some_and(|o| snapshot.revision <= o.revision);
+            || awaiting_snapshot;
         let capabilities = snapshot.input_capabilities.unwrap_or_default();
-        let paused = snapshot.queue_state.is_some_and(|s| s.pause.is_some());
-        let resumable = capabilities.queue_resume
+        let pause_reason = snapshot.queue_state.and_then(|s| s.pause);
+        let paused = pause_reason.is_some();
+        let can_resume_cap = capabilities.queue_resume
             && !snapshot.settings.pending
             && snapshot.settings.operation.is_none()
             && snapshot.settings.failure.is_none()
-            && snapshot.settings.confirmed_lease.as_ref()
-                == target.as_ref().map(|t| &t.lease);
-        let cards = snapshot
+            && snapshot.settings.confirmed_lease.as_ref() == target.as_ref().map(|t| &t.lease);
+        let cards: Vec<QueueCard> = snapshot
             .queue
             .iter()
             .enumerate()
@@ -129,6 +171,12 @@ impl Items {
                         snapshot.runtime,
                         RuntimeState::Starting | RuntimeState::Stopping
                     );
+                let has_prev = snapshot.queue[..index]
+                    .iter()
+                    .any(|other| other.mode == card.mode);
+                let has_next = snapshot.queue[index + 1..]
+                    .iter()
+                    .any(|other| other.mode == card.mode);
                 QueueCard {
                     item: card.item.clone(),
                     mode: card.mode,
@@ -137,35 +185,88 @@ impl Items {
                     mutable,
                     priority: mutable
                         && (capabilities.queue_steering || capabilities.queue_follow_up),
-                    send_now: mutable && (!paused || resumable),
-                    resume: mutable && index == 0 && paused && resumable,
+                    send_now: mutable && (!paused || can_resume_cap),
+                    resume: mutable && index == 0 && paused && can_resume_cap,
+                    can_move_up: mutable && has_prev,
+                    can_move_down: mutable && has_next,
                 }
             })
             .collect();
+        let resumable = paused && can_resume_cap && cards.first().is_some_and(|c| c.mutable);
+        let clearable = !cards.is_empty()
+            && !blocked
+            && target.is_some()
+            && !snapshot.transition_prepared
+            && !matches!(
+                snapshot.runtime,
+                RuntimeState::Starting | RuntimeState::Stopping
+            );
         QueueView {
             target,
             cards,
             paused,
+            pause_reason,
+            resumable,
+            clearable,
+            busy: blocked,
+            mutating_item: original.filter(|_| blocked).map(|o| o.item.clone()),
             steering: capabilities.queue_steering,
             status: original
                 .map(|o| o.status.clone())
                 .unwrap_or_else(|| UiText::verbatim("")),
         }
     }
+    #[cfg(test)]
     pub(crate) fn submit(
         &mut self,
         backend: &BackendHandle,
         snapshot: &SessionSnapshot,
         intent: QueueIntent,
     ) -> Result<(), String> {
+        self.submit_at(backend, snapshot, intent, None)
+    }
+    fn prune(&mut self, evict_other_settled_for: Option<&RuntimeLease>) {
+        let lease_key = |lease: &RuntimeLease| {
+            (
+                lease.service.clone(),
+                lease.session.clone(),
+                lease.generation,
+            )
+        };
+        let mut latest = HashMap::new();
+        for (idx, o) in self.originals.iter().enumerate() {
+            latest.insert(lease_key(&o.target.lease), idx);
+        }
+        let mut idx = 0;
+        self.originals.retain(|o| {
+            let current_idx = idx;
+            idx += 1;
+            let unresolved = !o.terminal || !o.restored || o.blocked;
+            let is_latest = latest.get(&lease_key(&o.target.lease)) == Some(&current_idx);
+            let evict_other_settled =
+                evict_other_settled_for.is_some_and(|active| &o.target.lease != active);
+            unresolved || (is_latest && !evict_other_settled)
+        });
+    }
+    pub(crate) fn submit_at(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: QueueIntent,
+        cursor_revision: Option<u64>,
+    ) -> Result<(), String> {
         if intent.item.lease().session != snapshot.key
             || !self
-                .view(snapshot, Some(&backend.identity()))
+                .view_at(snapshot, Some(&backend.identity()), cursor_revision)
                 .permits(&intent)
         {
             return Err(
                 "Queue action refused: exact target, capability or inventory changed.".into(),
             );
+        }
+        self.prune(None);
+        if self.originals.len() >= 1024 {
+            self.prune(Some(&intent.target.lease));
         }
         if self.originals.len() >= 1024 {
             return Err("Queue action custody is full; original receipts are retained.".into());
@@ -174,7 +275,7 @@ impl Items {
             .command(Command::ChangeQueueItem {
                 lease: intent.target.lease.clone(),
                 item: intent.item.clone(),
-                action: intent.action,
+                action: intent.action.clone(),
             })
             .map_err(|e| e.to_string())?;
         self.originals.push(Original {
@@ -187,6 +288,9 @@ impl Items {
             receipt: None,
             restored: false,
             revision: snapshot.revision,
+            submitted_cursor: cursor_revision,
+            submitted_queue: snapshot.queue.clone(),
+            submitted_queue_state: snapshot.queue_state,
             status: UiText::message(MessageId::SessionQueuePending),
         });
         Ok(())
@@ -253,12 +357,13 @@ impl Items {
                 }
             }
         }
+        self.prune(None);
         changed
     }
     pub(crate) fn restore(
         &mut self,
         composers: &mut Composers,
-        snapshots: &HashMap<octarium_api::SessionKey, Arc<SessionSnapshot>>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
         pinned: &dyn Fn(&SessionKey) -> bool,
     ) -> bool {
         let mut changed = false;
@@ -282,13 +387,9 @@ impl Items {
             if composers.observe(&key.lease.session).is_err() {
                 continue;
             }
-            if composers.recovery_ambiguous(&key) {
-                o.status = UiText::message(MessageId::SessionQueueLegacyProof);
-                continue;
-            }
             changed |= if r.action == QueueItemAction::Edit
                 && r.error.is_none()
-                && r.disposition == octarium_api::commands::QueueItemDisposition::Applied
+                && r.disposition == QueueItemDisposition::Applied
             {
                 composers.import_edited_item(&key, &r.recovery, snapshot)
             } else {
@@ -299,6 +400,7 @@ impl Items {
                 changed = true;
             }
         }
+        self.prune(None);
         changed
     }
     pub(crate) fn is_settled(&self) -> bool {
@@ -308,17 +410,20 @@ impl Items {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU64;
+    use std::{num::NonZeroU64, time::Duration};
 
     use octarium_api::{
-        BackendError,
-        commands::{PromptMode, QueueItemDisposition},
+        BackendError, DraftScope, QueueControlKind, QueueControlReceipt, QueueControlRecovery,
+        QueuedText,
+        commands::{PromptMode, QueueItemDisposition, QueuePayload},
         snapshots::{InputCapabilities, QueueItemSnapshot},
     };
+    use octarium_domain::session::queue::{QueuePauseReason, QueueState};
 
     use super::*;
-    use crate::controller::{
-        drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
+    use crate::{
+        controller::{drafts::composer::test_snapshot, workspace::client::tests::CommandBackend},
+        reading::row::SessionRow,
     };
 
     fn fixture() -> (Arc<CommandBackend>, SessionSnapshot, QueueItemId) {
@@ -358,8 +463,7 @@ mod tests {
         let mut duplicate = snapshot.queue[0].clone();
         duplicate.item = QueueItemId::new(item.lease().clone(), NonZeroU64::new(2).unwrap());
         snapshot.queue.push(duplicate);
-        let mut row =
-            crate::reading::row::SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
+        let mut row = SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
         assert_eq!(row.queue.cards.len(), 2);
         assert_ne!(row.queue.cards[0].item, row.queue.cards[1].item);
         assert_eq!(row.queue.cards[1].text, "  exact 中文\n");
@@ -386,16 +490,14 @@ mod tests {
             QueueItemAction::Resume,
         ] {
             let (backend, mut snapshot, item) = fixture();
-            snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-                octarium_domain::session::queue::QueuePauseReason::Stopped,
-            )));
+            snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
             snapshot.settings.confirmed_lease = Some(item.lease().clone());
             let mut items = Items::default();
             items
                 .submit(
                     &(backend.clone() as BackendHandle),
                     &snapshot,
-                    intent(&snapshot, &backend.service, &item, action),
+                    intent(&snapshot, &backend.service, &item, action.clone()),
                 )
                 .unwrap();
             let request = backend.try_next().unwrap();
@@ -487,9 +589,7 @@ mod tests {
         );
         snapshot.input_capabilities =
             Some(InputCapabilities::new(false, true, false).with_queue_resume(true));
-        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-            octarium_domain::session::queue::QueuePauseReason::Stopped,
-        )));
+        snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
         snapshot.settings.confirmed_lease = Some(item.lease().clone());
         let mut second = snapshot.queue[0].clone();
         second.item = QueueItemId::new(item.lease().clone(), NonZeroU64::new(2).unwrap());
@@ -521,9 +621,7 @@ mod tests {
         let mut items = Items::default();
         let view = items.view(&snapshot, Some(service));
         assert!(view.cards[0].send_now);
-        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-            octarium_domain::session::queue::QueuePauseReason::Stopped,
-        )));
+        snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
         snapshot.settings.confirmed_lease = Some(item.lease().clone());
         let view = items.view(&snapshot, Some(service));
         assert!(view.cards[0].send_now, "paused with resume authority");
@@ -602,11 +700,6 @@ mod tests {
 
     #[test]
     fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_preserve_draft() {
-        use octarium_api::DraftScope;
-        use octarium_api::{
-            QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
-            commands::QueuePayload,
-        };
         use octarium_domain::{
             ConversationDrafts,
             session::{PromptFile, PromptImage},
@@ -732,7 +825,7 @@ mod tests {
             snapshots.insert(snapshot.key.clone(), Arc::new(snapshot.clone()));
             items.tick();
             stops.tick();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
             loop {
                 items.restore(&mut composers, &snapshots, &|_| false);
                 stops.restore(&mut composers, &snapshots, &|_| false);
@@ -741,7 +834,7 @@ mod tests {
                     break;
                 }
                 assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(2));
             }
             for _ in 0..3 {
                 items.tick();
@@ -759,99 +852,6 @@ mod tests {
                 "no fabricated prompt after recovery"
             );
         }
-    }
-
-    #[test]
-    fn legacy_receipt_proof_retains_original_payload_and_reports_block_without_import_or_replay() {
-        use octarium_api::DraftScope;
-        use octarium_api::{QueueRecoveryKey, SessionDraft, commands::QueuePayload};
-        use octarium_domain::ConversationDrafts;
-
-        use crate::controller::SessionDraftStore;
-
-        let (backend, mut snapshot, item) = fixture();
-        let mut items = Items::default();
-        items
-            .submit(
-                &(backend.clone() as BackendHandle),
-                &snapshot,
-                intent(&snapshot, &backend.service, &item, QueueItemAction::Edit),
-            )
-            .unwrap();
-        let request = backend.try_next().unwrap();
-        let key = QueueRecoveryKey {
-            operation: request.completion.id().clone(),
-            lease: item.lease().clone(),
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let store = SessionDraftStore::new(
-            directory.path(),
-            DraftScope::new(
-                snapshot.key.workspace.backend.clone(),
-                snapshot.key.workspace.workspace.clone(),
-            ),
-        );
-        let document = SessionDraft::new(
-            0,
-            ConversationDrafts {
-                prompt: "original caption".into(),
-                ..Default::default()
-            },
-            vec![key.clone()],
-        );
-        let saved = store.commit_document(&snapshot.key, document).unwrap();
-        let mut composers = Composers::without_persistence();
-        composers.insert_loaded_test_draft(
-            snapshot.key.clone(),
-            store.clone().start().unwrap(),
-            saved.clone(),
-        );
-        let payloads = vec![QueuePayload {
-            text: "retained returned content".into(),
-            images: vec![],
-            mode: PromptMode::FollowUp,
-        }];
-        request
-            .completion
-            .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
-                request: request.completion.id().clone(),
-                operation: key.operation.clone(),
-                lease: item.lease().clone(),
-                item: item.clone(),
-                action: QueueItemAction::Edit,
-                disposition: QueueItemDisposition::Applied,
-                recovery: payloads.clone(),
-                error: None,
-            })))
-            .unwrap();
-        items.tick();
-        snapshot.revision += 1;
-        let snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
-        for _ in 0..4 {
-            assert!(!items.restore(&mut composers, &snapshots, &|_| false));
-            composers.tick();
-            items.tick();
-        }
-        let view = items.view(&snapshot, Some(&backend.service));
-        assert!(!view.paused);
-        assert_eq!(
-            view.status,
-            UiText::message(MessageId::SessionQueueLegacyProof)
-        );
-        assert!(!view.cards[0].mutable);
-        assert!(!items.is_settled());
-        assert_eq!(
-            items.originals[0].receipt.as_ref().unwrap().recovery,
-            payloads
-        );
-        assert_eq!(
-            store.load(&snapshot.key).unwrap(),
-            saved,
-            "no import/commit of ambiguous bytes"
-        );
-        assert!(!composers.item_receipt_durable(&key));
-        assert!(!composers.recovery_durable(&key));
-        assert!(backend.try_next().is_none(), "no replay, send or ACK");
     }
 
     #[test]
@@ -874,7 +874,7 @@ mod tests {
                 item: item.clone(),
                 action: QueueItemAction::Edit,
                 disposition: QueueItemDisposition::Applied,
-                recovery: vec![octarium_api::commands::QueuePayload {
+                recovery: vec![QueuePayload {
                     text: "do not import".into(),
                     images: vec![],
                     mode: PromptMode::FollowUp,
@@ -907,5 +907,134 @@ mod tests {
             assert!(!items.view(&snapshot, Some(&backend.service)).cards[0].mutable);
             assert!(backend.try_next().is_none());
         }
+    }
+
+    #[test]
+    fn queue_action_unlocks_on_queue_change_or_cursor_advance_without_transcript_revision() {
+        let (backend, mut snapshot, item) = fixture();
+        let mut items = Items::default();
+        items
+            .submit_at(
+                &(backend.clone() as BackendHandle),
+                &snapshot,
+                intent(
+                    &snapshot,
+                    &backend.service,
+                    &item,
+                    QueueItemAction::Priority,
+                ),
+                Some(10),
+            )
+            .unwrap();
+        let request = backend.try_next().unwrap();
+        request
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                request: request.completion.id().clone(),
+                operation: request.completion.id().clone(),
+                lease: item.lease().clone(),
+                item: item.clone(),
+                action: QueueItemAction::Priority,
+                disposition: QueueItemDisposition::Applied,
+                recovery: vec![],
+                error: None,
+            })))
+            .unwrap();
+        items.tick();
+        // Same snapshot revision, same cursor, same queue -> still awaiting snapshot.
+        assert!(
+            !items
+                .view_at(&snapshot, Some(&backend.service), Some(10))
+                .cards[0]
+                .mutable
+        );
+        // Advancing cursor_revision unlocks even without a transcript revision bump.
+        assert!(
+            items
+                .view_at(&snapshot, Some(&backend.service), Some(11))
+                .cards[0]
+                .mutable
+        );
+        // Changing queue payload also unlocks even at the old cursor and transcript revision.
+        snapshot.queue[0].text = "updated".into();
+        assert!(
+            items
+                .view_at(&snapshot, Some(&backend.service), Some(10))
+                .cards[0]
+                .mutable
+        );
+    }
+
+    #[test]
+    fn prunes_superseded_settled_originals_while_retaining_blocked_unrestored_and_pending() {
+        let (backend, mut snapshot, item) = fixture();
+        let mut items = Items::default();
+        let submit_and_settle = |items: &mut Items,
+                                 snapshot: &mut SessionSnapshot,
+                                 action: QueueItemAction,
+                                 error: Option<BackendError>,
+                                 recovery: Vec<QueuePayload>| {
+            items
+                .submit_at(
+                    &(backend.clone() as BackendHandle),
+                    snapshot,
+                    intent(snapshot, &backend.service, &item, action.clone()),
+                    None,
+                )
+                .unwrap();
+            let request = backend.try_next().unwrap();
+            request
+                .completion
+                .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                    request: request.completion.id().clone(),
+                    operation: request.completion.id().clone(),
+                    lease: item.lease().clone(),
+                    item: item.clone(),
+                    action,
+                    disposition: if error.is_some() {
+                        QueueItemDisposition::Stopped
+                    } else {
+                        QueueItemDisposition::Applied
+                    },
+                    recovery,
+                    error,
+                })))
+                .unwrap();
+            items.tick();
+            snapshot.revision += 1;
+        };
+
+        submit_and_settle(
+            &mut items,
+            &mut snapshot,
+            QueueItemAction::Priority,
+            None,
+            vec![],
+        );
+        submit_and_settle(
+            &mut items,
+            &mut snapshot,
+            QueueItemAction::Priority,
+            None,
+            vec![],
+        );
+        assert_eq!(items.originals.len(), 1);
+
+        // Blocked (uncertain) entry must never be pruned.
+        items.originals[0].blocked = true;
+        items.prune(Some(item.lease()));
+        assert_eq!(items.originals.len(), 1);
+
+        // Unrestored entry must never be pruned.
+        items.originals[0].blocked = false;
+        items.originals[0].restored = false;
+        items.prune(None);
+        assert_eq!(items.originals.len(), 1);
+
+        // Pending (non-terminal) entry must never be pruned.
+        items.originals[0].restored = true;
+        items.originals[0].terminal = false;
+        items.prune(None);
+        assert_eq!(items.originals.len(), 1);
     }
 }

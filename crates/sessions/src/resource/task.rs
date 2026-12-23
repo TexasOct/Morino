@@ -78,6 +78,7 @@ impl SessionResource {
 #[cfg(test)]
 mod tests {
     use octarium_domain::session::message::NormalizedMessage;
+    use serde_json::Value;
 
     use super::*;
 
@@ -107,8 +108,7 @@ mod tests {
         .enumerate()
         {
             task.observe(&SessionEvent::TurnStart);
-            let mut message =
-                NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+            let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null);
             message.stop_reason = Some(reason.into());
             task.observe(&SessionEvent::MessageEnd { message });
             task.observe(&SessionEvent::AgentSettled);

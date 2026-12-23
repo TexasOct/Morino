@@ -1,8 +1,16 @@
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::{
+    io::{Cursor, Read, Seek, SeekFrom, Write},
+    sync::Arc,
+};
 
+use octarium_agent_protocol::{
+    AgentCatalog, HistoryIndexLimits, HistoryOpenLimits, HistoryPageError, HistoryPageLimits,
+    NativeSessionIdentity, NativeSessionRef,
+};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::agent::catalog::PiCatalog;
 
 fn record(index: usize) -> Value {
     json!({"type":"message","id":format!("e{index}"),"parentId":index.checked_sub(1).map(|i|format!("e{i}")),"message":{"role":"user","content":format!("记录 {index} 🦀")}})
@@ -68,7 +76,7 @@ fn unindexed_bookmark_and_continuation_prove_native_links() {
         &path,
         &SessionId::new("s"),
         Path::new("/workspace"),
-        octarium_agent_protocol::HistoryOpenLimits::default(),
+        HistoryOpenLimits::default(),
         None,
     )
     .unwrap();
@@ -84,7 +92,7 @@ fn unindexed_bookmark_and_continuation_prove_native_links() {
     assert!(older.continuity.as_ref().unwrap().is_certified(1));
     assert!(matches!(
         reader.read_bookmark("e7", Some("e6"), limits),
-        Err(octarium_agent_protocol::HistoryPageError::AnchorNotFound)
+        Err(HistoryPageError::AnchorNotFound)
     ));
 }
 
@@ -111,7 +119,6 @@ fn empty_file_header_only_and_blank_lines_have_explicit_results() {
         Err(PageError::InvalidHeader)
     ));
 }
-use std::io::Write;
 
 #[test]
 fn cursor_cannot_cross_reader_and_changed_sources_require_new_tail() {
@@ -233,7 +240,7 @@ fn huge_untouched_prefix_is_not_parsed_until_its_entry_is_requested() {
         data: Cursor::new(body),
         read: 0,
     };
-    let owner = std::sync::Arc::new(());
+    let owner = Arc::new(());
     let page = Reverse::new(&mut source, 0, end, usize::MAX)
         .page(1, usize::MAX, &owner)
         .unwrap();
@@ -262,14 +269,11 @@ fn utf8_crosses_blocks_and_final_record_need_not_have_newline() {
 
 #[test]
 fn catalog_byte_budget_shortens_a_page_at_an_exact_record_boundary() {
-    use octarium_agent_protocol::{
-        AgentCatalog, HistoryOpenLimits, HistoryPageError, NativeSessionIdentity, NativeSessionRef,
-    };
     let records = [record(0), record(1), record(2)];
     for crlf in [false, true] {
         let (_dir, path) = write_file(&records, crlf);
         let bytes = records[2].to_string().len() + if crlf { 2 } else { 1 };
-        let catalog = crate::agent::catalog::PiCatalog::default();
+        let catalog = PiCatalog::default();
         let identity =
             NativeSessionIdentity::new(SessionId::new("s"), NativeSessionRef::file(path));
         let mut reader = catalog
@@ -316,7 +320,7 @@ fn exclusive_anchor_lookup_and_older_page_spend_one_physical_scan_budget() {
         data: Cursor::new(body.into_bytes()),
         read: 0,
     };
-    let owner = std::sync::Arc::new(());
+    let owner = Arc::new(());
     // Find the anchor, but run out of bytes before reading a complete older line.
     let cap = end as usize - 1;
     let mut scan = Reverse::new(&mut source, 0, end, cap);
@@ -347,7 +351,7 @@ fn oversized_older_record_can_be_retried_without_consuming_its_neighbors() {
         read: 0,
     };
     let end = source.data.get_ref().len() as u64;
-    let owner = std::sync::Arc::new(());
+    let owner = Arc::new(());
     let page = Reverse::new(&mut source, 0, end, 2 * BLOCK)
         .page(10, BLOCK, &owner)
         .unwrap();
@@ -419,12 +423,8 @@ fn malformed_record_and_invalid_limits_fail_without_empty_success() {
 
 #[test]
 fn catalog_index_serves_a_saved_window_and_exact_history_from_one_revision() {
-    use octarium_agent_protocol::{
-        AgentCatalog, HistoryIndexLimits, HistoryPageError, HistoryPageLimits,
-        NativeSessionIdentity, NativeSessionRef,
-    };
     let (_dir, path) = write_file(&(0..5).map(record).collect::<Vec<_>>(), false);
-    let catalog = crate::agent::catalog::PiCatalog::with_model_reader(std::sync::Arc::new(|_| {
+    let catalog = PiCatalog::with_model_reader(Arc::new(|_| {
         panic!("history reads must not need a model catalog")
     }));
     let identity = NativeSessionIdentity::new(SessionId::new("s"), NativeSessionRef::file(&path));
@@ -467,14 +467,8 @@ fn catalog_index_serves_a_saved_window_and_exact_history_from_one_revision() {
 
 #[test]
 fn generic_catalog_port_replays_pages_and_rejects_foreign_or_changed_sources() {
-    use octarium_agent_protocol::{
-        AgentCatalog, HistoryOpenLimits, HistoryPageError, HistoryPageLimits,
-        NativeSessionIdentity, NativeSessionRef,
-    };
     let (_dir, path) = write_file(&(0..5).map(record).collect::<Vec<_>>(), false);
-    let catalog = crate::agent::catalog::PiCatalog::with_model_reader(std::sync::Arc::new(|_| {
-        panic!("no model read")
-    }));
+    let catalog = PiCatalog::with_model_reader(Arc::new(|_| panic!("no model read")));
     let catalog: &dyn AgentCatalog = &catalog;
     let identity = NativeSessionIdentity::new(SessionId::new("s"), NativeSessionRef::file(&path));
     let workspace = Path::new("/workspace");

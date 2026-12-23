@@ -1,4 +1,7 @@
-use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
+use octarium_domain::session::{
+    event::SessionEvent,
+    permission::{PermissionConsumer, PermissionDecision},
+};
 
 use super::*;
 
@@ -85,12 +88,7 @@ fn one_registration_host_isolates_fresh_sessions_and_retains_stopped_identity() 
         [&a, &b].iter().all(|id| {
             events.iter().any(|e| {
                 &e.session_id == *id
-                    && matches!(
-                        e.kind,
-                        AgentEvent::Session(
-                            octarium_domain::session::event::SessionEvent::AgentSettled
-                        )
-                    )
+                    && matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled))
             })
         })
     });
@@ -154,13 +152,7 @@ fn one_registration_host_isolates_fresh_sessions_and_retains_stopped_identity() 
     let again = send(host.as_mut(), &b, "B after A stopped");
     let events = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|e| {
-            e.session_id == b
-                && matches!(
-                    e.kind,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
+            e.session_id == b && matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled))
         })
     });
     assert!(scoped_response(&events, &b, &again).success);
@@ -267,20 +259,14 @@ fn equal_permission_tokens_are_owned_by_their_original_local_session() {
     let a_done = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|event| {
             event.session_id == a
-                && matches!(
-                    event.kind,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
+                && matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
         })
     });
     assert!(a_done.iter().any(|event| event.session_id == a && matches!(&event.kind, AgentEvent::PermissionSettled { request, .. } if request == &request_a.id)));
     assert!(!a_done.iter().any(|event| event.session_id == b
         && matches!(
             event.kind,
-            AgentEvent::PermissionSettled { .. }
-                | AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            AgentEvent::PermissionSettled { .. } | AgentEvent::Session(SessionEvent::AgentSettled)
         )));
     assert!(host.stop(&a, Duration::from_secs(3)).is_terminal());
     host.poll();
@@ -296,12 +282,7 @@ fn equal_permission_tokens_are_owned_by_their_original_local_session() {
     let b_done = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|event| {
             event.session_id == b
-                && matches!(
-                    event.kind,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
+                && matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
         })
     });
     assert!(scoped_response(&b_done, &b, &reply).success);
@@ -348,12 +329,7 @@ fn generation_equal_dispatch_gates_and_holds_do_not_cross_local_sessions() {
     let b_done = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|event| {
             event.session_id == b
-                && matches!(
-                    event.kind,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
+                && matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
         })
     });
     assert!(b_done.iter().any(|event| event.session_id == b && matches!(&event.kind, AgentEvent::PromptDispatched { receipt } if receipt == &receipts[1])));
@@ -366,12 +342,7 @@ fn generation_equal_dispatch_gates_and_holds_do_not_cross_local_sessions() {
     let a_done = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|event| {
             event.session_id == a
-                && matches!(
-                    event.kind,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
+                && matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
         })
     });
     assert!(a_done.iter().any(|event| event.session_id == a && matches!(&event.kind, AgentEvent::PromptDispatched { receipt } if receipt == &receipts[0])));

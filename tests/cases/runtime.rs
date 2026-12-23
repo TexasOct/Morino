@@ -1,32 +1,63 @@
 //! Real worker/Unix/daemon failure seam, without mounting a native window.
 use std::{
+    collections::HashSet,
+    fs::OpenOptions,
+    os::unix::net::UnixListener,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    task::Waker,
     thread,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    Command, CommandResult, ErrorCode, RequestPoll, ServiceId, SessionKey, WorkspaceKey,
+    Command, CommandResult, DraftScope, ErrorCode, MessageKey, Query, QueryResult, RequestPoll,
+    ServiceId, SessionKey, WorkspaceKey,
+    commands::SessionOpenSource,
+    files::FilesClientPersistence,
+    git::{
+        GitIdentity, GitInitRequest, GitMutation, GitOperation, GitOperationResult,
+        GitWorktreeCheckout,
+    },
+    identity::FileKey,
+    snapshots::ViewportSource,
 };
-use octarium_client::service_tests::{
-    ClientDraftPersistenceHost, ClientInstaller, Connection, LocalFileTreePreferences,
-    LocalProfile, load_local_preferences, open_profile_preferences, open_remote_preferences,
+use octarium_client::{
+    ClientControl, LocalDaemon, RegistryCommandObservation, RemoteError, RemoteWorkspace,
+    service_tests::{
+        ClientDraftPersistenceHost, ClientInstaller, Connection, LocalFileTreePreferences,
+        LocalProfile, load_local_preferences, open_profile_preferences, open_remote_preferences,
+    },
 };
-use octarium_client::{ClientControl, LocalDaemon, RemoteError, RemoteWorkspace};
-
-type WorkspaceHandle =
-    octarium_ui_workspace::runtime::WorkspaceHandle<octarium_client::RegistryCommandObservation>;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core::ipc::async_runtime;
+use octarium_domain::{
+    SessionId,
+    files::{DraftSourceState, FileDraft, LineEnding},
+    workspace::WorkspaceFileId,
+};
+use octarium_ui_core::{
+    ipc::{async_runtime, request::RequestError},
+    runtime::scope::Scoped,
+};
+use octarium_ui_files::{browser::FilesView, runtime::FilesHandle};
 use octarium_ui_git::{
     plugin::GitHandle,
-    reader::{GitIntent, GitPresence, GitView},
+    reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitView},
 };
-use octarium_ui_sessions::runtime::SessionsWorkspaceOwner as _;
-use octarium_ui_workspace::snapshot::{Snapshot, Status};
+use octarium_ui_sessions::{
+    controller::{
+        SessionController,
+        details::{Details, WarmReadings},
+    },
+    reading::viewport_cache::Cache,
+    runtime::{SessionsHandle, SessionsPublication, SessionsWorkspaceOwner as _},
+};
+use octarium_ui_workspace::snapshot::{RemoveProject, Snapshot, Status};
+
+type WorkspaceHandle = octarium_ui_workspace::runtime::WorkspaceHandle<RegistryCommandObservation>;
+use octarium_service_tests::process::SpawnedDaemon;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 #[path = "runtime/native_history_pages.rs"]
@@ -56,20 +87,16 @@ fn install_features() -> ClientInstaller {
     })
 }
 
-fn sessions_handle(connection: &Connection) -> &octarium_ui_sessions::runtime::SessionsHandle {
+fn sessions_handle(connection: &Connection) -> &SessionsHandle {
     connection
-        .feature::<octarium_ui_sessions::runtime::SessionsHandle>()
+        .feature::<SessionsHandle>()
         .expect("sessions feature installed")
 }
 
 fn wait_sessions_scoped(
     connection: &Connection,
-    predicate: impl Fn(
-        &octarium_ui_core::runtime::scope::Scoped<
-            octarium_ui_sessions::runtime::SessionsPublication,
-        >,
-    ) -> bool,
-) -> octarium_ui_core::runtime::scope::Scoped<octarium_ui_sessions::runtime::SessionsPublication> {
+    predicate: impl Fn(&Scoped<SessionsPublication>) -> bool,
+) -> Scoped<SessionsPublication> {
     let sessions = sessions_handle(connection);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -84,23 +111,18 @@ fn wait_sessions_scoped(
 
 fn wait_sessions(
     connection: &Connection,
-    predicate: impl Fn(&octarium_ui_sessions::runtime::SessionsPublication) -> bool,
-) -> octarium_ui_sessions::runtime::SessionsPublication {
+    predicate: impl Fn(&SessionsPublication) -> bool,
+) -> SessionsPublication {
     wait_sessions_scoped(connection, |scoped| predicate(&scoped.value)).value
 }
 
-fn files_handle(
-    connection: &Connection,
-) -> &octarium_ui_files::runtime::FilesHandle<RemoteWorkspace> {
+fn files_handle(connection: &Connection) -> &FilesHandle<RemoteWorkspace> {
     connection
-        .feature::<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>()
+        .feature::<FilesHandle<RemoteWorkspace>>()
         .expect("files feature installed")
 }
 
-fn wait_files(
-    connection: &Connection,
-    predicate: impl Fn(&octarium_ui_files::browser::FilesView) -> bool,
-) -> octarium_ui_files::browser::FilesView {
+fn wait_files(connection: &Connection, predicate: impl Fn(&FilesView) -> bool) -> FilesView {
     let files = files_handle(connection);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -159,7 +181,7 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
         .tempdir_in("/tmp")
         .unwrap();
     let socket = directory.path().join("d.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let ready = Arc::new(AtomicBool::new(false));
     let connection = Connection::start_in(
@@ -197,9 +219,8 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
 
 #[test]
 fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() {
-    use octarium_store::{
-        persistence::{ClientNavigation, ClientPreferenceCoordinator},
-        workspaces::dock::WorkspaceSnapshot,
+    use octarium_store::persistence::{
+        ClientNavigation, ClientPreferenceCoordinator, dock::WorkspaceSnapshot,
     };
 
     let (connection, daemon, key, directory) = observed_workspace_fixture();
@@ -260,10 +281,7 @@ fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() 
     assert_eq!(saved.snapshots.get(&key.workspace), Some(&snapshot));
     assert!(
         editor
-            .open(
-                original_scope,
-                octarium_domain::workspace::WorkspaceFileId::new("file.txt").unwrap()
-            )
+            .open(original_scope, WorkspaceFileId::new("file.txt").unwrap())
             .is_err(),
         "old editor admission stays fenced"
     );
@@ -507,15 +525,13 @@ fn switching_workspace_during_link_recovery_acquires_latest_selection() {
 
 #[test]
 fn link_loss_keeps_open_session_messages_until_recovery_begins() {
-    use octarium_api::commands::SessionOpenSource;
-
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
     let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();
     let session_key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("retained-session"),
+        session: SessionId::new("retained-session"),
     };
     let saved = root.join("retained.jsonl");
     let header = serde_json::json!({
@@ -547,7 +563,7 @@ fn link_loss_keeps_open_session_messages_until_recovery_begins() {
                 result.unwrap();
                 break;
             }
-            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            Err(error) if error.code != ErrorCode::Busy => panic!("poll: {error:?}"),
             _ => {
                 assert!(Instant::now() < deadline, "open receipt");
                 thread::sleep(Duration::from_millis(5));
@@ -608,7 +624,6 @@ fn saved_pi_title_and_bookmark_survive_daemon_restart() {
 }
 
 fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
-    use octarium_api::commands::SessionOpenSource;
     use octarium_ui_message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
     };
@@ -619,7 +634,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
     let root = directory.path().join("project").canonicalize().unwrap();
     let key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("cached-reading"),
+        session: SessionId::new("cached-reading"),
     };
     let second = control
         .register_workspace(WireWorkspaceDefinition {
@@ -638,13 +653,13 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
     let message = serde_json::json!({"type":"message","id":"origin","parentId":null,"message":{"role":"user","content":"Last visible committed message"}});
     std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
     let remote = control.open_workspace_key(workspace.clone()).unwrap();
-    let verify = |source: &octarium_api::snapshots::ViewportSource| {
+    let verify = |source: &ViewportSource| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match remote.verify_viewport_source(&key, source) {
                 Ok(current) => break current,
                 Err(RemoteError::Operation(error))
-                    if error.code == octarium_api::ErrorCode::Busy && Instant::now() < deadline =>
+                    if error.code == ErrorCode::Busy && Instant::now() < deadline =>
                 {
                     thread::sleep(Duration::from_millis(5))
                 }
@@ -667,7 +682,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                 result.unwrap();
                 break;
             }
-            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            Err(error) if error.code != ErrorCode::Busy => panic!("poll: {error:?}"),
             // Brief contention while polling the same receipt is not a new Open.
             _ => {
                 assert!(Instant::now() < deadline, "open receipt");
@@ -682,7 +697,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         sessions_handle(connection).set_reading_demand(
             request,
             service,
-            std::collections::HashSet::from([key.clone()]),
+            HashSet::from([key.clone()]),
             None,
         );
     };
@@ -749,11 +764,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                     },
                 )
                 .unwrap();
-            if let Some(entry) =
-                octarium_ui_sessions::reading::viewport_cache::Cache::open_bookmarks(
-                    client_dir.clone(),
-                )
-                .get(&key)
+            if let Some(entry) = Cache::open_bookmarks(client_dir.clone()).get(&key)
                 && (following || entry.capture.bookmark.is_some())
                 && verify(&entry.source)
             {
@@ -783,7 +794,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
             match rename.try_poll() {
                 Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => break,
                 Ok(RequestPoll::Ready(result)) => panic!("expected applied rename, got {result:?}"),
-                Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+                Err(error) if error.code != ErrorCode::Busy => panic!("{error:?}"),
                 _ => {
                     assert!(Instant::now() < deadline, "rename receipt");
                     thread::sleep(Duration::from_millis(5));
@@ -796,10 +807,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         drop(remote);
         drop(daemon);
         use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&saved)
-            .unwrap();
+        let mut file = OpenOptions::new().append(true).open(&saved).unwrap();
         let mut parent = "origin".to_owned();
         for i in 1..=360 {
             let id = format!("msg-{i}");
@@ -838,7 +846,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                     result.unwrap();
                     break;
                 }
-                Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+                Err(error) if error.code != ErrorCode::Busy => panic!("{error:?}"),
                 _ => {
                     assert!(Instant::now() < deadline);
                     thread::sleep(Duration::from_millis(5));
@@ -878,50 +886,43 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         return;
     }
     if !following {
-        let target = octarium_ui_sessions::reading::viewport_cache::Cache::open_bookmarks(
-            client_dir.clone(),
-        )
-        .get(&key)
-        .unwrap()
-        .capture
-        .bookmark
-        .clone()
-        .expect("durable capture");
+        let target = Cache::open_bookmarks(client_dir.clone())
+            .get(&key)
+            .unwrap()
+            .capture
+            .bookmark
+            .clone()
+            .expect("durable capture");
         // This probe bypasses the production pager to check strict hit/miss
         // semantics. Transient registry contention is neither a hit nor a miss.
-        let lookup = |target: octarium_api::MessageKey| {
+        let lookup = |target: MessageKey| {
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut pending = None;
             loop {
                 assert!(Instant::now() < deadline, "strict lookup deadline");
                 if pending.is_none() {
-                    match remote
-                        .backend()
-                        .query(octarium_api::Query::SessionHistoryAround {
-                            target: target.clone(),
-                        }) {
+                    match remote.backend().query(Query::SessionHistoryAround {
+                        target: target.clone(),
+                    }) {
                         Ok(request) => pending = Some(request),
-                        Err(e) if e.code == octarium_api::ErrorCode::Busy => (),
+                        Err(e) if e.code == ErrorCode::Busy => (),
                         Err(e) => break Err(e),
                     }
                 }
                 if let Some(request) = &pending {
                     match request.try_poll() {
-                        Ok(RequestPoll::Ready(Err(e)))
-                            if e.code == octarium_api::ErrorCode::Busy =>
-                        {
+                        Ok(RequestPoll::Ready(Err(e))) if e.code == ErrorCode::Busy => {
                             pending = None
                         }
                         Ok(RequestPoll::Ready(result)) => break result,
-                        Err(e) if e.code != octarium_api::ErrorCode::Busy => panic!("{e:?}"),
+                        Err(e) if e.code != ErrorCode::Busy => panic!("{e:?}"),
                         _ => (), // Retain the original pending/contended receipt.
                     }
                 }
                 thread::sleep(Duration::from_millis(25));
             }
         };
-        let octarium_api::QueryResult::SessionHistoryPage(page) = lookup(target.clone()).unwrap()
-        else {
+        let QueryResult::SessionHistoryPage(page) = lookup(target.clone()).unwrap() else {
             panic!("expected page")
         };
         assert!(
@@ -931,15 +932,12 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         );
         let mut missing = target.clone();
         missing.entry_id = "nonexistent".into();
-        assert_eq!(
-            lookup(missing).unwrap_err().code,
-            octarium_api::ErrorCode::NotFound
-        );
+        assert_eq!(lookup(missing).unwrap_err().code, ErrorCode::NotFound);
         let mut stale = target;
         stale.source_epoch += 1;
         assert_eq!(
             lookup(stale).unwrap_err().code,
-            octarium_api::ErrorCode::HistoryResetRequired
+            ErrorCode::HistoryResetRequired
         );
     }
     let other = connection.select(second.clone()).unwrap();
@@ -1049,7 +1047,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                 result.unwrap();
                 break;
             }
-            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            Err(error) if error.code != ErrorCode::Busy => panic!("poll: {error:?}"),
             _ => (),
         }
         assert!(Instant::now() < deadline);
@@ -1237,7 +1235,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         .submit(GitIntent {
             scope: view.scope.unwrap(),
             generation: view.generation,
-            action: octarium_ui_git::reader::GitAction::Observe,
+            action: GitAction::Observe,
         })
         .unwrap();
     let history = wait_git(&other, |view| {
@@ -1251,7 +1249,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     // Graph history is a negotiated operation on the same leased daemon lane,
     // but must never populate or replace the right drawer's HEAD history.
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery};
-    use octarium_ui_git::reader::GitAction;
+
     std::fs::write(root.join("tracked.txt"), "  base  \n").unwrap();
     git(&["add", "tracked.txt"]);
     git(&[
@@ -1380,10 +1378,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     wait_git(&other, |v| {
         v.status().and_then(|s| s.head.branch.as_deref()) == Some("main")
     });
-    for action in [
-        GitAction::Log(octarium_ui_git::reader::GitLogPage::Latest(1)),
-        GitAction::Observe,
-    ] {
+    for action in [GitAction::Log(GitLogPage::Latest(1)), GitAction::Observe] {
         let reloaded = submit(&view, action);
         assert!(
             !reloaded
@@ -1439,9 +1434,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match denied.poll() {
-            Err(octarium_ui_core::ipc::request::RequestError::Operation(error))
-                if error.code == ErrorCode::Denied =>
-            {
+            Err(RequestError::Operation(error)) if error.code == ErrorCode::Denied => {
                 break;
             }
             Ok(None) => {}
@@ -1466,9 +1459,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match old.poll() {
-            Err(octarium_ui_core::ipc::request::RequestError::Closed(reason))
-                if reason.contains("lease ended") =>
-            {
+            Err(RequestError::Closed(reason)) if reason.contains("lease ended") => {
                 break;
             }
             Ok(None) => {}
@@ -1499,7 +1490,7 @@ fn observed_workspace_fixture() -> (Connection, SpawnedDaemon, WorkspaceKey, tem
 }
 
 fn registered_workspace_fixture(
-    prepare: impl FnOnce(&std::path::Path),
+    prepare: impl FnOnce(&Path),
 ) -> (Connection, SpawnedDaemon, WorkspaceKey, tempfile::TempDir) {
     let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
@@ -1549,9 +1540,6 @@ fn registered_workspace_fixture(
 
 #[test]
 fn prewarmed_detail_can_seed_reading_before_window_demand() {
-    use octarium_api::commands::SessionOpenSource;
-    use octarium_domain::SessionId;
-
     let (_connection, daemon, workspace, directory) = registered_workspace_fixture(|_| {});
     let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();
@@ -1581,16 +1569,12 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
 
     let reader = control.open_workspace_key(workspace.clone()).unwrap();
     let service = reader.backend().identity();
-    let mut controller = octarium_ui_sessions::controller::SessionController::observe_workspace(
-        reader.backend(),
-        workspace,
-        None,
-    )
-    .unwrap();
-    let mut details = octarium_ui_sessions::controller::details::Details::default();
+    let mut controller =
+        SessionController::observe_workspace(reader.backend(), workspace, None).unwrap();
+    let mut details = Details::default();
     let deadline = Instant::now() + Duration::from_secs(10);
     let (_, mut inbox) = octarium_ui_sessions::controller::mailbox::channel();
-    let mut warm = octarium_ui_sessions::controller::details::WarmReadings::default();
+    let mut warm = WarmReadings::default();
     loop {
         controller.poll();
         if let Some(snapshot) = controller.workspace_observation().snapshot {
@@ -1598,7 +1582,7 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
                 snapshot,
                 &reader.detail_workspace(),
                 std::slice::from_ref(&session),
-                std::task::Waker::noop(),
+                Waker::noop(),
             );
             if details.prewarm_details_ready(snapshot, std::slice::from_ref(&session)) {
                 details.admit_prewarmed_details(
@@ -1623,11 +1607,6 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
 
 #[test]
 fn editor_recovers_file_draft_from_a_preexisting_session() {
-    use octarium_api::commands::SessionOpenSource;
-    use octarium_api::{DraftScope, files::FilesClientPersistence};
-    use octarium_domain::files::{DraftSourceState, FileDraft};
-    use octarium_domain::{SessionId, workspace::WorkspaceFileId};
-
     let (connection, daemon, workspace, directory) = registered_workspace_fixture(|_| {});
     let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();
@@ -1654,7 +1633,7 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
                 result.unwrap();
                 break;
             }
-            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+            Err(error) if error.code != ErrorCode::Busy => panic!("{error:?}"),
             _ => {}
         }
         assert!(
@@ -1677,7 +1656,7 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
     let file = WorkspaceFileId::new("existing-draft.txt").unwrap();
     drafts
         .store_file(
-            &octarium_api::identity::FileKey {
+            &FileKey {
                 workspace: workspace.clone(),
                 file: file.clone(),
             },
@@ -1689,7 +1668,7 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
                 text: "retained from existing session".into(),
                 baseline_text: None,
                 baseline_fingerprint: None,
-                line_ending: octarium_domain::files::LineEnding::Lf,
+                line_ending: LineEnding::Lf,
                 source_state: DraftSourceState::Deleted,
             },
         )
@@ -1716,8 +1695,6 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
 
 #[test]
 fn editor_recovers_file_draft_without_an_owning_session() {
-    use octarium_api::{DraftScope, files::FilesClientPersistence};
-    use octarium_domain::workspace::WorkspaceFileId;
     use octarium_ui_files::editor::{EditorAction, EditorIntent};
 
     let (connection, daemon, key, directory) = registered_workspace_fixture(|root| {
@@ -1757,7 +1734,7 @@ fn editor_recovers_file_draft_without_an_owning_session() {
         open_remote_preferences(daemon.control(), &client_dir, key.backend.clone()).unwrap();
     let drafts =
         preferences.file_drafts(DraftScope::new(key.backend.clone(), key.workspace.clone()));
-    let file_key = octarium_api::identity::FileKey {
+    let file_key = FileKey {
         workspace: key.clone(),
         file: file.clone(),
     };
@@ -1846,7 +1823,7 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     connection
         .feature::<WorkspaceHandle>()
         .unwrap()
-        .remove_project(octarium_ui_workspace::snapshot::RemoveProject {
+        .remove_project(RemoveProject {
             request: model.request,
             service: service.clone(),
             project: project.clone(),
@@ -1887,9 +1864,9 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
 
 #[test]
 fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
-    use octarium_ui_workspace::runtime::WorktreeSource as Source;
+    use octarium_ui_workspace::runtime::WorktreeSource;
 
-    fn git(root: &std::path::Path, args: &[&str]) -> String {
+    fn git(root: &Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
             .args(args)
             .current_dir(root)
@@ -1939,7 +1916,7 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
                 .any(|row| row.connected && row.service.as_ref() == Some(&service))
     });
     assert!(model.selected.is_none());
-    let source = Source {
+    let source = WorktreeSource {
         request: model.request,
         service: service.clone(),
         project: model
@@ -1973,10 +1950,6 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
     // Bypass draft admission: both Git checkout operations must be fenced by
     // the daemon, before allocating a managed directory or mutating Git.
     {
-        use octarium_api::git::{GitMutation, GitWorktreeCheckout};
-        use octarium_api::git::{
-            GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
-        };
         use octarium_ui_git::ipc::GitCancellation;
 
         let lane = control.registry_client_at(&service).unwrap();
@@ -2003,19 +1976,16 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         ] {
             let result = workspace
                 .git()
-                .execute(
-                    RemoteGitOperation::Mutate(action),
-                    &GitCancellation::default(),
-                )
+                .execute(GitOperation::Mutate(action), &GitCancellation::default())
                 .unwrap();
-            let RemoteGitResult::Snapshot {
+            let GitOperationResult::Snapshot {
                 mutation: Some(Err(error)),
                 ..
             } = result
             else {
                 panic!("archived project admitted Git checkout creation");
             };
-            assert_eq!(error.code, octarium_api::ErrorCode::Rejected, "{error}");
+            assert_eq!(error.code, ErrorCode::Rejected, "{error}");
         }
         assert!(!explicit.exists());
         assert!(!directory.path().join("data/worktrees").exists());
@@ -2095,15 +2065,13 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
 
 #[test]
 fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
-    use octarium_api::commands::SessionOpenSource;
-
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
     let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();
     let session_key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("hinted-session"),
+        session: SessionId::new("hinted-session"),
     };
     let second = control
         .register_workspace(WireWorkspaceDefinition {
@@ -2138,7 +2106,7 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
                 result.unwrap();
                 break;
             }
-            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            Err(error) if error.code != ErrorCode::Busy => panic!("poll: {error:?}"),
             _ => {
                 assert!(Instant::now() < deadline, "open receipt");
                 thread::sleep(Duration::from_millis(5));
@@ -2175,7 +2143,7 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
     sessions_handle(&connection).set_reading_demand(
         core_loaded.request,
         core_loaded.service.clone(),
-        std::collections::HashSet::new(),
+        HashSet::new(),
         None,
     );
     let reconciled = wait_sessions_scoped(&connection, |scoped| {
@@ -2187,8 +2155,6 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
 
 #[test]
 fn warm_workspace_switch_restores_readings_after_observation() {
-    use octarium_api::commands::SessionOpenSource;
-
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
     let control = daemon.control();
@@ -2214,7 +2180,7 @@ fn warm_workspace_switch_restores_readings_after_observation() {
     ] {
         let session_key = SessionKey {
             workspace: workspace.clone(),
-            session: octarium_domain::SessionId::new(id),
+            session: SessionId::new(id),
         };
         let saved = root.join(format!("{id}.jsonl"));
         let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":root});
@@ -2235,7 +2201,7 @@ fn warm_workspace_switch_restores_readings_after_observation() {
                     result.unwrap();
                     break;
                 }
-                Err(error) if error.code != octarium_api::ErrorCode::Busy => {
+                Err(error) if error.code != ErrorCode::Busy => {
                     panic!("poll: {error:?}")
                 }
                 _ => {
@@ -2410,9 +2376,6 @@ fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
 /// absence instead of an error, and creation completes without reopening it.
 #[test]
 fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
-    use octarium_api::git::{GitInitRequest, GitMutation};
-    use octarium_ui_git::reader::{GitAction, GitPresence};
-
     let (client, _daemon, _workspace, directory) = observed_workspace_fixture();
     // The fixture registers a plain project folder: no repository exists yet.
     let root = directory.path().join("project").canonicalize().unwrap();
@@ -2446,7 +2409,7 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         &probed,
         GitAction::Init(GitInitRequest {
             initial_branch: "trunk".into(),
-            identity: Some(octarium_api::git::GitIdentity {
+            identity: Some(GitIdentity {
                 name: "Onboarding".into(),
                 email: "onboarding@example.invalid".into(),
             }),
@@ -2538,7 +2501,7 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
     git.submit(intent(
         &committed,
         GitAction::Mutate(GitMutation::SetIdentity {
-            identity: octarium_api::git::GitIdentity {
+            identity: GitIdentity {
                 name: "Renamed".into(),
                 email: "renamed@example.invalid".into(),
             },

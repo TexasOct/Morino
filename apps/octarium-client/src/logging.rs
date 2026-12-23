@@ -8,11 +8,16 @@
 
 use std::{process::ExitCode, sync::OnceLock, time::Duration};
 
-use crate::management::FailureKind;
+use octarium_api::{BackendId, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_logging::{
-    BuildInfo, Compilation, EventSpec, FieldKind, FieldSpec, IdentityKind, InitError, Level,
-    LogContext, Logger, LoggingGuard, LoggingOptions, ProcessRole, start as start_logging,
+    BuildInfo, Compilation, EmitOutcome, EventFields, EventSpec, FieldKind, FieldSpec,
+    IdentityKind, InitError, Level, LogContext, Logger, LoggingGuard, LoggingOptions, ProcessRole,
 };
+use octarium_paths::UserPaths;
+use octarium_protocol::ServerIdentity;
+use octarium_ui_kit::design::FeedbackLevel;
+
+use crate::{LinkHealth, management::FailureKind};
 
 mod failure;
 pub(crate) use failure::FailureCause;
@@ -222,7 +227,7 @@ pub(crate) fn history_query(
     older: bool,
     anchored: bool,
     stage: &'static str,
-    code: Option<octarium_api::ErrorCode>,
+    code: Option<ErrorCode>,
     duration: Duration,
 ) {
     if let Some(logger) = logger() {
@@ -338,7 +343,7 @@ pub(crate) fn finish(guard: Option<LoggingGuard>, duration: Duration, code: Exit
 
 fn start() -> Result<LoggingGuard, InitError> {
     debug_assert!(octarium_logging::validate_inventory(INVENTORY).is_ok());
-    start_logging(options())
+    octarium_logging::start(options())
 }
 
 fn options() -> LoggingOptions {
@@ -355,7 +360,7 @@ fn options() -> LoggingOptions {
         .with_process_role(ProcessRole::Client)
         .with_build(build);
     if std::env::var_os("MORINO_LOG_DIR").is_none() {
-        let directory = octarium_paths::UserPaths::discover().logs();
+        let directory = UserPaths::discover().logs();
         if let Ok(selected) = options.clone().with_directory(directory) {
             options = selected;
         }
@@ -397,7 +402,7 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
-pub(crate) fn ui_feedback(level: octarium_ui_kit::design::FeedbackLevel, queued: bool) {
+pub(crate) fn ui_feedback(level: FeedbackLevel, queued: bool) {
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });
         fields.label("severity", level.label());
@@ -428,8 +433,8 @@ pub(crate) fn worker_ready() {
 pub(crate) fn worker_failed(
     stage: &'static str,
     cause: FailureCause,
-    service: Option<&octarium_api::ServiceId>,
-    workspace: Option<&octarium_api::WorkspaceKey>,
+    service: Option<&ServiceId>,
+    workspace: Option<&WorkspaceKey>,
     request: u64,
     elapsed: Duration,
 ) {
@@ -439,20 +444,16 @@ pub(crate) fn worker_failed(
     }
 }
 
-pub(crate) fn heartbeat_degraded(
-    server: &octarium_protocol::ServerIdentity,
-    health: crate::LinkHealth,
-    misses: u32,
-) {
+pub(crate) fn heartbeat_degraded(server: &ServerIdentity, health: LinkHealth, misses: u32) {
     let reason = match health {
-        crate::LinkHealth::Suspect => "pong_timeout",
-        crate::LinkHealth::ControlCongested => "control_admission",
+        LinkHealth::Suspect => "pong_timeout",
+        LinkHealth::ControlCongested => "control_admission",
         _ => return,
     };
     if let Some(logger) = LOGGER.get() {
-        let service = octarium_api::BackendId::parse(server.backend_id.clone())
+        let service = BackendId::parse(server.backend_id.clone())
             .ok()
-            .map(|backend| octarium_api::ServiceId {
+            .map(|backend| ServiceId {
                 backend,
                 epoch: server.epoch.0,
             });
@@ -468,8 +469,8 @@ pub(crate) fn heartbeat_degraded(
 
 fn failure_context(
     logger: &Logger,
-    service: Option<&octarium_api::ServiceId>,
-    workspace: Option<&octarium_api::WorkspaceKey>,
+    service: Option<&ServiceId>,
+    workspace: Option<&WorkspaceKey>,
     request: u64,
 ) -> LogContext {
     let mut context = LogContext::new();
@@ -505,7 +506,7 @@ fn emit_worker_failure(
     stage: &'static str,
     cause: FailureCause,
     elapsed: Duration,
-) -> octarium_logging::EmitOutcome {
+) -> EmitOutcome {
     logger.emit(&CLIENT_WORKER_FAILED, context, |fields| {
         fields
             .label("stage", stage)
@@ -534,7 +535,7 @@ fn emit_worker_failure(
     })
 }
 
-fn emit(spec: &'static EventSpec, fields: impl FnOnce(&mut octarium_logging::EventFields)) {
+fn emit(spec: &'static EventSpec, fields: impl FnOnce(&mut EventFields)) {
     if let Some(logger) = LOGGER.get() {
         logger.emit(spec, &LogContext::new(), fields);
     }

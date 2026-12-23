@@ -6,7 +6,10 @@
 //! path kills that group before reaping.
 use std::{
     io,
+    os::unix::process::ExitStatusExt,
     pin::Pin,
+    process::ExitStatus,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -96,7 +99,7 @@ impl AsyncRead for PipeStderr {
 enum ProcessBacking {
     Local(Child),
     #[cfg(unix)]
-    Supervised(std::sync::Arc<dyn HostedProcess>),
+    Supervised(Arc<dyn HostedProcess>),
 }
 
 pub(crate) struct Process {
@@ -158,7 +161,7 @@ impl Process {
         let stdio = host.spawn_pipes(spec).map_err(io::Error::other)?;
         Ok((
             Self {
-                backing: ProcessBacking::Supervised(std::sync::Arc::from(stdio.process)),
+                backing: ProcessBacking::Supervised(Arc::from(stdio.process)),
                 reaped: false,
             },
             PipeStdin::Supervised(into_async_file(stdio.stdin)?),
@@ -174,7 +177,7 @@ impl Process {
         let stdio = adopted.stdio;
         Ok((
             Self {
-                backing: ProcessBacking::Supervised(std::sync::Arc::from(stdio.process)),
+                backing: ProcessBacking::Supervised(Arc::from(stdio.process)),
                 reaped: false,
             },
             PipeStdin::Supervised(into_async_file(stdio.stdin)?),
@@ -222,7 +225,7 @@ impl Process {
         }
     }
 
-    pub async fn reap(&mut self) -> io::Result<std::process::ExitStatus> {
+    pub async fn reap(&mut self) -> io::Result<ExitStatus> {
         if let ProcessBacking::Local(_) = &self.backing {
             self.terminate();
         }
@@ -236,18 +239,18 @@ impl Process {
             ProcessBacking::Supervised(hosted) => {
                 if hosted.is_handoff() {
                     self.reaped = true;
-                    use std::os::unix::process::ExitStatusExt;
-                    return Ok(std::process::ExitStatus::from_raw(0));
+
+                    return Ok(ExitStatus::from_raw(0));
                 }
-                let hosted = std::sync::Arc::clone(hosted);
+                let hosted = Arc::clone(hosted);
                 let code = tokio::task::spawn_blocking(move || hosted.close(500))
                     .await
                     .ok()
                     .flatten()
                     .unwrap_or(0);
                 self.reaped = true;
-                use std::os::unix::process::ExitStatusExt;
-                Ok(std::process::ExitStatus::from_raw(code << 8))
+
+                Ok(ExitStatus::from_raw(code << 8))
             }
         }
     }

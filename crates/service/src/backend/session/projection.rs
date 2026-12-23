@@ -1,31 +1,35 @@
 //! Correlated attached settings reads. Transport admission never confirms selection.
-use std::time::Instant;
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use octarium_agent_protocol::{
-    AgentResponse as RpcResponse, HistoryAnchor, ResponsePayload, SessionIntent,
+    AgentObservation, AgentResponse, AgentRuntimeHost, AttachHistoryMode, Capability,
+    HistoryAnchor, ResponsePayload, SessionIntent, SessionRecoverySupport, SessionSelection,
+    SettingsDiscovery,
 };
 use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
+use octarium_domain::{
+    ActivityState, HistoryApplyMode, HistoryEffect, RuntimeState, SessionId,
+    session::history::SessionEntryKind,
+};
+use octarium_sessions::{
+    SettingsFailureKind, SettingsStage,
+    resource::settings::DeferredSettingsRead,
+    service::{CommandAttemptError, ExecutionFeedback},
+};
 
 use crate::backend::LocalBackendWorker;
-use crate::domain::HistoryApplyMode;
-use crate::domain::HistoryEffect;
-use crate::domain::RuntimeState;
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use crate::sessions::SettingsStage;
-use crate::sessions::resource::settings::DeferredSettingsRead;
-use crate::sessions::service::CommandAttemptError;
-use crate::sessions::service::ExecutionFeedback;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Receipt-less observations share identity and revision fences, but never
     /// participate in the correlated settings-operation completion protocol.
     pub(in crate::backend) fn project_observed_selection_changed(
         &mut self,
         id: &SessionId,
         generation: u64,
-        selection: octarium_agent_protocol::SessionSelection,
+        selection: SessionSelection,
     ) -> bool {
         // Only adapters supplying complete discovered facts use this channel.
         if selection.settings.is_none() {
@@ -57,11 +61,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return true;
         }
         if let Some(path) = selection.session_file.as_ref()
-            && let Err(detail) = self.state.services.runtime.confirm_native_source(
-                id,
-                generation,
-                std::path::Path::new(path),
-            )
+            && let Err(detail) =
+                self.state
+                    .services
+                    .runtime
+                    .confirm_native_source(id, generation, Path::new(path))
         {
             self.state.services.runtime.quarantine(id, generation);
             self.fail_settings_projection(id, detail.clone());
@@ -91,9 +95,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(&key.session)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            });
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session);
         let result = self.refresh_attached_settings(key)?;
         if let Some(generation) = self.state.services.runtime.generation(&key.session) {
             let context = self.state.sessions.sessions[&key.session].settings.context;
@@ -379,13 +381,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .negotiated_recovery(id)
-            .map(octarium_agent_protocol::SessionRecoverySupport::attach_history_mode);
+            .map(SessionRecoverySupport::attach_history_mode);
         let no_replay_runtime = matches!(
             attach_mode,
-            Some(
-                octarium_agent_protocol::AttachHistoryMode::NoReplayResume
-                    | octarium_agent_protocol::AttachHistoryMode::AdoptedLiveProcess
-            )
+            Some(AttachHistoryMode::NoReplayResume | AttachHistoryMode::AdoptedLiveProcess)
         );
         let force_full = if no_replay_runtime {
             self.state.sessions.sessions.get(id).is_some_and(|r| {
@@ -459,7 +458,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: impl Into<RpcResponse>,
+        response: impl Into<AgentResponse>,
     ) -> bool {
         self.project_observed_session_response(id, generation, response.into(), None)
     }
@@ -467,8 +466,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: RpcResponse,
-        observation: Option<&octarium_agent_protocol::AgentObservation>,
+        response: AgentResponse,
+        observation: Option<&AgentObservation>,
     ) -> bool {
         let logger = self.state.services.runtime.logger().cloned();
         let rejected = |reason, command: &str| {
@@ -692,9 +691,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(request)
             {
                 activity.state = if response.success {
-                    crate::domain::ActivityState::Succeeded
+                    ActivityState::Succeeded
                 } else {
-                    crate::domain::ActivityState::Failed
+                    ActivityState::Failed
                 };
                 activity.latest = response.output.clone();
                 if let ResponsePayload::Bash { blocks } = &response.payload {
@@ -707,7 +706,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if current && kind == "get_state" && response.success {
             let typed_file = match &response.payload {
                 ResponsePayload::Selection(Ok(snapshot)) => {
-                    snapshot.session_file.as_ref().map(std::path::PathBuf::from)
+                    snapshot.session_file.as_ref().map(PathBuf::from)
                 }
                 _ => None,
             };
@@ -759,7 +758,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let (name, file) = if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
                 (
                     Some(snapshot.session_name.clone()),
-                    snapshot.session_file.as_ref().map(std::path::PathBuf::from),
+                    snapshot.session_file.as_ref().map(PathBuf::from),
                 )
             } else {
                 let metadata = response.selection_metadata.as_ref();
@@ -847,13 +846,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .services
                     .runtime
                     .negotiated_recovery(id)
-                    .map(octarium_agent_protocol::SessionRecoverySupport::attach_history_mode);
+                    .map(SessionRecoverySupport::attach_history_mode);
                 let no_replay_runtime = matches!(
                     attach_mode,
-                    Some(
-                        octarium_agent_protocol::AttachHistoryMode::NoReplayResume
-                            | octarium_agent_protocol::AttachHistoryMode::AdoptedLiveProcess
-                    )
+                    Some(AttachHistoryMode::NoReplayResume | AttachHistoryMode::AdoptedLiveProcess)
                 );
                 let preserve_without_replay = current
                     && !recovering
@@ -899,10 +895,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     };
                     if let Some(resource) = self.state.sessions.get_mut(id) {
                         for entry in &batch.entries {
-                            if let crate::domain::session::history::SessionEntryKind::Message(
-                                message,
-                            ) = &entry.kind
-                            {
+                            if let SessionEntryKind::Message(message) = &entry.kind {
                                 resource.cache_first_message(message);
                             }
                         }
@@ -925,7 +918,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             opening.needs_full_reconciliation = false;
                             if matches!(
                                 opening.reading,
-                                Some(crate::backend::lifecycle::ColdReadingState::DurableWindow(_))
+                                Some(crate::backend::lifecycle::ColdReadingState::DurableWindow(
+                                    _
+                                ))
                             ) {
                                 opening.reading = None;
                             }
@@ -978,7 +973,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
                 if let Some(op) = settings.operation.as_mut() {
                     op.stage = SettingsStage::Synchronizing;
-                    op.deadline = Instant::now() + std::time::Duration::from_secs(30);
+                    op.deadline = Instant::now() + Duration::from_secs(30);
                 }
                 if kind == "set_model" {
                     match response.payload {
@@ -1005,9 +1000,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .session_profile(id)
                     .as_ref()
                     .is_none_or(|profile| {
-                        profile
-                            .capabilities()
-                            .supports(octarium_agent_protocol::Capability::ThinkingLevels)
+                        profile.capabilities().supports(Capability::ThinkingLevels)
                     });
                 let model_required = self
                     .state
@@ -1017,9 +1010,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .as_ref()
                     .is_none_or(|profile| {
                         let capabilities = profile.capabilities();
-                        capabilities.supports(octarium_agent_protocol::Capability::ModelSwitch)
-                            || capabilities
-                                .supports(octarium_agent_protocol::Capability::ThinkingLevels)
+                        capabilities.supports(Capability::ModelSwitch)
+                            || capabilities.supports(Capability::ThinkingLevels)
                     });
                 let selection = match response.payload {
                     ResponsePayload::Selection(result) => result,

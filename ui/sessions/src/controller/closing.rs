@@ -6,9 +6,10 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
-    SessionKey, WorkspaceKey,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
+    ServiceId, SessionKey, WorkspaceKey,
     identity::{PreparationToken, RuntimeLease},
+    requests::PREPARATION_ADMISSION_BUDGET,
 };
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
@@ -213,11 +214,7 @@ fn ambiguous(code: ErrorCode) -> bool {
 /// cannot have executed teardown. Commit prefers the handle's structured
 /// pre-execution settlement proof (`settled_without_effect`) over error detail,
 /// falling back to the un-scoped wire refusal only when crossing IPC.
-fn terminal_ambiguous(
-    phase: &Phase,
-    settled_without_effect: bool,
-    error: &octarium_api::BackendError,
-) -> bool {
+fn terminal_ambiguous(phase: &Phase, settled_without_effect: bool, error: &BackendError) -> bool {
     if settled_without_effect
         || (error.code == ErrorCode::DeadlineExceeded
             && (*phase == Phase::Preparing
@@ -289,8 +286,7 @@ impl Closes {
                 session: key.clone(),
                 incarnation,
                 lease: lease.clone(),
-                admission_deadline: Instant::now()
-                    + octarium_api::requests::PREPARATION_ADMISSION_BUDGET,
+                admission_deadline: Instant::now() + PREPARATION_ADMISSION_BUDGET,
             })
             .map_err(|e| crate::controller::error_copy::user_facing_error_summary(&e))?;
         self.closing_sessions.push(SessionClose {
@@ -313,9 +309,7 @@ impl Closes {
     }
     fn poll_closes_with(
         &mut self,
-        mut poll: impl FnMut(
-            &SessionClose,
-        ) -> Result<RequestPoll<CommandResult>, octarium_api::BackendError>,
+        mut poll: impl FnMut(&SessionClose) -> Result<RequestPoll<CommandResult>, BackendError>,
         mut refresh: impl FnMut(&WorkspaceKey, &ServiceId),
     ) {
         let authorities = &self.close_workspaces;
@@ -791,9 +785,7 @@ mod tests {
             ErrorCode::DeadlineExceeded,
             "preparation admission deadline exceeded",
         );
-        error.resource = Some(Box::new(
-            octarium_api::identity::ResourceKey::Session(key()),
-        ));
+        error.resource = Some(Box::new(ResourceKey::Session(key())));
         assert!(terminal_ambiguous(&Phase::Committing, false, &error));
         assert!(!terminal_ambiguous(&Phase::Preparing, false, &error));
         assert!(!terminal_ambiguous(&Phase::Committing, true, &error));

@@ -1,15 +1,24 @@
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::{
+    AgentRuntimeHost, AvailableModel, ModelIdentity, SessionSelection, SettingsDiscovery,
+};
 use octarium_api::{
     BackendError, ErrorCode, SessionReadState,
-    identity::{ResourceKey, ServiceId, SessionKey},
-    snapshots::SessionSnapshot,
+    commands::{ModelChoice, ThinkingChoice},
+    identity::{ExtensionRequestVersion, ResourceKey, RuntimeLease, ServiceId, SessionKey},
+    queries::SessionCommand,
+    snapshots::{
+        EditorTextObservation, InputCapabilities, ModelOption, OpeningSnapshot, SelectedModel,
+        Selection, SessionCommandInventory, SessionSettingsAvailability, SessionSnapshot,
+        SettingsSnapshot,
+    },
 };
+use octarium_domain::{RuntimeState, SessionId};
+use octarium_sessions::{self as sessions, resource::SessionResource};
+use serde_json::Value;
 
 use super::{session::settings::project_settings_controls, worker::LocalBackendWorker};
-use crate::domain::SessionId;
-use crate::sessions::resource::SessionResource;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(super) fn session_snapshot(
         &self,
         key: &SessionKey,
@@ -33,14 +42,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         snapshot.input_capabilities = self.input_capabilities(&key.session);
         self.decorate_cold_reading(&key.session, &mut snapshot);
         snapshot.read_state = self.session_read_state(&key.session, &snapshot.conversation);
+        if matches!(
+            snapshot.read_state.unread,
+            octarium_api::UnreadCount::Count(0)
+        ) {
+            snapshot.summary.unread_activity = false;
+        }
         self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)
     }
 
-    pub(crate) fn input_capabilities(
-        &self,
-        id: &SessionId,
-    ) -> Option<octarium_api::snapshots::InputCapabilities> {
+    pub(crate) fn input_capabilities(&self, id: &SessionId) -> Option<InputCapabilities> {
         use octarium_agent_protocol::Capability;
         self.state
             .services
@@ -48,7 +60,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .session_profile(id)
             .map(|profile| {
                 let capabilities = profile.capabilities();
-                octarium_api::snapshots::InputCapabilities::new(
+                InputCapabilities::new(
                     capabilities.supports(Capability::QueueSteering),
                     capabilities.supports(Capability::QueueFollowUp),
                     capabilities.supports(Capability::Compaction),
@@ -62,19 +74,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })
     }
 
-    pub(crate) fn decorate_agent_settings(
-        &self,
-        id: &SessionId,
-        settings: &mut octarium_api::snapshots::SettingsSnapshot,
-    ) {
+    pub(crate) fn decorate_agent_settings(&self, id: &SessionId, settings: &mut SettingsSnapshot) {
         settings.session_settings_required = self
             .state
             .services
             .runtime()
             .session_profile(id)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            });
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session);
         if let Some(directory) = self.state.services.runtime().agent_directory() {
             settings.agent = directory.key(id).ok().map(|key| key.as_str().to_owned());
             settings.agents = directory.descriptors();
@@ -103,9 +109,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         };
         let resource = self.state.sessions.get(id);
         let starting = self.state.services.runtime.start_reservation(id).is_some()
-            || resource.is_some_and(|resource| {
-                resource.runtime_state() == &crate::domain::RuntimeState::Starting
-            });
+            || resource.is_some_and(|resource| resource.runtime_state() == &RuntimeState::Starting);
         project_settings_controls(
             settings,
             self.input_capabilities(id),
@@ -137,9 +141,9 @@ pub fn session_snapshot(
     resource: &SessionResource,
     key: &SessionKey,
     service: &ServiceId,
-    opening: Option<octarium_api::snapshots::OpeningSnapshot>,
-    extension_request_version: Option<octarium_api::identity::ExtensionRequestVersion>,
-    editor_text: Option<octarium_api::snapshots::EditorTextObservation>,
+    opening: Option<OpeningSnapshot>,
+    extension_request_version: Option<ExtensionRequestVersion>,
+    editor_text: Option<EditorTextObservation>,
     transition_prepared: bool,
 ) -> SessionSnapshot {
     SessionSnapshot {
@@ -153,12 +157,12 @@ pub fn session_snapshot(
         permissions: resource.permissions().to_vec(),
         permission_timeout: resource.permission_timeout().cloned(),
         commands: resource.command_inventory().map(|inventory| {
-            octarium_api::snapshots::SessionCommandInventory::new(
+            SessionCommandInventory::new(
                 resource.command_inventory_version(),
                 inventory
                     .commands
                     .iter()
-                    .map(|command| octarium_api::queries::SessionCommand {
+                    .map(|command| SessionCommand {
                         name: command.name.clone(),
                         description: command.description.clone(),
                         input_hint: command.input_hint.clone(),
@@ -190,9 +194,9 @@ pub(crate) fn settings_snapshot(
     resource: &SessionResource,
     key: &SessionKey,
     service: &ServiceId,
-) -> octarium_api::snapshots::SettingsSnapshot {
+) -> SettingsSnapshot {
     let settings = &resource.settings;
-    octarium_api::snapshots::SettingsSnapshot {
+    SettingsSnapshot {
         controls: Default::default(),
         agent: None,
         project_agent: None,
@@ -200,17 +204,14 @@ pub(crate) fn settings_snapshot(
         agents: Vec::new(),
         local: settings.local.as_ref().map(selection_from_snapshot),
         recorded_model: settings.recorded_model().map(model_choice),
-        recorded: settings
-            .recorded
-            .as_ref()
-            .map(|recorded| octarium_api::snapshots::Selection {
-                model: recorded.model.as_ref().map(model_choice),
-                selected_model: None,
-                thinking: recorded
-                    .thinking
-                    .as_ref()
-                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned())),
-            }),
+        recorded: settings.recorded.as_ref().map(|recorded| Selection {
+            model: recorded.model.as_ref().map(model_choice),
+            selected_model: None,
+            thinking: recorded
+                .thinking
+                .as_ref()
+                .map(|level| ThinkingChoice(level.as_str().to_owned())),
+        }),
         confirmed: settings
             .runtime_confirmed
             .then_some(settings.confirmed.as_ref())
@@ -220,7 +221,7 @@ pub(crate) fn settings_snapshot(
             .runtime_confirmed
             .then(|| resource.runtime_generation())
             .flatten()
-            .map(|generation| octarium_api::identity::RuntimeLease {
+            .map(|generation| RuntimeLease {
                 service: service.clone(),
                 session: key.clone(),
                 generation,
@@ -233,7 +234,7 @@ pub(crate) fn settings_snapshot(
             .flatten()
             .and_then(|selection| selection.settings.as_ref())
             .map(|facts| {
-                octarium_api::snapshots::SessionSettingsAvailability::new(
+                SessionSettingsAvailability::new(
                     facts.revision,
                     facts.model_available,
                     facts.thinking_available,
@@ -261,7 +262,7 @@ pub(crate) fn settings_snapshot(
                 option.levels = levels
                     .into_iter()
                     .flatten()
-                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned()))
+                    .map(|level| ThinkingChoice(level.as_str().to_owned()))
                     .collect();
                 option
             })
@@ -270,16 +271,16 @@ pub(crate) fn settings_snapshot(
         levels: settings
             .levels
             .iter()
-            .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned()))
+            .map(|level| ThinkingChoice(level.as_str().to_owned()))
             .collect(),
         pending: settings.operation.is_some(),
         operation: settings.operation.as_ref().map(|operation| {
             use octarium_api::snapshots::{SettingsProgress, SettingsStage};
             SettingsProgress {
                 stage: match operation.stage {
-                    crate::sessions::SettingsStage::Loading => SettingsStage::Loading,
-                    crate::sessions::SettingsStage::Setting => SettingsStage::Setting,
-                    crate::sessions::SettingsStage::Synchronizing => SettingsStage::Synchronizing,
+                    sessions::SettingsStage::Loading => SettingsStage::Loading,
+                    sessions::SettingsStage::Setting => SettingsStage::Setting,
+                    sessions::SettingsStage::Synchronizing => SettingsStage::Synchronizing,
                 },
                 state_done: operation.state_done,
                 levels_done: operation.levels_done,
@@ -291,7 +292,7 @@ pub(crate) fn settings_snapshot(
         catalog_loaded: settings.catalog_loaded,
         catalog_error: settings.catalog_error.clone(),
         failure: settings.failure.as_ref().map(|failure| {
-            use crate::sessions::SettingsFailureKind;
+            use octarium_sessions::SettingsFailureKind;
             let code = match failure.kind {
                 SettingsFailureKind::Read => ErrorCode::ReadFailed,
                 SettingsFailureKind::Rejected => ErrorCode::Rejected,
@@ -306,48 +307,38 @@ pub(crate) fn settings_snapshot(
     }
 }
 
-pub(in crate::backend) fn selection_from_snapshot(
-    selection: &octarium_agent_protocol::SessionSelection,
-) -> octarium_api::snapshots::Selection {
-    octarium_api::snapshots::Selection {
+pub(in crate::backend) fn selection_from_snapshot(selection: &SessionSelection) -> Selection {
+    Selection {
         model: selection.model.as_ref().map(model_choice_from_available),
-        selected_model: selection.model.as_ref().map(|model| {
-            octarium_api::snapshots::SelectedModel {
-                identity: model_choice_from_available(model),
-                name: model.name.clone(),
-                reasoning: model.reasoning,
-                context_window: model_context_window(model),
-            }
+        selected_model: selection.model.as_ref().map(|model| SelectedModel {
+            identity: model_choice_from_available(model),
+            name: model.name.clone(),
+            reasoning: model.reasoning,
+            context_window: model_context_window(model),
         }),
         thinking: selection
             .thinking_level
             .as_ref()
-            .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned())),
+            .map(|level| ThinkingChoice(level.as_str().to_owned())),
     }
 }
 
-fn model_choice(
-    model: &octarium_agent_protocol::ModelIdentity,
-) -> octarium_api::commands::ModelChoice {
-    octarium_api::commands::ModelChoice {
+fn model_choice(model: &ModelIdentity) -> ModelChoice {
+    ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
     }
 }
 
-fn model_choice_from_available(
-    model: &octarium_agent_protocol::AvailableModel,
-) -> octarium_api::commands::ModelChoice {
-    octarium_api::commands::ModelChoice {
+fn model_choice_from_available(model: &AvailableModel) -> ModelChoice {
+    ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
     }
 }
 
-pub(in crate::backend) fn model_option(
-    model: &octarium_agent_protocol::AvailableModel,
-) -> octarium_api::snapshots::ModelOption {
-    octarium_api::snapshots::ModelOption {
+pub(in crate::backend) fn model_option(model: &AvailableModel) -> ModelOption {
+    ModelOption {
         supports_image_input: model.supports_image_input(),
         identity: model_choice_from_available(model),
         name: model.name.clone(),
@@ -359,9 +350,6 @@ pub(in crate::backend) fn model_option(
     }
 }
 
-fn model_context_window(model: &octarium_agent_protocol::AvailableModel) -> Option<u64> {
-    model
-        .metadata
-        .get("contextWindow")
-        .and_then(serde_json::Value::as_u64)
+fn model_context_window(model: &AvailableModel) -> Option<u64> {
+    model.metadata.get("contextWindow").and_then(Value::as_u64)
 }

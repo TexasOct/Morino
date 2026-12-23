@@ -1,12 +1,19 @@
-use std::time::Instant;
+use std::{sync::atomic::Ordering, time::Instant};
 
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::{
-    CommandResult,
+    CommandResult, RequestHandle, RequestId, SubscriptionPoll,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
+    events::BackendEvent,
     identity::{QueueItemId, RuntimeLease, SessionKey},
+    snapshots::SessionSnapshot,
 };
+use octarium_domain::session::PromptImage;
+use octarium_pi::{process::RuntimeEventKind, protocol::PiEvent};
+use serde_json::Value;
 
 use super::*;
+use crate::{OUTCOME_CAPACITY, backend::queue::RecoveryOwner};
 
 mod resume;
 
@@ -127,7 +134,7 @@ fn typed_queue_waiting_admission_rechecks_inventory_after_poll() {
         .get_mut(&key.session)
         .unwrap()
         .apply_session_event(
-            (crate::pi::protocol::PiEvent::QueueUpdate {
+            (PiEvent::QueueUpdate {
                 steering: vec!["foreign".into()],
                 follow_up: vec!["same".into(), "same".into()],
             })
@@ -168,7 +175,7 @@ fn d_queue(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
         h.drain_runtime();
         assert!(matches!(
             command.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+            RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
         ));
         let request = h.issued("prompt");
         h.reply(
@@ -272,12 +279,12 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
         h.worker.state.services.runtime.lease(&key.session),
         Some(lease.clone())
     );
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(concat!(
+    let oracle: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../test-support/src/fixtures/d-unknown-replay-recovery.json"
     )))
     .unwrap();
-    let images = |images: &[octarium_domain::session::PromptImage]| {
+    let images = |images: &[PromptImage]| {
         images.iter().map(|i| serde_json::json!({"mime_type":i.mime_type,"data":&*i.data,"display_name":i.display_name})).collect::<Vec<_>>()
     };
     let flight_oracle = serde_json::json!({"text":flying.text,"mode":format!("{:?}",flying.mode),"image_count":flying.image_count,"mutable":flying.mutable,"images":images(&retained.images)});
@@ -636,14 +643,14 @@ fn d6_full_reconciliation_reservation_refuses_actual_clear_before_transport() {
     let (key, lease, ids) = d_queue(&mut h);
     // Capacity fixture only: these ledger entries do not claim accepted native
     // work. The operation below still uses actual public admission/transport.
-    for sequence in 0..crate::OUTCOME_CAPACITY as u64 {
+    for sequence in 0..OUTCOME_CAPACITY as u64 {
         h.worker
             .state
             .queue
             .queue_reconciliation
             .reserve(
-                crate::backend::queue::RecoveryOwner {
-                    operation: octarium_api::RequestId {
+                RecoveryOwner {
+                    operation: RequestId {
                         service: lease.service.clone(),
                         sequence: u64::MAX - sequence,
                     },
@@ -906,7 +913,6 @@ fn d6_fresh_stop_waits_without_clear_and_retains_its_expired_abort_receipt() {
 
 #[test]
 fn host_fifo_fresh_stop_overlaps_the_original_dispatch_hold_until_abort_settles() {
-    use std::sync::atomic::Ordering;
     let mut h = harness();
     let (key, lease, ids) = d_queue(&mut h);
     let held = {
@@ -965,7 +971,6 @@ fn host_fifo_fresh_stop_overlaps_the_original_dispatch_hold_until_abort_settles(
 
 #[test]
 fn host_fifo_expired_successor_releases_only_its_own_dispatch_hold() {
-    use std::sync::atomic::Ordering;
     let mut h = harness();
     let (key, lease, ids) = d_queue(&mut h);
     let held = {
@@ -1076,7 +1081,7 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
         h.drain_runtime();
         assert!(matches!(
             send.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+            RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
         ));
         let request = h.issued("prompt");
         h.reply(
@@ -1121,16 +1126,16 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
     )
 }
 
-fn update(h: &mut Harness, key: &SessionKey, generation: u64, raw: serde_json::Value) {
+fn update(h: &mut Harness, key: &SessionKey, generation: u64, raw: Value) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
-fn snapshot(h: &mut Harness, key: &SessionKey) -> octarium_api::snapshots::SessionSnapshot {
+fn snapshot(h: &mut Harness, key: &SessionKey) -> SessionSnapshot {
     let query = h
         .backend
         .handle()
@@ -1144,9 +1149,8 @@ fn snapshot(h: &mut Harness, key: &SessionKey) -> octarium_api::snapshots::Sessi
     };
     *s
 }
-fn receipt(handle: &octarium_api::RequestHandle<octarium_api::CommandResult>) -> QueueItemReceipt {
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::QueueItemChanged(r))) =
-        handle.try_poll().unwrap()
+fn receipt(handle: &RequestHandle<CommandResult>) -> QueueItemReceipt {
+    let RequestPoll::Ready(Ok(CommandResult::QueueItemChanged(r))) = handle.try_poll().unwrap()
     else {
         panic!("item receipt");
     };
@@ -1157,7 +1161,7 @@ fn begin(
     lease: &RuntimeLease,
     item: &QueueItemId,
     action: QueueItemAction,
-) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
+) -> RequestHandle<CommandResult> {
     let command = h
         .backend
         .handle()
@@ -1222,7 +1226,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
         let (key, lease, ids) = queued(&mut h);
         let subscription = h.backend.handle().snapshot_subscribe(vec![], None).unwrap();
         let before = h.command_count("prompt");
-        let command = begin(&mut h, &lease, &ids[2], action);
+        let command = begin(&mut h, &lease, &ids[2], action.clone());
         assert!(snapshot(&mut h, &key).queue.iter().all(|p| !p.mutable));
         clear(&mut h, &key, &lease);
         let count = if action == QueueItemAction::Priority {
@@ -1295,7 +1299,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
             else {
                 panic!("retained terminal item outcome");
             };
-            let octarium_api::CommandResult::QueueItemChanged(retained) = *terminal else {
+            let CommandResult::QueueItemChanged(retained) = *terminal else {
                 panic!("retained item receipt");
             };
             assert_eq!(retained.operation, result.operation);
@@ -1304,10 +1308,8 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
             assert_eq!(retained.disposition, result.disposition);
         }
         let mut observed = false;
-        while let octarium_api::SubscriptionPoll::Event(e) =
-            subscription.subscription.try_poll().unwrap()
-        {
-            if let octarium_api::events::BackendEvent::SessionChanged(s) = e.value {
+        while let SubscriptionPoll::Event(e) = subscription.subscription.try_poll().unwrap() {
+            if let BackendEvent::SessionChanged(s) = e.value {
                 observed |= s.queue.iter().any(|p| !p.mutable);
             }
         }
@@ -1328,7 +1330,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
             h.drain_runtime();
             assert!(matches!(
                 send.try_poll().unwrap(),
-                RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+                RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
             ));
             let request = h.issued("prompt");
             h.reply(
@@ -1624,10 +1626,10 @@ fn typed_item_exit_keeps_unsent_recovery_and_never_replays_accepted_unknown_flig
     let command = begin(&mut h, &lease, &ids[2], QueueItemAction::Edit);
     clear(&mut h, &key, &lease);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
+        kind: RuntimeEventKind::Exited { code: Some(1) },
     });
     h.drain_runtime();
     let result = receipt(&command);
@@ -1657,7 +1659,7 @@ fn typed_item_pending_original_prompt_blocks_mutation_until_its_genuine_receipt_
     h.drain_runtime();
     assert!(matches!(
         send.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
     ));
     let queued = h.issued("prompt");
     h.reply(
@@ -1879,4 +1881,145 @@ fn typed_item_stop_abort_failure_is_retained_with_exact_recovery() {
         receipt(&command).error.as_ref().unwrap().code,
         ErrorCode::Rejected
     );
+}
+
+#[test]
+fn replace_text_edits_in_place_preserving_slot_and_images_and_rejects_empty() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    let command = begin(
+        &mut h,
+        &lease,
+        &ids[1],
+        QueueItemAction::ReplaceText {
+            text: "  edited middle  ".into(),
+        },
+    );
+    clear(&mut h, &key, &lease);
+    let mut texts = Vec::new();
+    for (index, expected_id) in ids.iter().enumerate() {
+        let replay = h.issued("prompt");
+        let wire = h
+            .trace
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|(_, id, _)| id == &replay)
+            .unwrap()
+            .2
+            .clone();
+        texts.push(wire["message"].as_str().unwrap().to_owned());
+        assert_eq!(
+            wire["images"][0],
+            serde_json::json!({"type":"image","data":"YWJj","mimeType":"image/png"})
+        );
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(inventory[index].0, *expected_id);
+    }
+    let result = receipt(&command);
+    assert_eq!(result.disposition, QueueItemDisposition::Applied);
+    assert!(result.recovery.is_empty());
+    assert_eq!(texts, ["same", "edited middle", "same"]);
+
+    // Reject whitespace-only text when the queued item has no images.
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "typed-items-empty-check");
+    h.settle_attached_settings(&key);
+    let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
+    let first = h.issued("prompt");
+    h.reply(&key, lease.generation, &first, true, None);
+    let api = h.backend.handle();
+    let send = api
+        .command(Command::PromptWithImages {
+            session: key.clone(),
+            text: "plain".into(),
+            images: vec![],
+            mode: PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    h.drain_runtime();
+    assert!(matches!(
+        send.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+    ));
+    let request = h.issued("prompt");
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    update(
+        &mut h,
+        &key,
+        lease.generation,
+        serde_json::json!({"type":"queue_update","steering":[],"followUp":["plain"]}),
+    );
+    let item = snapshot(&mut h, &key).queue[0].item.clone();
+    let refused = api
+        .command(Command::ChangeQueueItem {
+            lease,
+            item,
+            action: QueueItemAction::ReplaceText { text: "   ".into() },
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        refused.try_poll().unwrap(),
+        RequestPoll::Ready(Err(e)) if e.code == ErrorCode::InvalidInput
+    ));
+}
+
+#[test]
+fn move_up_and_move_down_reorder_within_lane_and_refuse_boundaries() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    let api = h.backend.handle();
+    for (item, action) in [
+        (&ids[0], QueueItemAction::MoveUp),
+        (&ids[0], QueueItemAction::MoveDown),
+        (&ids[1], QueueItemAction::MoveUp),
+        (&ids[2], QueueItemAction::MoveDown),
+    ] {
+        let refused = api
+            .command(Command::ChangeQueueItem {
+                lease: lease.clone(),
+                item: item.clone(),
+                action,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(
+            refused.try_poll().unwrap(),
+            RequestPoll::Ready(Err(e)) if e.code == ErrorCode::StaleRevision
+        ));
+    }
+    let move_up = begin(&mut h, &lease, &ids[2], QueueItemAction::MoveUp);
+    clear(&mut h, &key, &lease);
+    let expected = [ids[0].clone(), ids[2].clone(), ids[1].clone()];
+    for (index, expected_id) in expected.iter().enumerate() {
+        let replay = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(inventory[index].0, *expected_id);
+    }
+    assert_eq!(receipt(&move_up).disposition, QueueItemDisposition::Applied);
 }

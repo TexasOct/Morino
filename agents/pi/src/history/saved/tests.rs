@@ -1,7 +1,7 @@
-use serde_json::json;
+use octarium_domain::{ConversationState, HistoryApplyMode, SessionId};
+use serde_json::{Value, json};
 
 use super::read_saved_history;
-use crate::domain::{ConversationState, HistoryApplyMode, SessionId};
 
 #[test]
 fn saved_history_retains_all_entries_but_settings_follow_active_ancestry() {
@@ -57,7 +57,7 @@ fn saved_candidates_keep_the_physical_answer_and_preceding_marker_until_catalog_
         json!({"type":"session","version":3,"id":"s","cwd":"/workspace"}),
         json!({"type":"model_change","id":"marker","parentId":null,"provider":"router","modelId":"auto"}),
     ];
-    let read = |records: &[serde_json::Value]| {
+    let read = |records: &[Value]| {
         std::fs::write(
             &file,
             records.iter().map(|v| format!("{v}\n")).collect::<String>(),

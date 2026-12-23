@@ -3,19 +3,26 @@
 //! Previews are producer-owned; a fenced completion is required before a result is observed, and
 //! retirement drains them without replaying work.
 
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::{Arc, TryLockError},
+    time::Duration,
+};
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
-    BackendError, ErrorCode, QueryResult,
+    BackendError, ErrorCode, QueryResult, RequestId, RequestPoll,
     identity::SessionKey,
     requests::{RequestPhase, RetainedOutcome},
 };
+use octarium_logging::LogContext;
+use octarium_telemetry::HISTORY_PAGE_READ;
 
 use super::{OpeningResult, Outcome, PreviewPending, session_error};
-use crate::backend::LocalBackendWorker;
-use crate::backend::QueryCompletion;
-use crate::backend::history::pages::history_authority_cause;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    OUTCOME_CAPACITY, REQUEST_CAPACITY,
+    backend::{LocalBackendWorker, QueryCompletion, history::pages::history_authority_cause},
+};
 
 pub(in crate::backend) fn retain_query_outcome(
     result: &Result<QueryResult, BackendError>,
@@ -36,11 +43,11 @@ fn history_outcome(result: Result<QueryResult, BackendError>) -> RetainedOutcome
     retain_query_outcome(&result)
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_history_preview(
         &mut self,
         key: SessionKey,
-        source: std::path::PathBuf,
+        source: PathBuf,
         completion: QueryCompletion,
     ) -> Result<(), BackendError> {
         self.validate_session(&key)?;
@@ -61,7 +68,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         self.ensure_opening_workspace(&key.workspace)?;
-        if self.state.sessions.opening.previews.len() >= crate::REQUEST_CAPACITY {
+        if self.state.sessions.opening.previews.len() >= REQUEST_CAPACITY {
             return Err(BackendError::new(
                 ErrorCode::QueueFull,
                 "history preview capacity exhausted",
@@ -133,9 +140,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn settle_history_previews(&mut self) {
-        if let Err(std::sync::TryLockError::Poisoned(_)) =
-            self.state.sessions.opening.producers.try_lock()
-        {
+        if let Err(TryLockError::Poisoned(_)) = self.state.sessions.opening.producers.try_lock() {
             for pending in self.state.sessions.opening.previews.values_mut() {
                 if pending.result.is_none() {
                     pending.result = Some(Err(BackendError::new(
@@ -170,9 +175,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let actual = match self.complete_preview_fenced(&completion, result.clone()) {
                 Ok((true, written)) => written,
                 Ok((false, _)) => {
-                    let Ok(octarium_api::RequestPoll::Ready(actual)) =
-                        self.observe_preview(&completion)
-                    else {
+                    let Ok(RequestPoll::Ready(actual)) = self.observe_preview(&completion) else {
                         let pending = self
                             .state
                             .sessions
@@ -217,14 +220,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match self.complete_preview_fenced(&pending.completion, candidate) {
                     Ok((true, written)) => Some(written),
                     Ok((false, _)) => match self.observe_preview(&pending.completion) {
-                        Ok(octarium_api::RequestPoll::Ready(actual)) => Some(actual),
+                        Ok(RequestPoll::Ready(actual)) => Some(actual),
                         _ => None,
                     },
                     Err(_) => None,
                 }
             } else {
                 match self.observe_preview(&pending.completion) {
-                    Ok(octarium_api::RequestPoll::Ready(actual)) => Some(actual),
+                    Ok(RequestPoll::Ready(actual)) => Some(actual),
                     _ => None,
                 }
             };
@@ -240,7 +243,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .push_back(pending);
             }
         }
-        while self.state.sessions.opening.preview_finished.len() > crate::OUTCOME_CAPACITY {
+        while self.state.sessions.opening.preview_finished.len() > OUTCOME_CAPACITY {
             let pending = self
                 .state
                 .sessions
@@ -258,10 +261,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ),
             };
             let _ = pending.completion.complete(Err(result));
-            if let Ok(octarium_api::RequestPoll::Ready(actual)) = pending
-                .completion
-                .handle()
-                .wait_timeout(std::time::Duration::ZERO)
+            if let Ok(RequestPoll::Ready(actual)) =
+                pending.completion.handle().wait_timeout(Duration::ZERO)
             {
                 self.state.outcomes.remove(pending.completion.id());
                 self.state
@@ -296,16 +297,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             && pending.page_fence.is_some()
             && let Some(logger) = self.state.services.runtime.logger()
         {
-            logger.emit(
-                &octarium_telemetry::HISTORY_PAGE_READ,
-                &octarium_logging::LogContext::new(),
-                |fields| {
-                    fields
-                        .label("stage", "publish")
-                        .label("cause", history_authority_cause(error))
-                        .unsigned("backend_sequence", pending.completion.id().sequence);
-                },
-            );
+            logger.emit(&HISTORY_PAGE_READ, &LogContext::new(), |fields| {
+                fields
+                    .label("stage", "publish")
+                    .label("cause", history_authority_cause(error))
+                    .unsigned("backend_sequence", pending.completion.id().sequence);
+            });
         }
         validation.and(candidate)
     }
@@ -371,7 +368,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn observe_preview(
         &mut self,
         completion: &QueryCompletion,
-    ) -> Result<octarium_api::RequestPoll<QueryResult>, BackendError> {
+    ) -> Result<RequestPoll<QueryResult>, BackendError> {
         let observed = completion.handle().try_poll();
         if let Err(error) = &observed
             && error.code != ErrorCode::Busy
@@ -387,7 +384,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn preview_request_outcome(
         &self,
-        request: &octarium_api::RequestId,
+        request: &RequestId,
     ) -> Result<Option<RetainedOutcome>, BackendError> {
         let pending = self
             .state
@@ -401,8 +398,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(None);
         };
         Ok(Some(match pending.completion.handle().try_poll()? {
-            octarium_api::RequestPoll::Ready(actual) => history_outcome(actual),
-            octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
+            RequestPoll::Ready(actual) => history_outcome(actual),
+            RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
         }))
     }
 

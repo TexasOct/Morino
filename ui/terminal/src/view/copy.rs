@@ -69,7 +69,7 @@ mod tests {
     use alacritty_terminal::vte::ansi::NamedColor;
 
     use super::*;
-    use crate::view::protocol::{Cursor, Ink, Shape};
+    use crate::view::protocol::{Cursor, Ink, Selection, Shape};
 
     fn frame(rows: u16, columns: u16) -> Frame {
         Frame {
@@ -130,7 +130,7 @@ mod tests {
         cell(&mut frame, 1, 1).text = " ".into();
         cell(&mut frame, 1, 2).text = " ".into();
         cell(&mut frame, 1, 3).text = " ".into();
-        frame.selection = Some(crate::view::protocol::Selection {
+        frame.selection = Some(Selection {
             start: (0, 0),
             end: (1, 3),
             block: false,
@@ -149,7 +149,7 @@ mod tests {
         cell(&mut frame, 0, 2).text = "y".into();
         cell(&mut frame, 0, 2).flags = Flags::HIDDEN.bits();
         cell(&mut frame, 0, 3).text = "z".into();
-        frame.selection = Some(crate::view::protocol::Selection {
+        frame.selection = Some(Selection {
             start: (0, 0),
             end: (0, 3),
             block: false,
@@ -166,7 +166,7 @@ mod tests {
         cell(&mut frame, 1, 0).text = " ".into();
         cell(&mut frame, 1, 1).text = "b".into();
         cell(&mut frame, 1, 2).text = " ".into();
-        frame.selection = Some(crate::view::protocol::Selection {
+        frame.selection = Some(Selection {
             start: (0, 1),
             end: (1, 2),
             block: true,

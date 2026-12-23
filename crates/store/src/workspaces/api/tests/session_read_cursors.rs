@@ -1,13 +1,19 @@
 use std::fs;
 
 use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_api::{BackendId, ErrorCode, MessageKey, SessionKey, WorkspaceKey};
-use octarium_domain::{SessionId, workspace::WorkspaceDefinition};
+use octarium_api::{
+    BackendId, ErrorCode, MAX_ENTRY_ID_UTF16, MessageKey, SessionKey, WorkspaceKey,
+    commands::CommandResult,
+};
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceDefinition, WorkspaceId},
+};
 use tempfile::tempdir;
 
-use super::{backend_id, open, register_project_with_workspace};
+use super::{backend_id, open, read_state, register_project_with_workspace, shard_bytes};
 use crate::{
-    persistence::{BackendStateV4, SessionBinding, SplitStorePaths},
+    persistence::{BackendState, SessionBinding, SplitStorePaths},
     workspaces::api::WorkspaceRegistryAdapter,
 };
 
@@ -71,9 +77,8 @@ fn key(fixture: &Fixture, entry_id: &str) -> MessageKey {
     }
 }
 
-fn durable(fixture: &Fixture) -> BackendStateV4 {
-    serde_json::from_slice(&fs::read(fixture.paths.backend_state_path(GENERATION)).unwrap())
-        .unwrap()
+fn durable(fixture: &Fixture) -> BackendState {
+    read_state(&fixture.paths, GENERATION)
 }
 
 #[test]
@@ -89,7 +94,7 @@ fn old_empty_registry_reads_without_a_cursor_field() {
     let document = durable(&fixture);
     assert!(document.session_read_cursors.is_empty());
     assert!(
-        !fs::read_to_string(fixture.paths.backend_state_path(GENERATION))
+        !fs::read_to_string(fixture.paths.backend_bindings_path(GENERATION))
             .unwrap()
             .contains("sessionReadCursors"),
         "an empty cursor map stays absent from legacy-shaped documents"
@@ -100,7 +105,7 @@ fn old_empty_registry_reads_without_a_cursor_field() {
 fn cursor_persists_through_the_durable_registry() {
     let fixture = fixture();
     let cursor = key(&fixture, "entry-1");
-    let octarium_api::commands::CommandResult::Applied { revision } = fixture
+    let CommandResult::Applied { revision } = fixture
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, None, cursor.clone())
         .unwrap()
@@ -181,8 +186,8 @@ fn identical_cas_is_an_idempotent_non_writing_noop() {
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, None, cursor.clone())
         .unwrap();
-    let before = fs::read(fixture.paths.backend_state_path(GENERATION)).unwrap();
-    let octarium_api::commands::CommandResult::Applied { revision } = fixture
+    let before = shard_bytes(&fixture.paths, GENERATION);
+    let CommandResult::Applied { revision } = fixture
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, Some(&cursor), cursor.clone())
         .unwrap()
@@ -190,10 +195,7 @@ fn identical_cas_is_an_idempotent_non_writing_noop() {
         panic!("expected an applied read cursor");
     };
     assert_eq!(revision, durable(&fixture).revision);
-    assert_eq!(
-        fs::read(fixture.paths.backend_state_path(GENERATION)).unwrap(),
-        before
-    );
+    assert_eq!(shard_bytes(&fixture.paths, GENERATION), before);
     assert_eq!(
         fixture
             .adapter
@@ -230,7 +232,7 @@ fn invalid_backend_workspace_native_epoch_and_entry_ids_are_rejected() {
     let mut wrong_backend = valid.clone();
     wrong_backend.session.workspace.backend = BackendId::parse("other").unwrap();
     let mut wrong_workspace = valid.clone();
-    wrong_workspace.session.workspace.workspace = octarium_domain::workspace::WorkspaceId::new();
+    wrong_workspace.session.workspace.workspace = WorkspaceId::new();
     let mut wrong_native = valid.clone();
     wrong_native.native_session = SessionId::new("other-native");
     let mut wrong_epoch = valid.clone();
@@ -238,7 +240,7 @@ fn invalid_backend_workspace_native_epoch_and_entry_ids_are_rejected() {
     let mut empty_entry = valid.clone();
     empty_entry.entry_id.clear();
     let mut long_entry = valid.clone();
-    long_entry.entry_id = "x".repeat(octarium_api::MAX_ENTRY_ID_UTF16 + 1);
+    long_entry.entry_id = "x".repeat(MAX_ENTRY_ID_UTF16 + 1);
 
     for (index, invalid) in [
         wrong_backend,
@@ -349,7 +351,7 @@ fn failed_cursor_write_keeps_memory_and_disk_on_the_previous_cursor() {
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, None, first.clone())
         .unwrap();
-    let path = fixture.paths.backend_state_path(GENERATION);
+    let path = fixture.paths.backend_bindings_path(GENERATION);
     let before = fs::read(&path).unwrap();
     let parent = path.parent().unwrap();
     let permissions = fs::metadata(parent).unwrap().permissions();

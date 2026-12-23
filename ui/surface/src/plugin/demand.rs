@@ -8,6 +8,7 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    fmt::{Debug, Formatter},
     rc::{Rc, Weak},
 };
 
@@ -216,8 +217,8 @@ impl Drop for DemandHandle {
     }
 }
 
-impl std::fmt::Debug for DemandHandle {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for DemandHandle {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("DemandHandle")
             .field("key", &self.key)

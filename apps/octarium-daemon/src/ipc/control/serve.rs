@@ -8,14 +8,22 @@ use std::{
 
 use anyhow::{Context, Result};
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, FrameKind, OperationRequest, OperationResult,
-    Outcome, decode_payload, deserialize, encode_payload,
+    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ErrorBody, FrameHeader, FrameKind, HEADER_BYTES,
+    OperationRequest, OperationResult, Outcome, RequestId, decode_payload, deserialize,
+    encode_payload,
 };
 use octarium_transport::{Session, Transport, TransportError};
 use octarium_wire::{
-    catalog::{OPERATION_COMMAND, OPERATION_QUERY},
+    self as wire,
+    catalog::{OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REGISTRY_COMMAND},
     error::{WireBackendError, WireErrorCode},
+    git::OPERATION_GIT_CANCEL,
+    observe::OPERATION_VERIFY_VIEWPORT_SOURCE,
+    pty::{
+        OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, WirePtyOutputAttach,
+    },
 };
+use serde_json::Value;
 use tokio::sync::watch;
 
 use super::{
@@ -138,10 +146,16 @@ impl Routing {
     async fn read(&self, mut lane: UnixHalf) -> Result<()> {
         let origin = self.origin.clone();
         let writer = self.writer.clone();
+        let (can_manage_host, can_manage_pairing) = (self.can_manage_host, self.can_manage_pairing);
         self.tasks
             .origin(move || {
                 if !writer.is_closed() {
                     origin.state.register_close_owner(origin.id);
+                    origin.state.register_origin_capabilities(
+                        origin.id,
+                        can_manage_host,
+                        can_manage_pairing,
+                    );
                     origin.state.files.register_origin(origin.id);
                 }
             })
@@ -188,7 +202,7 @@ impl Routing {
                 }
                 chunks = self.route(chunks, None).await?;
             } else {
-                chunks = self.route(chunks, Some(frame)).await?;
+                chunks = self.route(chunks, Some((header, frame))).await?;
             }
         }
     }
@@ -196,7 +210,7 @@ impl Routing {
     async fn route(
         &self,
         mut chunks: ChunkAssembler,
-        frame: Option<Vec<u8>>,
+        frame: Option<(FrameHeader, Vec<u8>)>,
     ) -> Result<ChunkAssembler> {
         let routing = self.clone();
         let (chunks, stream) = self
@@ -206,10 +220,15 @@ impl Routing {
                 if !routing.writer.is_closed() {
                     let immediate = routing.writer.without_wait();
                     upload::expire_uploads(&mut chunks, &immediate);
-                    if let Some(frame) = frame
+                    if let Some((header, frame)) = frame
                         && !immediate.is_closed()
                     {
-                        stream = routing.route_frame(&mut chunks, &frame, &immediate)?;
+                        stream = routing.route_frame(
+                            &mut chunks,
+                            header,
+                            &frame[HEADER_BYTES..],
+                            &immediate,
+                        )?;
                     }
                 }
                 Ok((chunks, stream))
@@ -241,10 +260,10 @@ impl Routing {
     fn route_frame(
         &self,
         chunks: &mut ChunkAssembler,
-        frame: &[u8],
+        header: FrameHeader,
+        payload: &[u8],
         immediate: &Writer,
     ) -> Result<Option<OperationRequest>> {
-        let (header, payload) = decode_payload(frame, &self.session.limits)?;
         let request = match header.kind {
             FrameKind::Request => Some(deserialize(payload)?),
             FrameKind::Chunk => {
@@ -267,10 +286,10 @@ impl Routing {
             if !self.authenticated
                 && matches!(
                     request.name.as_str(),
-                    octarium_wire::workspace::browser_links::OPERATION
-                        | octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES
-                        | octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY
-                        | octarium_wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY
+                    wire::workspace::browser_links::OPERATION
+                        | wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES
+                        | wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY
+                        | wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY
                 )
             {
                 immediate.send_failed(
@@ -285,10 +304,10 @@ impl Routing {
             if !self.can_manage_host
                 && matches!(
                     request.name.as_str(),
-                    octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED
-                        | octarium_wire::registry::OPERATION_SET_HOST_NAME
-                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
-                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
+                    wire::registry::OPERATION_SET_PROJECT_ARCHIVED
+                        | wire::registry::OPERATION_SET_HOST_NAME
+                        | wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
+                        | wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
                 )
             {
                 immediate.send_failed(
@@ -303,11 +322,11 @@ impl Routing {
             if !self.can_manage_pairing
                 && matches!(
                     request.name.as_str(),
-                    octarium_wire::pairing::OPERATION_PAIRING_BEGIN
-                        | octarium_wire::pairing::OPERATION_PAIRING_STATUS
-                        | octarium_wire::pairing::OPERATION_PAIRING_DECIDE
-                        | octarium_wire::pairing::OPERATION_PAIRING_CANCEL
-                        | octarium_wire::pairing::OPERATION_PAIRING_REVOKE
+                    wire::pairing::OPERATION_PAIRING_BEGIN
+                        | wire::pairing::OPERATION_PAIRING_STATUS
+                        | wire::pairing::OPERATION_PAIRING_DECIDE
+                        | wire::pairing::OPERATION_PAIRING_CANCEL
+                        | wire::pairing::OPERATION_PAIRING_REVOKE
                 )
             {
                 immediate.send_failed(
@@ -322,12 +341,13 @@ impl Routing {
             upload::discard_cancelled_upload(&request, chunks);
             if matches!(
                 request.name.as_str(),
-                octarium_wire::lifecycle::OPERATION_SUBSCRIBE
-                    | octarium_wire::lifecycle::OPERATION_UNSUBSCRIBE
-                    | octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL
-                    | octarium_wire::observe::OPERATION_OBSERVE_MEMBERS
-                    | octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
-                    | octarium_wire::files::OPERATION_FILES_TREE
+                wire::lifecycle::OPERATION_SUBSCRIBE
+                    | wire::lifecycle::OPERATION_UNSUBSCRIBE
+                    | wire::observe::OPERATION_OBSERVE_SESSION_DETAIL
+                    | wire::observe::OPERATION_OBSERVE_MEMBERS
+                    | wire::surface::OPERATION_OBSERVE_SURFACE
+                    | wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
+                    | wire::files::OPERATION_FILES_TREE
             ) {
                 return Ok(Some(request));
             }
@@ -346,7 +366,7 @@ impl Routing {
 fn work_kind(name: &str) -> WorkKind {
     match name {
         OPERATION_QUERY => WorkKind::Query,
-        OPERATION_COMMAND | octarium_wire::catalog::OPERATION_REGISTRY_COMMAND => WorkKind::Command,
+        OPERATION_COMMAND | OPERATION_REGISTRY_COMMAND => WorkKind::Command,
         _ => WorkKind::Control,
     }
 }
@@ -370,12 +390,9 @@ pub(super) fn admit(
         ));
         return;
     }
-    let program_status =
-        request.name.as_str() == octarium_wire::pty::OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS;
-    if program_status || request.name.as_str() == octarium_wire::pty::OPERATION_PTY_OUTPUT_ATTACH {
-        let outcome = match serde_json::from_value::<octarium_wire::pty::WirePtyOutputAttach>(
-            request.arguments,
-        ) {
+    let program_status = request.name.as_str() == OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS;
+    if program_status || request.name.as_str() == OPERATION_PTY_OUTPUT_ATTACH {
+        let outcome = match serde_json::from_value::<WirePtyOutputAttach>(request.arguments) {
             Ok(payload) => match state.attach_pty_output(origin, &id, payload, program_status) {
                 Ok(grant) => Outcome::completed(
                     serde_json::to_value(grant).expect("output grant serializes"),
@@ -391,12 +408,11 @@ pub(super) fn admit(
     // Independent mutation acknowledgements can overtake large query results.
     // Subscription and workspace bootstrap ordering stays on the normal FIFO.
     let deliver: fn(&Writer, OperationResult) = match request.name.as_str() {
-        OPERATION_COMMAND | octarium_wire::git::OPERATION_GIT_CANCEL => Writer::send_receipt,
+        OPERATION_COMMAND | OPERATION_GIT_CANCEL => Writer::send_receipt,
         _ => Writer::send_result,
     };
     let history = dispatch::session::is_history_query(&request);
-    let verify_viewport =
-        request.name.as_str() == octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE;
+    let verify_viewport = request.name.as_str() == OPERATION_VERIFY_VIEWPORT_SOURCE;
     let kind = if history {
         WorkKind::HistoryPage
     } else if verify_viewport {
@@ -455,7 +471,7 @@ pub(super) fn admit(
                 ),
             );
         }
-        Admission::Fresh if request.name.as_str() == octarium_wire::git::OPERATION_GIT_CANCEL => {
+        Admission::Fresh if request.name.as_str() == OPERATION_GIT_CANCEL => {
             // This is a bounded in-memory flag update. Keep it out of the
             // process executor so a saturated set of Git jobs can be stopped.
             let outcome = dispatch::answer(state, origin, &request);
@@ -514,7 +530,7 @@ pub(super) fn admit(
                         Outcome::unknown("the daemon operation panicked; its effects are unknown")
                     }
                 };
-                if request.name.as_str() == octarium_wire::workspace::browser_links::OPERATION {
+                if request.name.as_str() == wire::workspace::browser_links::OPERATION {
                     // Do not disclose Workspace links through replay after release.
                     let unavailable = outcome::failed(WireBackendError::new(
                         WireErrorCode::ResultNotRetained,
@@ -534,28 +550,23 @@ pub(super) fn admit(
     }
 }
 
-pub(super) fn retain_outcome(
-    state: &DaemonState,
-    origin: u64,
-    id: &octarium_protocol::RequestId,
-    outcome: &Outcome,
-) {
+pub(super) fn retain_outcome(state: &DaemonState, origin: u64, id: &RequestId, outcome: &Outcome) {
     let retained = serde_json::to_value(outcome).unwrap_or_else(|error| {
         eprintln!("retaining outcome for {}: {error}", id.sequence);
         serde_json::to_value(Outcome::unknown(format!(
             "the daemon could not encode its outcome: {error}"
         )))
-        .unwrap_or(serde_json::Value::Null)
+        .unwrap_or(Value::Null)
     });
     state.ledger().finish(origin, id, retained);
 }
 
-fn replay(id: octarium_protocol::RequestId, outcome: serde_json::Value) -> OperationResult {
+fn replay(id: RequestId, outcome: Value) -> OperationResult {
     match serde_json::from_value::<Outcome>(outcome) {
         Ok(outcome) => OperationResult::new(id, outcome),
         Err(error) => OperationResult::new(
             id,
-            Outcome::failed(octarium_protocol::ErrorBody::new(
+            Outcome::failed(ErrorBody::new(
                 "decode_failed",
                 format!("the retained outcome could not be decoded: {error}"),
             )),

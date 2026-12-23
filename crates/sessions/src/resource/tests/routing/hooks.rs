@@ -1,6 +1,6 @@
 use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
 use octarium_domain::{
-    TimelineItem,
+    SessionId, TimelineItem,
     session::{
         event::SessionEvent,
         hook::{HookObservation, HookState},
@@ -27,7 +27,7 @@ fn same_length_hook_updates_invalidate_sources_only_after_session_generation_adm
     let mut owner = resource("hook-owner");
     owner.attach_runtime(1).unwrap();
     let envelope = |generation, state| AgentEnvelope {
-        session_id: octarium_domain::SessionId::new("hook-owner"),
+        session_id: SessionId::new("hook-owner"),
         generation,
         observation: AgentObservation::synthetic(),
         kind: AgentEvent::Session(SessionEvent::HookObserved(hook(state))),

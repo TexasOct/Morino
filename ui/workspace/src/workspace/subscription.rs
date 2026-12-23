@@ -11,6 +11,7 @@ use octarium_wire::{
         WireSubscriptionMode, WireSubscriptionResource,
     },
 };
+use serde_json::Value;
 
 pub enum SubscribeError<E> {
     Lane(E),
@@ -25,7 +26,7 @@ pub async fn subscribe_workspace<E, F>(
     workspace: &WireWorkspaceKey,
     resources: Vec<WireSubscriptionResource>,
     mode: WireSubscriptionMode,
-    call: impl FnOnce(&'static str, serde_json::Value) -> F,
+    call: impl FnOnce(&'static str, Value) -> F,
 ) -> Result<(WireSubscribeReply, LocalSubscription), SubscribeError<E>>
 where
     F: Future<Output = Result<WireSubscribeReply, E>>,
@@ -50,11 +51,6 @@ where
                 mode,
                 WireSubscriptionMode::Full | WireSubscriptionMode::WorkspaceControl
             ) && snapshot.subscription == id
-                && &snapshot.workspace == workspace
-        }
-        WireSubscribeResult::MetadataSnapshot { snapshot } => {
-            mode == WireSubscriptionMode::Metadata
-                && snapshot.subscription == id
                 && &snapshot.workspace == workspace
         }
     };

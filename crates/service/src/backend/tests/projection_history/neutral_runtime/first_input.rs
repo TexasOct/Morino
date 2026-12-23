@@ -1,15 +1,18 @@
 //! A first input may adopt only its own one-shot attachment history.
-use octarium_agent_protocol::{SessionIntent, SessionOperation};
-use octarium_api::{CommandResult, commands::PromptMode};
+use octarium_agent_protocol::{
+    HistoryAnchor, SessionIntent, SessionOperation, SessionSettingsFacts,
+};
+use octarium_api::{CommandResult, RequestHandle, SessionKey, commands::PromptMode};
 use octarium_domain::session::{
     conversation::HistoryApplyMode,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
+    prompt::PromptInputPolicy,
 };
 
 use super::*;
 
-type Input = octarium_api::RequestHandle<CommandResult>;
+type Input = RequestHandle<CommandResult>;
 
 fn entry(text: &str) -> SessionEntry {
     let mut message = NormalizedMessage::new(
@@ -35,7 +38,7 @@ fn batch(text: &str) -> HistoryBatch {
     }
 }
 
-fn submit(h: &mut Harness, key: &octarium_api::SessionKey, text: &str) -> Input {
+fn submit(h: &mut Harness, key: &SessionKey, text: &str) -> Input {
     let input = h
         .backend
         .command(Command::Prompt {
@@ -49,7 +52,7 @@ fn submit(h: &mut Harness, key: &octarium_api::SessionKey, text: &str) -> Input 
 }
 
 /// Keep a real first-input operation pending at its accepted history read.
-fn begin(seed: bool) -> (Harness, octarium_api::SessionKey, u64, Input, String) {
+fn begin(seed: bool) -> (Harness, SessionKey, u64, Input, String) {
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(SessionDiscoveredProfile));
     let key = h.session_key("first-input-source-authority");
@@ -74,10 +77,8 @@ fn begin(seed: bool) -> (Harness, octarium_api::SessionKey, u64, Input, String) 
         is_streaming: Some(false),
         is_compacting: Some(false),
         settings: Some(
-            octarium_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
-                .with_input(octarium_domain::session::prompt::PromptInputPolicy::new(
-                    false, None,
-                )),
+            SessionSettingsFacts::discovered(1, vec![], false, false)
+                .with_input(PromptInputPolicy::new(false, None)),
         ),
         ..Default::default()
     };
@@ -104,7 +105,7 @@ fn begin(seed: bool) -> (Harness, octarium_api::SessionKey, u64, Input, String) 
 
 fn finish(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     generation: u64,
     request: String,
     history: HistoryBatch,
@@ -204,7 +205,7 @@ fn ordinary_source_changes_and_unsent_replacements_cannot_borrow_bootstrap_autho
                     ));
                 assert!(matches!(
                     routed,
-                    crate::sessions::resource::RoutedEvent::Applied
+                    octarium_sessions::resource::RoutedEvent::Applied
                 ));
             }
             let latest =
@@ -276,7 +277,7 @@ fn an_unrelated_history_receipt_cannot_rebase_first_input() {
         .send_history_read(
             &key.session,
             SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                anchor: HistoryAnchor::Head,
             },
         )
         .unwrap()

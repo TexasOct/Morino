@@ -1,24 +1,55 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
+};
 
 use nsh_core::{
     ApproxTextEngine, Core, Size,
     element::{Root, reactive::Runtime},
     prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
 };
-use octarium_api::{BackendId, WorkspaceKey};
+use octarium_api::{
+    BackendError, BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey,
+    files::FilesClientPersistence,
+};
 use octarium_domain::{
+    SessionId,
+    files::FileOperationError,
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
 use octarium_i18n::I18n;
-use octarium_ui_surface::plugin::{
-    FontTokens, HostBridge, HostDependencies, HostSnapshot, MountMode, PanelProvider,
-    PluginRegistry, ResourceKey, SurfaceSlot,
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{scope::ScopeStamp, worker::RuntimeEnv},
 };
+use octarium_ui_kit::{
+    file_links::{FileOpenHost, FileTarget},
+    occlusion::Occlusion,
+};
+use octarium_ui_surface::plugin::{
+    FontTokens, GuardKind, HostBridge, HostCommand, HostDependencies, HostSnapshot, LinkPhase,
+    MountMode, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot,
+};
+use octarium_ui_text::markdown::ImageSourceHost;
+use tokio::{runtime::Builder, sync::Notify, task::JoinHandle};
 
 use super::{
     FILE_KIND, FILES_DRAWER_KIND, FileProvider, FilesPlugin, parse_file_resource,
     worker::FilesBinding,
+};
+use crate::{
+    create::FileCreateTarget,
+    editor::Editor,
+    plugin::identity::FileResource,
+    runtime::{DraftPersistenceHost, SeedFuture},
+    view::editor::FileHeaderState,
 };
 
 fn snapshot() -> HostSnapshot {
@@ -32,7 +63,7 @@ fn snapshot() -> HostSnapshot {
         single_pane: computed(|| false),
         keyboard_visible: computed(|| false),
         connected: computed(|| true),
-        link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
+        link_phase: computed(|| LinkPhase::Connected),
         visible: computed(|| true),
         focused: computed(|| true),
         window_foreground: computed(|| true),
@@ -141,8 +172,7 @@ fn parse_file_resource_handles_json_and_plain_paths() {
             "main.rs".to_owned()
         )
     );
-    let retained =
-        crate::plugin::identity::FileResource::new(workspace.clone(), file.clone(), 4).id();
+    let retained = FileResource::new(workspace.clone(), file.clone(), 4).id();
     assert_eq!(
         parse_file_resource(&retained, None),
         (Some(workspace.clone()), Some(file), "main.rs".to_owned())
@@ -155,14 +185,6 @@ fn parse_file_resource_handles_json_and_plain_paths() {
 
 #[test]
 fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
-    use std::sync::Arc;
-
-    use octarium_api::{BackendError, ServiceId};
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
-    use octarium_ui_surface::plugin::{GuardKind, HostCommand, PlacementHint};
-    use octarium_ui_text::markdown::ImageSourceHost;
-
     use super::worker::FilesBackend;
     use crate::{
         browser::{FilesIntent, FilesView},
@@ -172,7 +194,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
     };
 
     struct MockFilesBackend {
-        editor: crate::editor::Editor,
+        editor: Editor,
         publications: FilesPublications,
     }
 
@@ -181,11 +203,11 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
             Ok(())
         }
 
-        fn editor(&self, workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+        fn editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
             (self.editor.workspace() == workspace).then(|| self.editor.clone())
         }
 
-        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+        fn retained_editors(&self) -> Option<Vec<Editor>> {
             Some(vec![self.editor.clone()])
         }
 
@@ -203,10 +225,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
             self.publications.clone()
         }
 
-        fn image_requests(
-            &self,
-            _workspace: &WorkspaceKey,
-        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+        fn image_requests(&self, _workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
             None
         }
 
@@ -215,10 +234,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
             _target: crate::mutate::MutationTarget,
             _service: ServiceId,
             _mutation: crate::mutate::TreeMutation,
-        ) -> Result<
-            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
-            octarium_domain::files::FileOperationError,
-        > {
+        ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
             unreachable!("not used")
         }
     }
@@ -231,13 +247,13 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         fn workspace_root(&self) -> &std::path::Path {
             unreachable!()
         }
-        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+        fn requests(&self) -> &Arc<Requests> {
             unreachable!()
         }
-        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+        fn register_file_creation(&self) -> FileCreateTarget {
             unreachable!()
         }
-        fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        fn cached_session_keys(&self) -> Vec<SessionKey> {
             Vec::new()
         }
         fn supports_directory_patches(&self) -> bool {
@@ -249,7 +265,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
     }
 
     struct DummyHost;
-    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+    impl DraftPersistenceHost<DummyOwner> for DummyHost {
         type Control = ();
         type Seed = ();
         fn fetch_seed(
@@ -257,7 +273,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
             _control: (),
             _dir: std::path::PathBuf,
             _backend: BackendId,
-        ) -> crate::runtime::SeedFuture<Self::Seed> {
+        ) -> SeedFuture<Self::Seed> {
             Box::pin(async { Ok(None) })
         }
         fn open_drafts(
@@ -266,8 +282,8 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
             _dir: &std::path::Path,
             _workspace: &Arc<DummyOwner>,
             _seed: Option<()>,
-            _scope: octarium_api::DraftScope,
-        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            _scope: DraftScope,
+        ) -> Result<Arc<dyn FilesClientPersistence>, String> {
             unreachable!()
         }
     }
@@ -312,12 +328,12 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         backend: workspace.backend.clone(),
         epoch: 1,
     };
-    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
-        request: Arc::new(std::sync::atomic::AtomicU64::new(scope.request)),
-        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(scope.request)),
+        stop: Arc::new(AtomicBool::new(false)),
         client_directory: std::path::PathBuf::from("/tmp"),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
     };
     let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
     let binding = FilesBinding::new(Some(Rc::new(MockFilesBackend {
@@ -403,9 +419,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
 
 #[test]
 fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_custody() {
-    use octarium_ui_kit::file_links::FileOpenHost;
     use octarium_ui_surface::frame::{FrameServices, FrameState, close::CloseKind};
-    use octarium_ui_text::markdown::ImageSourceHost;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -427,7 +441,7 @@ fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_c
 
     let (_editor, scope) = crate::editor::tests::mounted_documents(&["src/dirty.rs"]);
     let binding = FilesBinding::new(None);
-    binding.dirty_files.set(std::collections::HashMap::from([(
+    binding.dirty_files.set(HashMap::from([(
         (
             scope.workspace.clone(),
             WorkspaceFileId::new("src/dirty.rs").unwrap(),
@@ -469,11 +483,6 @@ fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_c
 
 #[test]
 fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_from_snapshot() {
-    use std::sync::Arc;
-
-    use octarium_api::{BackendError, ServiceId};
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-
     use super::worker::FilesBackend;
     use crate::{
         browser::{FilesIntent, FilesScope, FilesView},
@@ -490,10 +499,10 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
         fn submit(&self, _intent: FilesIntent) -> Result<(), String> {
             Ok(())
         }
-        fn editor(&self, _workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+        fn editor(&self, _workspace: &WorkspaceKey) -> Option<Editor> {
             None
         }
-        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+        fn retained_editors(&self) -> Option<Vec<Editor>> {
             None
         }
         fn prepare_file_directory(
@@ -507,10 +516,7 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
         fn publications(&self) -> FilesPublications {
             self.publications.clone()
         }
-        fn image_requests(
-            &self,
-            _workspace: &WorkspaceKey,
-        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+        fn image_requests(&self, _workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
             None
         }
 
@@ -519,10 +525,7 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
             _target: crate::mutate::MutationTarget,
             _service: ServiceId,
             _mutation: crate::mutate::TreeMutation,
-        ) -> Result<
-            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
-            octarium_domain::files::FileOperationError,
-        > {
+        ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
             unreachable!("not used")
         }
     }
@@ -535,13 +538,13 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
         fn workspace_root(&self) -> &std::path::Path {
             unreachable!()
         }
-        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+        fn requests(&self) -> &Arc<Requests> {
             unreachable!()
         }
-        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+        fn register_file_creation(&self) -> FileCreateTarget {
             unreachable!()
         }
-        fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        fn cached_session_keys(&self) -> Vec<SessionKey> {
             Vec::new()
         }
         fn supports_directory_patches(&self) -> bool {
@@ -553,7 +556,7 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
     }
 
     struct DummyHost;
-    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+    impl DraftPersistenceHost<DummyOwner> for DummyHost {
         type Control = ();
         type Seed = ();
         fn fetch_seed(
@@ -561,7 +564,7 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
             _control: (),
             _dir: std::path::PathBuf,
             _backend: BackendId,
-        ) -> crate::runtime::SeedFuture<Self::Seed> {
+        ) -> SeedFuture<Self::Seed> {
             Box::pin(async { Ok(None) })
         }
         fn open_drafts(
@@ -570,8 +573,8 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
             _dir: &std::path::Path,
             _workspace: &Arc<DummyOwner>,
             _seed: Option<()>,
-            _scope: octarium_api::DraftScope,
-        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            _scope: DraftScope,
+        ) -> Result<Arc<dyn FilesClientPersistence>, String> {
             unreachable!()
         }
     }
@@ -579,12 +582,12 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
     let runtime = Runtime::default();
     let _entered = runtime.enter();
 
-    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
-        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
-        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
         client_directory: std::path::PathBuf::from("/tmp"),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
     };
     let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
     let publications = handle.publications();
@@ -676,19 +679,12 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
 
 #[test]
 fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
-
     use nsh_core::{
         EventKind, EventPayload, MountItem, NodeId, PayloadValue,
         element::JsEvent,
         prelude::{Element, ParentElement, Signal, Styled, element_ref, signal},
     };
-    use octarium_api::{BackendError, ServiceId};
-    use octarium_domain::files::FileOperationError;
     use octarium_sync::PoisonExt;
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-    use octarium_ui_surface::plugin::{GuardKind, HostDependencies};
 
     use super::worker::FilesBackend;
     use crate::{
@@ -711,10 +707,10 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         fn submit(&self, _intent: FilesIntent) -> Result<(), String> {
             Ok(())
         }
-        fn editor(&self, _workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+        fn editor(&self, _workspace: &WorkspaceKey) -> Option<Editor> {
             None
         }
-        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+        fn retained_editors(&self) -> Option<Vec<Editor>> {
             None
         }
         fn prepare_file_directory(
@@ -728,10 +724,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         fn publications(&self) -> FilesPublications {
             self.publications.clone()
         }
-        fn image_requests(
-            &self,
-            _workspace: &WorkspaceKey,
-        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+        fn image_requests(&self, _workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
             None
         }
         fn mutate(
@@ -739,8 +732,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
             target: MutationTarget,
             service: ServiceId,
             mutation: TreeMutation,
-        ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>
-        {
+        ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
             let kind = match &mutation {
                 TreeMutation::Rename(name) => format!("rename:{name}"),
                 TreeMutation::Delete => "delete".to_owned(),
@@ -765,13 +757,13 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         fn workspace_root(&self) -> &std::path::Path {
             unreachable!()
         }
-        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+        fn requests(&self) -> &Arc<Requests> {
             unreachable!()
         }
-        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+        fn register_file_creation(&self) -> FileCreateTarget {
             unreachable!()
         }
-        fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        fn cached_session_keys(&self) -> Vec<SessionKey> {
             Vec::new()
         }
         fn supports_directory_patches(&self) -> bool {
@@ -783,7 +775,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     }
 
     struct DummyHost;
-    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+    impl DraftPersistenceHost<DummyOwner> for DummyHost {
         type Control = ();
         type Seed = ();
         fn fetch_seed(
@@ -791,7 +783,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
             _control: (),
             _dir: std::path::PathBuf,
             _backend: BackendId,
-        ) -> crate::runtime::SeedFuture<Self::Seed> {
+        ) -> SeedFuture<Self::Seed> {
             Box::pin(async { Ok(None) })
         }
         fn open_drafts(
@@ -800,26 +792,23 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
             _dir: &std::path::Path,
             _workspace: &Arc<DummyOwner>,
             _seed: Option<()>,
-            _scope: octarium_api::DraftScope,
-        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            _scope: DraftScope,
+        ) -> Result<Arc<dyn FilesClientPersistence>, String> {
             unreachable!()
         }
     }
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let _rt_guard = rt.enter();
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
 
-    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
-        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
-        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
         client_directory: std::path::PathBuf::from("/tmp"),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
     };
     let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
     let publications = handle.publications();
@@ -897,7 +886,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     thread_local! {
         static SEED: RefCell<Option<SeedState>> = const { RefCell::new(None) };
         static HOST: RefCell<Option<(HostBridge, Signal<bool>)>> = const { RefCell::new(None) };
-        static COMMANDS: RefCell<Vec<octarium_ui_surface::plugin::HostCommand>> =
+        static COMMANDS: RefCell<Vec<HostCommand>> =
             const { RefCell::new(Vec::new()) };
     }
     COMMANDS.with(|slot| slot.borrow_mut().clear());
@@ -918,7 +907,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         use nsh_core::prelude::view;
 
         nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
-        let _occlusion = octarium_ui_kit::occlusion::Occlusion::install();
+        let _occlusion = Occlusion::install();
         let (publications, calls, next_result, scope_stamp, workspace, file) =
             SEED.with(|slot| slot.borrow_mut().take().unwrap());
         let connected = signal(true);
@@ -1007,13 +996,13 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
 
     #[derive(Default)]
     struct Capture {
-        parents: std::collections::HashMap<NodeId, NodeId>,
-        context_hosts: std::collections::HashSet<NodeId>,
-        labels: std::collections::HashMap<NodeId, String>,
-        ids: std::collections::HashMap<String, NodeId>,
-        input_values: std::collections::HashMap<NodeId, String>,
-        disabled: std::collections::HashMap<NodeId, bool>,
-        texts: std::collections::HashMap<NodeId, String>,
+        parents: HashMap<NodeId, NodeId>,
+        context_hosts: HashSet<NodeId>,
+        labels: HashMap<NodeId, String>,
+        ids: HashMap<String, NodeId>,
+        input_values: HashMap<NodeId, String>,
+        disabled: HashMap<NodeId, bool>,
+        texts: HashMap<NodeId, String>,
     }
     impl Capture {
         fn drain(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -1188,12 +1177,9 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     assert!(core.component_event(delete_confirm, EventKind::Press, &EventPayload::None));
     let deadline = Instant::now() + Duration::from_secs(2);
     while !COMMANDS.with(|slot| {
-        slot.borrow().iter().any(|command| {
-            matches!(
-                command,
-                octarium_ui_surface::plugin::HostCommand::ShowToast { .. }
-            )
-        })
+        slot.borrow()
+            .iter()
+            .any(|command| matches!(command, HostCommand::ShowToast { .. }))
     }) {
         assert!(
             Instant::now() < deadline,
@@ -1294,13 +1280,6 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
 #[test]
 fn files_drawer_preserves_directory_context_across_session_switches_and_clears_root_on_workspace_switch()
  {
-    use std::sync::Arc;
-
-    use octarium_api::{BackendError, ServiceId, SessionKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceFileId};
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
-
     use super::worker::FilesBackend;
     use crate::{
         FilesTreePath, TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
@@ -1317,10 +1296,10 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
         fn submit(&self, _intent: FilesIntent) -> Result<(), String> {
             Ok(())
         }
-        fn editor(&self, _workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+        fn editor(&self, _workspace: &WorkspaceKey) -> Option<Editor> {
             None
         }
-        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+        fn retained_editors(&self) -> Option<Vec<Editor>> {
             None
         }
         fn prepare_file_directory(
@@ -1334,10 +1313,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
         fn publications(&self) -> FilesPublications {
             self.publications.clone()
         }
-        fn image_requests(
-            &self,
-            _workspace: &WorkspaceKey,
-        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+        fn image_requests(&self, _workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
             None
         }
         fn mutate(
@@ -1345,10 +1321,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
             _target: crate::mutate::MutationTarget,
             _service: ServiceId,
             _mutation: crate::mutate::TreeMutation,
-        ) -> Result<
-            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
-            octarium_domain::files::FileOperationError,
-        > {
+        ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
             unreachable!()
         }
     }
@@ -1361,10 +1334,10 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
         fn workspace_root(&self) -> &std::path::Path {
             unreachable!()
         }
-        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+        fn requests(&self) -> &Arc<Requests> {
             unreachable!()
         }
-        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+        fn register_file_creation(&self) -> FileCreateTarget {
             unreachable!()
         }
         fn cached_session_keys(&self) -> Vec<SessionKey> {
@@ -1378,7 +1351,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
         }
     }
     struct DummyHost;
-    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+    impl DraftPersistenceHost<DummyOwner> for DummyHost {
         type Control = ();
         type Seed = ();
         fn fetch_seed(
@@ -1386,7 +1359,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
             _control: (),
             _dir: std::path::PathBuf,
             _backend: BackendId,
-        ) -> crate::runtime::SeedFuture<Self::Seed> {
+        ) -> SeedFuture<Self::Seed> {
             Box::pin(async { Ok(None) })
         }
         fn open_drafts(
@@ -1395,8 +1368,8 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
             _dir: &std::path::Path,
             _workspace: &Arc<DummyOwner>,
             _seed: Option<()>,
-            _scope: octarium_api::DraftScope,
-        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            _scope: DraftScope,
+        ) -> Result<Arc<dyn FilesClientPersistence>, String> {
             unreachable!()
         }
     }
@@ -1404,12 +1377,12 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     let runtime = Runtime::default();
     let _entered = runtime.enter();
 
-    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
-        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
-        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
         client_directory: std::path::PathBuf::from("/tmp"),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
     };
     let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
     let publications = handle.publications();
@@ -1563,7 +1536,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     );
     assert!(resolved.is_none());
     let _ = WorkspaceFileId::new("src/lib.rs").unwrap();
-    env.stop.store(true, std::sync::atomic::Ordering::Release);
+    env.stop.store(true, Ordering::Release);
 }
 
 #[test]
@@ -1580,7 +1553,7 @@ fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
         let file = WorkspaceFileId::new("docs/guide.md").unwrap();
         let copy = snapshot().locale;
         let composing = signal(false);
-        let header = crate::view::editor::FileHeaderState::new(composing, copy);
+        let header = FileHeaderState::new(composing, copy);
         let badge = header.view();
         let body = crate::view::editor::single_file_body(
             (Some(scope.workspace), Some(file)),
@@ -1596,14 +1569,11 @@ fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
         view().child(badge).child(body)
     }
 
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(900.0), Points(700.0)),
-    );
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<FileHeaderHarness>(|| ()));
-    let mut test_ids = std::collections::HashSet::new();
-    let mut labels = std::collections::HashSet::new();
+    let mut test_ids = HashSet::new();
+    let mut labels = HashSet::new();
     while let Some(batch) = core.commit() {
         for item in batch.items {
             match item {
@@ -1632,5 +1602,34 @@ fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
     assert!(
         labels.contains("Preview") || labels.contains("Show preview") || labels.contains("预览"),
         "expected Preview toggle in header badge, got labels: {labels:?}"
+    );
+}
+
+#[test]
+fn resolve_link_file_id_handles_windows_remote_paths() {
+    let target = FileTarget {
+        original: r"C:\repo\src\lib.rs".into(),
+        path: std::path::PathBuf::from(r"C:\repo\src\lib.rs"),
+        line: Some(12),
+        column: None,
+        anchor: None,
+    };
+    let resolved = super::resolve_link_file_id(&target, Some(std::path::Path::new(r"C:\repo")));
+    assert_eq!(
+        resolved.as_ref().map(|file| file.as_path()),
+        Some(std::path::Path::new("src/lib.rs"))
+    );
+
+    let rel = FileTarget {
+        original: r"src\nested\..\main.rs".into(),
+        path: std::path::PathBuf::from(r"src\nested\..\main.rs"),
+        line: None,
+        column: None,
+        anchor: None,
+    };
+    let resolved_rel = super::resolve_link_file_id(&rel, Some(std::path::Path::new(r"C:\repo")));
+    assert_eq!(
+        resolved_rel.as_ref().map(|file| file.as_path()),
+        Some(std::path::Path::new("src/main.rs"))
     );
 }

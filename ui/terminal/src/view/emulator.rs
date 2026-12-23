@@ -6,6 +6,7 @@
 //! answers the program: this adapter never writes back.
 use std::{
     cell::RefCell,
+    fmt::{Debug, Formatter},
     rc::Rc,
     sync::{Arc, Mutex},
     time::Instant,
@@ -23,7 +24,7 @@ use alacritty_terminal::{
 };
 use nsh_base::{
     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine,
-    TerminalModes, TerminalRun, TerminalSize as NshSize, TerminalStyle,
+    TerminalModes, TerminalRun, TerminalStyle,
 };
 
 use crate::runtime::TerminalSize;
@@ -76,20 +77,11 @@ impl ShellState {
     }
 }
 
-pub(super) const TERMINAL_BOTTOM_PADDING_ROWS: usize = 1;
-
-pub(super) fn pty_rows_for_viewport(viewport_rows: u16, padding_rows: usize) -> u16 {
-    let pad = (padding_rows.min(usize::from(u16::MAX)) as u16).min(viewport_rows.saturating_sub(2));
-    viewport_rows.saturating_sub(pad).max(1)
-}
-
 pub(super) struct AlacrittyEmulator {
     term: Term<Events>,
     parser: Processor,
     events: Events,
     scrollback: usize,
-    bottom_padding_rows: usize,
-    active_bottom_padding: usize,
     /// OSC 9/777 desktop notifications seen in the byte stream.
     notifications: u64,
     local_clear: Option<Rc<std::cell::Cell<bool>>>,
@@ -98,7 +90,7 @@ pub(super) struct AlacrittyEmulator {
 }
 
 impl AlacrittyEmulator {
-    pub(super) fn new(size: NshSize, scrollback: usize) -> Self {
+    pub(super) fn new(size: nsh_base::TerminalSize, scrollback: usize) -> Self {
         let dimensions = TerminalSize {
             rows: size.rows.max(2),
             columns: size.cols.max(2),
@@ -116,8 +108,6 @@ impl AlacrittyEmulator {
             parser: Processor::new(),
             events,
             scrollback,
-            bottom_padding_rows: 0,
-            active_bottom_padding: 0,
             notifications: 0,
             local_clear: None,
             osc: OscScan::default(),
@@ -125,25 +115,9 @@ impl AlacrittyEmulator {
         }
     }
 
-    pub(super) fn with_bottom_padding_rows(mut self, rows: usize) -> Self {
-        self.bottom_padding_rows = rows;
-        let viewport_rows = self.term.screen_lines() as u16;
-        let pty_rows = pty_rows_for_viewport(viewport_rows, rows);
-        self.active_bottom_padding = usize::from(viewport_rows.saturating_sub(pty_rows));
-        if pty_rows != viewport_rows {
-            self.term.resize(TerminalSize {
-                rows: pty_rows,
-                columns: self.term.columns() as u16,
-                cell_width: 8,
-                cell_height: 18,
-            });
-        }
-        self
-    }
-
     /// An emulator whose shell state a view reads (cwd, command boundaries).
     pub(super) fn with_shell(
-        size: NshSize,
+        size: nsh_base::TerminalSize,
         scrollback: usize,
         shell: Arc<Mutex<ShellState>>,
     ) -> Self {
@@ -442,7 +416,7 @@ impl TerminalEmulator for AlacrittyEmulator {
         self.parser.advance(&mut self.term, bytes);
     }
 
-    fn resize(&mut self, size: NshSize) {
+    fn resize(&mut self, size: nsh_base::TerminalSize) {
         // NSH reports one cell for a collapsed viewport. Keep parsing at the
         // last usable size instead of discarding cells from the active screen.
         if size.rows < 2 || size.cols < 2 {
@@ -453,10 +427,8 @@ impl TerminalEmulator for AlacrittyEmulator {
         if self.parser.sync_timeout().sync_timeout().is_some() {
             self.parser.stop_sync(&mut self.term);
         }
-        let pty_rows = pty_rows_for_viewport(size.rows, self.bottom_padding_rows);
-        self.active_bottom_padding = usize::from(size.rows.saturating_sub(pty_rows));
         let dimensions = TerminalSize {
-            rows: pty_rows,
+            rows: size.rows,
             columns: size.cols,
             cell_width: 8,
             cell_height: 18,
@@ -465,13 +437,13 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 
     fn line_count(&self) -> usize {
-        self.term.grid().total_lines() + self.active_bottom_padding
+        self.term.grid().total_lines()
     }
 
-    fn screen_size(&self) -> Option<NshSize> {
-        Some(NshSize::new(
+    fn screen_size(&self) -> Option<nsh_base::TerminalSize> {
+        Some(nsh_base::TerminalSize::new(
             self.term.columns() as u16,
-            (self.term.screen_lines() + self.active_bottom_padding) as u16,
+            self.term.screen_lines() as u16,
         ))
     }
 
@@ -584,8 +556,8 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 }
 
-impl std::fmt::Debug for AlacrittyEmulator {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for AlacrittyEmulator {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("AlacrittyEmulator")
             .field("scrollback", &self.scrollback)
@@ -596,19 +568,24 @@ impl std::fmt::Debug for AlacrittyEmulator {
 
 #[cfg(test)]
 mod tests {
+    use nsh_base::TerminalSize;
+    use octarium_ui_kit::file_links::LinkTarget;
+
     use super::*;
 
     mod replay {
-        use super::super::{AlacrittyEmulator, NshSize, TerminalEmulator};
+        use nsh_base::TerminalSize;
 
-        fn size(cols: u16, rows: u16) -> NshSize {
-            let mut size = NshSize::default();
+        use super::super::{AlacrittyEmulator, TerminalEmulator};
+
+        fn size(cols: u16, rows: u16) -> TerminalSize {
+            let mut size = TerminalSize::default();
             size.cols = cols;
             size.rows = rows;
             size
         }
 
-        fn replay(initial: NshSize, case: impl Fn(&mut AlacrittyEmulator, usize)) {
+        fn replay(initial: TerminalSize, case: impl Fn(&mut AlacrittyEmulator, usize)) {
             // Run each scenario both as complete frames and with every byte on a
             // separate read, including bytes inside UTF-8 and escape sequences.
             for chunk_size in [usize::MAX, 1] {
@@ -763,7 +740,7 @@ mod tests {
 
     #[test]
     fn bold_uses_the_bright_palette_and_inverse_swaps_the_cell_colors() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         // Bold red (SGR 1;31) becomes bright red on the palette's upper half.
         emulator.feed(b"\x1b[1;31mX");
         let first = emulator.line_count() - 24;
@@ -774,7 +751,7 @@ mod tests {
 
     #[test]
     fn inverse_swaps_foreground_and_background() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"\x1b[7;31;44mY");
         let first = emulator.line_count() - 24;
         let style = emulator.line(first).runs[0].style;
@@ -790,7 +767,7 @@ mod tests {
         );
 
         // Reversed default colors: dark ink on the light default ground.
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"\x1b[7mZ");
         let first = emulator.line_count() - 24;
         let style = emulator.line(first).runs[0].style;
@@ -800,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_hidden_cursor_still_reports_where_the_caret_is() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         // Move to row 5, column 10, then hide the hardware cursor as TUIs do.
         emulator.feed(b"\x1b[6;11H\x1b[?25l");
         assert_eq!(emulator.cursor(), None, "hidden, so nothing is drawn");
@@ -894,7 +871,7 @@ mod tests {
 
     #[test]
     fn plain_trailing_cells_are_left_out_of_the_line() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"hi");
         let first = emulator.line_count() - 24;
         let line = emulator.line(first);
@@ -903,9 +880,9 @@ mod tests {
 
     #[test]
     fn a_row_from_the_old_viewport_is_empty_after_shrinking() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         let old_last_row = emulator.line_count() - 1;
-        let mut smaller = NshSize::default();
+        let mut smaller = TerminalSize::default();
         smaller.rows = 2;
         emulator.resize(smaller);
         assert!(old_last_row >= emulator.line_count());
@@ -914,7 +891,7 @@ mod tests {
 
     #[test]
     fn a_painted_background_keeps_the_cells_it_covers() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         // Red background over two spaces: a TUI's status bar/highlight.
         emulator.feed(b"hi\x1b[41m  ");
         let first = emulator.line_count() - 24;
@@ -942,7 +919,7 @@ mod tests {
 
     #[test]
     fn hidden_cells_keep_their_column_positions() {
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"ab\x1b[8mcd\x1b[28mef");
         let first = emulator.line_count() - 24;
         let line = emulator.line(first);
@@ -957,12 +934,12 @@ mod tests {
             view::{links, protocol::Frame},
         };
 
-        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"\x1b]7;file://host/Users/texas/repo\x07see src/main.rs:42:5\r\n");
         emulator.feed(b"\x1b]8;;file:///Users/texas/repo/Cargo.toml\x07manifest\x1b]8;;\x07");
         let frame =
             Frame::capture(&TerminalFrame::capture(&emulator.term), 1, 1, 1, Vec::new()).unwrap();
-        let octarium_ui_kit::file_links::LinkTarget::File(relative) =
+        let LinkTarget::File(relative) =
             links::target(&frame, 0, 6, true).expect("relative path token")
         else {
             panic!("expected file target");
@@ -970,7 +947,7 @@ mod tests {
         assert_eq!(relative.path, std::path::PathBuf::from("src/main.rs"));
         assert_eq!((relative.line, relative.column), (Some(42), Some(5)));
         let osc8 = links::target(&frame, 1, 2, false).expect("osc8 link");
-        let octarium_ui_kit::file_links::LinkTarget::File(osc8) = osc8 else {
+        let LinkTarget::File(osc8) = osc8 else {
             panic!("expected file target");
         };
         assert_eq!(
@@ -980,46 +957,30 @@ mod tests {
     }
 
     #[test]
-    fn bottom_padding_row_reserves_trailing_blank_line_without_shifting_cursor() {
-        let mut viewport = NshSize::default();
-        viewport.cols = 80;
-        viewport.rows = 24;
-        let mut emulator = AlacrittyEmulator::new(viewport, 100)
-            .with_bottom_padding_rows(TERMINAL_BOTTOM_PADDING_ROWS);
-        assert_eq!(emulator.dimensions().rows, 23);
+    fn last_viewport_row_remains_live_after_scrolling_and_resizing() {
+        let viewport = TerminalSize::new(80, 24);
+        let mut emulator = AlacrittyEmulator::new(viewport, 100);
+        assert_eq!(emulator.dimensions().rows, 24);
         assert_eq!(emulator.screen_size(), Some(viewport));
-        assert_eq!(emulator.line_count(), 24);
-        assert_eq!(emulator.line(23).text(), "");
 
-        emulator.feed(b"\x1b[23;1Hstatus");
-        let first_screen =
-            emulator.line_count() - usize::from(emulator.screen_size().unwrap().rows);
-        assert_eq!(first_screen, 0);
-        assert_eq!(emulator.line(22).text(), "status");
-        assert_eq!(emulator.line(23).text(), "");
+        emulator.feed(b"\x1b[24;1Hstatus");
+        assert_eq!(emulator.line(23).text(), "status");
         let cursor = emulator.cursor().expect("cursor visible");
-        assert_eq!((cursor.row, cursor.col), (22, 6));
-        assert_eq!(
-            first_screen + usize::from(cursor.row),
-            emulator.line_count() - 2
-        );
+        assert_eq!((cursor.row, cursor.col), (23, 6));
 
-        // Push lines into scrollback history; trailing blank padding row remains last.
         for i in 0..30 {
             emulator.feed(format!("\r\nline-{i}").as_bytes());
         }
         let history = emulator.term.grid().history_size();
         assert!(history > 0);
         assert_eq!(emulator.line_count(), history + 24);
-        assert_eq!(emulator.line(emulator.line_count() - 1).text(), "");
-        assert_eq!(emulator.line(emulator.line_count() - 2).text(), "line-29");
+        assert_eq!(emulator.line(emulator.line_count() - 1).text(), "line-29");
 
-        // Tiny 2-row viewport disables bottom padding so PTY stays usable at 2 rows.
-        let mut tiny = NshSize::default();
-        tiny.cols = 80;
-        tiny.rows = 2;
-        emulator.resize(tiny);
-        assert_eq!(emulator.dimensions().rows, 2);
-        assert_eq!(emulator.screen_size(), Some(tiny));
+        for rows in [2, 10] {
+            let size = TerminalSize::new(80, rows);
+            emulator.resize(size);
+            assert_eq!(emulator.dimensions().rows, rows);
+            assert_eq!(emulator.screen_size(), Some(size));
+        }
     }
 }

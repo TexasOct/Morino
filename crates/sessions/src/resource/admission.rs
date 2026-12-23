@@ -10,23 +10,22 @@
 //! default preflight as a borrowed, read-only check so a queue can admit its
 //! front event without transferring it on rejection.
 
-use crate::{
-    domain::session::projection::{PreviewBudget, PreviewUsage},
-    runtime::RuntimeEvent,
-};
+use octarium_domain::session::projection::{PreviewBudget, PreviewUsage};
+
+use crate::runtime::AgentEnvelope;
 
 /// Rejected preview growth carrying the exact original envelope and observed
 /// demand.
 #[derive(Debug)]
 pub struct RuntimePreviewAdmissionError {
-    pub event: RuntimeEvent,
+    pub event: AgentEnvelope,
     pub required: PreviewUsage,
     pub budget: PreviewBudget,
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::{path::PathBuf, time::Instant};
 
     use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
@@ -52,7 +51,7 @@ mod tests {
         SessionSummary {
             id: SessionId::new(id),
             session_file: None,
-            workspace_root: std::path::PathBuf::from("/workspace"),
+            workspace_root: PathBuf::from("/workspace"),
             name: None,
             first_message: None,
             name_display: None,

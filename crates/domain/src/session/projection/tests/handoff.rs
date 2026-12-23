@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::session::{
     conversation::{HistoryApplyMode, TimelineItem},
@@ -8,11 +8,7 @@ use crate::session::{
     projection::ConversationState,
 };
 
-fn metadata_message(
-    producer: Option<&str>,
-    role: MessageRole,
-    raw: serde_json::Value,
-) -> NormalizedMessage {
+fn metadata_message(producer: Option<&str>, role: MessageRole, raw: Value) -> NormalizedMessage {
     let mut message = NormalizedMessage::new(role, Vec::new(), raw);
     message.producer_message_id = producer.map(str::to_owned);
     message
@@ -22,7 +18,7 @@ fn text_message(
     producer: Option<&str>,
     role: MessageRole,
     text: &str,
-    raw: serde_json::Value,
+    raw: Value,
 ) -> NormalizedMessage {
     let mut message = NormalizedMessage::new(role, vec![ContentBlock::Text(text.into())], raw);
     message.producer_message_id = producer.map(str::to_owned);

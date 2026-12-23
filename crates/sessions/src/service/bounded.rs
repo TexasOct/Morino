@@ -4,7 +4,7 @@ use std::{num::NonZeroUsize, sync::atomic::Ordering};
 
 use octarium_api::{BackendError, ErrorCode};
 
-use super::{RuntimeAdapter, RuntimeService, poll::PollOutcome, producer_lock_error};
+use super::{AgentRuntimeHost, RuntimeService, poll::PollOutcome, producer_lock_error};
 
 /// Copyable limits selected when a mode is enabled and captured by the poll job.
 ///
@@ -81,7 +81,7 @@ pub enum BoundedPollFailure {
     },
 }
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Shared refusal checks for every opt-in poll mode. Read-only: a refusal
     /// leaves the current mode, limits and failure unchanged.
     fn check_poll_configuration(&self) -> Result<(), BackendError> {
@@ -230,7 +230,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 /// One worker-side limited poll turn, dispatched strictly by the mode captured
 /// at `request_poll`. A missing port is a typed refusal, never a fallback.
 /// Malformed totals are classified here; the adapter batch is never truncated.
-pub(super) fn run_bounded_poll<A: RuntimeAdapter>(
+pub(super) fn run_bounded_poll<A: AgentRuntimeHost>(
     runtime: &mut A,
     limits: PollLimits,
 ) -> PollOutcome {
@@ -244,7 +244,7 @@ pub(super) fn run_bounded_poll<A: RuntimeAdapter>(
     }
 }
 
-fn run_count_bounded_poll<A: RuntimeAdapter>(runtime: &mut A, capacity: usize) -> PollOutcome {
+fn run_count_bounded_poll<A: AgentRuntimeHost>(runtime: &mut A, capacity: usize) -> PollOutcome {
     let Some(bounded) = runtime.bounded_poll() else {
         return PollOutcome::Blocked(BoundedPollFailure::Unsupported);
     };
@@ -268,7 +268,7 @@ fn run_count_bounded_poll<A: RuntimeAdapter>(runtime: &mut A, capacity: usize) -
     }
 }
 
-fn run_accounted_poll<A: RuntimeAdapter>(
+fn run_accounted_poll<A: AgentRuntimeHost>(
     runtime: &mut A,
     capacity: usize,
     max_records: usize,

@@ -1,9 +1,8 @@
 //! Reclaim composers after exact retirement or under the window's soft limit.
 use octarium_api::SessionKey;
 
-use crate::reading::row::SessionRow;
-
 use super::{HostId, SessionComposerHost, SessionsWindowState};
+use crate::reading::row::SessionRow;
 
 pub enum ComposerReclaim<'a> {
     Retired {

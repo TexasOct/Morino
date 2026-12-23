@@ -1,17 +1,40 @@
 //! Exact-target inspector facts, producer steps and retained child evidence.
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet};
 
 use nsh_core::prelude::*;
-use octarium_domain::session::subagents::{SubagentNodeKind, SubagentState};
+use octarium_domain::session::subagents::{SubagentActivity, SubagentNodeKind, SubagentState};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone},
+    design::FeedbackLevel,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::DRAWER_GROUP,
+        space::{MD, SM, XS},
+        typography,
+        weight::MEDIUM,
+    },
+};
+use octarium_ui_message::style::typography::TOOL_COMMAND;
 
 use super::{
+    SubagentsFeedback,
     copy::{SubagentsCopy, tr},
     panel::{Identity, Inspect, Source, kind_label, state_label},
     reading,
 };
-use crate::subagents::{model::inventory_rows, view_model::InspectionIntent};
+use crate::{
+    style::{
+        dimension::{
+            AGENT_DETAIL_GAP, AGENT_DETAIL_INSET_X, AGENT_DETAIL_INSET_Y, AGENT_STEP_GAP,
+            AGENT_STEP_INSET_Y, INSPECTOR_TOOLBAR_GAP, INSPECTOR_TOOLBAR_INSET_BOTTOM,
+            INSPECTOR_TOOLBAR_INSET_TOP, INSPECTOR_TOOLBAR_INSET_X,
+        },
+        typography::{AGENT_DETAIL, AGENT_STEP},
+    },
+    subagents::{model::inventory_rows, view_model::InspectionIntent},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -42,7 +65,7 @@ struct Current {
     steps: Vec<Step>,
 }
 
-fn attention(activity: Option<&octarium_domain::session::subagents::SubagentActivity>) -> bool {
+fn attention(activity: Option<&SubagentActivity>) -> bool {
     activity
         .and_then(|activity| activity.state.as_deref())
         .is_some_and(|state| matches!(state, "needs-attention" | "needs_attention"))
@@ -132,14 +155,14 @@ impl Details {
         view()
             .flex_row()
             .items_center()
-            .gap(px(dimension::INSPECTOR_TOOLBAR_GAP))
-            .pt(px(dimension::INSPECTOR_TOOLBAR_INSET_TOP))
-            .px(px(dimension::INSPECTOR_TOOLBAR_INSET_X))
-            .pb(px(dimension::INSPECTOR_TOOLBAR_INSET_BOTTOM))
+            .gap(px(INSPECTOR_TOOLBAR_GAP))
+            .pt(px(INSPECTOR_TOOLBAR_INSET_TOP))
+            .px(px(INSPECTOR_TOOLBAR_INSET_X))
+            .pb(px(INSPECTOR_TOOLBAR_INSET_BOTTOM))
             .child(
-                octarium_ui_kit::button::labeled_button(
-                    octarium_ui_kit::button::ButtonTone::Secondary,
-                    octarium_ui_kit::button::ButtonSize::Default,
+                ui_kit::button::labeled_button(
+                    ButtonTone::Secondary,
+                    ButtonSize::Default,
                     "refresh-cw",
                 )
                 .disabled_style(move |s| {
@@ -207,8 +230,8 @@ impl Details {
             }
             current.source.view.inspection.reading.clone()
         });
-        let notify = use_context::<super::SubagentsFeedback>();
-        let last = std::cell::RefCell::new(None);
+        let notify = use_context::<SubagentsFeedback>();
+        let last = RefCell::new(None);
         effect(move || {
             let next = (
                 self.current.get().map(|current| current.selected),
@@ -218,29 +241,25 @@ impl Details {
                 if !next.1.is_empty()
                     && let Some(notify) = &notify
                 {
-                    let level =
-                        self.current.get().map_or(
-                            octarium_ui_kit::design::FeedbackLevel::Info,
-                            |current| {
-                                use octarium_ui_kit::design::FeedbackLevel as L;
-                                let inspection = &current.source.view.inspection;
-                                if self.local_error.get().is_some_and(
-                                    |(identity, generation, _)| {
-                                        identity == current.selected
-                                            && generation == inspection.generation
-                                    },
-                                ) || inspection.error.as_ref().is_some_and(|(target, _)| {
-                                    current.selected.target.as_ref() == Some(target)
-                                }) {
-                                    L::Error
-                                } else if !inspection_available(&current.source, &current.selected)
-                                {
-                                    L::Warning
-                                } else {
-                                    L::Info
-                                }
-                            },
-                        );
+                    let level = self.current.get().map_or(FeedbackLevel::Info, |current| {
+                        let inspection = &current.source.view.inspection;
+                        if self
+                            .local_error
+                            .get()
+                            .is_some_and(|(identity, generation, _)| {
+                                identity == current.selected && generation == inspection.generation
+                            })
+                            || inspection.error.as_ref().is_some_and(|(target, _)| {
+                                current.selected.target.as_ref() == Some(target)
+                            })
+                        {
+                            FeedbackLevel::Error
+                        } else if !inspection_available(&current.source, &current.selected) {
+                            FeedbackLevel::Warning
+                        } else {
+                            FeedbackLevel::Info
+                        }
+                    });
                     (notify.0)(next.1.clone(), level);
                 }
                 *last.borrow_mut() = Some(next);
@@ -254,12 +273,10 @@ impl Details {
         view()
             .flex_col()
             .min_w(px(0.0))
-            .mt(px(dimension::AGENT_DETAIL_GAP))
-            .px(px(dimension::AGENT_DETAIL_INSET_X))
-            .py(px(dimension::AGENT_DETAIL_INSET_Y))
-            .border_t(px(dimension::BORDER))
-            .border_color(style::line_border())
-            .modern_type(typography::AGENT_DETAIL)
+            .mt(px(AGENT_DETAIL_GAP))
+            .px(px(AGENT_DETAIL_INSET_X))
+            .py(px(AGENT_DETAIL_INSET_Y))
+            .modern_type(AGENT_DETAIL)
             .style_when(move || self.current.get().is_none(), |style| style.hidden())
             .child(
                 text(move || {
@@ -268,7 +285,7 @@ impl Details {
                         .map_or_else(String::new, |current| current.label)
                 })
                 .modern_type(typography::AGENT_DETAIL_HEADING)
-                .font_weight(style::weight::MEDIUM)
+                .font_weight(MEDIUM)
                 .text_color(style::color(ColorRole::Text)),
             )
             .child(
@@ -284,13 +301,11 @@ impl Details {
             .child(
                 view()
                     .flex_col()
-                    .my(px(dimension::AGENT_DETAIL_GAP))
-                    .px(px(style::space::MD))
-                    .py(px(style::space::XS))
+                    .my(px(AGENT_DETAIL_GAP))
+                    .px(px(MD))
+                    .py(px(XS))
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
-                    .rounded(px(style::shape::DRAWER_GROUP))
+                    .rounded(px(DRAWER_GROUP))
                     .child(self.fact(copy, MessageId::SubagentsDetailRole))
                     .child(self.fact(copy, MessageId::SubagentsDetailSource))
                     .child(self.fact(copy, MessageId::SubagentsDetailModel))
@@ -301,11 +316,11 @@ impl Details {
             .child(
                 text(move || tr(copy, MessageId::SubagentsProgress))
                     .modern_type(typography::AGENT_DETAIL_HEADING)
-                    .font_weight(style::weight::MEDIUM),
+                    .font_weight(MEDIUM),
             )
             .child(
                 text(move || tr(copy, MessageId::SubagentsNoSteps))
-                    .modern_type(typography::AGENT_STEP)
+                    .modern_type(AGENT_STEP)
                     .text_color(style::color(ColorRole::Muted))
                     .style_when(move || !steps.get().is_empty(), |style| style.hidden()),
             )
@@ -321,9 +336,9 @@ impl Details {
                         .flex_row()
                         .items_center()
                         .min_w(px(0.0))
-                        .gap(px(dimension::AGENT_STEP_GAP))
-                        .py(px(dimension::AGENT_STEP_INSET_Y))
-                        .modern_type(typography::AGENT_STEP)
+                        .gap(px(AGENT_STEP_GAP))
+                        .py(px(AGENT_STEP_INSET_Y))
+                        .modern_type(AGENT_STEP)
                         .text_color(style::color(ColorRole::Muted))
                         .accessible(true)
                         .role(AccessibilityRole::Text)
@@ -340,6 +355,14 @@ impl Details {
                             style::icon(state_label(state, attention).1)
                                 .w(px(dimension::DISCLOSURE_ICON))
                                 .h(px(dimension::DISCLOSURE_ICON))
+                                .style_when(
+                                    move || {
+                                        state == SubagentState::Running
+                                            && !attention
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
                                 .text_color(style::color(if state == SubagentState::Complete {
                                     ColorRole::Success
                                 } else if attention
@@ -362,11 +385,11 @@ impl Details {
                 },
             ))
             .child(
-                octarium_ui_kit::style::quiet_scroll()
+                ui_kit::style::quiet_scroll()
                     .horizontal()
                     .min_w(px(0.0))
                     .child(
-                        octarium_ui_kit::control::segmented_track()
+                        ui_kit::control::segmented_track()
                             .child(segment(
                                 copy,
                                 composing,
@@ -421,8 +444,8 @@ impl Details {
                     .child(reading::child_conversation(conversation, copy)),
             )
             .child(
-                octarium_ui_kit::surface::code_box()
-                    .mt(px(style::space::SM))
+                ui_kit::surface::code_box()
+                    .mt(px(SM))
                     .style_when(
                         move || self.tab.get() == Tab::Transcript,
                         |style| style.hidden(),
@@ -442,7 +465,7 @@ impl Details {
                             move || self.tab.get() == Tab::Raw,
                             |style| {
                                 style
-                                    .modern_type(typography::TOOL_COMMAND)
+                                    .modern_type(TOOL_COMMAND)
                                     .font_family(typography::FILE_TREE_FAMILY)
                             },
                         )
@@ -452,7 +475,7 @@ impl Details {
     }
 
     fn fact(self, copy: SubagentsCopy, label: MessageId) -> impl IntoElement {
-        octarium_ui_kit::row::key_value_row(
+        ui_kit::row::key_value_row(
             move || tr(copy, label),
             move || {
                 self.current

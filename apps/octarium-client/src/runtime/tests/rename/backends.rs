@@ -1,4 +1,6 @@
 //! Backend replacement may change publication, never the original receipt lane.
+use octarium_api::BackendId;
+use serde::Serialize;
 mod preparation;
 use octarium_wire::{
     catalog::OPERATION_REGISTRY_COMMAND,
@@ -11,9 +13,9 @@ use octarium_wire::{
 
 use super::*;
 
-fn at(backend: &str, epoch: u128) -> (Snapshot, Capture) {
+fn at(backend: &str, epoch: u128) -> (Snapshot, WorkspaceCapture) {
     let (mut model, mut capture) = model();
-    let backend = octarium_api::BackendId::parse(backend).unwrap();
+    let backend = BackendId::parse(backend).unwrap();
     capture.service.backend = backend.clone();
     capture.service.epoch = epoch;
     capture.workspace.backend = backend;
@@ -22,7 +24,7 @@ fn at(backend: &str, epoch: u128) -> (Snapshot, Capture) {
     (model, capture)
 }
 fn peer_at(
-    capture: &Capture,
+    capture: &WorkspaceCapture,
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
     let service = WireServiceId {
@@ -31,18 +33,9 @@ fn peer_at(
         },
         epoch: capture.service.epoch,
     };
-    ScriptedControl::with_registry_at(
-        WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: service.backend.clone(),
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        service,
-        operations,
-    )
+    ScriptedControl::with_registry_at(service, operations)
 }
-fn completed(value: impl serde::Serialize) -> Outcome {
+fn completed(value: impl Serialize) -> Outcome {
     Outcome::Completed {
         body: serde_json::to_value(value).unwrap(),
     }
@@ -268,7 +261,7 @@ fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
         );
         complete(
             delivery,
-            RegistryCommandOutcome::Unknown("original receipt unavailable".into()),
+            rename::Outcome::Unknown("original receipt unavailable".into()),
         );
         retained.push((capture, ticket));
     }

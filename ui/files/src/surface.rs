@@ -3,19 +3,10 @@
 //! The plugin owns its shared scope, tree projection, and retained editors
 //! registry through its registered worker.
 
-mod worker;
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
 
-use std::{cell::RefCell, rc::Rc};
-
-use nsh_core::prelude::{
-    AnyElement, IntoElement, Memo, ParentElement, Prop, SharedString, Styled, computed, effect,
-    provide_context, px, signal, spawn, view,
-};
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
-    design::FeedbackLevel,
+    design::{FeedbackLevel, dimension::FILE_TREE_ICON},
     file_links::{FileOpenHost, FileTarget},
 };
 use octarium_ui_surface::{
@@ -24,23 +15,36 @@ use octarium_ui_surface::{
         navigation_blocked,
     },
     plugin::{
-        DrawerSpec, DrawerWidthRange, GuardKind, GuardLease, GuardSnapshot, HostBridge,
-        HostCommand, MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider,
-        PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabInlineEditor, TabMenuEntry,
-        TabPresentation, fixed_width_policy,
+        ClientPreferencesService, DrawerSpec, DrawerWidthRange, FailureDisposition, GuardKind,
+        GuardLease, GuardSnapshot, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
+        ResourceKey, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        fixed_width_policy,
     },
 };
-use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_text::markdown::ImageSourceHost;
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{
     plugin::identity,
+    runtime::{FileTreePreferencesStore, FileViewStateStore},
     view::{
-        FileCopy, FilesFeedback, FilesModel,
-        editor::{DocumentKey, DocumentLineJump, single_file_body},
-        files::{Create, Open, Submit, files_panel, register_image_loader},
+        FileCopy, FilesFeedback, FilesLinkState, FilesModel, FilesReconnect,
+        editor::{DocumentKey, DocumentLineJump, FileHeaderState, single_file_body},
+        files::{CloseSnapshot, Create, Open, Submit, files_panel, register_image_loader},
     },
 };
+mod worker;
+
+use nsh_core::prelude::{
+    AnyElement, IntoElement, Memo, ParentElement, Prop, SharedString, Styled, computed, effect,
+    provide_context, px, signal, spawn, view,
+};
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_syntax::service::SyntaxService;
+use octarium_ui_text::markdown::ImageSourceHost;
 use worker::{FilesBinding, SharedState, shared_state, start_create};
 
 /// The editor panel kind.
@@ -51,13 +55,11 @@ pub const FILES_DRAWER_KIND: &str = "octarium.files";
 
 /// File-tree disclosure preferences registered in `FrameServices` by the host.
 #[derive(Clone)]
-pub struct FileTreePreferencesService(
-    pub std::sync::Arc<dyn crate::runtime::FileTreePreferencesStore>,
-);
+pub struct FileTreePreferencesService(pub Arc<dyn FileTreePreferencesStore>);
 
 /// Per-file viewer presentation registered in `FrameServices` by the host.
 #[derive(Clone)]
-pub struct FileViewerStateService(pub std::sync::Arc<dyn crate::runtime::FileViewStateStore>);
+pub struct FileViewerStateService(pub Arc<dyn FileViewStateStore>);
 
 /// Installs the File editor panel and Files drawer.
 #[derive(Default)]
@@ -129,34 +131,21 @@ fn install_link_services(state: &SharedState, host: HostBridge) {
     services.register(Rc::new(file_host));
 }
 
-fn normalize_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut normalized = std::path::PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                if !normalized.pop() {
-                    return None;
-                }
-            }
-            std::path::Component::CurDir => {}
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    Some(normalized)
-}
-
 fn resolve_link_file_id(
     target: &FileTarget,
-    workspace_root: Option<&std::path::Path>,
+    workspace_root: Option<&Path>,
 ) -> Option<WorkspaceFileId> {
-    let raw = if target.path.is_absolute() {
-        target.path.clone()
+    let target_text = target.path.to_str()?;
+    let root_text = workspace_root.and_then(|root| root.to_str());
+    let raw = if octarium_paths::remote::is_remote_absolute(target_text) {
+        target_text.to_owned()
     } else {
-        workspace_root?.join(&target.path)
+        octarium_paths::remote::remote_join(root_text?, target_text)
     };
-    let normalized = normalize_path(&raw)?;
-    if let Some(root) = workspace_root.and_then(normalize_path)
-        && let Ok(relative) = normalized.strip_prefix(&root)
+    let normalized = octarium_paths::remote::remote_normalize(&raw)?;
+    if let Some(root) = root_text
+        && let Some(relative) = octarium_paths::remote::remote_strip_prefix(&normalized, root)
+        && !relative.is_empty()
         && let Ok(file) = WorkspaceFileId::new(relative)
     {
         return Some(file);
@@ -213,19 +202,19 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
     if let Err(err) = editor.open(files_scope.clone(), file.clone()) {
         let phase = host.snapshot.link_phase.get_untracked();
         match octarium_ui_surface::plugin::evaluate_error_text(
-            octarium_ui_surface::plugin::RequestKind::InteractiveRead,
+            RequestKind::InteractiveRead,
             &err,
             phase,
         ) {
-            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+            FailureDisposition::Silent => {}
+            FailureDisposition::WakeSilently => {
                 host.dispatch(HostCommand::RequestReconnect);
             }
-            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+            FailureDisposition::WakeAndNotify(text) => {
                 host.dispatch(HostCommand::RequestReconnect);
                 toast(text);
             }
-            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+            FailureDisposition::Notify(text) => {
                 toast(text);
             }
         }
@@ -266,7 +255,7 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
                         }));
                         return;
                     }
-                    nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+                    nsh_core::element::timer(Duration::from_millis(16)).await;
                 }
             });
         }
@@ -300,7 +289,7 @@ impl OctariumPlugin for FilesPlugin {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct FileResourcePayload {
     #[serde(default)]
     workspace: Option<WorkspaceKey>,
@@ -310,7 +299,7 @@ struct FileResourcePayload {
     identity: Option<FileIdentityPayload>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct FileIdentityPayload {
     workspace: WorkspaceKey,
     file: WorkspaceFileId,
@@ -390,7 +379,7 @@ impl PanelProvider for FileProvider {
             .iter()
             .map(|panel| !matches!(panel.close_kind(), CloseKind::Direct))
             .collect();
-        crate::view::files::close_summary(&crate::view::files::CloseSnapshot { documents })
+        crate::view::files::close_summary(&CloseSnapshot { documents })
     }
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
@@ -400,8 +389,8 @@ impl PanelProvider for FileProvider {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
         })));
         let reconnect_host = host.clone();
-        provide_context(crate::view::FilesLinkState(host.snapshot.link_phase));
-        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+        provide_context(FilesLinkState(host.snapshot.link_phase));
+        provide_context(FilesReconnect(Rc::new(move || {
             reconnect_host.dispatch(HostCommand::RequestReconnect);
         })));
         let mutations = state.mutations.active();
@@ -523,7 +512,7 @@ impl PanelProvider for FileProvider {
             }
         });
 
-        let header = crate::view::editor::FileHeaderState::new(composing, host.snapshot.locale);
+        let header = FileHeaderState::new(composing, host.snapshot.locale);
         Box::new(FileInstance {
             state,
             host,
@@ -546,7 +535,7 @@ struct FileInstance {
     file: Option<WorkspaceFileId>,
     name: String,
     composing: nsh_core::prelude::Signal<bool>,
-    header: crate::view::editor::FileHeaderState,
+    header: FileHeaderState,
     title: Memo<String>,
     dirty: Memo<bool>,
     _guard: Rc<RefCell<Option<GuardLease>>>,
@@ -574,8 +563,8 @@ impl PanelInstance for FileInstance {
             provide_context((*view_state).clone());
         }
         let reconnect_host = self.host.clone();
-        provide_context(crate::view::FilesLinkState(self.host.snapshot.link_phase));
-        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+        provide_context(FilesLinkState(self.host.snapshot.link_phase));
+        provide_context(FilesReconnect(Rc::new(move || {
             reconnect_host.dispatch(HostCommand::RequestReconnect);
         })));
         let body = single_file_body(
@@ -589,10 +578,7 @@ impl PanelInstance for FileInstance {
             self.host.snapshot.locale,
             Some(self.header.clone()),
         );
-        if let Some(prefs) = self
-            .host
-            .service::<octarium_ui_surface::plugin::ClientPreferencesService>()
-        {
+        if let Some(prefs) = self.host.service::<ClientPreferencesService>() {
             let family = prefs.editor_font_family;
             return view()
                 .flex_col()
@@ -621,7 +607,7 @@ impl PanelInstance for FileInstance {
             decoration: Rc::new(move || {
                 let name = name.clone();
                 nsh_core::element::svg(move || crate::view::files::file_source(&name))
-                    .size(px(octarium_ui_kit::design::dimension::FILE_TREE_ICON))
+                    .size(px(FILE_TREE_ICON))
                     .flex_none()
                     .into_element()
             }),
@@ -755,7 +741,7 @@ impl PanelInstance for FileInstance {
         crate::editor::register_close(editor, file.clone(), incarnation).map(Some)
     }
 
-    fn handle_action(&self, action: &str, _payload: &serde_json::Value) {
+    fn handle_action(&self, action: &str, _payload: &Value) {
         if action == "save" {
             self.header.request_save();
         }
@@ -837,8 +823,8 @@ impl PanelInstance for FilesDrawerInstance {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
         })));
         let reconnect_host = self.host.clone();
-        provide_context(crate::view::FilesLinkState(self.host.snapshot.link_phase));
-        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+        provide_context(FilesLinkState(self.host.snapshot.link_phase));
+        provide_context(FilesReconnect(Rc::new(move || {
             reconnect_host.dispatch(HostCommand::RequestReconnect);
         })));
         provide_context(self.state.inline_create(self.copy));
@@ -878,11 +864,7 @@ impl PanelInstance for FilesDrawerInstance {
         let model = Prop::bind(move || read_files_model(&model_state, &host, guards));
         let submit: Submit = {
             let state = self.state.clone();
-            Rc::new(move |intent| {
-                state
-                    .submit(intent)
-                    .map_err(octarium_i18n::message::UiText::verbatim)
-            })
+            Rc::new(move |intent| state.submit(intent).map_err(UiText::verbatim))
         };
         let open: Open = {
             let state = self.state.clone();

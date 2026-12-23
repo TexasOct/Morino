@@ -5,7 +5,8 @@
 //! because its mutating methods borrow it exclusively, while each composed
 //! workspace exposes a thread-safe `BackendHandle` for business operations.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -14,28 +15,48 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendHandle, ServiceId, WorkspaceKey};
-use octarium_domain::session::permission::PermissionConsumerGuard;
-use octarium_host::{LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquireToken};
+use octarium_agent_protocol::process_host::ProcessHost;
+use octarium_api::{
+    BackendError, BackendHandle, ErrorCode, PermissionDecisionOwner, QueueRecoveryOwner, ServiceId,
+    SessionCloseOwner, WorkspaceKey, backend::HistoryPageOwner, commands::ReleasePreparation,
+    workspace::drafts::WorkspaceProvisioningId,
+};
+use octarium_domain::{
+    session::permission::PermissionConsumerGuard,
+    workspace::{ProjectId, WorkspaceTerminalId},
+};
+use octarium_host::{
+    LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,
+};
 use octarium_protocol::BackendInfo;
+use octarium_store::{
+    persistence::FileOperationJournal,
+    workspaces::{RegistryAccess, WorkspaceRegistryAdapter},
+};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
         WireBootstrap, WireCapabilities, WireProjectMetadata, WireProjectRegistered,
-        WireRegistrySnapshot, WireRetired, WireWorkspacePoll, WireWorkspaceRegistered,
+        WireRegistrySnapshot, WireRetired, WireWorkspaceDefinition, WireWorkspacePoll,
+        WireWorkspaceRegistered,
     },
     error::{WireBackendError, WireErrorCode},
     ids::{WireServiceId, WireWorkspaceKey},
     lifecycle::{
         WireCancellation, WirePermissionGrant, WirePermissionReleased, WireProjectAgentSettings,
     },
+    pty::{WirePtyAgent, WirePtyMapping, WirePtyOutputAttach, WirePtyOutputGrant, WirePtySize},
+    registry::WireCapturedRegistryAuthority,
 };
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, RwLockReadGuard};
 
 use super::{
+    files::FileService,
     git::GitService,
+    host::lock::StoreLock,
     pty::{AgentLaunch, PtyService},
+    surface::SurfaceService,
 };
 use crate::ipc::control::ledger::Ledger;
 
@@ -79,22 +100,18 @@ pub struct DaemonState {
     >,
     tickets: Mutex<HashMap<u64, Ticket>>,
     /// Internal execution interests are not authenticated connection IDs.
-    provisioning_holds: Mutex<std::collections::HashSet<WorkspaceKey>>,
+    provisioning_holds: Mutex<HashSet<WorkspaceKey>>,
     provisioning_running: AtomicUsize,
-    provisioning_executions: Mutex<
-        HashMap<
-            octarium_api::workspace::drafts::WorkspaceProvisioningId,
-            provisioning::execution::Execution,
-        >,
-    >,
+    provisioning_executions:
+        Mutex<HashMap<WorkspaceProvisioningId, provisioning::execution::Execution>>,
     next_ticket: AtomicU64,
     ledger: Ledger,
     pub(crate) outputs: pty_output::OutputRegistry,
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
-    pub(crate) files: super::files::FileService,
-    #[cfg(unix)]
-    file_operations: octarium_store::persistence::FileOperationJournal,
+    pub(crate) files: FileService,
+    pub(crate) surface: SurfaceService,
+    file_operations: FileOperationJournal,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
     grants: Mutex<HashMap<u64, PermissionGrant>>,
@@ -102,15 +119,15 @@ pub struct DaemonState {
     recovery_grants: Mutex<HashMap<u64, RecoveryGrant>>,
     next_recovery_grant: AtomicU64,
     inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
-    history_page_owners: Mutex<HashMap<u64, octarium_api::backend::HistoryPageOwner>>,
-    close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
+    history_page_owners: Mutex<HashMap<u64, HistoryPageOwner>>,
+    close_owners: Mutex<HashMap<u64, SessionCloseOwner>>,
+    origin_capabilities: Mutex<HashMap<u64, (bool, bool)>>,
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
-    store_lock: Option<super::host::lock::StoreLock>,
-    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    store_lock: Option<StoreLock>,
+    process_host: Option<Arc<dyn ProcessHost>>,
 }
 
-#[cfg(unix)]
 mod file_create;
 pub(crate) mod pty_output;
 mod recovery;
@@ -118,14 +135,14 @@ mod recovery;
 struct RecoveryGrant {
     origin: u64,
     workspace: WorkspaceKey,
-    owner: octarium_api::QueueRecoveryOwner,
+    owner: QueueRecoveryOwner,
 }
 
 /// A permission consumer retained for one connected client.
 struct PermissionGrant {
     origin: u64,
     workspace: WorkspaceKey,
-    owner: octarium_api::PermissionDecisionOwner,
+    owner: PermissionDecisionOwner,
     _guard: PermissionConsumerGuard,
 }
 
@@ -144,7 +161,7 @@ pub struct WorkspaceSlot {
     token: WorkspaceAcquireToken,
     /// Connected clients that still hold this slot, with acquire counts.
     owners: HashMap<u64, usize>,
-    release: Option<(octarium_api::commands::ReleasePreparation, bool)>,
+    release: Option<(ReleasePreparation, bool)>,
     release_revision: u64,
     /// External file effects remain active through journal receipt publication.
     active_file_creates: usize,
@@ -185,15 +202,21 @@ impl DaemonState {
         service: ServiceId,
         container: Option<process_supervisor::container::client::ContainerClient>,
     ) -> Self {
-        #[cfg(unix)]
-        let file_operations = octarium_store::persistence::FileOperationJournal::new(
+        let file_operations = FileOperationJournal::new(
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
+        );
+        let seed_state = owner.registry().backend_state_snapshot().ok();
+        let surface = SurfaceService::open(
+            octarium_store::persistence::surface_state_path(owner.paths().root()),
+            owner.backend_id().clone(),
+            seed_state.as_ref(),
         );
         let pty = PtyService::with_resume_root_and_container(
             owner.paths().root().join("daemon-pty-resume-v1"),
             container,
         );
+        pty.set_surface(surface.clone());
         Self {
             local_tls: None,
             remote_tls: None,
@@ -206,7 +229,7 @@ impl DaemonState {
             #[cfg(test)]
             provisioning_preflight: Mutex::new(None),
             tickets: Mutex::new(HashMap::new()),
-            provisioning_holds: Mutex::new(std::collections::HashSet::new()),
+            provisioning_holds: Mutex::new(HashSet::new()),
             provisioning_running: AtomicUsize::new(0),
             provisioning_executions: Mutex::new(HashMap::new()),
             next_ticket: AtomicU64::new(0),
@@ -214,8 +237,8 @@ impl DaemonState {
             outputs: pty_output::OutputRegistry::default(),
             git: GitService::default(),
             pty,
-            files: super::files::FileService::default(),
-            #[cfg(unix)]
+            files: FileService::default(),
+            surface,
             file_operations,
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -226,20 +249,18 @@ impl DaemonState {
             inflight: Mutex::new(HashMap::new()),
             history_page_owners: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
+            origin_capabilities: Mutex::new(HashMap::new()),
             store_lock: None,
             process_host: None,
         }
     }
 
-    pub(crate) fn with_store_lock(mut self, lock: super::host::lock::StoreLock) -> Self {
+    pub(crate) fn with_store_lock(mut self, lock: StoreLock) -> Self {
         self.store_lock = Some(lock);
         self
     }
 
-    pub(crate) fn with_process_host(
-        mut self,
-        process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
-    ) -> Self {
+    pub(crate) fn with_process_host(mut self, process_host: Option<Arc<dyn ProcessHost>>) -> Self {
         self.process_host = process_host;
         self
     }
@@ -272,6 +293,35 @@ impl DaemonState {
             schema: WIRE_SCHEMA_VERSION,
             service: WireServiceId::from(&self.service),
             capabilities: self.capabilities.clone(),
+            can_manage_host: false,
+            can_manage_pairing: false,
+        }
+    }
+
+    pub(crate) fn register_origin_capabilities(
+        &self,
+        origin: u64,
+        can_manage_host: bool,
+        can_manage_pairing: bool,
+    ) {
+        self.origin_capabilities
+            .lock_or_recover()
+            .insert(origin, (can_manage_host, can_manage_pairing));
+    }
+
+    pub(crate) fn bootstrap_for_origin(&self, origin: u64) -> WireBootstrap {
+        let (can_manage_host, can_manage_pairing) = self
+            .origin_capabilities
+            .lock_or_recover()
+            .get(&origin)
+            .copied()
+            .unwrap_or((false, false));
+        WireBootstrap {
+            schema: WIRE_SCHEMA_VERSION,
+            service: WireServiceId::from(&self.service),
+            capabilities: self.capabilities.clone(),
+            can_manage_host,
+            can_manage_pairing,
         }
     }
 
@@ -428,10 +478,8 @@ impl DaemonState {
             owner.poll_workspace(&token)
         };
         match polled {
-            Ok(octarium_host::WorkspaceAcquirePoll::Pending) => {
-                WireWorkspacePoll::Pending { ticket }
-            }
-            Ok(octarium_host::WorkspaceAcquirePoll::Ready { binding, handle }) => {
+            Ok(WorkspaceAcquirePoll::Pending) => WireWorkspacePoll::Pending { ticket },
+            Ok(WorkspaceAcquirePoll::Ready { binding, handle }) => {
                 let service = match binding.service() {
                     Some(service) => service.clone(),
                     None => {
@@ -486,7 +534,7 @@ impl DaemonState {
                     workspace: WireWorkspaceKey::from(&workspace),
                 }
             }
-            Ok(octarium_host::WorkspaceAcquirePoll::Failed(error)) | Err(error) => {
+            Ok(WorkspaceAcquirePoll::Failed(error)) | Err(error) => {
                 self.tickets.lock_or_recover().remove(&ticket);
                 WireWorkspacePoll::Failed {
                     ticket,
@@ -501,13 +549,13 @@ impl DaemonState {
     /// Registry mutation belongs to the process that owns the store, so the
     /// daemon writes it here instead of asking a workspace backend that does
     /// not exist yet.
-    pub(crate) fn data_root(&self) -> std::path::PathBuf {
+    pub(crate) fn data_root(&self) -> PathBuf {
         self.owner.lock_or_recover().paths().root().to_path_buf()
     }
 
     pub fn register_project(
         &self,
-        root: &std::path::Path,
+        root: &Path,
         display_name: String,
         description: Option<String>,
     ) -> Result<WireProjectRegistered, WireBackendError> {
@@ -535,7 +583,7 @@ impl DaemonState {
     /// Register the first workspace of an already registered project.
     pub fn register_workspace(
         &self,
-        definition: &octarium_wire::catalog::WireWorkspaceDefinition,
+        definition: &WireWorkspaceDefinition,
     ) -> Result<WireWorkspaceRegistered, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let owner = self.owner.lock_or_recover();
@@ -555,18 +603,15 @@ impl DaemonState {
 
     /// Resolve a registered project root to the workspace identity clients
     /// address. Registration is the client's decision; resolution only reads.
-    pub fn resolve(
-        &self,
-        root: &std::path::Path,
-    ) -> Result<octarium_wire::catalog::WireWorkspaceDefinition, WireBackendError> {
+    pub fn resolve(&self, root: &Path) -> Result<WireWorkspaceDefinition, WireBackendError> {
         let owner = self.owner.lock_or_recover();
         let registry = owner.registry();
         let snapshot = match registry
             .try_snapshot()
             .map_err(|error| WireBackendError::from(&error))?
         {
-            octarium_store::workspaces::RegistryAccess::Ready(snapshot) => snapshot,
-            octarium_store::workspaces::RegistryAccess::WouldBlock => {
+            RegistryAccess::Ready(snapshot) => snapshot,
+            RegistryAccess::WouldBlock => {
                 return Err(WireBackendError::new(
                     WireErrorCode::Busy,
                     "the workspace registry is contended; retry resolution",
@@ -582,7 +627,7 @@ impl DaemonState {
                     project.id == workspace.project_id && workspace.root() == normalized
                 })
             })
-            .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
+            .map(WireWorkspaceDefinition::from)
             .ok_or_else(|| {
                 WireBackendError::new(
                     WireErrorCode::NotFound,
@@ -600,7 +645,7 @@ impl DaemonState {
     pub(crate) fn file_workspace_root(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<std::path::PathBuf, WireBackendError> {
+    ) -> Result<PathBuf, WireBackendError> {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self
@@ -628,7 +673,7 @@ impl DaemonState {
     }
 
     /// Capture read access for a connection-level observer without acquiring a workspace.
-    pub(crate) fn member_registry(&self) -> octarium_store::workspaces::WorkspaceRegistryAdapter {
+    pub(crate) fn member_registry(&self) -> WorkspaceRegistryAdapter {
         self.owner.lock_or_recover().registry()
     }
 
@@ -649,62 +694,19 @@ impl DaemonState {
             .try_snapshot()
             .map_err(|error| WireBackendError::from(&error))?
         {
-            octarium_store::workspaces::RegistryAccess::Ready(snapshot) => {
-                Ok(WireRegistrySnapshot::from(&snapshot))
-            }
-            octarium_store::workspaces::RegistryAccess::WouldBlock => Err(WireBackendError::new(
+            RegistryAccess::Ready(snapshot) => Ok(WireRegistrySnapshot::from(&snapshot)),
+            RegistryAccess::WouldBlock => Err(WireBackendError::new(
                 WireErrorCode::Busy,
                 "the workspace registry is contended; retry",
             )),
         }
     }
 
-    pub fn client_import(
-        &self,
-    ) -> Result<octarium_wire::registry::WireClientImport, WireBackendError> {
-        use std::io::Read;
-        let (backend, path) = {
-            let owner = self.owner.lock().map_err(|_| {
-                WireBackendError::new(WireErrorCode::WorkerFailed, "backend owner lock poisoned")
-            })?;
-            (
-                owner.backend_id().clone(),
-                owner.paths().client_state_path(owner.generation()),
-            )
-        };
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .and_then(|file| {
-                file.take(octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|e| {
-                WireBackendError::new(
-                    WireErrorCode::WorkerFailed,
-                    format!("read client migration artifact: {e}"),
-                )
-            })?;
-        if bytes.len() > octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES {
-            return Err(WireBackendError::invalid(
-                "client migration artifact exceeds its document limit",
-            ));
-        }
-        Ok(octarium_wire::registry::WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId::from_api(&backend),
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes,
-        })
-    }
-    pub fn registry_authority(
-        &self,
-    ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, WireBackendError> {
+    pub fn registry_authority(&self) -> Result<WireCapturedRegistryAuthority, WireBackendError> {
         let registry = self.owner.lock_or_recover().registry();
         registry
             .capture_release_authority()
-            .map(|authority| {
-                octarium_wire::registry::WireCapturedRegistryAuthority::from(&authority)
-            })
+            .map(|authority| WireCapturedRegistryAuthority::from(&authority))
             .map_err(|error| WireBackendError::from(&error))
     }
 
@@ -746,8 +748,8 @@ impl DaemonState {
                 name,
             } => {
                 if &backend != owner.backend_id() {
-                    return Err(WireBackendError::from(&octarium_api::BackendError::new(
-                        octarium_api::ErrorCode::WrongBackend,
+                    return Err(WireBackendError::from(&BackendError::new(
+                        ErrorCode::WrongBackend,
                         "project belongs to another backend",
                     )));
                 }
@@ -776,8 +778,8 @@ impl DaemonState {
                 name,
             } => {
                 if &workspace.backend != owner.backend_id() {
-                    return Err(WireBackendError::from(&octarium_api::BackendError::new(
-                        octarium_api::ErrorCode::WrongBackend,
+                    return Err(WireBackendError::from(&BackendError::new(
+                        ErrorCode::WrongBackend,
                         "workspace belongs to another backend",
                     )));
                 }
@@ -800,10 +802,10 @@ impl DaemonState {
     /// Read the agent settings of a registered project.
     pub fn project_settings(
         &self,
-        project: &std::path::Path,
+        project: &Path,
         agent: Option<String>,
     ) -> Result<WireProjectAgentSettings, WireBackendError> {
-        let project = octarium_domain::workspace::ProjectId::from_persisted_path(project)
+        let project = ProjectId::from_persisted_path(project)
             .map_err(|error| WireBackendError::invalid(format!("project root: {error}")))?;
         let reader = {
             let owner = self.owner.lock_or_recover();
@@ -817,10 +819,10 @@ impl DaemonState {
     /// Choose the agent a project uses without acquiring its workspace.
     pub fn select_project_agent(
         &self,
-        project: &std::path::Path,
+        project: &Path,
         agent: String,
     ) -> Result<(), WireBackendError> {
-        let project = octarium_domain::workspace::ProjectId::from_persisted_path(project)
+        let project = ProjectId::from_persisted_path(project)
             .map_err(|error| WireBackendError::invalid(format!("project root: {error}")))?;
         let select = {
             let owner = self.owner.lock_or_recover();
@@ -1090,11 +1092,11 @@ impl DaemonState {
         &self,
         origin: u64,
         workspace: WorkspaceKey,
-        root: std::path::PathBuf,
-        size: octarium_wire::pty::WirePtySize,
+        root: PathBuf,
+        size: WirePtySize,
         identity: Option<String>,
-        (agent, resume_only): (Option<octarium_wire::pty::WirePtyAgent>, bool),
-    ) -> Result<octarium_wire::pty::WirePtyMapping, WireBackendError> {
+        (agent, resume_only): (Option<WirePtyAgent>, bool),
+    ) -> Result<WirePtyMapping, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let workspaces = self.workspaces.lock_or_recover();
         let slot = workspaces.get(&workspace).ok_or_else(|| {
@@ -1123,14 +1125,21 @@ impl DaemonState {
             admission,
         };
         let service = slot.handle.identity();
+        let agent_kind = agent.request.as_ref().map(|req| req.kind.into());
         let id = self.pty.open(
             workspace.clone(),
             service.clone(),
             root,
             size,
-            identity,
+            identity.clone(),
             agent,
         )?;
+        if let Some(raw_id) = &identity
+            && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
+        {
+            self.surface
+                .on_terminal_opened(&workspace, term_id, agent_kind);
+        }
         self.pty.mapping(&workspace, &service, id)
     }
 
@@ -1140,9 +1149,9 @@ impl DaemonState {
         &self,
         origin: u64,
         id: &octarium_protocol::RequestId,
-        request: octarium_wire::pty::WirePtyOutputAttach,
+        request: WirePtyOutputAttach,
         program_status: bool,
-    ) -> Result<octarium_wire::pty::WirePtyOutputGrant, WireBackendError> {
+    ) -> Result<WirePtyOutputGrant, WireBackendError> {
         octarium_wire::check_schema(request.target.schema)?;
         let workspace = request.target.workspace.to_api()?;
         let service = request.service.to_api()?;
@@ -1225,7 +1234,7 @@ impl DaemonState {
             PermissionGrant {
                 origin,
                 workspace: workspace.clone(),
-                owner: octarium_api::PermissionDecisionOwner::default(),
+                owner: PermissionDecisionOwner::default(),
                 _guard: guard,
             },
         );
@@ -1242,13 +1251,13 @@ impl DaemonState {
         origin: u64,
         workspace: &WorkspaceKey,
         grant: Option<u64>,
-    ) -> Result<octarium_api::PermissionDecisionOwner, octarium_api::BackendError> {
+    ) -> Result<PermissionDecisionOwner, BackendError> {
         let grants = self.grants.lock_or_recover();
         grant.and_then(|id| grants.get(&id))
             .filter(|grant| grant.origin == origin && &grant.workspace == workspace)
             .map(|grant| grant.owner.clone())
-            .ok_or_else(|| octarium_api::BackendError::new(
-                octarium_api::ErrorCode::Denied,
+            .ok_or_else(|| BackendError::new(
+                ErrorCode::Denied,
                 "this connection has no matching permission responding grant for this workspace",
             ))
     }
@@ -1289,13 +1298,13 @@ impl DaemonState {
             .or_default();
         self.close_owners
             .lock_or_recover()
-            .insert(origin, octarium_api::SessionCloseOwner::default());
+            .insert(origin, SessionCloseOwner::default());
     }
 
     pub(crate) fn history_page_owner(
         &self,
         origin: u64,
-    ) -> Result<octarium_api::backend::HistoryPageOwner, WireBackendError> {
+    ) -> Result<HistoryPageOwner, WireBackendError> {
         self.history_page_owners
             .lock_or_recover()
             .get(&origin)
@@ -1305,10 +1314,7 @@ impl DaemonState {
             })
     }
 
-    pub(crate) fn close_owner(
-        &self,
-        origin: u64,
-    ) -> Result<octarium_api::SessionCloseOwner, WireBackendError> {
+    pub(crate) fn close_owner(&self, origin: u64) -> Result<SessionCloseOwner, WireBackendError> {
         self.close_owners
             .lock_or_recover()
             .get(&origin)
@@ -1329,6 +1335,11 @@ impl DaemonState {
         }
         if let Some(owner) = self.close_owners.lock_or_recover().remove(&origin) {
             owner.revoke();
+        }
+        self.origin_capabilities.lock_or_recover().remove(&origin);
+        self.pty.release_origin(origin);
+        if let Some(remote_tls) = &self.remote_tls {
+            remote_tls.release_origin(origin);
         }
         self.release_recovery_origin(origin);
         self.git.release_origin(origin);
@@ -1492,6 +1503,7 @@ impl DaemonState {
     /// Drain and release the owned backend.
     pub fn shutdown(&self) -> Result<(), WireBackendError> {
         self.begin_shutdown();
+        self.surface.shutdown();
         self.quiesce(Duration::from_secs(5));
         if self.pty.is_supervised() {
             self.pty

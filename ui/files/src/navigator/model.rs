@@ -1,12 +1,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    fmt::{Display, Formatter},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    settings::file_tree::{FileTreePreferences, FileTreeSortField as SortField},
+    workspace::{IdentityError, WorkspaceFileId, WorkspaceId},
+};
+use serde::Serialize;
 
-use crate::ports::{WorkspaceError, WorkspaceNode};
+use crate::{
+    DirectoryUpdate,
+    ports::{DirectoryEntry, DirectoryFailure},
+};
 
 static NEXT_TREE_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -18,7 +26,7 @@ fn next_tree_token() -> u64 {
         .expect("tree request token exhausted")
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum FilesTreePath {
     Root,
     Entry(WorkspaceFileId),
@@ -54,7 +62,7 @@ pub enum FileNodeState {
     },
     Error {
         generation: u64,
-        error: WorkspaceError,
+        error: DirectoryFailure,
     },
 }
 
@@ -88,7 +96,7 @@ impl FileNode {
         }
     }
 
-    fn from_workspace_node(node: WorkspaceNode, expanded: bool) -> Result<Self, IdentityError> {
+    fn from_workspace_node(node: DirectoryEntry, expanded: bool) -> Result<Self, IdentityError> {
         let path = FilesTreePath::entry(&node.relative_path)?;
         Ok(Self {
             path,
@@ -131,8 +139,8 @@ pub enum TreeModelError {
     InvalidChildPath,
 }
 
-impl std::fmt::Display for TreeModelError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for TreeModelError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
@@ -148,7 +156,7 @@ pub struct FilesTreeModel {
     expanded_paths: BTreeSet<WorkspaceFileId>,
     pending: BTreeSet<FilesTreePath>,
     projection_revision: u64,
-    preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+    preferences: FileTreePreferences,
 }
 
 impl FilesTreeModel {
@@ -171,15 +179,12 @@ impl FilesTreeModel {
         }
     }
 
-    pub fn preferences(&self) -> octarium_domain::settings::file_tree::FileTreePreferences {
+    pub fn preferences(&self) -> FileTreePreferences {
         self.preferences
     }
 
     /// Presentation only: retain cached children, disclosure, requests and watches.
-    pub fn set_preferences(
-        &mut self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
-    ) {
+    pub fn set_preferences(&mut self, preferences: FileTreePreferences) {
         if self.preferences != preferences {
             self.preferences = preferences;
             self.projection_revision += 1;
@@ -206,7 +211,7 @@ impl FilesTreeModel {
 
     /// Includes root and only directories whose complete ancestor chain is
     /// expanded/current. No filesystem enumeration is involved.
-    pub fn watch_directories(&self) -> Vec<std::path::PathBuf> {
+    pub fn watch_directories(&self) -> Vec<PathBuf> {
         self.nodes
             .iter()
             .filter(|(path, node)| {
@@ -219,7 +224,7 @@ impl FilesTreeModel {
     }
 
     /// Stable interest identity until this branch is refreshed, collapsed or replaced.
-    pub(crate) fn replica_interest(&self) -> Vec<(std::path::PathBuf, u64)> {
+    pub(crate) fn replica_interest(&self) -> Vec<(PathBuf, u64)> {
         self.nodes
             .iter()
             .filter(|(path, node)| {
@@ -237,7 +242,7 @@ impl FilesTreeModel {
             .collect()
     }
 
-    pub(crate) fn adopt_directory(&mut self, update: crate::DirectoryUpdate) {
+    pub(crate) fn adopt_directory(&mut self, update: DirectoryUpdate) {
         let path = if update.path.as_os_str().is_empty() {
             FilesTreePath::Root
         } else if let Ok(path) = FilesTreePath::entry(&update.path) {
@@ -265,7 +270,7 @@ impl FilesTreeModel {
         match update.entries {
             Ok(nodes) => {
                 if let Err(error) = self.apply_loaded(&load, nodes) {
-                    self.apply_error(&load, WorkspaceError::Unreadable(error.to_string()));
+                    self.apply_error(&load, DirectoryFailure::Unreadable(error.to_string()));
                 }
             }
             Err(error) => {
@@ -349,11 +354,7 @@ impl FilesTreeModel {
 
     /// Only expanded/cached affected directories are read; collapsed branches
     /// become lazy again. No recursive UI scan of the filesystem is performed.
-    pub fn invalidate(
-        &mut self,
-        directories: &[std::path::PathBuf],
-        all: bool,
-    ) -> Vec<TreeLoadRequest> {
+    pub fn invalidate(&mut self, directories: &[PathBuf], all: bool) -> Vec<TreeLoadRequest> {
         if !self.active {
             return Vec::new();
         }
@@ -482,7 +483,7 @@ impl FilesTreeModel {
     pub fn apply_loaded(
         &mut self,
         request: &TreeLoadRequest,
-        children: Vec<WorkspaceNode>,
+        children: Vec<DirectoryEntry>,
     ) -> Result<Vec<TreeLoadRequest>, TreeModelError> {
         if !self.request_is_current(request) {
             return Ok(Vec::new());
@@ -518,8 +519,7 @@ impl FilesTreeModel {
                     && old.kind == child.kind
                     && old.is_symlink == child.is_symlink
                     && old.expanded == child.expanded
-                    && (self.preferences.field
-                        != octarium_domain::settings::file_tree::FileTreeSortField::Modified
+                    && (self.preferences.field != SortField::Modified
                         || old.modified == child.modified)
             })
         });
@@ -576,7 +576,7 @@ impl FilesTreeModel {
         Ok(follow_up)
     }
 
-    pub fn apply_error(&mut self, request: &TreeLoadRequest, error: WorkspaceError) -> bool {
+    pub fn apply_error(&mut self, request: &TreeLoadRequest, error: DirectoryFailure) -> bool {
         if !self.request_is_current(request) {
             return false;
         }
@@ -739,12 +739,13 @@ mod tests {
     use super::{FileNodeState, FilesTreeModel, FilesTreePath};
     use crate::{
         navigator::projection::{TreeProjectionKey, TreeProjectionKind},
-        ports::{WorkspaceError, WorkspaceNode},
+        ports::{DirectoryEntry, DirectoryFailure},
     };
 
     mod preferences {
         use octarium_domain::settings::file_tree::{
-            FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
+            FileTreePreferences, FileTreeSortDirection as SortDirection,
+            FileTreeSortField as SortField,
         };
 
         use super::*;
@@ -758,13 +759,13 @@ mod tests {
                 .map(|child| child.name)
                 .collect()
         }
-        fn timed(path: &str, modified: Option<u64>) -> WorkspaceNode {
-            WorkspaceNode {
+        fn timed(path: &str, modified: Option<u64>) -> DirectoryEntry {
+            DirectoryEntry {
                 modified,
                 ..file(path)
             }
         }
-        fn loaded(children: Vec<WorkspaceNode>) -> FilesTreeModel {
+        fn loaded(children: Vec<DirectoryEntry>) -> FilesTreeModel {
             let mut model = FilesTreeModel::new(workspace_id(), "root", []);
             let load = model.begin_root_load().unwrap();
             model.apply_loaded(&load, children).unwrap();
@@ -790,7 +791,7 @@ mod tests {
                 .collect();
             keys.sort();
             model.set_preferences(FileTreePreferences {
-                direction: Direction::Descending,
+                direction: SortDirection::Descending,
                 ..Default::default()
             });
             assert_eq!(names(&model), ["z-dir", "a-dir", "z.rs", "A.rs", ".env"]);
@@ -815,7 +816,7 @@ mod tests {
                 directory("dir"),
             ]);
             model.set_preferences(FileTreePreferences {
-                field: Field::Type,
+                field: SortField::Type,
                 ..Default::default()
             });
             assert_eq!(
@@ -823,8 +824,8 @@ mod tests {
                 ["dir", ".env", "README", "a.rs", "z.RS", "types.d.ts"]
             );
             model.set_preferences(FileTreePreferences {
-                field: Field::Type,
-                direction: Direction::Descending,
+                field: SortField::Type,
+                direction: SortDirection::Descending,
                 ..Default::default()
             });
             assert_eq!(
@@ -842,13 +843,13 @@ mod tests {
                 directory("dir"),
             ]);
             model.set_preferences(FileTreePreferences {
-                field: Field::Modified,
+                field: SortField::Modified,
                 ..Default::default()
             });
             assert_eq!(names(&model), ["dir", "b", "a", "z", "unknown"]);
             model.set_preferences(FileTreePreferences {
-                field: Field::Modified,
-                direction: Direction::Descending,
+                field: SortField::Modified,
+                direction: SortDirection::Descending,
                 ..Default::default()
             });
             assert_eq!(names(&model), ["dir", "a", "z", "b", "unknown"]);
@@ -939,8 +940,8 @@ mod tests {
         WorkspaceId::new()
     }
 
-    fn directory(path: &str) -> WorkspaceNode {
-        WorkspaceNode {
+    fn directory(path: &str) -> DirectoryEntry {
+        DirectoryEntry {
             name: PathBuf::from(path)
                 .file_name()
                 .unwrap()
@@ -954,8 +955,8 @@ mod tests {
         }
     }
 
-    fn file(path: &str) -> WorkspaceNode {
-        WorkspaceNode {
+    fn file(path: &str) -> DirectoryEntry {
+        DirectoryEntry {
             name: PathBuf::from(path)
                 .file_name()
                 .unwrap()
@@ -978,7 +979,7 @@ mod tests {
     /// `file::service` covers the listing side wherever the filesystem allows
     /// such a name to exist.
     #[cfg(unix)]
-    fn unsupported_file(relative: &[u8]) -> WorkspaceNode {
+    fn unsupported_file(relative: &[u8]) -> DirectoryEntry {
         use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
 
         let relative_path = PathBuf::from(OsString::from_vec(relative.to_vec()));
@@ -986,7 +987,7 @@ mod tests {
             relative_path.to_str().is_none(),
             "the fixture must stay outside UTF-8"
         );
-        WorkspaceNode {
+        DirectoryEntry {
             name: relative_path.to_string_lossy().into_owned(),
             relative_path,
             is_directory: false,
@@ -1009,7 +1010,7 @@ mod tests {
             .unwrap();
         let src = FilesTreePath::entry("src").unwrap();
         let request = model.expand(&src).unwrap().remove(0);
-        assert!(model.apply_error(&request, WorkspaceError::Missing));
+        assert!(model.apply_error(&request, DirectoryFailure::Missing));
         let projection = model.projection().unwrap();
         assert!(matches!(
             projection.children[0].children[0].kind,
@@ -1211,7 +1212,7 @@ mod tests {
             .unwrap();
         let nested = FilesTreePath::entry("src/nested").unwrap();
         let pending = model.expand(&nested).unwrap().remove(0);
-        assert!(model.apply_error(&pending, WorkspaceError::Missing));
+        assert!(model.apply_error(&pending, DirectoryFailure::Missing));
         model.collapse(&src).unwrap();
         let replacement = model.expand(&src).unwrap();
         assert_eq!(replacement.len(), 2);

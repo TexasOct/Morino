@@ -1,10 +1,14 @@
 //! Small factual summaries derived from displayed operations, not their prose
 //! or raw envelopes. Activity-only updates replace one cached contribution.
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
+};
+
+use octarium_domain::{ActivityState, session::tool::ToolCategory};
+use octarium_i18n::message::{MessageId, UiValue};
 
 use crate::{
-    domain::ActivityState,
-    i18n::message::{MessageId, UiValue},
     locale::SessionLocale,
     presentation::{DisplayBody, DisplayRow, InformationKind},
 };
@@ -75,13 +79,13 @@ impl Summary {
             InformationKind::Terminal => Action::Command,
             InformationKind::Thinking => Action::Think,
             InformationKind::Tool => match info.summary.category {
-                octarium_domain::session::tool::ToolCategory::Read => Action::Read,
-                octarium_domain::session::tool::ToolCategory::Write => Action::Write,
-                octarium_domain::session::tool::ToolCategory::Edit => Action::Edit,
-                octarium_domain::session::tool::ToolCategory::Search => Action::Search,
-                octarium_domain::session::tool::ToolCategory::Execute => Action::Command,
-                octarium_domain::session::tool::ToolCategory::Delegate => Action::Agent,
-                octarium_domain::session::tool::ToolCategory::Review => Action::Review,
+                ToolCategory::Read => Action::Read,
+                ToolCategory::Write => Action::Write,
+                ToolCategory::Edit => Action::Edit,
+                ToolCategory::Search => Action::Search,
+                ToolCategory::Execute => Action::Command,
+                ToolCategory::Delegate => Action::Agent,
+                ToolCategory::Review => Action::Review,
                 _ => Action::Other,
             },
             _ => Action::Other,
@@ -105,6 +109,10 @@ impl Summary {
         }
     }
 
+    pub(crate) fn commands_only(&self) -> bool {
+        !self.entries.is_empty() && self.counts[Action::Command as usize] == self.entries.len()
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         !self.active.is_empty()
     }
@@ -114,7 +122,7 @@ impl Summary {
             .into_iter()
             .filter(|action| !matches!(action, Action::Other) && self.counts[*action as usize] > 0)
             .collect::<Vec<_>>();
-        actions.sort_by_key(|action| std::cmp::Reverse(self.counts[*action as usize]));
+        actions.sort_by_key(|action| Reverse(self.counts[*action as usize]));
         let format_count =
             |label, count| locale.tr(label, &[("count", UiValue::Unsigned(count as u64))]);
         let parts = actions
@@ -159,8 +167,9 @@ impl Summary {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::settings::locale::SupportedLocale;
+
+    use super::*;
 
     #[test]
     fn ranks_three_actions_and_counts_the_remainder() {

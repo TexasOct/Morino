@@ -4,6 +4,13 @@ use std::{process::ExitCode, rc::Rc};
 
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 use objc2::MainThreadMarker;
+use octarium_ui_terminal::view::COMPONENT;
+
+use super::{
+    Host,
+    native::{composer::NATIVE_COMPONENT, terminal},
+    startup,
+};
 
 mod native;
 #[cfg(feature = "gpui-probes")]
@@ -11,9 +18,6 @@ pub mod probes;
 pub(super) mod quit;
 use self::native::FocusGate;
 pub(crate) mod presentation;
-
-use super::native::terminal;
-use super::{Host, startup};
 
 const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
@@ -41,7 +45,7 @@ fn components(focus_gate: native::FocusGate) -> Components {
     {
         let gate = focus_gate.clone();
         components.register(
-            crate::nsh::chromium::COMPONENT,
+            crate::nsh::chromium::CHROMIUM_COMPONENT,
             Rc::new(move |context| {
                 let events = context.clone();
                 let host =
@@ -56,7 +60,7 @@ fn components(focus_gate: native::FocusGate) -> Components {
     }
     let composer_gate = focus_gate.clone();
     components.register(
-        super::native::composer::NAME,
+        NATIVE_COMPONENT,
         Rc::new(move |context| {
             let events = context.clone();
             let host = super::native::composer::native_host(move |name, value| {
@@ -70,7 +74,7 @@ fn components(focus_gate: native::FocusGate) -> Components {
         }),
     );
     components.register(
-        octarium_ui_terminal::view::COMPONENT,
+        COMPONENT,
         Rc::new(move |context| {
             let events = context.clone();
             let host = terminal::native_host_over_workspace(move |name, value| {

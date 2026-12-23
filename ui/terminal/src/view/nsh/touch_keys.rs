@@ -1,9 +1,15 @@
 //! Compact shortcuts use the retained grid's existing PTY input lane.
-use octarium_ui_kit::style::{self, SurfaceRole, dimension, space};
+use std::{cell::Cell, f32::consts::PI};
 
-use super::{Command, Grid, Rc};
-use crate::view::page::{TerminalPageCopy, TerminalPageText};
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{self, SurfaceRole, dimension, space},
+};
+
+use super::{Command, Grid, Rc, protocol::MAX_PASTE};
+use crate::view::page::{TerminalPageCopy, TerminalPageText};
 
 #[derive(Clone, Copy)]
 enum KeyFace {
@@ -92,30 +98,36 @@ impl Grid {
                     })
                     .child(match face {
                         KeyFace::Text(text) => style::kbd(text).into_element(),
-                        KeyFace::Arrow(name, reverse) => {
-                            octarium_ui_kit::button::compact_icon(name)
-                                .rotate(nsh_core::geometry::Radians(if reverse {
-                                    std::f32::consts::PI
-                                } else {
-                                    0.0
-                                }))
-                                .into_element()
-                        }
+                        KeyFace::Arrow(name, reverse) => ui_kit::button::compact_icon(name)
+                            .rotate(nsh_core::geometry::Radians(if reverse { PI } else { 0.0 }))
+                            .into_element(),
                     }),
             );
         }
         let grid = Rc::downgrade(self);
-        let live = Rc::new(std::cell::Cell::new(true));
+        let live = Rc::new(Cell::new(true));
         let retire = live.clone();
         cleanup(move || retire.set(false));
         style::quiet_scroll_x()
             .w_full()
             .min_w(px(0.0))
-            .h(px(dimension::TOUCH_TARGET))
+            .h(move || {
+                let bottom = if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                    safe_area().bottom.0
+                } else {
+                    0.0
+                };
+                px(dimension::TOUCH_TARGET + bottom)
+            })
+            .pb(move || {
+                if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                    safe_area().bottom
+                } else {
+                    px(0.0)
+                }
+            })
             .flex_none()
             .px(px(space::XS))
-            .border_t(px(dimension::BORDER))
-            .border_color(style::line_border())
             .bg(style::surface_fill(SurfaceRole::Card))
             .child(
                 row.child(
@@ -137,7 +149,7 @@ impl Grid {
                                 if !live.get()
                                     || !allowed.get_untracked()
                                     || text.is_empty()
-                                    || text.len() > super::protocol::MAX_PASTE
+                                    || text.len() > MAX_PASTE
                                 {
                                     return;
                                 }
@@ -151,7 +163,7 @@ impl Grid {
                                 }
                             });
                         })
-                        .child(octarium_ui_kit::button::compact_icon("clipboard")),
+                        .child(ui_kit::button::compact_icon("clipboard")),
                 ),
             )
     }
@@ -174,8 +186,8 @@ fn key_command(key: &str, control: bool) -> Command {
     }
 }
 
-fn touch_button() -> nsh_base::ButtonElement {
-    octarium_ui_kit::button::touch_button()
+fn touch_button() -> ButtonElement {
+    ui_kit::button::touch_button()
 }
 
 #[cfg(test)]

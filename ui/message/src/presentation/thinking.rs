@@ -2,16 +2,17 @@
 //! Neither wire blocks nor source indexes are rewritten by this projection.
 use std::ops::Range;
 
+use octarium_domain::{ActivityState, session::message::ContentBlock};
+
 use super::{
-    Atom, DisplayBody, InformationKind, MessageRole, Presentation, SectionKind, TranscriptRead,
-    content::Content, prose_blocks,
+    Atom, ConversationPhase, DisplayBody, DisplayRow, InformationKind, MessageRole, Presentation,
+    SectionKind, TranscriptRead, content::Content, prose_blocks,
 };
-use crate::domain::session::message::ContentBlock;
 
 pub(super) struct ThinkingProjection {
-    original: super::DisplayRow,
+    original: DisplayRow,
     streaming: bool,
-    state: Option<crate::domain::ActivityState>,
+    state: Option<ActivityState>,
     children: Vec<Atom>,
 }
 
@@ -50,7 +51,7 @@ impl Presentation {
                             .any(|atom| atom.row.sources.iter().any(|s| s.key == source.key))
                     })
                     .map_or(
-                        *conversation.phase == super::ConversationPhase::Streaming,
+                        *conversation.phase == ConversationPhase::Streaming,
                         |(live, _)| live.streaming,
                     );
             if let Some(cached) = self.thinking_cache.get(&atom.row.key)

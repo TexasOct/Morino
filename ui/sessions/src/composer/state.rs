@@ -9,11 +9,19 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
+    time::Duration,
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::session::DraftMode;
+use octarium_api::{
+    self as api, ServiceId, SessionKey, WorkspaceKey,
+    commands::{ExtensionAnswer, QueueItemAction},
+    files::WorkspaceFileMatch,
+    identity::QueueItemId,
+};
+use octarium_domain::{session::DraftMode, settings::locale::SupportedLocale};
+use octarium_i18n::message::UiText;
 
 use super::{
     binding::{Binding, Proposal, Source},
@@ -24,12 +32,16 @@ use super::{
         submit_first_edit,
     },
     port::{CompositionPin, SessionPort},
-    protocol::{CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure, EditorRequest},
+    protocol::{
+        AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure,
+        EditorRequest,
+    },
 };
 use crate::{
     controller::{
-        AttachmentSource, ImportAttachments, QueueIntent, RemoveAttachment, SendIntent,
-        SettingsSubmission, StopIntent, mailbox::Watermarks,
+        AttachmentSource, ClearIntent, ExtensionIntent, ExtensionTarget, ImportAttachments,
+        QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent, StopTarget,
+        mailbox::Watermarks,
     },
     reading::row::SessionRow,
 };
@@ -154,7 +166,7 @@ fn file_search_state_from_result(
     request: u64,
     workspace: WorkspaceKey,
     query: String,
-    result: Result<Vec<octarium_api::files::WorkspaceFileMatch>, String>,
+    result: Result<Vec<WorkspaceFileMatch>, String>,
 ) -> FileSearchState {
     match result {
         Ok(matches) => FileSearchState {
@@ -162,7 +174,7 @@ fn file_search_state_from_result(
             workspace: Some(workspace),
             view: FileSearchView {
                 query: Some(query),
-                matches: std::sync::Arc::new(matches),
+                matches: Arc::new(matches),
                 error: None,
             },
         },
@@ -223,7 +235,7 @@ pub struct Composer {
     sequencer: ComposerSequencer,
     /// Renders authored status text for the native editor request. The app
     /// hands over its shell copy; the composer never owns a second locale.
-    render: Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>,
+    render: Rc<dyn Fn(&UiText) -> String>,
     picker_search: PickerSearch,
 }
 
@@ -232,14 +244,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-fn fallback_render(text: &octarium_i18n::message::UiText) -> String {
+fn fallback_render(text: &UiText) -> String {
     FALLBACK_COPY.with(|slot| {
         slot.borrow_mut()
-            .get_or_insert_with(|| {
-                octarium_i18n::I18n::new(
-                    octarium_domain::settings::locale::SupportedLocale::default(),
-                )
-            })
+            .get_or_insert_with(|| octarium_i18n::I18n::new(SupportedLocale::default()))
             .render(text)
     })
 }
@@ -358,10 +366,7 @@ impl Composer {
     }
 
     /// The app's shell copy renders authored status for the native editor.
-    pub fn with_render(
-        mut self,
-        render: Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>,
-    ) -> Self {
+    pub fn with_render(mut self, render: Rc<dyn Fn(&UiText) -> String>) -> Self {
         self.render = render;
         self
     }
@@ -590,12 +595,16 @@ impl Composer {
         self.session_settings_unavailable(intent)
     }
 
-    pub fn session_settings(&self, mut intent: SettingsSubmission) {
+    pub fn session_settings(&self, intent: SettingsSubmission) {
+        self.try_session_settings(intent);
+    }
+
+    pub(super) fn try_session_settings(&self, mut intent: SettingsSubmission) -> bool {
         if self.session_settings_disabled(&intent) {
-            return;
+            return false;
         }
         let Some(submission) = self.sequencer.next_after(self.settings_sequence.get()) else {
-            return;
+            return false;
         };
         intent.submission = submission;
         if let Some(port) = &self.port {
@@ -605,10 +614,12 @@ impl Composer {
                     self.settings_sequence.set(submission);
                     self.settings_awaiting
                         .set(Some((submission, switches_agent)));
+                    return true;
                 }
                 Err(error) => self.model.update(|model| model.set_error(error)),
             }
         }
+        false
     }
 
     fn desired_source(&self) -> Option<Source> {
@@ -1005,9 +1016,13 @@ impl Composer {
         }
         if let Some(query) = outcome.search_files {
             if let (Some(scope), Some(workspace), Some(port)) = (scope, workspace, &self.port) {
-                let already_dispatched = self.file_search_dispatched.borrow().as_ref().is_some_and(
-                    |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
-                );
+                let already_dispatched =
+                    self.file_search_dispatched
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|(req, ws, q, _)| {
+                            *req == scope.request && ws == &workspace && q == &query
+                        });
                 if !already_dispatched {
                     if let Some(previous) = self.file_search_task.borrow_mut().take() {
                         previous.cancel();
@@ -1061,10 +1076,8 @@ impl Composer {
                                                 let _ = file_search.try_set(next_state);
                                                 return;
                                             }
-                                            nsh_core::element::timer(
-                                                std::time::Duration::from_millis(15),
-                                            )
-                                            .await;
+                                            nsh_core::element::timer(Duration::from_millis(15))
+                                                .await;
                                         }
                                     })
                                 });
@@ -1258,9 +1271,9 @@ impl Composer {
 
     pub fn queue_unavailable(
         &self,
-        target: &crate::controller::StopTarget,
-        item: &octarium_api::identity::QueueItemId,
-        action: octarium_api::commands::QueueItemAction,
+        target: &StopTarget,
+        item: &QueueItemId,
+        action: &QueueItemAction,
     ) -> bool {
         self.attachment_add_source().is_none()
             || !self.edits.with(Vec::is_empty)
@@ -1271,7 +1284,7 @@ impl Composer {
                         submission: 0,
                         target: target.clone(),
                         item: item.clone(),
-                        action,
+                        action: action.clone(),
                     })
                 })
             })
@@ -1279,24 +1292,20 @@ impl Composer {
 
     pub fn queue_disabled(
         &self,
-        target: &crate::controller::StopTarget,
-        item: &octarium_api::identity::QueueItemId,
-        action: octarium_api::commands::QueueItemAction,
+        target: &StopTarget,
+        item: &QueueItemId,
+        action: &QueueItemAction,
     ) -> bool {
         self.permission_source().is_none() || self.queue_unavailable(target, item, action)
     }
-    pub fn respond_extension(
-        &self,
-        target: &crate::controller::ExtensionTarget,
-        answer: octarium_api::commands::ExtensionAnswer,
-    ) {
+    pub fn respond_extension(&self, target: &ExtensionTarget, answer: ExtensionAnswer) {
         let Some(port) = &self.port else {
             return;
         };
         let request = self.model.with(ComposerModel::request);
         if let Err(error) = port.respond_extension(
             request,
-            crate::controller::ExtensionIntent {
+            ExtensionIntent {
                 submission: 0,
                 target: target.clone(),
                 answer,
@@ -1306,15 +1315,14 @@ impl Composer {
         }
     }
 
-    pub fn select_queue_mode(&self, mode: octarium_api::commands::PromptMode) {
+    pub fn select_queue_mode(&self, mode: api::commands::PromptMode) {
         if !matches!(
             mode,
-            octarium_api::commands::PromptMode::Steer
-                | octarium_api::commands::PromptMode::FollowUp
+            api::commands::PromptMode::Steer | api::commands::PromptMode::FollowUp
         ) {
             return;
         }
-        let slot = if mode == octarium_api::commands::PromptMode::Steer {
+        let slot = if mode == api::commands::PromptMode::Steer {
             DraftMode::Steer
         } else {
             DraftMode::FollowUp
@@ -1336,11 +1344,11 @@ impl Composer {
 
     pub fn change_queue_item(
         &self,
-        target: crate::controller::StopTarget,
-        item: octarium_api::identity::QueueItemId,
-        action: octarium_api::commands::QueueItemAction,
+        target: StopTarget,
+        item: QueueItemId,
+        action: QueueItemAction,
     ) {
-        if self.queue_disabled(&target, &item, action) {
+        if self.queue_disabled(&target, &item, &action) {
             return;
         }
         let Some(port) = &self.port else {
@@ -1357,6 +1365,40 @@ impl Composer {
                 item,
                 action,
             },
+        ) {
+            Ok(()) => self.awaiting_queue.set(Some(submission)),
+            Err(error) => self.model.update(|m| m.set_error(error)),
+        }
+    }
+
+    pub fn clear_queue_unavailable(&self, target: &StopTarget) -> bool {
+        self.attachment_add_source().is_none()
+            || !self.edits.with(Vec::is_empty)
+            || self.awaiting_queue.get().is_some()
+            || self.current.with(|current| {
+                current.as_ref().is_none_or(|row| {
+                    !row.queue.clearable || row.queue.target.as_ref() != Some(target)
+                })
+            })
+    }
+
+    pub fn clear_queue_disabled(&self, target: &StopTarget) -> bool {
+        self.permission_source().is_none() || self.clear_queue_unavailable(target)
+    }
+
+    pub fn clear_queue(&self, target: StopTarget) {
+        if self.clear_queue_disabled(&target) {
+            return;
+        }
+        let Some(port) = &self.port else {
+            return;
+        };
+        let Some(submission) = self.sequencer.next_after(0) else {
+            return;
+        };
+        match port.clear_queue(
+            self.model.with(|m| m.request()),
+            ClearIntent { submission, target },
         ) {
             Ok(()) => self.awaiting_queue.set(Some(submission)),
             Err(error) => self.model.update(|m| m.set_error(error)),
@@ -1436,7 +1478,7 @@ impl Composer {
             })
     }
 
-    pub fn attachment_paste_current(&self, paste: &super::protocol::AttachmentPaste) -> bool {
+    pub fn attachment_paste_current(&self, paste: &AttachmentPaste) -> bool {
         self.permission_source().as_ref() == Some(&paste.proposal)
             && self.binding.with(|binding| {
                 binding
@@ -1591,7 +1633,7 @@ impl Composer {
             })
     }
 
-    pub(super) fn send_from_editor(&self, gesture: &super::protocol::EditorEvent) {
+    pub(super) fn send_from_editor(&self, gesture: &EditorEvent) {
         if self
             .binding
             .with_untracked(|binding| binding.matches_send(gesture))
@@ -1622,7 +1664,7 @@ impl Composer {
             generation: row.generation,
             incarnation: row.incarnation,
             slot: row.composer.slot,
-            mode: mode.unwrap_or(octarium_api::commands::PromptMode::Prompt),
+            mode: mode.unwrap_or(api::commands::PromptMode::Prompt),
             text: self.editor_value.get(),
             images: row.composer.images.clone(),
             files: row.composer.files.clone(),
@@ -1776,26 +1818,43 @@ fn retry_binding_acks(
 
 #[cfg(test)]
 mod tests {
+    use std::panic::AssertUnwindSafe;
+
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
     use octarium_api::BackendId;
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+    use octarium_i18n::I18n;
 
-    use super::*;
+    use super::{
+        super::{NATIVE_COMPONENT, view::ComposerOptions},
+        *,
+    };
+    use crate::reading::row::RowRecord;
 
     mod narrow_reads {
         //! Exercise the real Composer reads, not a second implementation of the gates.
         //! Two unrelated, uniquely sized row strings are allocation sentinels: cloning a
         //! SessionRow is an Arc clone and copies neither, just like borrowing its facts.
-        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::{
+            alloc::{GlobalAlloc, Layout, System},
+            cell::RefCell,
+            num::NonZeroU64,
+            panic::AssertUnwindSafe,
+            path::Path,
+            sync::Arc,
+        };
 
         use octarium_api::{
-            commands::{PromptMode, QueueItemAction, SettingsIntent},
+            commands::{ModelChoice, PromptMode, QueueItemAction, SettingsIntent},
             identity::{QueueItemId, RuntimeLease},
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
         use octarium_domain::{RuntimeState, workspace::ProjectId};
 
-        use super::*;
+        use super::{
+            super::super::protocol::{EditorSnapshot, EventKind},
+            *,
+        };
         use crate::{
             controller::{
                 AgentTarget, AttachmentContent, AttachmentView, QueueCard, SettingsInput,
@@ -1882,8 +1941,7 @@ mod tests {
                 generation: Some(1),
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/composer-test"))
-                    .unwrap(),
+                project: ProjectId::from_persisted_path(Path::new("/composer-test")).unwrap(),
             };
             let stop = StopTarget {
                 lease: RuntimeLease {
@@ -1935,7 +1993,7 @@ mod tests {
             row.stop.enabled = true;
             row.queue.target = Some(stop.clone());
             row.queue.cards.push(QueueCard {
-                item: QueueItemId::new(stop.lease, std::num::NonZeroU64::new(1).unwrap()),
+                item: QueueItemId::new(stop.lease, NonZeroU64::new(1).unwrap()),
                 mode: PromptMode::FollowUp,
                 text: "queued".into(),
                 image_count: 0,
@@ -1943,8 +2001,10 @@ mod tests {
                 resume: true,
                 priority: true,
                 send_now: true,
+                can_move_up: false,
+                can_move_down: false,
             });
-            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            let settings = Arc::make_mut(&mut row.session_settings);
             settings.target = Some(target);
             settings.enabled = true;
             settings.status = "s".repeat(SETTINGS_BYTES);
@@ -1956,12 +2016,10 @@ mod tests {
                         SettingChoice::new(
                             format!("model-{i}"),
                             format!("Model {i}"),
-                            SettingAction::Settings(SettingsIntent::Model(
-                                octarium_api::commands::ModelChoice::new(
-                                    "fixture",
-                                    format!("model-{i}"),
-                                ),
-                            )),
+                            SettingAction::Settings(SettingsIntent::Model(ModelChoice::new(
+                                "fixture",
+                                format!("model-{i}"),
+                            ))),
                         )
                     })
                     .collect(),
@@ -1979,11 +2037,10 @@ mod tests {
         // The reactive host shields callback panics. Catch inside the mounted closure
         // and rethrow outside Core so a failed assertion really fails the Rust test.
         fn checked_run(test: impl FnOnce() + 'static) {
-            let outcome = Rc::new(std::cell::RefCell::new(None));
+            let outcome = Rc::new(RefCell::new(None));
             let captured = outcome.clone();
             run(move || {
-                *captured.borrow_mut() =
-                    Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)));
+                *captured.borrow_mut() = Some(std::panic::catch_unwind(AssertUnwindSafe(test)));
             });
             let result = outcome.borrow_mut().take().expect("fixture ran");
             if let Err(panic) = result {
@@ -2002,11 +2059,11 @@ mod tests {
             c.sync_editor();
             let p = c.editor_proposal().unwrap();
             c.editor_event(&EditorEvent {
-                kind: super::super::super::protocol::EventKind::Adopted,
+                kind: EventKind::Adopted,
                 request_id: Some(p.request.request_id),
                 source: Some(p.source),
                 authority_request: Some(p.authority_request),
-                current: super::super::super::protocol::EditorSnapshot {
+                current: EditorSnapshot {
                     text: p.request.text,
                     selection: p.request.selection.unwrap_or_default(),
                     editable: p.request.editable,
@@ -2073,7 +2130,7 @@ mod tests {
                     (
                         "queue_disabled",
                         Box::new(|| {
-                            assert!(!c.queue_disabled(&target, &item, QueueItemAction::Delete))
+                            assert!(!c.queue_disabled(&target, &item, &QueueItemAction::Delete))
                         }),
                     ),
                     (
@@ -2233,14 +2290,14 @@ mod tests {
                 let settings = computed(move || read.session_settings_disabled(&intent));
                 let read = c.clone();
                 let queue =
-                    computed(move || read.queue_disabled(&target, &item, QueueItemAction::Delete));
+                    computed(move || read.queue_disabled(&target, &item, &QueueItemAction::Delete));
                 let read = c.clone();
                 let attachment = computed(move || read.attachment_remove_disabled());
                 let read = c.clone();
                 let stop = computed(move || read.stop_disabled());
                 assert!(!settings.get() && !queue.get() && !attachment.get() && !stop.get());
                 c.model.update(|m| {
-                    std::sync::Arc::make_mut(&mut m.sessions[0].session_settings).enabled = false;
+                    Arc::make_mut(&mut m.sessions[0].session_settings).enabled = false;
                     m.sessions[0].queue.cards[0].mutable = false;
                     m.sessions[0].composer.removable = false;
                     m.sessions[0].stop.enabled = false;
@@ -2275,11 +2332,11 @@ mod tests {
                 adopt(&c);
                 let proposal = c.editor_proposal().unwrap();
                 let mut changed = EditorEvent {
-                    kind: super::super::super::protocol::EventKind::Changed,
+                    kind: EventKind::Changed,
                     request_id: Some(proposal.request.request_id),
                     source: Some(proposal.source),
                     authority_request: Some(proposal.authority_request),
-                    current: super::super::super::protocol::EditorSnapshot {
+                    current: EditorSnapshot {
                         text: "local edit".into(),
                         selection: Default::default(),
                         editable: true,
@@ -2423,7 +2480,7 @@ mod tests {
         let captured = outcome.clone();
         TEST.with(|s| {
             *s.borrow_mut() = Some(Box::new(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
+                let result = std::panic::catch_unwind(AssertUnwindSafe(test));
                 *captured.borrow_mut() = Some(result);
             }));
         });
@@ -2785,9 +2842,7 @@ mod tests {
         let c = make_composer();
         LAYOUT.with(|slot| *slot.borrow_mut() = Some(c.clone()));
         let copy = signal_with(
-            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-                Default::default(),
-            ))),
+            Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         );
         view()
@@ -2806,7 +2861,7 @@ mod tests {
                 signal(900.0),
                 computed(|| false),
                 copy.read_only(),
-                super::super::view::ComposerOptions {
+                ComposerOptions {
                     ui_font_family: computed(|| None),
                     focus: None,
                 },
@@ -2861,7 +2916,7 @@ mod tests {
                                 }
                             }
                             MountItem::Component { id, name }
-                                if name.as_ref() == super::super::NATIVE_COMPONENT =>
+                                if name.as_ref() == NATIVE_COMPONENT =>
                             {
                                 assert!(native.is_none(), "must never replace the retained editor");
                                 native = Some(id);
@@ -2904,18 +2959,19 @@ mod tests {
 
     #[test]
     fn async_file_search_survives_edit_ack_effect_rerun_and_retries_after_leaving_mention() {
-        use std::sync::{Arc, Mutex};
-        use std::time::{Duration, Instant};
+        use std::{
+            sync::{Arc, Mutex},
+            time::{Duration, Instant},
+        };
 
         use octarium_api::files::WorkspaceFileMatch;
-
-        use crate::controller::{AgentIntent, DecisionIntent, DiscoveryIntent};
 
         use super::super::{
             completion::Trigger,
             port::{FileSearchTicket, SessionPort},
             protocol::{EditorSnapshot, EventKind, Selection},
         };
+        use crate::controller::{AgentIntent, DecisionIntent, DiscoveryIntent};
 
         struct AsyncFileSearchPort {
             next_edit: Mutex<u64>,
@@ -3006,11 +3062,11 @@ mod tests {
         #[component]
         fn FileSearchFixture() -> impl IntoElement {
             let mounted_port = SETUP_PORT.with(|slot| slot.borrow_mut().take()).unwrap();
-            let mut row = SessionRow::from_record(crate::reading::row::RowRecord {
+            let mut row = SessionRow::from_record(RowRecord {
                 reading_namespace: 0,
                 key: key(),
                 title: "File Search".into(),
-                state: octarium_domain::RuntimeState::Idle,
+                state: RuntimeState::Idle,
                 revision: 1,
                 generation: Some(1),
                 incarnation: Some(1),
@@ -3081,9 +3137,7 @@ mod tests {
             ACTION.with(|action| {
                 *action.borrow_mut() = Some(Box::new(move |composer| {
                     *slot.borrow_mut() =
-                        Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                            || f(composer),
-                        )));
+                        Some(std::panic::catch_unwind(AssertUnwindSafe(|| f(composer))));
                 }));
             });
             assert!(core.component_event(

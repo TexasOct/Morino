@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, Capability,
+    AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport,
 };
-use octarium_codex::{CodexCatalog, CodexConfig, CodexHost};
+use octarium_codex::{CodexCatalog, CodexConfig, CodexHost, KEY};
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new(octarium_codex::KEY),
+            key: AgentKey::new(KEY),
             display_name: "Codex adapter fixture".into(),
             version: AgentVersion::default(),
         }
@@ -35,8 +35,8 @@ impl AgentProfile for Profile {
             set.with(capability)
         })
     }
-    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
-        octarium_agent_protocol::SessionRecoverySupport {
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
             exact_native_load: true,
             history_replay: false,
             live_reattach: true,

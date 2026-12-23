@@ -1,11 +1,16 @@
+use std::time::Duration;
+
+use octarium_domain::session::message::{
+    CompactionBoundary, ContentBlock, MessageRole, MessageTimestamp, MessageVisibility,
+    NormalizedMessage,
+};
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use super::{event::PiEvent, response::RpcResponseWire, rpc::DecodedRecord};
-use crate::{
-    domain::session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
-    pi::activity::{adapt_custom_message, adapt_tool_result},
+use super::{
+    EventWire, MessageWire, event::PiEvent, response::RpcResponseWire, rpc::DecodedRecord,
 };
+use crate::activity::{adapt_custom_message, adapt_tool_result};
 
 pub fn decode_record(raw: Value) -> DecodedRecord {
     let Some(kind) = raw.get("type").and_then(Value::as_str).map(str::to_owned) else {
@@ -23,16 +28,16 @@ pub fn decode_record(raw: Value) -> DecodedRecord {
 }
 
 fn decode_event(_kind: &str, raw: Value) -> PiEvent {
-    serde_json::from_value::<super::EventWire>(raw.clone())
+    serde_json::from_value::<EventWire>(raw.clone())
         .map(|wire| wire.into_event(raw.clone()))
         .unwrap_or(PiEvent::Unknown(raw))
 }
 
 pub fn normalize_message(raw: Value) -> NormalizedMessage {
     let wire = if raw.is_object() {
-        super::MessageWire::deserialize(&raw).unwrap_or_default()
+        MessageWire::deserialize(&raw).unwrap_or_default()
     } else {
-        super::MessageWire::default()
+        MessageWire::default()
     };
     let role = wire.role.into_role(wire.custom_type.as_deref());
 
@@ -76,24 +81,20 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
             .and_then(Value::as_str)
             .filter(|id| !id.trim().is_empty())
             .zip(raw.get("tokensBefore").and_then(Value::as_u64))
-            .map(
-                |(id, tokens_before)| crate::domain::session::message::CompactionBoundary {
-                    first_kept_entry_id: id.into(),
-                    tokens_before,
-                },
-            );
+            .map(|(id, tokens_before)| CompactionBoundary {
+                first_kept_entry_id: id.into(),
+                tokens_before,
+            });
     }
     message.supervisor_notice = super::notice::supervisor_notice(&message.role, &raw);
     message.notice = super::notice::message_notice(&message.role, &raw);
     message.coverage = coverage;
     message.detached_custom = detached_custom;
     message.visibility = visibility;
-    message.reported_at = wire
-        .timestamp
-        .map(crate::domain::session::message::MessageTimestamp::from_millis);
+    message.reported_at = wire.timestamp.map(MessageTimestamp::from_millis);
     message.reported_duration = wire.duration_ms.and_then(|milliseconds| {
-        use crate::domain::session::message::MessageDuration;
-        let elapsed = std::time::Duration::from_millis(milliseconds);
+        use octarium_domain::session::message::MessageDuration;
+        let elapsed = Duration::from_millis(milliseconds);
         match message.role {
             MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
             MessageRole::Assistant => Some(MessageDuration::Response(elapsed)),
@@ -149,6 +150,7 @@ fn normalize_block(raw: Value) -> ContentBlock {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::session::event::{RetryInfo, SessionEvent};
     use serde_json::json;
 
     use super::*;
@@ -221,7 +223,6 @@ mod tests {
 
     #[test]
     fn retry_facts_are_decoded_at_pi_boundary_with_exact_unsigned_semantics() {
-        use octarium_domain::session::event::{RetryInfo, SessionEvent};
         for kind in [
             "auto_retry_start",
             "summarization_retry_scheduled",
@@ -268,7 +269,6 @@ mod tests {
 
     #[test]
     fn fallback_event_facts_are_adapted_without_discarding_native_evidence() {
-        use octarium_domain::session::event::SessionEvent;
         for (raw, expected) in [
             (
                 json!({"type":"future_kind","keep":[1]}),

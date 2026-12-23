@@ -20,16 +20,19 @@ use std::{
     fmt,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
-        mpsc::{SendError, TryRecvError, TrySendError},
+        mpsc::{RecvTimeoutError, SendError, TryRecvError, TrySendError},
     },
+    time::Duration,
 };
+
+use tokio::sync::watch::Sender;
 
 /// Bounded FIFO shared by every producer of one generation and its consumer.
 pub(super) struct EventQueue<T> {
     state: Mutex<State<T>>,
     /// Signals producers when a slot frees or the queue closes.
     space: Condvar,
-    space_wake: tokio::sync::watch::Sender<u64>,
+    space_wake: Sender<u64>,
     ready: Condvar,
 }
 
@@ -379,9 +382,9 @@ impl<T> EventReceiver<T> {
     /// untouched, so an unadmitted head is still exactly the same pending receive.
     pub(super) fn recv_timeout_if(
         &self,
-        timeout: std::time::Duration,
+        timeout: Duration,
         admit: impl FnOnce(&T, usize) -> bool,
-    ) -> Result<Option<(T, usize)>, std::sync::mpsc::RecvTimeoutError> {
+    ) -> Result<Option<(T, usize)>, RecvTimeoutError> {
         let state = self.queue.lock();
         let (mut state, _) = self
             .queue
@@ -392,9 +395,9 @@ impl<T> EventReceiver<T> {
             .unwrap_or_else(PoisonError::into_inner);
         if state.items.is_empty() {
             return if state.closed {
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                Err(RecvTimeoutError::Disconnected)
             } else {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                Err(RecvTimeoutError::Timeout)
             };
         }
         let admitted = EventQueue::admit_front(&mut state, admit);
@@ -429,6 +432,7 @@ impl<T> fmt::Debug for EventReceiver<T> {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::RefCell,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -698,7 +702,7 @@ mod tests {
         queue.try_send(2, 6).unwrap();
         // The predicate is offered only the borrowed head and the charge it was
         // admitted with, never the suffix behind it.
-        let seen = std::cell::RefCell::new(Vec::new());
+        let seen = RefCell::new(Vec::new());
         assert_eq!(
             receiver.recv_timeout_if(Duration::from_millis(50), |item, bytes| {
                 seen.borrow_mut().push((*item, bytes));

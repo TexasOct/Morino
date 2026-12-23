@@ -3,19 +3,20 @@
 //! A workspace release captures every runtime lease and opening before commit; each later step
 //! revalidates the capture instead of trusting the prepared draft.
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, ErrorCode,
-    commands::{CommandResult, ReleasePreparation},
+    commands::{CapturedRegistryAuthority, CommandResult, PreparedOpening, ReleasePreparation},
     identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey},
     queries::QueryResult,
     snapshots::ReleaseProgress,
 };
 
-use crate::backend::LocalBackendWorker;
-use crate::backend::state::WorkspaceReleasePreparation;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::backend::{
+    LocalBackendWorker, lifecycle::SessionCapture, state::WorkspaceReleasePreparation,
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn prepare_workspace_release(
         &mut self,
         workspace: WorkspaceKey,
@@ -53,8 +54,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         workspace: WorkspaceKey,
         leases: Vec<RuntimeLease>,
-        captures: Vec<crate::backend::lifecycle::SessionCapture>,
-        registry: octarium_api::commands::CapturedRegistryAuthority,
+        captures: Vec<SessionCapture>,
+        registry: CapturedRegistryAuthority,
     ) -> Result<CommandResult, BackendError> {
         self.state
             .services
@@ -117,7 +118,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     session, after.key,
                     "refresh preserves original capture membership"
                 );
-                octarium_api::commands::PreparedOpening {
+                PreparedOpening {
                     lease: leases
                         .iter()
                         .find(|lease| lease.session == session)
@@ -164,15 +165,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         token: PreparationToken,
     ) -> Result<QueryResult, BackendError> {
         self.validate_release_token(&token)?;
-        self.validate_workspace_capture(token.sequence)?;
-        let preparation = self
-            .state
-            .lifecycle
-            .workspace_releases
-            .get(&token.sequence)
-            .ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
-            })?;
+        let preparation = self.validate_workspace_capture(token.sequence)?;
         Ok(QueryResult::ReleaseValidated(ReleasePreparation {
             token,
             leases: preparation.leases.clone(),
@@ -187,15 +180,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         leases: Vec<RuntimeLease>,
     ) -> Result<CommandResult, BackendError> {
         self.validate_release_token(&token)?;
-        self.validate_workspace_capture(token.sequence)?;
-        let preparation = self
-            .state
-            .lifecycle
-            .workspace_releases
-            .get(&token.sequence)
-            .ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
-            })?;
+        let preparation = self.validate_workspace_capture(token.sequence)?;
         if preparation.leases != leases {
             return Err(BackendError::new(
                 ErrorCode::StaleGeneration,

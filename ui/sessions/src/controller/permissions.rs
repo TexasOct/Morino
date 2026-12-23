@@ -351,6 +351,12 @@ impl SessionController {
                 snapshot,
                 complete,
             );
+            self.extension_responses.record_snapshot_removals(
+                &client.service,
+                &client.workspace,
+                snapshot,
+                complete,
+            );
         }
     }
 

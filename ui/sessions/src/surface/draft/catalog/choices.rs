@@ -6,23 +6,26 @@ use nsh_core::prelude::Signal;
 use octarium_api::{
     ServiceId,
     commands::SettingsIntent,
-    snapshots::{SettingAction, SettingChoice},
-    workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget},
+    snapshots::{ProjectAgentSettings, SettingAction, SettingChoice},
+    workspace::drafts::{
+        WorkspaceDraftAgent, WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget,
+    },
 };
-
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 
 use super::{Controls, Discovery, Locale, tr};
-use crate::composer::view::ComposerPickerOption;
-use crate::window::draft::{agent_label, selected_model, thinking_levels};
+use crate::{
+    composer::view::ComposerPickerOption,
+    window::draft::{agent_label, selected_model, thinking_levels},
+};
 
 pub(super) type SettingsRequest = (u64, ServiceId, ProjectId, Option<String>);
 
 fn apply(
     state: &Controls,
     discovery: Signal<Discovery>,
-    observed: Rc<octarium_api::snapshots::ProjectAgentSettings>,
+    observed: Rc<ProjectAgentSettings>,
     edit: impl Fn(&mut WorkspaceDraftTarget) + 'static,
 ) -> Rc<dyn Fn()> {
     let target = state.target;
@@ -80,9 +83,7 @@ pub(super) fn agent_choices(
                 selected: selected.as_deref() == Some(option.key.as_str()),
                 enabled: Rc::new(move || available),
                 select: apply(state, discovery, settings.clone(), move |target| {
-                    let agent = octarium_api::workspace::drafts::WorkspaceDraftAgent::Session {
-                        agent: key.clone(),
-                    };
+                    let agent = WorkspaceDraftAgent::Session { agent: key.clone() };
                     if target.agent != agent {
                         target.agent = agent;
                         target.settings = WorkspaceDraftSettings::default();

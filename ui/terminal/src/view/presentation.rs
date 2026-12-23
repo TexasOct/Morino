@@ -1,13 +1,12 @@
 //! Terminal styling and geometry shared by the grid renderers.
 use alacritty_terminal::vte::ansi::Rgb;
-use octarium_ui_kit::design::{self, ColorRole};
+use octarium_ui_kit::design::{self, ColorRole, space::SM};
 use serde::{Deserialize, Serialize};
 
 use crate::palette;
 
-/// Horizontal grid inset. Vertical edges stay full-bleed under the edge fades
-/// so terminal rows dissolve cleanly into the pane boundaries.
-pub const GRID_INSET: f32 = design::space::SM;
+/// Space between the terminal grid and each edge of its pane.
+pub const GRID_INSET: f32 = SM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,9 +65,9 @@ impl Geometry {
         let inset = f64::from(GRID_INSET);
         Self {
             x: x + inset,
-            y,
+            y: y + inset,
             width: (width - inset * 2.0).max(0.0),
-            height: height.max(0.0),
+            height: (height - inset * 2.0).max(0.0),
         }
     }
     pub fn size(self, cell_width: f64, cell_height: f64) -> (u16, u16) {
@@ -170,33 +169,33 @@ mod tests {
     fn inset_geometry_agrees_with_mouse_and_captured_drag() {
         let geometry = Geometry::new(5.0, 7.0, 121.0, 111.0);
         assert_eq!(geometry.x, 5.0 + f64::from(GRID_INSET));
-        assert_eq!(geometry.y, 7.0);
+        assert_eq!(geometry.y, 7.0 + f64::from(GRID_INSET));
         assert_eq!(geometry.width, 121.0 - f64::from(GRID_INSET) * 2.0);
-        assert_eq!(geometry.height, 111.0);
-        assert_eq!(geometry.size(10.0, 20.0), (5, 10));
+        assert_eq!(geometry.height, 111.0 - f64::from(GRID_INSET) * 2.0);
+        assert_eq!(geometry.size(10.0, 20.0), (4, 10));
         assert_eq!(
-            geometry.cell((13.0, 7.0), (10.0, 20.0), (5, 10), false),
+            geometry.cell((13.0, 15.0), (10.0, 20.0), (4, 10), false),
             Some((0, 0))
         );
         assert_eq!(
-            geometry.cell((12.9, 7.0), (10.0, 20.0), (5, 10), false),
+            geometry.cell((12.9, 15.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((13.0, 6.9), (10.0, 20.0), (5, 10), false),
+            geometry.cell((13.0, 14.9), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((113.0, 7.0), (10.0, 20.0), (5, 10), false),
+            geometry.cell((113.0, 15.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((30.0, 107.0), (10.0, 20.0), (5, 10), false),
+            geometry.cell((30.0, 95.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((-100.0, 999.0), (10.0, 20.0), (5, 10), true),
-            Some((4, 0))
+            geometry.cell((-100.0, 999.0), (10.0, 20.0), (4, 10), true),
+            Some((3, 0))
         );
         assert_eq!(Geometry::new(0.0, 0.0, 10.0, 10.0).size(10.0, 20.0), (0, 0));
     }

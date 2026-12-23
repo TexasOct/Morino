@@ -1,5 +1,5 @@
 //! Safe, source-preserving terminal projection, never a terminal emulator.
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, ops::Range, sync::Arc};
 
 use nsh_core::{color::rgb, element::SharedString};
 mod contrast;
@@ -233,7 +233,7 @@ fn palette(index: u8) -> u32 {
 
 impl Projection {
     pub fn highlights(&self, appearance: Appearance) -> ForegroundHighlights {
-        let mut resolved = std::collections::HashMap::new();
+        let mut resolved = HashMap::new();
         self.spans
             .iter()
             .map(|span| {

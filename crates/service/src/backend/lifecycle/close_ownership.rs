@@ -1,10 +1,17 @@
 //! Connection custody for uncommitted session closes, independent of observers.
-use octarium_api::{BackendError, Command, CommandResult, ErrorCode, SessionCloseOwner};
+use std::time::{Duration, Instant};
+
+use octarium_agent_protocol::AgentRuntimeHost;
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, PermissionDecisionOwner, QueueRecoveryOwner,
+    SessionCloseOwner,
+};
 
 use crate::backend::{
     CommandRequest, LocalBackend, LocalBackendWorker, queue::completion::CommandCompletion,
 };
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+
+pub(in crate::backend) const SESSION_CLOSE_PREPARATION_TTL: Duration = Duration::from_secs(60);
 
 pub(in crate::backend) fn revoked() -> BackendError {
     BackendError::new(
@@ -29,8 +36,8 @@ impl LocalBackend {
         &self,
         command: Command,
         owner: Option<SessionCloseOwner>,
-        permission_owner: Option<octarium_api::PermissionDecisionOwner>,
-        recovery_owner: Option<octarium_api::QueueRecoveryOwner>,
+        permission_owner: Option<PermissionDecisionOwner>,
+        recovery_owner: Option<QueueRecoveryOwner>,
     ) -> Result<CommandRequest, BackendError> {
         let admission = self
             .inner
@@ -63,7 +70,7 @@ impl LocalBackend {
         } else {
             None
         };
-        let operation = crate::instrumentation::operation(&command);
+        let operation = octarium_telemetry::operation(&command);
         let (handle, completion) = self.inner.requests.admit(command)?;
         let completion = CommandCompletion::new(completion, &self.inner.command_started, quiet)
             .with_operation(operation)
@@ -76,7 +83,7 @@ impl LocalBackend {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn validate_close_owner(
         &self,
         command: &Command,
@@ -130,6 +137,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Worker-owned cleanup: no queue capacity, returned receipt or UI retry needed.
     pub(in crate::backend) fn abandon_session_closes(&mut self) -> usize {
+        let now = Instant::now();
         let tokens: Vec<_> = self
             .state
             .lifecycle
@@ -140,6 +148,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .owner
                     .as_ref()
                     .is_some_and(SessionCloseOwner::is_revoked)
+                    || now.saturating_duration_since(entry.created_at)
+                        >= SESSION_CLOSE_PREPARATION_TTL
             })
             .map(|entry| entry.token.clone())
             .collect();

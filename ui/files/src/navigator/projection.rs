@@ -1,7 +1,11 @@
 //! Toolkit-facing snapshot of the lazy file tree. Status labels stay in UI.
 //! Empty folders have no child rows; disclosure is represented by their own state.
 
-use crate::{FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, WorkspaceError};
+use serde::Serialize;
+
+use crate::{
+    DirectoryFailure, FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TreeProjectionKind {
@@ -9,11 +13,11 @@ pub enum TreeProjectionKind {
     File,
     Sentinel,
     Loading,
-    Error { error: WorkspaceError },
+    Error { error: DirectoryFailure },
     UnsupportedFilename { count: usize },
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum TreeProjectionKey {
     Node(FilesTreePath),
     Sentinel(FilesTreePath),

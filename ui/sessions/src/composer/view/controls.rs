@@ -1,10 +1,16 @@
 //! The shelf above the native editor and actions: control and permission rows
 //! that size themselves, so nothing here is hidden behind a scroll area.
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, space};
+use octarium_ui_kit::{
+    design::breakpoint::MOBILE_TYPING_KEYBOARD,
+    style::{self, space},
+};
 
 use super::{Translations, permissions, selectors};
-use crate::composer::state::Composer;
+use crate::{
+    composer::state::Composer,
+    style::dimension::{MOBILE_SHELF_MAX, MOBILE_SHELF_TYPING_MAX},
+};
 
 fn shelf_max_height(available_height: f32) -> f32 {
     if !available_height.is_finite() || available_height <= 0.0 {
@@ -85,15 +91,12 @@ pub(super) fn controls(
                 .max_h(move || {
                     let available = available_height.get();
                     if style::is_mobile_layout() {
-                        if keyboard_height().0
-                            > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD
-                        {
-                            px(octarium_ui_kit::design::dimension::MOBILE_SHELF_TYPING_MAX)
+                        if keyboard_height().0 > MOBILE_TYPING_KEYBOARD {
+                            px(MOBILE_SHELF_TYPING_MAX)
                         } else if available.is_finite() && available > 0.0 {
-                            px((available * 0.42)
-                                .min(octarium_ui_kit::design::dimension::MOBILE_SHELF_MAX))
+                            px((available * 0.42).min(MOBILE_SHELF_MAX))
                         } else {
-                            px(octarium_ui_kit::design::dimension::MOBILE_SHELF_MAX)
+                            px(MOBILE_SHELF_MAX)
                         }
                     } else {
                         px(shelf_max_height(available))

@@ -4,7 +4,7 @@ use std::{fmt, io, sync::Arc, time::Duration};
 
 use octarium_protocol::OutputGrant;
 use octarium_transport::{
-    FRAME_WRITE_TIMEOUT, OutputConnector, OutputLane, Transport, TransportError,
+    FRAME_WRITE_TIMEOUT, FrameLane, OutputConnector, Transport, TransportError,
 };
 
 use crate::ipc::UnixHalf;
@@ -75,10 +75,10 @@ impl OutputHalf {
     }
 }
 
-pub struct PendingOutputStream(OutputLane);
+pub struct PendingOutputStream(FrameLane);
 
 impl PendingOutputStream {
-    pub fn from_lane(lane: OutputLane) -> Self {
+    pub fn from_lane(lane: FrameLane) -> Self {
         Self(lane)
     }
 

@@ -1,4 +1,6 @@
 //! Public rename capture is an admission fence, not a startup lifetime token.
+use octarium_api::{CommandResult, requests::RetainedOutcome};
+
 use super::*;
 
 fn refused(h: &mut Harness, command: Command, code: ErrorCode) {
@@ -10,7 +12,7 @@ fn refused(h: &mut Harness, command: Command, code: ErrorCode) {
         matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == code)
     );
     assert!(matches!(prompt_outcome(h, request.id()),
-        octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == code));
+        RetainedOutcome::Command(Err(error)) if error.code == code));
     assert_eq!(h.trace.lock().unwrap().start_calls, starts);
     assert_eq!(h.trace.lock().unwrap().commands.len(), effects);
     assert!(h.worker.state.sessions.runtime_intents.is_empty());
@@ -57,12 +59,12 @@ fn rename_capture_same_key_close_reopen_refuses_original_without_startup() {
     h.worker.open_session(key.clone()).unwrap();
     let original = rename_command(&h, &key, "old owner".into());
     let token = match h.worker.prepare_session_close(key.clone()).unwrap() {
-        octarium_api::CommandResult::SessionClosePrepared { token, .. } => token,
+        CommandResult::SessionClosePrepared { token, .. } => token,
         _ => panic!("actual close preparation"),
     };
     assert!(matches!(
         h.worker.commit_session_close(token).unwrap(),
-        octarium_api::CommandResult::Applied { .. }
+        CommandResult::Applied { .. }
     ));
     assert!(!h.worker.state.sessions.contains(&key.session));
     h.worker.open_session(key.clone()).unwrap();
@@ -92,7 +94,7 @@ fn rename_capture_dormant_admission_survives_normal_startup_incarnation_change_a
     rename_ack(&mut h, &key);
     assert!(matches!(
         request.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     assert_eq!(h.command_count("set_session_name"), 1);
@@ -115,7 +117,7 @@ fn rename_capture_from_before_actual_startup_transition_is_stale() {
     h.drain_runtime();
     assert!(matches!(
         start.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::RuntimeAttached { .. }))
+        RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
     ));
     refused(&mut h, original, ErrorCode::StaleRevision);
 }

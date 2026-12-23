@@ -1,7 +1,11 @@
 //! Canonical producer controls for immutable client presentation values.
+use octarium_agent_protocol::{AgentObservation, ModelCapabilities, ModelIdentity, ThinkingLevel};
+use octarium_api::{BackendError, CommandResult, SessionKey};
+use octarium_pi::process::RuntimeEventKind;
+
 use super::*;
 
-fn preparation_view(h: &mut Harness, key: &octarium_api::SessionKey) -> bool {
+fn preparation_view(h: &mut Harness, key: &SessionKey) -> bool {
     let queried = public_snapshot(h, key);
     let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
     let published = bootstrap
@@ -14,10 +18,7 @@ fn preparation_view(h: &mut Harness, key: &octarium_api::SessionKey) -> bool {
     queried.transition_prepared
 }
 
-fn preparation_command(
-    h: &mut Harness,
-    command: Command,
-) -> Result<octarium_api::CommandResult, octarium_api::BackendError> {
+fn preparation_command(h: &mut Harness, command: Command) -> Result<CommandResult, BackendError> {
     let request = h.backend.command(command).unwrap();
     h.worker.run_once();
     let RequestPoll::Ready(result) = request.try_poll().unwrap() else {
@@ -32,7 +33,7 @@ fn preparation_observation_tracks_real_close_cancel_and_refused_tokens() {
     let key = open_and_attach(&mut h, "presentation-close");
     let before = public_snapshot(&mut h, &key);
     assert!(!preparation_view(&mut h, &key));
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } = preparation_command(
+    let CommandResult::SessionClosePrepared { token, .. } = preparation_command(
         &mut h,
         Command::PrepareSessionClose {
             session: key.clone(),
@@ -82,7 +83,7 @@ fn preparation_observation_keeps_a_stale_close_until_actual_cancellation() {
     .unwrap_err();
     assert_eq!(rejected.code, ErrorCode::StaleGeneration);
     assert!(!preparation_view(&mut h, &key));
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } = preparation_command(
+    let CommandResult::SessionClosePrepared { token, .. } = preparation_command(
         &mut h,
         Command::PrepareSessionClose {
             session: key.clone(),
@@ -92,10 +93,10 @@ fn preparation_observation_keeps_a_stale_close_until_actual_cancellation() {
         panic!("real close preparation");
     };
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: None },
+        kind: RuntimeEventKind::Exited { code: None },
     });
     h.drain_runtime();
     assert!(preparation_view(&mut h, &key));
@@ -119,7 +120,7 @@ fn preparation_observation_tracks_workspace_capture_and_cancel_for_all_sessions(
     let first = open_and_attach(&mut h, "presentation-workspace-a");
     let second = open_and_attach(&mut h, "presentation-workspace-b");
     let workspace = h.workspace.clone();
-    let octarium_api::CommandResult::Prepared(preparation) =
+    let CommandResult::Prepared(preparation) =
         preparation_command(&mut h, Command::PrepareWorkspaceRelease { workspace }).unwrap()
     else {
         panic!("real workspace preparation");
@@ -142,7 +143,7 @@ fn preparation_observation_commit_transfers_to_the_original_release_completion()
     let mut h = harness();
     let key = open_and_attach(&mut h, "presentation-committed-close");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } = preparation_command(
+    let CommandResult::SessionClosePrepared { token, .. } = preparation_command(
         &mut h,
         Command::PrepareSessionClose {
             session: key.clone(),
@@ -160,7 +161,7 @@ fn preparation_observation_commit_transfers_to_the_original_release_completion()
     assert!(!preparation_view(&mut h, &key));
     h.run_jobs();
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: released })) =
+    let RequestPoll::Ready(Ok(CommandResult::Released { lease: released })) =
         commit.try_poll().unwrap()
     else {
         panic!("original release completion");
@@ -181,7 +182,7 @@ fn preparation_observation_commit_transfers_to_the_original_release_completion()
 fn preparation_observation_channel_failure_does_not_reverse_applied_cancellation() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "presentation-closed-observer");
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } = preparation_command(
+    let CommandResult::SessionClosePrepared { token, .. } = preparation_command(
         &mut h,
         Command::PrepareSessionClose {
             session: key.clone(),
@@ -194,7 +195,7 @@ fn preparation_observation_channel_failure_does_not_reverse_applied_cancellation
     h.worker.inner.inner.hub.close().unwrap();
     assert!(matches!(
         preparation_command(&mut h, Command::CancelSessionClose { token }).unwrap(),
-        octarium_api::CommandResult::Applied { .. }
+        CommandResult::Applied { .. }
     ));
     assert!(!public_snapshot(&mut h, &key).transition_prepared);
 }
@@ -226,11 +227,11 @@ fn preparation_observation_failure_does_not_strand_an_unreturned_capture() {
 fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "presentation-recorded-model");
-    let physical = octarium_agent_protocol::ModelIdentity {
+    let physical = ModelIdentity {
         provider: "physical".into(),
         id: "resolved".into(),
     };
-    let virtual_model = octarium_agent_protocol::ModelIdentity {
+    let virtual_model = ModelIdentity {
         provider: "virtual".into(),
         id: "router".into(),
     };
@@ -247,11 +248,11 @@ fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display
         preceding_model_change: Some(virtual_model.clone()),
         ..Default::default()
     });
-    settings.local_capabilities = vec![octarium_agent_protocol::ModelCapabilities {
+    settings.local_capabilities = vec![ModelCapabilities {
         model: virtual_model.clone(),
-        levels: vec![octarium_agent_protocol::ThinkingLevel::Off],
-        default_thinking: octarium_agent_protocol::ThinkingLevel::Off,
-        continuation_thinking: octarium_agent_protocol::ThinkingLevel::Off,
+        levels: vec![ThinkingLevel::Off],
+        default_thinking: ThinkingLevel::Off,
+        continuation_thinking: ThinkingLevel::Off,
         virtual_model: true,
     }];
     let query_settings = |h: &mut Harness| {

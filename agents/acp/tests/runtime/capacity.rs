@@ -1,4 +1,7 @@
-use octarium_domain::session::{history::SessionEntryKind, message::ContentBlock};
+use octarium_domain::session::{
+    history::SessionEntryKind,
+    message::{ContentBlock, MessageRole},
+};
 
 use super::*;
 
@@ -132,16 +135,8 @@ fn registered_load_crosses_old_notification_byte_and_history_entry_limits_withou
     let mut text_bytes = 0;
     for index in 0..2200 {
         for (offset, role, prefix) in [
-            (
-                0,
-                octarium_domain::session::message::MessageRole::User,
-                "history user",
-            ),
-            (
-                1,
-                octarium_domain::session::message::MessageRole::Assistant,
-                "history answer",
-            ),
+            (0, MessageRole::User, "history user"),
+            (1, MessageRole::Assistant, "history answer"),
         ] {
             let SessionEntryKind::Message(message) = &batch.entries[index * 2 + offset].kind else {
                 panic!("message required");

@@ -1,19 +1,18 @@
 //! Secondary daemon connection slot, async dial admission, and health poll state.
 
-use std::time::Instant;
-
-use tokio::task::JoinHandle;
+use std::{path::Path, time::Instant};
 
 use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
 use octarium_ui_core::{
     ipc::outbound::{LinkHealth, LinkHealthSnapshot},
-    runtime::reconnect::ReconnectState,
+    runtime::{clock::ClockSample, reconnect::ReconnectState},
 };
 use octarium_ui_workspace::snapshot;
+use tokio::task::JoinHandle;
 
 use super::{commands::DialReply, registry_cache::CachedRegistry};
 use crate::{
-    daemon::{ProfileEndpoint, ProfileError, ProfileRecord},
+    daemon::{DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord},
     runtime::workspace::backend::BackendOwner,
 };
 
@@ -24,14 +23,15 @@ pub(super) struct SecondaryDaemon {
     pub(super) hostname: Option<String>,
     pub(super) connected: bool,
     pub(super) link_health: Option<LinkHealthSnapshot>,
+    pub(super) wake_verified_seq: u64,
     pub(super) reconnect: ReconnectState,
     pub(super) error: Option<String>,
     pub(super) explicitly_disconnected: bool,
 }
 
 impl SecondaryDaemon {
-    pub(super) fn from_record(record: ProfileRecord, client_directory: &std::path::Path) -> Self {
-        let owner = crate::daemon::DaemonTarget::from_profile_record_in(&record, client_directory)
+    pub(super) fn from_record(record: ProfileRecord, client_directory: &Path) -> Self {
+        let owner = DaemonTarget::from_profile_record_in(&record, client_directory)
             .ok()
             .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
         let error = if record.configuration.endpoint.is_unsupported() {
@@ -51,6 +51,7 @@ impl SecondaryDaemon {
             hostname: None,
             connected: false,
             link_health: None,
+            wake_verified_seq: 0,
             reconnect: ReconnectState::default(),
             error,
             explicitly_disconnected: false,
@@ -91,6 +92,18 @@ impl SecondaryDaemon {
                 snapshot::DaemonEndpointSummary::Remote { host, port }
             }
         };
+        let (can_manage_host, can_manage_pairing) = if self.connected {
+            self.owner
+                .as_ref()
+                .and_then(|owner| owner.control().ok())
+                .map(|control| {
+                    let bootstrap = control.bootstrap();
+                    (bootstrap.can_manage_host, bootstrap.can_manage_pairing)
+                })
+                .unwrap_or((false, false))
+        } else {
+            (false, false)
+        };
         snapshot::DaemonRow {
             id: Some(self.record.id.clone()),
             key: self.record.id.as_str().to_owned(),
@@ -107,6 +120,8 @@ impl SecondaryDaemon {
             connecting,
             connected: self.connected,
             connect_supported: !self.record.configuration.endpoint.is_unsupported(),
+            can_manage_host,
+            can_manage_pairing,
             member_feed: self.cached.member_feed,
             link_health: self.link_health,
             reconnect: self.reconnect.snapshot(),
@@ -128,6 +143,21 @@ impl SecondaryDaemon {
         self.explicitly_disconnected = explicit;
     }
 
+    /// Gracefully park a secondary link while backgrounded on mobile, keeping
+    /// its cached registry rows and clearing explicit disconnect state so resume
+    /// immediately reconnects.
+    pub(super) fn park(&mut self) {
+        if let Some(owner) = &mut self.owner {
+            owner.disconnect();
+        }
+        self.connected = false;
+        self.cached.mark_members_stale();
+        self.link_health = None;
+        self.wake_verified_seq = 0;
+        self.reconnect.clear();
+        self.reconnect.set_suspended(true);
+    }
+
     pub(super) fn mark_link_lost(&mut self, reason: String) {
         if let Some(owner) = &mut self.owner {
             owner.disconnect();
@@ -138,6 +168,8 @@ impl SecondaryDaemon {
             health: LinkHealth::Closed,
             consecutive_misses: self.link_health.map_or(0, |h| h.consecutive_misses),
             last_round_trip: self.link_health.and_then(|h| h.last_round_trip),
+            wake_probe_active: false,
+            wake_verified_seq: self.link_health.map_or(0, |h| h.wake_verified_seq),
         });
         self.error = Some(reason);
         if (self.cached.service.is_some() || self.record.expected_backend.is_some())
@@ -154,6 +186,7 @@ pub(in crate::runtime) struct PollReport {
     pub(in crate::runtime) primary_dead_link: Option<String>,
     pub(in crate::runtime) lost_secondary: Vec<(BackendId, String)>,
     pub(in crate::runtime) reconnected_secondary: Vec<BackendId>,
+    pub(in crate::runtime) wake_verified_backends: Vec<BackendId>,
 }
 
 pub(super) struct DialAdmission {
@@ -163,6 +196,7 @@ pub(super) struct DialAdmission {
 
 pub(super) struct SecondaryDial {
     pub(super) attempted: ProfileRecord,
+    pub(super) started_clock: ClockSample,
     // A canceled blocking dial may still be running. Keep its slot until it
     // finishes, but revoke its ability to bind or publish anything.
     pub(super) admission: Option<DialAdmission>,

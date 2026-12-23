@@ -66,9 +66,15 @@ pub enum DragTarget {
     /// Reorder a standalone or split-group stage within the top tab strip.
     TopStageReorder { stage: StageId, index: usize },
     /// Merge the dragged panel with another top tab along `edge` into a split group.
-    TopStageMerge { target: ResourceKey, edge: SplitEdge },
+    TopStageMerge {
+        target: ResourceKey,
+        edge: SplitEdge,
+    },
     /// Merge the dragged panel into another split group beside `target_leaf`.
-    TopSplitMerge { target_leaf: LeafId, edge: SplitEdge },
+    TopSplitMerge {
+        target_leaf: LeafId,
+        edge: SplitEdge,
+    },
     /// Swap two sibling leaves inside the same split group via the top strip.
     TopSplitSwap { stage: StageId, target_leaf: LeafId },
     /// Reorder one leaf before/after a sibling inside the same split group via the top strip.
@@ -151,10 +157,14 @@ impl DragAnchor {
             let handle_width = max_handle_w.min(200.0);
             let stage_x = grab_page[0] - lane_page_origin[0];
             let stage_y = grab_page[1] - lane_page_origin[1];
-            let anchor_x =
-                (stage_x - card_rect[0]).clamp(pad_x + 12.0, (pad_x + handle_width - 12.0).max(pad_x + 12.0));
-            let anchor_y = (stage_y - card_rect[1])
-                .clamp(handle_top + 6.0, handle_top + DRAG_GHOST_HANDLE_HEIGHT - 6.0);
+            let anchor_x = (stage_x - card_rect[0]).clamp(
+                pad_x + 12.0,
+                (pad_x + handle_width - 12.0).max(pad_x + 12.0),
+            );
+            let anchor_y = (stage_y - card_rect[1]).clamp(
+                handle_top + 6.0,
+                handle_top + DRAG_GHOST_HANDLE_HEIGHT - 6.0,
+            );
             (handle_width, anchor_x, anchor_y)
         };
         Self {
@@ -179,8 +189,7 @@ impl DragAnchor {
         let stage_x = grab_page[0] - lane_page_origin[0];
         let stage_y = grab_page[1] - lane_page_origin[1];
         let anchor_x = (stage_x - card_rect[0]).clamp(24.0, (width - 24.0).max(24.0));
-        let anchor_y =
-            (stage_y - card_rect[1]).clamp(8.0, (dimension::PANE_HEADER - 8.0).max(8.0));
+        let anchor_y = (stage_y - card_rect[1]).clamp(8.0, (dimension::PANE_HEADER - 8.0).max(8.0));
         Self {
             width,
             height,
@@ -324,9 +333,7 @@ impl DragCoordinator {
                 frame.move_panel(&state.source, target)?;
                 Ok(true)
             }
-            DragTarget::TopStageReorder { stage, index } => {
-                Ok(frame.reorder_stages(stage, index))
-            }
+            DragTarget::TopStageReorder { stage, index } => Ok(frame.reorder_stages(stage, index)),
             DragTarget::TopStageMerge { target, edge } => {
                 frame.combine_into_split(&state.source.resource, &target, edge)?;
                 Ok(true)
@@ -479,10 +486,8 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
     }
     let in_active_stage = state.base_rects.contains_key(&source_leaf);
     let [vx, vy, vw, vh] = state.viewport;
-    let in_stage = pointer[0] >= vx
-        && pointer[0] <= vx + vw
-        && pointer[1] >= vy
-        && pointer[1] <= vy + vh;
+    let in_stage =
+        pointer[0] >= vx && pointer[0] <= vx + vw && pointer[1] >= vy && pointer[1] <= vy + vh;
     if in_stage && state.base_rects.len() >= 2 {
         let two_pane_ortho =
             in_active_stage && state.base_rects.len() == 2 && state.single_tab_source;
@@ -500,7 +505,11 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
             let rim_y = (vh * 0.18).clamp(44.0, 110.0);
             let top_rim = (vh * 0.14).min(10.0);
             let candidates = [
-                ((pointer[0] - vx) / rim_x, pointer[0] - vx < rim_x, SplitEdge::Left),
+                (
+                    (pointer[0] - vx) / rim_x,
+                    pointer[0] - vx < rim_x,
+                    SplitEdge::Left,
+                ),
                 (
                     (vx + vw - pointer[0]) / rim_x,
                     vx + vw - pointer[0] < rim_x,

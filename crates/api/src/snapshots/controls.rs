@@ -7,7 +7,7 @@ use octarium_domain::{
     workspace::ProjectId,
 };
 
-use crate::commands::SettingsIntent;
+use crate::{commands::SettingsIntent, identity::SessionKey};
 
 /// Offline/draft select control for provider-advertised session options.
 /// Values are opaque; the action carries the exact option/value pair back before
@@ -170,7 +170,7 @@ impl SettingChoice {
 pub enum SettingAction {
     Settings(SettingsIntent),
     EnsureRuntime {
-        session: crate::identity::SessionKey,
+        session: SessionKey,
     },
     /// The source session remains immutable. Only a confirmed preference receipt
     /// permits the client to ask its dock host for a distinct session.

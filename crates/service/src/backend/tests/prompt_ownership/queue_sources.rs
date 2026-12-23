@@ -1,17 +1,18 @@
 //! Queued input owns a history-replacement fence, not the active turn's tail.
-use octarium_api::commands::PromptMode;
+use octarium_api::{RequestHandle, commands::PromptMode, identity::SessionKey};
 use octarium_domain::session::{
     conversation::HistoryApplyMode, event::SessionEvent, history::HistoryBatch,
 };
+use octarium_pi::protocol::DecodedRecord;
 
 use super::*;
 
 fn admit(
     h: &mut Harness,
-    key: &octarium_api::identity::SessionKey,
+    key: &SessionKey,
     mode: PromptMode,
     text: &str,
-) -> octarium_api::RequestHandle<CommandResult> {
+) -> RequestHandle<CommandResult> {
     let handle = h
         .backend
         .command(Command::Prompt {
@@ -25,12 +26,10 @@ fn admit(
 }
 
 fn appended() -> SessionEvent {
-    let crate::pi::protocol::DecodedRecord::Event(event) =
-        crate::pi::protocol::decode_record(serde_json::json!({
-            "type":"entry_appended", "entry":{"type":"message", "id":"active-tail", "parentId":null,
-                "message":{"role":"user", "content":"previous accepted prompt"}}
-        }))
-    else {
+    let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(serde_json::json!({
+        "type":"entry_appended", "entry":{"type":"message", "id":"active-tail", "parentId":null,
+            "message":{"role":"user", "content":"previous accepted prompt"}}
+    })) else {
         panic!("append fixture")
     };
     (*event).into()

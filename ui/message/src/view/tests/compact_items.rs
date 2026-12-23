@@ -1,8 +1,31 @@
 //! Actual mounted computed text/layout, disclosure ownership and raw Copy.
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use octarium_domain::{
+    ActivityState, ConversationPhase, DiagnosticOrigin, TimelineItem,
+    session::{
+        hook::HookState,
+        message::{ContentBlock, ExtensionNotificationLevel, MessageRole, NormalizedMessage},
+    },
+};
+use octarium_ui_kit::{self as ui_kit, design::FeedbackLevel};
+
+use crate::{
+    presentation::DisplayRow,
+    style::{
+        dimension::{MOBILE_TOOL_GROUP_CHILD_INSET_START, TOOL_GROUP_CHILD_INSET_START},
+        typography::TOOL,
+    },
+};
 mod message_notice;
 mod subagent_notice;
 mod supervisor_notice;
-use std::collections::HashSet;
 
 use nsh_core::{
     ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend,
@@ -50,7 +73,7 @@ fn CompactItems(props: CompactItemsProps, _: Scope<NoEvent>) -> impl IntoElement
     nsh_core::element::set_tokens(style::tokens());
     let mut tool = technical(2, ActivityVisual::Tool, ReadingKind::Plain, &raw_output());
     tool.error = true;
-    tool.activity_state = Some(crate::domain::ActivityState::Failed);
+    tool.activity_state = Some(ActivityState::Failed);
     tool.status = "failure diagnostic".into();
     let mut input = tool.sections[0].clone();
     input.key.2 = 1;
@@ -99,7 +122,7 @@ fn CompactItems(props: CompactItemsProps, _: Scope<NoEvent>) -> impl IntoElement
     });
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -129,7 +152,7 @@ struct Mounted {
     styles: HashMap<NodeId, ViewStyle>,
     parents: HashMap<NodeId, NodeId>,
     labels: HashMap<String, NodeId>,
-    texts: HashMap<NodeId, std::sync::Arc<nsh_core::AttributedText>>,
+    texts: HashMap<NodeId, Arc<nsh_core::AttributedText>>,
     expanded: HashMap<NodeId, Option<bool>>,
     focusable: HashMap<NodeId, bool>,
     selectable: HashSet<NodeId>,
@@ -286,9 +309,20 @@ fn press(core: &mut Core<ApproxTextEngine>, m: &mut Mounted, id: NodeId) {
     m.collect(core);
 }
 fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
-    let p = octarium_ui_kit::design::color(role);
+    let p = ui_kit::design::color(role);
     let v = if dark { p.dark } else { p.light };
-    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)];
+    let alpha = ui_kit::design::opacity(role)[usize::from(dark)];
+    nsh_core::Color::rgba(
+        (v >> 16) as u8,
+        (v >> 8) as u8,
+        v as u8,
+        (alpha * 255.0).round() as u8,
+    )
+}
+fn tint_color(role: ColorRole, factor: f32, dark: bool) -> nsh_core::Color {
+    let p = ui_kit::design::color(role);
+    let v = if dark { p.dark } else { p.light };
+    let alpha = ui_kit::design::opacity(role)[usize::from(dark)] * factor;
     nsh_core::Color::rgba(
         (v >> 16) as u8,
         (v >> 8) as u8,
@@ -334,7 +368,7 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             } else {
                 nsh_core::platform::Appearance::Light
             });
-            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
+            let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
                 "sentinel".into(),
             )));
             core.set_clipboard(Some(clipboard.clone()));
@@ -351,7 +385,7 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             press(&mut core, &mut m, group);
             let open_group = &m.styles[&group_surface];
             assert!(!open_group.background_color.is_transparent());
-            assert_eq!(open_group.border_radius.0, style::shape::TOOL_GROUP);
+            assert_eq!(open_group.border_radius.0, crate::style::shape::TOOL_GROUP);
             let group_scroll = *m
                 .vertical_scrolls
                 .iter()
@@ -434,17 +468,21 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 }
             }
             // Inspect tail items while scrolled near the end of the virtualized group.
-            assert_type(&m, "thinking paragraph", typography::TOOL_COMMAND);
-            assert_type(&m, "quoted thought", typography::TOOL_COMMAND);
-            assert_type(&m, "thought heading", typography::TOOL);
-            let code = assert_type(&m, "code_start_", typography::TOOL_COMMAND);
+            assert_type(
+                &m,
+                "thinking paragraph",
+                crate::style::typography::TOOL_COMMAND,
+            );
+            assert_type(&m, "quoted thought", crate::style::typography::TOOL_COMMAND);
+            assert_type(&m, "thought heading", TOOL);
+            let code = assert_type(&m, "code_start_", crate::style::typography::TOOL_COMMAND);
             assert!(
                 m.scrolls.iter().any(|&id| m.within(code, id)),
                 "code still has local scroll owner"
             );
             let code_scroll = *m.scrolls.iter().find(|&&id| m.within(code, id)).unwrap();
             assert!(m.origin(code_scroll).0 + m.frames[&code_scroll].size.width.0 <= width + 0.2);
-            assert_type(&m, "ANSI failure", typography::TOOL_COMMAND);
+            assert_type(&m, "ANSI failure", crate::style::typography::TOOL_COMMAND);
             assert_type(&m, "ordinary group prose", typography::BODY);
             if !child {
                 let terminal_copy = m.copies(m.surface(m.header("item 5")))[0];
@@ -477,7 +515,11 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             let mut retained =
                 HashSet::from([group, group_surface, first_header, m.surface(first_header)]);
             for prefix in ["unbroken_output_", "{\n"] {
-                retained.insert(assert_type(&m, prefix, typography::TOOL_COMMAND));
+                retained.insert(assert_type(
+                    &m,
+                    prefix,
+                    crate::style::typography::TOOL_COMMAND,
+                ));
             }
             let output = m.text("unbroken_output_");
             assert_eq!(m.texts[&output].text.to_string(), raw_output());
@@ -605,7 +647,7 @@ fn UngroupedItems() -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(each(
@@ -654,9 +696,9 @@ fn auxiliary_style_alone_does_not_compact_standalone_tools_or_ordinary_markdown(
 
 fn typed_display_item(
     kind: crate::presentation::InformationKind,
-    state: Option<crate::domain::ActivityState>,
+    state: Option<ActivityState>,
     key: u64,
-) -> crate::presentation::DisplayRow {
+) -> DisplayRow {
     use crate::{
         content::Content,
         presentation::{
@@ -672,7 +714,7 @@ fn typed_display_item(
         epoch: None,
         block_index: 0,
     };
-    crate::presentation::DisplayRow {
+    DisplayRow {
         sent_at: None,
         key: DisplayKey(key),
         sources: vec![source.clone()],
@@ -706,37 +748,28 @@ fn typed_display_item(
                 },
             ],
             expandable,
-            error: state == Some(crate::domain::ActivityState::Failed),
+            error: state == Some(ActivityState::Failed),
             state,
             timing: None,
-            execution_duration: Some(std::time::Duration::from_millis(2300)),
+            execution_duration: Some(Duration::from_millis(2300)),
         }),
     }
 }
 fn info_kind(variant: u32) -> crate::presentation::InformationKind {
-    use crate::{
-        domain::{
-            DiagnosticOrigin,
-            session::{
-                hook::HookState,
-                message::{ExtensionNotificationLevel as Level, MessageRole},
-            },
-        },
-        presentation::InformationKind as K,
-    };
+    use crate::presentation::InformationKind;
     match variant {
-        0 => K::Notice(Level::Info),
-        1 => K::Notice(Level::Warning),
-        2 => K::Notice(Level::Error),
-        3 => K::Diagnostic(DiagnosticOrigin::Unspecified),
-        4 => K::MessageError,
-        5 => K::Compaction,
-        6 => K::Hook {
+        0 => InformationKind::Notice(ExtensionNotificationLevel::Info),
+        1 => InformationKind::Notice(ExtensionNotificationLevel::Warning),
+        2 => InformationKind::Notice(ExtensionNotificationLevel::Error),
+        3 => InformationKind::Diagnostic(DiagnosticOrigin::Unspecified),
+        4 => InformationKind::MessageError,
+        5 => InformationKind::Compaction,
+        6 => InformationKind::Hook {
             state: HookState::Failed,
             live: true,
         },
-        7 => K::Message(MessageRole::CompactionSummary),
-        _ => K::HookRetention { omitted: 3 },
+        7 => InformationKind::Message(MessageRole::CompactionSummary),
+        _ => InformationKind::HookRetention { omitted: 3 },
     }
 }
 #[derive(Clone, PartialEq, Props)]
@@ -748,13 +781,13 @@ struct TypedItemProps {
 }
 #[component]
 fn TypedItem(props: TypedItemProps, _: Scope<NoEvent>) -> impl IntoElement {
-    use crate::{domain::ActivityState, presentation::InformationKind as K};
+    use crate::presentation::InformationKind;
     nsh_core::element::set_tokens(style::tokens());
     let kind = if props.outcome {
         if props.variant == 0 {
-            K::Tool
+            InformationKind::Tool
         } else {
-            K::Thinking
+            InformationKind::Thinking
         }
     } else {
         info_kind(props.variant)
@@ -799,7 +832,7 @@ fn TypedItem(props: TypedItemProps, _: Scope<NoEvent>) -> impl IntoElement {
         live
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -836,7 +869,7 @@ fn mounted_typed(
 ) -> (
     Core<ApproxTextEngine>,
     Mounted,
-    std::sync::Arc<nsh_core::clipboard::MemoryClipboard>,
+    Arc<nsh_core::clipboard::MemoryClipboard>,
 ) {
     let mut core = Core::new(
         ApproxTextEngine,
@@ -853,7 +886,7 @@ fn mounted_typed(
     } else {
         nsh_core::platform::Appearance::Light
     });
-    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
     core.set_clipboard(Some(clipboard.clone()));
     core.mount_root(&Root::new::<TypedItem>(move || props.clone()));
     let mut m = Mounted::default();
@@ -893,8 +926,25 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                 let expected =
                     rows::project(421, &groups, &SessionLocale::new(Default::default()), None)
                         .remove(0);
-                let detail = if expected.disclosure {
-                    let header = m.header(&expected.title);
+                if matches!(variant, 5 | 7) {
+                    assert!(expected.status_only);
+                    assert!(!expected.disclosure && !expected.expandable);
+                    assert!(expected.sections.is_empty());
+                    let title = m.text(&expected.title);
+                    assert!(
+                        !m.expanded
+                            .iter()
+                            .any(|(&id, expanded)| expanded.is_some() && m.within(title, id))
+                    );
+                    assert!(
+                        !m.texts
+                            .values()
+                            .any(|text| text.text.contains("complete detail"))
+                    );
+                    continue;
+                }
+                let header = expected.disclosure.then(|| m.header(&expected.title));
+                let detail = if let Some(header) = header {
                     press(&mut core, &mut m, header);
                     m.text("complete detail")
                 } else {
@@ -902,32 +952,51 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                 };
                 assert_eq!(
                     expected.disclosure,
-                    matches!(variant, 0..=7),
+                    matches!(variant, 0..=4 | 6),
                     "notices, diagnostics and failures fold by kind"
                 );
                 for span in &m.texts[&detail].spans {
                     assert_eq!(
                         span.style.font_size.0,
-                        typography::TOOL_COMMAND.size,
+                        crate::style::typography::TOOL_COMMAND.size,
                         "Info variant {variant}"
                     );
                     assert_eq!(
                         span.style.line_height.0,
-                        typography::TOOL_COMMAND.line_height
+                        crate::style::typography::TOOL_COMMAND.line_height
                     );
                 }
-                let surface = *m
-                    .styles
-                    .iter()
-                    .find(|(id, s)| {
-                        m.within(detail, **id)
-                            && s.background_color == color(ColorRole::Inset, dark)
-                            && s.borders
-                                .uniform()
-                                .is_some_and(|(w, _)| w.0 == dimension::BORDER)
-                    })
-                    .unwrap()
-                    .0;
+                let surface = if let Some(level) = expected.alert {
+                    let surface = m.surface(header.expect("alert rows disclose"));
+                    let style = &m.styles[&surface];
+                    let expected_wash = match level {
+                        FeedbackLevel::Error => Some(tint_color(ColorRole::DangerWash, 0.12, dark)),
+                        FeedbackLevel::Warning => Some(tint_color(ColorRole::Warning, 0.12, dark)),
+                        FeedbackLevel::Info => None,
+                    };
+                    assert_eq!(
+                        style.background_color,
+                        expected_wash.unwrap_or(nsh_core::Color::rgba(0, 0, 0, 0)),
+                        "alert row wash for {variant:?}"
+                    );
+                    assert!(
+                        !style.borders.is_visible(),
+                        "alert row has no pill border for {variant:?}"
+                    );
+                    surface
+                } else {
+                    *m.styles
+                        .iter()
+                        .find(|(id, s)| {
+                            m.within(detail, **id)
+                                && s.background_color == color(ColorRole::Inset, dark)
+                                && s.borders
+                                    .uniform()
+                                    .is_some_and(|(w, _)| w.0 == dimension::BORDER)
+                        })
+                        .unwrap()
+                        .0
+                };
                 assert_eq!(
                     divider_count(&m, surface),
                     2,
@@ -1002,7 +1071,6 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
 #[test]
 fn typed_tool_and_thinking_terminal_icons_replace_only_redundant_state_and_keep_duration_and_details()
  {
-    use crate::domain::ActivityState;
     for variant in [0, 1] {
         for failed in [false, true] {
             for child in [false, true] {
@@ -1125,7 +1193,6 @@ struct CanonicalNoticeProps {
 #[component]
 fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoElement {
     use crate::{
-        domain::{ConversationPhase, TimelineItem, session::message::ExtensionNotificationLevel},
         input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
     };
@@ -1139,7 +1206,7 @@ fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoE
         message: raw_output(),
         level,
     }];
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     let mut p = Presentation::default();
     p.update_read(
         TranscriptRead {
@@ -1172,7 +1239,7 @@ fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoE
     )));
     let current = computed(move || rows.get());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -1196,7 +1263,7 @@ fn canonical_info_notice_folds_by_tone_and_copies_full_original() {
         core.set_components(nsh_base::registry());
         core.set_content_culling(false);
         core.set_appearance(nsh_core::platform::Appearance::Light);
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<CanonicalNotice>(move || {
             CanonicalNoticeProps { level }
@@ -1205,29 +1272,31 @@ fn canonical_info_notice_folds_by_tone_and_copies_full_original() {
         m.collect(&mut core);
         let header = m.header(title);
         press(&mut core, &mut m, header);
-        let payload = assert_type(&m, "unbroken_output_", typography::TOOL_COMMAND);
+        let payload = assert_type(
+            &m,
+            "unbroken_output_",
+            crate::style::typography::TOOL_COMMAND,
+        );
         assert!(
             m.frames[&payload].size.height.0 > 0.0,
             "opening the notice reveals its full text"
         );
-        let surface = *m
-            .styles
-            .iter()
-            .find(|(id, s)| {
-                m.within(payload, **id)
-                    && s.background_color == color(ColorRole::Inset, false)
-                    && s.borders
-                        .uniform()
-                        .is_some_and(|(w, _)| w.0 == dimension::BORDER)
-            })
-            .unwrap()
-            .0;
-        let (_, border) = m.styles[&surface].borders.uniform().unwrap();
+        let surface = m.surface(header);
+        let style = &m.styles[&surface];
+        let expected = match level {
+            2 => tint_color(ColorRole::DangerWash, 0.12, false),
+            1 => tint_color(ColorRole::Warning, 0.12, false),
+            _ => nsh_core::Color::rgba(0, 0, 0, 0),
+        };
         assert_eq!(
-            border,
-            color(tone, false),
-            "folded notice keeps its tone in the outer frame"
+            style.background_color, expected,
+            "folded notice keeps a quiet tone wash (or none for info)"
         );
+        assert!(
+            !style.borders.is_visible(),
+            "alert rows have no outlined pill frame"
+        );
+        let _ = tone;
         assert!(
             m.labels.keys().all(|label| !label.contains("operation")),
             "notice is not an execution group"
@@ -1250,10 +1319,6 @@ fn ordinary_role_source(custom: bool) -> String {
 /// activities. Ordinary messages must split, not inflate or join, those chains.
 fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
     use crate::{
-        domain::{
-            ConversationPhase, TimelineItem,
-            session::message::{ContentBlock, NormalizedMessage},
-        },
         input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
     };
@@ -1295,7 +1360,7 @@ fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
         ordinary(true),
         thinking(),
     ];
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     let mut p = Presentation::default();
     p.update_read(
         TranscriptRead::new(
@@ -1343,7 +1408,7 @@ fn OrdinaryRoles(props: OrdinaryRolesProps, _: Scope<NoEvent>) -> impl IntoEleme
         live
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -1393,7 +1458,7 @@ fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_c
             } else {
                 nsh_core::platform::Appearance::Light
             });
-            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+            let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
             core.set_clipboard(Some(clipboard.clone()));
             core.mount_root(&Root::new::<OrdinaryRoles>(move || OrdinaryRolesProps {
                 child,
@@ -1536,7 +1601,7 @@ fn folded_alert_rows_hide_severity_prefix_and_show_icon_plus_log_summary() {
         let current = computed(move || rows.get());
         let disclosures = signal(HashMap::new());
         let copy = signal_with(
-            std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+            Rc::new(RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         );
         view().flex_col().w_full().child(each(
@@ -1595,6 +1660,57 @@ fn folded_alert_rows_hide_severity_prefix_and_show_icon_plus_log_summary() {
             m.frames[&summary_id].size.width.0 > 0.0 && m.frames[&summary_id].size.height.0 > 0.0,
             "log summary must remain visible for alert row variant {variant}, frame={:?}",
             m.frames[&summary_id]
+        );
+    }
+}
+
+#[test]
+fn expanded_group_omits_vertical_guide_and_uses_compact_child_indent() {
+    for (width, expected_inset) in [
+        (760.0, TOOL_GROUP_CHILD_INSET_START),
+        (320.0, MOBILE_TOOL_GROUP_CHILD_INSET_START),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(800.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<CompactItems>(|| CompactItemsProps {
+            child: false,
+        }));
+        let mut m = Mounted::default();
+        m.collect(&mut core);
+        let group = m.header("chain");
+        let group_surface = m.surface(group);
+        press(&mut core, &mut m, group);
+
+        // No 1pt vertical guide bar should be rendered inside the expanded group.
+        let vertical_guide = m.styles.iter().find(|(id, s)| {
+            m.within(**id, group_surface)
+                && !s.background_color.is_transparent()
+                && m.frames.get(*id).is_some_and(|f| {
+                    (f.size.width.0 - dimension::BORDER).abs() < 0.1 && f.size.height.0 > 10.0
+                })
+        });
+        assert!(
+            vertical_guide.is_none(),
+            "width={width}: expanded group must not render vertical guide line, found {vertical_guide:?}"
+        );
+
+        let child_header = m.header("item 2");
+        let group_x = m.origin(group_surface).0;
+        let child_x = m.origin(child_header).0;
+        let actual_inset = child_x - group_x - dimension::BORDER;
+        assert!(
+            (actual_inset - expected_inset).abs() < 0.5,
+            "width={width}: expected child inset {expected_inset}, got {actual_inset}"
+        );
+        assert!(
+            actual_inset
+                < crate::style::dimension::ACTIVITY_ICON + crate::style::dimension::TOOL_ROW_GAP
+                    - 1.0,
+            "width={width}: child inset must be tighter than old icon+gap indent"
         );
     }
 }

@@ -1,15 +1,16 @@
 //! Captured file-tree mutation target and the refreshes it calls for on success.
 use std::sync::Arc;
 
-use crate::file_access::{AccessError, FileAccess};
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 use octarium_ui_core::ipc::request::Requests;
+use tokio::task::JoinHandle;
 
 use crate::{
     FilesTreePath, TreeProjectionKey,
     browser::{FilesAction, FilesIntent, FilesScope},
     editor::{DocumentView, Editor, EditorAction, EditorIntent},
+    file_access::{AccessError, FileAccess},
 };
 
 pub enum TreeMutation {
@@ -75,7 +76,7 @@ impl MutationTarget {
         editor: Option<Editor>,
         is_current: impl Fn(u64) -> bool + Send + 'static,
         refresh: impl FnOnce(FilesIntent) + Send + 'static,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+    ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
         if self.scope.workspace != lease.workspace
             || &lease.service != expected_service
             || !is_current(self.scope.request)

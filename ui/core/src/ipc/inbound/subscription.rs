@@ -1,5 +1,5 @@
 //! Bounded subscription delivery.
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, sync::Mutex, task::Waker, thread::Thread};
 
 use octarium_sync::PoisonExt;
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
@@ -24,8 +24,8 @@ struct SubscriptionQueueState {
 pub struct SubscriptionQueue {
     id: u64,
     state: Mutex<SubscriptionQueueState>,
-    wake: Mutex<Option<std::thread::Thread>>,
-    waker: Mutex<Option<std::task::Waker>>,
+    wake: Mutex<Option<Thread>>,
+    waker: Mutex<Option<Waker>>,
 }
 
 impl SubscriptionQueue {
@@ -53,7 +53,7 @@ impl SubscriptionQueue {
         }
     }
 
-    pub fn register_waker(&self, waker: &std::task::Waker) {
+    pub fn register_waker(&self, waker: &Waker) {
         let mut slot = self.waker.lock_or_recover();
         if !slot
             .as_ref()

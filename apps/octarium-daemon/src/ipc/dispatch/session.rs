@@ -1,7 +1,11 @@
 //! Session query, command and history-page execution with inflight tracking.
 use std::{sync::Arc, time::Instant};
 
-use octarium_api::{Command, CommandResult, QueryResult, RequestHandle, RequestId, WorkspaceKey};
+use octarium_api::{
+    self as api, Command, CommandResult, QueryResult, RequestHandle, RequestId, WorkspaceKey,
+    requests::RetainedOutcome,
+};
+use octarium_domain::session::history::HistoryBatch;
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     catalog::{
@@ -41,8 +45,8 @@ pub(crate) enum QueryAdmission {
 
 pub(crate) enum EncodedQueryResult {
     Wire(Box<WireQueryResult>),
-    History(Box<octarium_domain::session::history::HistoryBatch>),
-    SessionHistoryPage(Arc<octarium_api::SessionHistoryPage>),
+    History(Box<HistoryBatch>),
+    SessionHistoryPage(Arc<api::SessionHistoryPage>),
 }
 
 pub(crate) struct QueryObservation {
@@ -74,19 +78,19 @@ pub(crate) fn admit_query(
     *stage = "workspace";
     let workspace = payload.workspace.to_api().map_err(failed)?;
     *stage = "decode";
-    let mut query: octarium_api::Query = payload.query.try_into().map_err(failed)?;
+    let mut query: api::Query = payload.query.try_into().map_err(failed)?;
     let admission = state.workspace_operation().map_err(failed)?;
     *stage = "workspace";
     let handle = state.handle(origin, &workspace).map_err(failed)?;
-    let retained = if let octarium_api::Query::RequestOutcome { request: external } = &query {
+    let retained = if let api::Query::RequestOutcome { request: external } = &query {
         let Some(internal) = state.ledger().resolve_api(origin, external, &workspace) else {
             return WireQueryResult::try_from(&QueryResult::RequestOutcome(
-                octarium_api::requests::RetainedOutcome::Expired,
+                RetainedOutcome::Expired,
             ))
             .map(|result| QueryAdmission::Ready(Box::new(result)))
             .map_err(failed);
         };
-        query = octarium_api::Query::RequestOutcome { request: internal };
+        query = api::Query::RequestOutcome { request: internal };
         true
     } else {
         false
@@ -94,8 +98,7 @@ pub(crate) fn admit_query(
     *stage = "admit";
     let owner = matches!(
         query,
-        octarium_api::Query::SessionHistoryPage { .. }
-            | octarium_api::Query::SessionHistoryAround { .. }
+        api::Query::SessionHistoryPage { .. } | api::Query::SessionHistoryAround { .. }
     )
     .then(|| state.history_page_owner(origin))
     .transpose()
@@ -119,7 +122,7 @@ pub(crate) fn admit_query(
     state.ledger().bind_api(
         origin,
         &request.id,
-        octarium_api::RequestId {
+        RequestId {
             service: handle.identity(),
             sequence: request.id.sequence,
         },
@@ -211,17 +214,17 @@ pub(crate) fn admit_command(
     let handle = state.handle(origin, &workspace).map_err(failed)?;
     let close_owner = if matches!(
         command,
-        octarium_api::Command::PrepareSessionClose { .. }
-            | octarium_api::Command::PrepareSessionCloseAt { .. }
-            | octarium_api::Command::PrepareSessionCloseAtBy { .. }
-            | octarium_api::Command::CommitSessionClose { .. }
-            | octarium_api::Command::CancelSessionClose { .. }
+        Command::PrepareSessionClose { .. }
+            | Command::PrepareSessionCloseAt { .. }
+            | Command::PrepareSessionCloseAtBy { .. }
+            | Command::CommitSessionClose { .. }
+            | Command::CancelSessionClose { .. }
     ) {
         Some(state.close_owner(origin).map_err(failed)?)
     } else {
         None
     };
-    let permission_owner = if matches!(&command, octarium_api::Command::DecidePermission { .. }) {
+    let permission_owner = if matches!(&command, Command::DecidePermission { .. }) {
         Some(
             state
                 .permission_owner(origin, &workspace, payload.permission_grant)
@@ -232,14 +235,21 @@ pub(crate) fn admit_command(
     };
     let recovery_owner = if matches!(
         &command,
-        octarium_api::Command::ClaimQueueRecovery { .. }
-            | octarium_api::Command::AcknowledgeQueueRecovery { .. }
+        Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. }
     ) {
         Some(
             state
                 .recovery_owner(origin, &workspace, payload.recovery_grant)
                 .map_err(|error| failed(WireBackendError::from(&error)))?,
         )
+    } else {
+        None
+    };
+    let preferred_recovery = if matches!(
+        &command,
+        Command::ClearQueue { .. } | Command::StopWork { .. } | Command::ChangeQueueItem { .. }
+    ) {
+        state.active_recovery_owner_for_origin(origin, &workspace)
     } else {
         None
     };
@@ -251,6 +261,8 @@ pub(crate) fn admit_command(
                 handle.permission_decision_command(command.clone(), owner.clone())
             } else if let Some(owner) = &close_owner {
                 handle.session_close_command(command.clone(), owner.clone())
+            } else if preferred_recovery.is_some() {
+                handle.queue_control_command(command.clone(), preferred_recovery.clone())
             } else {
                 handle.command(command.clone())
             }
@@ -268,7 +280,7 @@ pub(crate) fn admit_command(
         let _ = state.cancel(origin, request.id.sequence);
     }
     let internal = pending.id().clone();
-    let external = octarium_api::RequestId {
+    let external = RequestId {
         service: handle.identity(),
         sequence: request.id.sequence,
     };
@@ -305,6 +317,33 @@ impl CommandObservation {
                     &self.command,
                     &result,
                 );
+                let surface = &self.inflight.state.surface;
+                match &result {
+                    CommandResult::SessionOpened(key) | CommandResult::SessionCreated(key) => {
+                        surface.on_session_opened(key, None, true);
+                    }
+                    CommandResult::SessionClosePrepared { token, session, .. } => {
+                        surface.on_session_close_prepared(token.clone(), session.clone());
+                    }
+                    _ => match &self.command {
+                        Command::CancelSessionClose { token } => {
+                            surface.on_session_close_cancelled(token);
+                        }
+                        Command::CommitSessionClose { token } => {
+                            surface.on_session_closed_by_token(token);
+                        }
+                        Command::ArchiveSession { session, .. } => {
+                            surface.on_session_closed(session);
+                        }
+                        Command::RenameSession { session, name, .. } => {
+                            surface.on_session_renamed(session, name.clone());
+                        }
+                        Command::SetSessionTitle { session, name } => {
+                            surface.on_session_renamed(session, name.clone().unwrap_or_default());
+                        }
+                        _ => {}
+                    },
+                }
                 if let Err(error) =
                     receipts::project(&mut result, self.pending.id(), &self.external)
                 {

@@ -1,24 +1,31 @@
 //! API-conformant adapter over the durable backend registry.
 //!
-//! The adapter owns the versioned `BackendStateV2` document and persists each
+//! The adapter owns the versioned `BackendState` document and persists each
 //! registry mutation before it reports success. Client ordering/preferences may
 //! then reference the returned identities without racing an unflushed registry
 //! change.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, TryLockError},
+    time::Instant,
+};
 
 use arc_swap::ArcSwapOption;
 use octarium_api::{
+    BackendId,
+    commands::CapturedRegistryAuthority,
     error::{BackendError, ErrorCode},
     identity::ResourceKey,
-    snapshots::RegistrySnapshot,
+    snapshots::{RegistrySnapshot, RegistryVersion},
 };
+use octarium_client_store::coordinator::WriteFence;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use octarium_sync::PoisonExt;
 
 use crate::persistence::{
-    BackendStateError, BackendStateV2, DraftStore, MigrationError, MigrationOutcome,
-    MigrationRequest, SplitStorePaths, UiMetadataStore, migrate, paths_for_metadata_store,
+    BackendState, BackendStateError, DurableHistoryStore, MigrationError, SPLIT_STORE_WRITE_LOCK,
+    SplitStorePaths, initialize_generation,
 };
 
 mod provisioning;
@@ -42,12 +49,12 @@ pub struct WorkspaceRegistryAdapter {
     paths: SplitStorePaths,
     backend_key: WorkspaceRegistryKey,
     state: Arc<Mutex<AdapterState>>,
-    committed: Arc<ArcSwapOption<BackendStateV2>>,
+    committed: Arc<ArcSwapOption<BackendState>>,
 }
 
 struct AdapterState {
     generation: String,
-    state: Arc<BackendStateV2>,
+    state: Arc<BackendState>,
 }
 
 enum RegistryMutation<T> {
@@ -65,15 +72,15 @@ pub enum RegistryAccess<T> {
 /// been retired; this call never rebases authority or expands project members.
 #[derive(Clone, Debug)]
 pub struct CapturedRegistryRemoval {
-    pub authority: octarium_api::commands::CapturedRegistryAuthority,
+    pub authority: CapturedRegistryAuthority,
     pub workspaces: Vec<WorkspaceId>,
     pub project: Option<ProjectId>,
-    pub deadline: std::time::Instant,
+    pub deadline: Instant,
 }
 
 #[derive(Clone, Debug)]
 pub struct RegistryRemovalReceipt {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub generation: String,
     pub original_revision: u64,
     pub revision: u64,
@@ -92,35 +99,18 @@ pub struct RegistryRemovalFailure {
 #[derive(Clone, Debug)]
 pub struct WorkspaceRegistryKey {
     pub generation: String,
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
 }
 
 impl WorkspaceRegistryAdapter {
-    /// Migrate/load the split store and adopt the published generation.
-    ///
-    /// `generation` must be a fresh name; the migration writes both documents
-    /// and the activation manifest before this returns a usable registry.
-    pub fn migrate_and_open(
-        metadata_store: &UiMetadataStore,
-        draft_store: &DraftStore,
+    /// Open an existing generation or initialize an empty one at `paths`.
+    pub fn open_or_init(
+        paths: SplitStorePaths,
         generation: impl Into<String>,
-        backend_id: octarium_api::BackendId,
+        backend_id: BackendId,
     ) -> Result<Self, BackendError> {
-        let generation = generation.into();
-        let paths = paths_for_metadata_store(metadata_store);
-        let outcome = migrate(MigrationRequest {
-            metadata_store,
-            draft_store,
-            paths: paths.clone(),
-            generation: generation.clone(),
-            backend_id: backend_id.clone(),
-        })
-        .map_err(migration_error)?;
-        let published = match outcome {
-            MigrationOutcome::Activated(published) | MigrationOutcome::AlreadyActive(published) => {
-                published
-            }
-        };
+        let published =
+            initialize_generation(&paths, generation, backend_id).map_err(migration_error)?;
         Ok(Self::from_committed(paths, published.backend_state))
     }
 
@@ -128,7 +118,7 @@ impl WorkspaceRegistryAdapter {
     pub fn open_published(
         paths: SplitStorePaths,
         generation: impl Into<String>,
-        backend_id: octarium_api::BackendId,
+        backend_id: BackendId,
     ) -> Result<Self, BackendError> {
         let generation = generation.into();
         let activation = crate::persistence::load_activation(&paths)
@@ -145,11 +135,11 @@ impl WorkspaceRegistryAdapter {
         Ok(Self::from_committed(paths, published.backend_state))
     }
 
-    pub fn durable_history(&self) -> crate::persistence::DurableHistoryStore {
-        crate::persistence::DurableHistoryStore::for_split_store(&self.paths)
+    pub fn durable_history(&self) -> DurableHistoryStore {
+        DurableHistoryStore::for_split_store(&self.paths)
     }
 
-    fn from_committed(paths: SplitStorePaths, state: BackendStateV2) -> Self {
+    fn from_committed(paths: SplitStorePaths, state: BackendState) -> Self {
         let generation = state.generation.clone();
         let backend_id = state.backend_id.clone();
         let state = Arc::new(state);
@@ -166,7 +156,7 @@ impl WorkspaceRegistryAdapter {
 
     /// Publish in the same order as the serialized adapter writes. Readers
     /// see a whole committed revision; a writer doing I/O does not gate them.
-    fn adopt_committed(&self, resident: &mut Arc<BackendStateV2>, next: BackendStateV2) {
+    fn adopt_committed(&self, resident: &mut Arc<BackendState>, next: BackendState) {
         if **resident != next {
             *resident = Arc::new(next);
         }
@@ -180,7 +170,7 @@ impl WorkspaceRegistryAdapter {
         }
     }
 
-    fn committed_state(&self) -> Result<Arc<BackendStateV2>, BackendError> {
+    fn committed_state(&self) -> Result<Arc<BackendState>, BackendError> {
         if self.state.is_poisoned() {
             return Err(BackendError::new(
                 ErrorCode::WorkerFailed,
@@ -195,11 +185,7 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
-    fn write_committed(
-        &self,
-        generation: &str,
-        next: &BackendStateV2,
-    ) -> Result<(), MigrationError> {
+    fn write_committed(&self, generation: &str, next: &BackendState) -> Result<(), MigrationError> {
         write_document(&self.paths, generation, next).inspect_err(|_| {
             // A failed receipt can follow rename. Do not keep granting from
             // the old revision until the durable owner has been re-observed.
@@ -215,11 +201,9 @@ impl WorkspaceRegistryAdapter {
     pub fn flush(&self) -> Result<u64, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         let current = self.read_current(generation)?;
         self.write_committed(generation, &current)
             .map_err(|error| {
@@ -240,17 +224,21 @@ impl WorkspaceRegistryAdapter {
         &self,
         paths: &SplitStorePaths,
         generation: &str,
-        backend: &octarium_api::BackendId,
+        backend: &BackendId,
     ) -> bool {
         self.paths.root() == paths.root()
             && self.backend_key.generation == generation
             && &self.backend_key.backend_id == backend
     }
 
+    pub fn backend_state_snapshot(&self) -> Result<BackendState, BackendError> {
+        self.with_current_state(Clone::clone)
+    }
+
     pub fn snapshot(&self) -> RegistrySnapshot {
         let state = self.state.lock_or_recover();
         RegistrySnapshot {
-            version: Some(octarium_api::snapshots::RegistryVersion {
+            version: Some(RegistryVersion {
                 generation: state.generation.clone(),
                 revision: state.state.revision,
             }),
@@ -287,8 +275,8 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<RegistryAccess<(u64, RegistrySnapshot)>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -298,7 +286,7 @@ impl WorkspaceRegistryAdapter {
         Ok(RegistryAccess::Ready((
             state.state.revision,
             RegistrySnapshot {
-                version: Some(octarium_api::snapshots::RegistryVersion {
+                version: Some(RegistryVersion {
                     generation: state.generation.clone(),
                     revision: state.state.revision,
                 }),
@@ -329,8 +317,8 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<RegistryAccess<Option<(WorkspaceDefinition, ProjectMetadata)>>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -364,11 +352,18 @@ impl WorkspaceRegistryAdapter {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_lock_registry(&self) -> impl Drop + '_ {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     /// Resolve the root for a history read without taking the writer lock.
     pub fn committed_workspace_root(
         &self,
         id: &WorkspaceId,
-    ) -> Result<Option<std::path::PathBuf>, BackendError> {
+    ) -> Result<Option<PathBuf>, BackendError> {
         let state = self.committed_state()?;
         if state.archived_workspaces.contains(id) {
             return Ok(None);
@@ -383,7 +378,7 @@ impl WorkspaceRegistryAdapter {
     pub fn require_active_workspace_project(
         &self,
         id: &WorkspaceId,
-        reserved_root: &std::path::Path,
+        reserved_root: &Path,
     ) -> Result<(), BackendError> {
         let state = self.committed_state()?;
         let workspace = state
@@ -453,22 +448,20 @@ impl WorkspaceRegistryAdapter {
     /// in-memory registry unchanged.
     fn mutate<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV2) -> Result<T, BackendStateError>,
+        change: impl FnOnce(&mut BackendState) -> Result<T, BackendStateError>,
     ) -> Result<T, BackendError> {
         self.mutate_inner(|state| change(state).map(RegistryMutation::Written))
     }
 
     fn mutate_inner<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV2) -> Result<RegistryMutation<T>, BackendStateError>,
+        change: impl FnOnce(&mut BackendState) -> Result<RegistryMutation<T>, BackendStateError>,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         // The client snapshot writer may have admitted dormant membership
         // since this adapter was opened. Start from the current durable owner.
         let mut candidate = self.read_current(generation)?;
@@ -497,7 +490,7 @@ impl WorkspaceRegistryAdapter {
         Ok(result)
     }
 
-    fn read_current(&self, generation: &str) -> Result<BackendStateV2, BackendError> {
+    fn read_current(&self, generation: &str) -> Result<BackendState, BackendError> {
         let activation = crate::persistence::load_activation(&self.paths)
             .map_err(migration_error)?
             .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "no activation manifest"))?;
@@ -512,10 +505,6 @@ impl WorkspaceRegistryAdapter {
         }
         let published = crate::persistence::read_generation(&self.paths, &activation)
             .map_err(migration_error)?;
-        published
-            .client_state
-            .validate_against_registry(&published.backend_state)
-            .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error.to_string()))?;
         Ok(published.backend_state)
     }
 }
@@ -534,7 +523,7 @@ thread_local! {
 fn write_document(
     paths: &SplitStorePaths,
     generation: &str,
-    state: &BackendStateV2,
+    state: &BackendState,
 ) -> Result<(), MigrationError> {
     // Reuse the migration writer so sharded registry writes and activation share
     // one durable protocol (synced temp file, atomic rename, directory sync).
@@ -554,10 +543,8 @@ fn write_document(
     Ok(())
 }
 
-impl octarium_client_store::coordinator::WriteFence for WorkspaceRegistryAdapter {
-    fn capture_current_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, String> {
+impl WriteFence for WorkspaceRegistryAdapter {
+    fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, String> {
         WorkspaceRegistryAdapter::capture_current_authority(self).map_err(|e| e.to_string())
     }
 

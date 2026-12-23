@@ -7,11 +7,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_logging::{EmitOutcome, IdentityKind, LogContext, LogScope, LoggingOptions, start};
+use octarium_logging::{
+    self as logging, EmitOutcome, IdentityKind, LogContext, LogScope, Logger, LoggingGuard,
+    LoggingOptions, start,
+};
+use serde_json::Value;
 
 mod consumer {
     // Deliberately no EventSpec/FieldSpec/FieldKind/Level imports.
-    octarium_logging::events! {
+    use octarium_logging::{self as logging, EmitOutcome};
+    logging::events! {
         pub static INVENTORY = {
             pub COMPLETE: Info, "octarium::app", "macro.complete", "Operation completed", {
                 "count" => Unsigned, "known" => Boolean,
@@ -23,7 +28,7 @@ mod consumer {
             pub DECISION: Debug, "octarium::app", "macro.decision", "Safe decision", {};
         }
     }
-    pub fn shadowed_prelude() -> octarium_logging::EmitOutcome {
+    pub fn shadowed_prelude() -> EmitOutcome {
         #[allow(non_snake_case)]
         fn Some(_: u8) -> u8 {
             0
@@ -31,10 +36,10 @@ mod consumer {
         #[allow(non_upper_case_globals)]
         const None: u8 = 0;
         let _ = (Some(1), None);
-        octarium_logging::info!(&COMPLETE, count = unsigned(2))
+        logging::info!(&COMPLETE, count = unsigned(2))
     }
-    pub fn emit() -> octarium_logging::EmitOutcome {
-        octarium_logging::info!(
+    pub fn emit() -> EmitOutcome {
+        logging::info!(
             &COMPLETE,
             count = unsigned(2),
             known = boolean(true),
@@ -43,7 +48,7 @@ mod consumer {
     }
 }
 
-fn logger() -> (tempfile::TempDir, octarium_logging::LoggingGuard) {
+fn logger() -> (tempfile::TempDir, LoggingGuard) {
     let root = tempfile::tempdir().unwrap();
     let guard = start(
         LoggingOptions::new()
@@ -59,7 +64,7 @@ fn logger() -> (tempfile::TempDir, octarium_logging::LoggingGuard) {
     }
     (root, guard)
 }
-fn scope(logger: &octarium_logging::Logger, name: &str) -> LogScope {
+fn scope(logger: &Logger, name: &str) -> LogScope {
     let reference = logger
         .reference(IdentityKind::Operation, None, name)
         .unwrap();
@@ -68,10 +73,10 @@ fn scope(logger: &octarium_logging::Logger, name: &str) -> LogScope {
         LogContext::new().with_reference(IdentityKind::Operation, reference),
     )
 }
-fn current() -> Option<serde_json::Value> {
+fn current() -> Option<Value> {
     LogScope::capture().map(|scope| serde_json::to_value(scope.context()).unwrap())
 }
-fn expected(scope: &LogScope) -> serde_json::Value {
+fn expected(scope: &LogScope) -> Value {
     serde_json::to_value(scope.context()).unwrap()
 }
 
@@ -89,15 +94,15 @@ fn observe_uncontended(mut emit: impl FnMut() -> EmitOutcome) -> EmitOutcome {
 
 #[test]
 fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
-    octarium_logging::validate_inventory(consumer::INVENTORY).unwrap();
-    assert_eq!(consumer::COMPLETE.level(), octarium_logging::Level::Info);
+    logging::validate_inventory(consumer::INVENTORY).unwrap();
+    assert_eq!(consumer::COMPLETE.level(), logging::Level::Info);
     let (_root, guard) = logger();
     let logger = guard.logger();
     let context = LogContext::new();
     let fields = Cell::new(0);
     let metadata = Cell::new(0);
     assert_eq!(
-        octarium_logging::event!(
+        logging::event!(
             &consumer::COMPLETE,
             count = unsigned({
                 fields.set(1);
@@ -109,9 +114,9 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     assert_eq!(consumer::shadowed_prelude(), EmitOutcome::MissingScope);
     assert_eq!(fields.get(), 0);
     assert_eq!(
-        octarium_logging::event!(&consumer::COMPLETE, {
+        logging::event!(&consumer::COMPLETE, {
             fields.set(99);
-            |_: &mut octarium_logging::EventFields| {}
+            |_: &mut logging::EventFields| {}
         }),
         EmitOutcome::MissingScope
     );
@@ -119,7 +124,7 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     let bound = scope(&logger, "PRIVATE_OPERATION_SENTINEL");
     bound.run(|| {
         assert_eq!(
-            octarium_logging::warn!(
+            logging::warn!(
                 &consumer::COMPLETE,
                 count = unsigned({
                     fields.set(1);
@@ -129,22 +134,22 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
             EmitOutcome::LevelMismatch
         );
         assert_eq!(
-            observe_uncontended(|| octarium_logging::trace!(&consumer::DETAIL, {
+            observe_uncontended(|| logging::trace!(&consumer::DETAIL, {
                 fields.set(99);
-                |_: &mut octarium_logging::EventFields| {}
+                |_: &mut logging::EventFields| {}
             })),
             EmitOutcome::Filtered
         );
         assert_eq!(fields.get(), 0);
-        let _ = octarium_logging::warn!(&consumer::NOTICE);
-        let _ = octarium_logging::error!(&consumer::FAILURE);
+        let _ = logging::warn!(&consumer::NOTICE);
+        let _ = logging::error!(&consumer::FAILURE);
         assert_eq!(
-            observe_uncontended(|| octarium_logging::debug!(&consumer::DECISION)),
+            observe_uncontended(|| logging::debug!(&consumer::DECISION)),
             EmitOutcome::Filtered
         );
         observe_uncontended(|| {
             metadata.set(0);
-            let outcome = octarium_logging::info!(
+            let outcome = logging::info!(
                 {
                     metadata.set(metadata.get() + 1);
                     &consumer::COMPLETE
@@ -161,7 +166,7 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     assert_eq!(fields.get(), 1);
     let logger_evals = Cell::new(0);
     let context_evals = Cell::new(0);
-    let _ = octarium_logging::event!(logger: { logger_evals.set(logger_evals.get() + 1); &logger }, context: { context_evals.set(context_evals.get() + 1); &context }; &consumer::COMPLETE, count = unsigned(1));
+    let _ = logging::event!(logger: { logger_evals.set(logger_evals.get() + 1); &logger }, context: { context_evals.set(context_evals.get() + 1); &context }; &consumer::COMPLETE, count = unsigned(1));
     assert_eq!(logger_evals.get(), 1);
     assert_eq!(context_evals.get(), 1);
     assert_eq!(logger.health().invalid_fields(), 0);
@@ -204,7 +209,7 @@ fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut cx)
 }
 struct ObservePolls {
-    expected: serde_json::Value,
+    expected: Value,
     polled: bool,
 }
 impl Future for ObservePolls {
@@ -290,7 +295,7 @@ fn macros_preserve_safe_output_privacy_and_text_json_identity() {
     });
     assert_eq!(logger.health().invalid_fields(), 0);
     bound.run(|| {
-        let _ = octarium_logging::event!(
+        let _ = logging::event!(
             &consumer::COMPLETE,
             outcome = label("PRIVATE_UNREVIEWED_LABEL_SENTINEL")
         );
@@ -309,7 +314,7 @@ fn macros_preserve_safe_output_privacy_and_text_json_identity() {
             } else {
                 json.extend(
                     data.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }

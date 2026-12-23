@@ -15,7 +15,9 @@ use nsh_platform_gpui::{
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use octarium_client::nsh::native::NativeView as AppKitComponent;
+use octarium_client::nsh::native::NativeView;
+use octarium_ui_terminal::perf::Counter;
+use serde_json::Value;
 
 mod coverage;
 mod edit;
@@ -48,7 +50,7 @@ impl FocusGate {
 }
 
 pub struct Host {
-    host: Box<dyn AppKitComponent>,
+    host: Box<dyn NativeView>,
     surface: Option<Surface>,
     scale: f32,
     keyboard: Option<keyboard::Keyboard>,
@@ -70,7 +72,7 @@ struct Surface {
 }
 
 impl Host {
-    pub fn new(host: Box<dyn AppKitComponent>) -> Self {
+    pub fn new(host: Box<dyn NativeView>) -> Self {
         record(Event::HostCreated);
         handoff::mounted(host.view());
         Self {
@@ -168,7 +170,7 @@ impl Host {
     }
 
     fn place(&mut self, bounds: Option<Bounds<Pixels>>) {
-        octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::Place);
+        octarium_ui_terminal::perf::count(Counter::Place);
         self.placed =
             bounds.is_some_and(|b| f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0);
         let Some(surface) = &self.surface else {
@@ -284,13 +286,7 @@ impl NativeComponent for Host {
         }
     }
 
-    fn set_prop(
-        &mut self,
-        name: &str,
-        value: Option<&serde_json::Value>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn set_prop(&mut self, name: &str, value: Option<&Value>, window: &mut Window, cx: &mut App) {
         self.mount(window, cx);
         if name == "gpuiLayout" {
             self.managed = true;
@@ -332,7 +328,7 @@ impl NativeComponent for Host {
                     clips.as_deref().unwrap_or_default(),
                     value
                         .and_then(|v| v.get("inputBlocked"))
-                        .and_then(serde_json::Value::as_bool)
+                        .and_then(Value::as_bool)
                         .unwrap_or(false),
                 );
             }
@@ -340,14 +336,14 @@ impl NativeComponent for Host {
             return;
         }
         if name == "focusBlocked" || name == "occluded" {
-            self.focus_blocked = value.and_then(serde_json::Value::as_bool).unwrap_or(false);
+            self.focus_blocked = value.and_then(Value::as_bool).unwrap_or(false);
         }
         // Overlay composition owns coverage. A focus lease only rejects stale
         // programmatic focus; it never hides the whole native attachment.
         self.host.set_prop(name, value);
     }
 
-    fn command(&mut self, name: &str, args: &serde_json::Value, window: &mut Window, cx: &mut App) {
+    fn command(&mut self, name: &str, args: &Value, window: &mut Window, cx: &mut App) {
         // Commands can arrive while hidden, without a render callback.
         self.mount(window, cx);
         // A late queued focus request must not steal focus from a popup or
@@ -427,8 +423,7 @@ impl Drop for Surface {
 
 #[cfg(feature = "gpui-probes")]
 pub(super) mod probe_support {
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyClass;
+    use objc2::{rc::Retained, runtime::AnyClass};
     use objc2_app_kit::{NSEvent, NSMenu, NSView};
     use objc2_quartz_core::CAMetalLayer;
 

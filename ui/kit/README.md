@@ -15,7 +15,7 @@ and cross-feature file-link contracts.
 
 ## Boundaries
 
-- One style adapter. Feature crates do not hand-roll colors or spacing.
+- One style adapter. Feature crates do not hand-roll colors or spacing; shared tokens and reusable primitives live here, while plugin-specific layout metrics and compositions stay closed-loop in each plugin's `style.rs`.
 - Tokens are the only source of visual constants; no literal colors in views.
 - No business state, daemon connections, or localization catalogs.
 - Visual intent and acceptance: [DESIGN.md](../../DESIGN.md).

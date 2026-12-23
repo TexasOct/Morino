@@ -2,6 +2,8 @@
 //! are not permission-response authority. A lost interest epoch never revives.
 use std::{
     collections::HashMap,
+    convert::Infallible,
+    fmt::{Debug, Formatter},
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -25,8 +27,8 @@ impl PermissionConsumerLease {
     }
 }
 
-impl std::fmt::Debug for PermissionConsumerLease {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for PermissionConsumerLease {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PermissionConsumerLease")
             .finish_non_exhaustive()
@@ -55,10 +57,8 @@ pub struct PermissionConsumerGuard {
 }
 impl PermissionConsumer {
     pub fn acquire(&self) -> PermissionConsumerGuard {
-        self.try_acquire_with(|| {
-            Ok::<_, std::convert::Infallible>(PermissionConsumerLease::default())
-        })
-        .unwrap_or_else(|never| match never {})
+        self.try_acquire_with(|| Ok::<_, Infallible>(PermissionConsumerLease::default()))
+            .unwrap_or_else(|never| match never {})
     }
 
     /// Register an external interest only for the first responder of an epoch.

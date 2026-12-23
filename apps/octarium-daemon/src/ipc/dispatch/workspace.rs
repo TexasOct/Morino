@@ -2,10 +2,11 @@
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     catalog::{
-        WireWorkspaceAcquireRequest, WireWorkspacePollRequest, WireWorkspaceResolveRequest,
-        WireWorkspaceRetireRequest,
+        OPERATION_WORKSPACE_RELEASE, WireWorkspaceAcquireRequest, WireWorkspacePollRequest,
+        WireWorkspaceResolveRequest, WireWorkspaceRetireRequest,
     },
     error::{WireBackendError, WireErrorCode},
+    schema_is_supported,
 };
 
 use crate::{
@@ -23,7 +24,7 @@ pub(super) fn resolve(state: &DaemonState, request: &OperationRequest) -> Outcom
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -45,7 +46,7 @@ pub(super) fn acquire(state: &DaemonState, origin: u64, request: &OperationReque
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -65,7 +66,7 @@ pub(super) fn poll(state: &DaemonState, origin: u64, request: &OperationRequest)
             return failed(WireBackendError::invalid(format!("poll request: {error}")));
         }
     };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -84,7 +85,7 @@ pub(super) fn retire(state: &DaemonState, origin: u64, request: &OperationReques
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -92,7 +93,7 @@ pub(super) fn retire(state: &DaemonState, origin: u64, request: &OperationReques
     }
     match payload.workspace.to_api() {
         Ok(workspace) => {
-            match if request.name.as_str() == octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE {
+            match if request.name.as_str() == OPERATION_WORKSPACE_RELEASE {
                 state.release(origin, &workspace)
             } else {
                 state.retire(origin, &workspace)

@@ -10,14 +10,13 @@ use std::{
     time::Duration,
 };
 
-use tokio::sync::oneshot;
-
 use objc2::{
     MainThreadMarker, ffi,
     runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+use tokio::sync::oneshot;
 
 #[derive(Default)]
 struct Gate {
@@ -27,18 +26,18 @@ struct Gate {
 }
 
 impl Gate {
-    fn request(&mut self) -> Reply {
+    fn request(&mut self) -> NSApplicationTerminateReply {
         if mem::take(&mut self.approved) {
             self.pending = false;
-            return Reply::TerminateNow;
+            return NSApplicationTerminateReply::TerminateNow;
         }
         if !self.pending {
             self.pending = self.send.as_ref().is_some_and(|send| send());
         }
         if self.pending {
-            Reply::TerminateCancel
+            NSApplicationTerminateReply::TerminateCancel
         } else {
-            Reply::TerminateNow
+            NSApplicationTerminateReply::TerminateNow
         }
     }
 }
@@ -69,13 +68,20 @@ pub(super) fn install(_mtm: MainThreadMarker) -> bool {
         if description.types.is_null() {
             return false;
         }
-        let implementation: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> Reply =
-            should_terminate;
+        let implementation: unsafe extern "C-unwind" fn(
+            &AnyObject,
+            Sel,
+            &NSApplication,
+        ) -> NSApplicationTerminateReply = should_terminate;
         ffi::class_addMethod(
             std::ptr::from_ref(class).cast_mut(),
             selector,
             mem::transmute::<
-                unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> Reply,
+                unsafe extern "C-unwind" fn(
+                    &AnyObject,
+                    Sel,
+                    &NSApplication,
+                ) -> NSApplicationTerminateReply,
                 Imp,
             >(implementation),
             description.types,
@@ -84,7 +90,11 @@ pub(super) fn install(_mtm: MainThreadMarker) -> bool {
     }
 }
 
-extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &NSApplication) -> Reply {
+extern "C-unwind" fn should_terminate(
+    _: &AnyObject,
+    _: Sel,
+    _: &NSApplication,
+) -> NSApplicationTerminateReply {
     GATE.with(|gate| gate.borrow_mut().request())
 }
 
@@ -193,22 +203,22 @@ mod tests {
     #[test]
     fn native_quit_coalesces_until_cancel_or_single_approval() {
         let mut gate = Gate::default();
-        assert_eq!(gate.request(), Reply::TerminateNow);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateNow);
         let requests = Rc::new(Cell::new(0));
         let count = requests.clone();
         gate.send = Some(Box::new(move || {
             count.set(count.get() + 1);
             true
         }));
-        assert_eq!(gate.request(), Reply::TerminateCancel);
-        assert_eq!(gate.request(), Reply::TerminateCancel);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateCancel);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateCancel);
         assert_eq!(requests.get(), 1);
         gate.pending = false;
-        assert_eq!(gate.request(), Reply::TerminateCancel);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateCancel);
         assert_eq!(requests.get(), 2);
         gate.approved = true;
-        assert_eq!(gate.request(), Reply::TerminateNow);
-        assert_eq!(gate.request(), Reply::TerminateCancel);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateNow);
+        assert_eq!(gate.request(), NSApplicationTerminateReply::TerminateCancel);
         assert_eq!(requests.get(), 3);
     }
 }

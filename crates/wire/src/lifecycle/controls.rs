@@ -1,7 +1,11 @@
 //! Lossless composer presentation; action payloads use the command vocabulary.
+use std::path::Path;
+
 use octarium_api::snapshots::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
 };
+use octarium_domain::workspace::ProjectId;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::WireBackendError,
@@ -9,7 +13,7 @@ use crate::{
     session::WireSettingsIntent,
 };
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingsControls {
     pub agent: Option<WireSettingControl>,
     pub model: Option<WireSettingControl>,
@@ -19,7 +23,7 @@ pub struct WireSettingsControls {
     pub refresh: Option<WireSettingsIntent>,
     pub retry: Option<WireSettingConnection>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingConnection {
     pub action: WireSettingAction,
     pub enabled: bool,
@@ -47,7 +51,7 @@ impl WireSettingConnection {
         ))
     }
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingControl {
     pub value: String,
     pub description: Option<String>,
@@ -56,7 +60,7 @@ pub struct WireSettingControl {
     pub error: Option<String>,
     pub choices: Vec<WireSettingChoice>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingChoice {
     pub id: String,
     pub label: String,
@@ -68,7 +72,7 @@ pub struct WireSettingChoice {
     pub enabled: bool,
     pub action: WireSettingAction,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSettingAction {
     Settings { intent: WireSettingsIntent },
@@ -101,10 +105,8 @@ impl WireSettingAction {
                 session: session.to_api()?,
             },
             Self::NewAgentSession { project, agent } => SettingAction::NewAgentSession {
-                project: octarium_domain::workspace::ProjectId::from_persisted_path(
-                    std::path::Path::new(project.as_str()),
-                )
-                .map_err(|error| WireBackendError::invalid(format!("project: {error}")))?,
+                project: ProjectId::from_persisted_path(Path::new(project.as_str()))
+                    .map_err(|error| WireBackendError::invalid(format!("project: {error}")))?,
                 agent: agent.clone(),
             },
         })

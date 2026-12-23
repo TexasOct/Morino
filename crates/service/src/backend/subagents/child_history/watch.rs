@@ -156,15 +156,19 @@ impl Drop for HistoryWatch {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        fs::OpenOptions,
+        time::{Duration, Instant},
+    };
 
     use notify::{
         EventKind,
         event::{AccessKind, Flag, ModifyKind},
     };
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_pi::agent::catalog::PiCatalog;
 
     use super::*;
-    use crate::domain::SessionId;
 
     fn deliver(watch: &HistoryWatch, event: notify::Result<Event>) {
         signal(
@@ -290,7 +294,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("child.jsonl");
         let session = SessionId("child".into());
-        let workspace = octarium_domain::workspace::WorkspaceId::new();
+        let workspace = WorkspaceId::new();
         let header = format!(
             "{}\n",
             serde_json::json!({"type":"session","version":3,"id":"child","cwd":dir.path()})
@@ -300,7 +304,7 @@ mod tests {
         assert!(watch.failure().is_none(), "{:?}", watch.failure());
         assert!(watch.begin_read());
         let first = crate::backend::subagents::child_history::read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &PiCatalog::default(),
             dir.path(),
             &workspace,
             &path,
@@ -312,16 +316,13 @@ mod tests {
         assert!(first.entries.is_empty());
 
         // Open the existing path, then append a partial tail while no read is scheduled.
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
         write!(file, "{{").unwrap();
         drop(file);
         wait_for_read(&mut watch);
         assert!(
             crate::backend::subagents::child_history::read_child(
-                &crate::pi::agent::catalog::PiCatalog::default(),
+                &PiCatalog::default(),
                 dir.path(),
                 &workspace,
                 &path,
@@ -341,7 +342,7 @@ mod tests {
         let good = loop {
             wait_for_read(&mut watch);
             let batch = crate::backend::subagents::child_history::read_child(
-                &crate::pi::agent::catalog::PiCatalog::default(),
+                &PiCatalog::default(),
                 dir.path(),
                 &workspace,
                 &path,
@@ -359,15 +360,12 @@ mod tests {
 
         // A producer may announce terminal before persistence. The subscription stays
         // live and adopts the final committed record without a timer or another inspect.
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(file, "{}", serde_json::json!({"type":"message","id":"m1","parentId":"m0","message":{"role":"assistant","content":"final"}})).unwrap();
         drop(file);
         wait_for_read(&mut watch);
         let final_batch = crate::backend::subagents::child_history::read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &PiCatalog::default(),
             dir.path(),
             &workspace,
             &path,

@@ -1,5 +1,14 @@
 //! Genuine accepted-response lifecycle and public projection regressions.
-use octarium_api::{SessionKey, SubscriptionPoll};
+use octarium_agent_protocol::{
+    HistoryAnchor, ObservationOrigin, SessionIntent, observation::ObservationProducer,
+};
+use octarium_api::{
+    SessionKey, SubscriptionPoll, commands::SettingsIntent, snapshots::SessionSnapshot,
+};
+use octarium_domain::{RuntimeState, TimelineItem};
+use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
+use octarium_pi::agent::commands::intent_from_command;
+use serde_json::Value;
 
 use super::*;
 
@@ -9,7 +18,7 @@ fn refresh(h: &mut Harness, key: &SessionKey) -> u64 {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -35,8 +44,7 @@ fn bash_after_refresh(success: bool) {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
-                .unwrap(),
+            intent_from_command(json!({"type":"bash","command":"ls"})).unwrap(),
         )
         .unwrap();
     deliver(
@@ -91,7 +99,7 @@ fn bash_after_refresh(success: bool) {
     );
     if !success {
         assert!(after.conversation.timeline.iter().any(|item| matches!(item,
-            crate::domain::TimelineItem::Diagnostic { message, .. }
+            TimelineItem::Diagnostic { message, .. }
                 if message == "Agent command bash failed: bash denied")));
     }
     deliver(
@@ -220,10 +228,7 @@ fn stale_selection_responses_cannot_change_the_new_refresh_or_send_followup_read
             .state
             .services
             .runtime
-            .send_command(
-                &key.session,
-                crate::pi::agent::commands::intent_from_command(command).unwrap(),
-            )
+            .send_command(&key.session, intent_from_command(command).unwrap())
             .unwrap();
         refresh(&mut h, &key);
         let before = public_snapshot(&mut h, &key);
@@ -267,7 +272,7 @@ fn accepted_history_survives_refresh_context_without_confirming_new_selection() 
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -334,8 +339,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
-                .unwrap(),
+            intent_from_command(json!({"type":"bash","command":"ls"})).unwrap(),
         )
         .unwrap();
     deliver(
@@ -415,8 +419,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
-                .unwrap(),
+            intent_from_command(json!({"type":"bash","command":"ls"})).unwrap(),
         )
         .unwrap();
     deliver(
@@ -436,7 +439,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .unwrap();
     deliver(
@@ -463,17 +466,14 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         ],
     );
     let quarantined = projection_equivalence(&mut h, &key, &observation.subscription);
-    assert!(matches!(
-        quarantined.runtime,
-        crate::domain::RuntimeState::Crashed { .. }
-    ));
-    let identity_diagnostics = |snapshot: &octarium_api::snapshots::SessionSnapshot| {
+    assert!(matches!(quarantined.runtime, RuntimeState::Crashed { .. }));
+    let identity_diagnostics = |snapshot: &SessionSnapshot| {
         snapshot
             .conversation
             .timeline
             .iter()
             .filter(|item| {
-                matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. }
+                matches!(item, TimelineItem::Diagnostic { message, .. }
                 if message == "Agent returned a different session identity")
             })
             .count()
@@ -492,10 +492,8 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
     h.worker.inner.pump();
     let stopped = projection_equivalence(&mut h, &key, &observation.subscription);
     assert!(stopped.generation.is_none());
-    assert!(
-        matches!(&stopped.runtime, crate::domain::RuntimeState::Crashed { reason }
-        if reason == "Agent returned a different session identity")
-    );
+    assert!(matches!(&stopped.runtime, RuntimeState::Crashed { reason }
+        if reason == "Agent returned a different session identity"));
     assert_eq!(identity_diagnostics(&stopped), 1);
 }
 
@@ -508,7 +506,7 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -555,14 +553,19 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
             .conversation
             .timeline
             .iter()
-            .any(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+            .any(|item| matches!(item, TimelineItem::HistoryMessage(_)))
     );
-    assert!(matches!(
-        quarantined.runtime,
-        crate::domain::RuntimeState::Crashed { .. }
-    ));
-    assert_eq!(quarantined.conversation.timeline.iter().filter(|item| matches!(item,
-        crate::domain::TimelineItem::Diagnostic { message, .. } if message.contains("different session identity"))).count(), 1);
+    assert!(matches!(quarantined.runtime, RuntimeState::Crashed { .. }));
+    assert_eq!(
+        quarantined
+            .conversation
+            .timeline
+            .iter()
+            .filter(|item| matches!(item,
+        TimelineItem::Diagnostic { message, .. } if message.contains("different session identity")))
+            .count(),
+        1
+    );
     h.run_jobs();
     h.worker.inner.pump();
     let stopped = projection_equivalence(&mut h, &key, &observation.subscription);
@@ -579,7 +582,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
     h.settle_attached_settings(&key);
     let logs = tempfile::tempdir().unwrap();
     let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -589,9 +592,9 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
     let directory = logger.directory().unwrap().to_path_buf();
     logger
         .start_diagnostic(
-            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Wire])
+            DiagnosticOptions::new(&[DiagnosticScope::Wire])
                 .unwrap()
-                .with_level(octarium_logging::Level::Trace)
+                .with_level(Level::Trace)
                 .unwrap(),
         )
         .unwrap();
@@ -607,20 +610,20 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .unwrap();
     let historical = h
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
-    let producer = octarium_agent_protocol::observation::ObservationProducer::default();
+    let producer = ObservationProducer::default();
     let mut event = response(
         &key,
         generation,
@@ -630,7 +633,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         Some(json!({"sessionId":key.session.0,"sessionName":"PRIVATE_STALE_SENTINEL"})),
         None,
     );
-    event.observation = producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout);
+    event.observation = producer.observe(ObservationOrigin::Stdout);
     let expected = serde_json::to_value(event.observation.context(
         &logger,
         &key.session.0,
@@ -662,7 +665,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         )),
         None,
     );
-    allowed.observation = producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout);
+    allowed.observation = producer.observe(ObservationOrigin::Stdout);
     let history_context = serde_json::to_value(allowed.observation.context(
         &logger,
         &key.session.0,
@@ -688,7 +691,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -728,8 +731,8 @@ fn missing_after_history_refusal_recovers_with_head_read() {
         .worker
         .send_history_read(
             &key.session,
-            octarium_agent_protocol::SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::After("gen1-missing".into()),
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::After("gen1-missing".into()),
             },
         )
         .expect("synchronous InvalidCommand on After must fall back to Head")

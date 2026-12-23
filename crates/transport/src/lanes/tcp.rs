@@ -6,7 +6,7 @@
 use std::{
     io,
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    os::fd::AsRawFd,
+    os::fd::{AsRawFd, RawFd},
     time::Duration,
 };
 
@@ -55,7 +55,7 @@ impl TcpAcceptor {
 }
 
 impl AsRawFd for TcpAcceptor {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+    fn as_raw_fd(&self) -> RawFd {
         self.listener.as_raw_fd()
     }
 }
@@ -67,7 +67,7 @@ fn connected(stream: TcpStream) -> io::Result<TcpTransport> {
 }
 
 /// Connect to a remote TCP daemon endpoint with a bounded dial timeout.
-pub fn connect(host: &str, port: u16) -> Result<TcpTransport, TransportError> {
+pub fn connect_tcp(host: &str, port: u16) -> Result<TcpTransport, TransportError> {
     let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
     if addresses.is_empty() {
         return Err(TransportError::Io(io::Error::new(
@@ -93,14 +93,14 @@ mod tests {
 
     use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
-    use super::{TcpAcceptor, connect};
+    use super::{TcpAcceptor, connect_tcp};
     use crate::{lane::DuplexTransport, transport::Transport};
 
     #[test]
     fn tcp_acceptor_and_client_move_frames_and_split_lanes() {
         let acceptor = TcpAcceptor::bind("127.0.0.1:0").expect("bind loopback");
         let port = acceptor.local_addr().unwrap().port();
-        let mut client = connect("127.0.0.1", port).expect("connect tcp");
+        let mut client = connect_tcp("127.0.0.1", port).expect("connect tcp");
         let mut server = acceptor.accept().expect("accept tcp");
 
         let frame =

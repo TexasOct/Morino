@@ -4,7 +4,7 @@
 //! stdin/stdout and reuses the CLI's cached sign-in, models and permission
 //! rules. The daemon only chooses the command and the product profile; protocol
 //! work stays in `octarium-acp`.
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use octarium_acp::{
     AcpAgentConfig,
@@ -13,8 +13,9 @@ use octarium_acp::{
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, AutoApproveMode, Capability, SessionRecoverySupport,
-    SettingsDiscovery,
+    SettingsDiscovery, process_host::ProcessHost,
 };
+use tokio::runtime::Handle;
 
 /// Native namespace and provenance of the Antigravity product.
 pub(crate) const KEY: &str = "agy";
@@ -78,8 +79,8 @@ impl AgentProfile for Profile {
 struct Factory(
     AcpAgentConfig,
     Catalog,
-    Option<tokio::runtime::Handle>,
-    Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    Option<Handle>,
+    Option<Arc<dyn ProcessHost>>,
 );
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
@@ -94,12 +95,12 @@ impl AgentFactory for Factory {
     }
 }
 pub(crate) fn registration_on(
-    runtime: Option<tokio::runtime::Handle>,
-    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    runtime: Option<Handle>,
+    process_host: Option<Arc<dyn ProcessHost>>,
 ) -> AgentRegistration {
     let config = AcpAgentConfig::new(
         std::env::var_os("MORINO_AGY_PATH")
-            .map(std::path::PathBuf::from)
+            .map(PathBuf::from)
             .unwrap_or_else(|| "agy".into()),
     )
     .arg("acp");

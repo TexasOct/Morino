@@ -1,8 +1,12 @@
+use octarium_logging as logging;
+use octarium_ui_kit::design::FeedbackLevel;
+use serde_json::Value;
+
 use super::*;
 
 #[test]
 fn inventory_is_valid() {
-    octarium_logging::validate_inventory(INVENTORY).unwrap();
+    logging::validate_inventory(INVENTORY).unwrap();
 }
 
 #[test]
@@ -23,9 +27,9 @@ fn lifecycle_events_encode_without_invalid_fields() {
         1,
         Duration::ZERO,
     );
-    ui_feedback(octarium_ui_kit::design::FeedbackLevel::Info, false);
-    ui_feedback(octarium_ui_kit::design::FeedbackLevel::Warning, true);
-    ui_feedback(octarium_ui_kit::design::FeedbackLevel::Error, false);
+    ui_feedback(FeedbackLevel::Info, false);
+    ui_feedback(FeedbackLevel::Warning, true);
+    ui_feedback(FeedbackLevel::Error, false);
     for stage in [
         "stage",
         "stage_worker",
@@ -47,7 +51,7 @@ fn observation_failures_are_scoped_private_and_not_coalesced() {
     use octarium_logging::EmitOutcome;
 
     let root = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -95,9 +99,9 @@ fn observation_failures_are_scoped_private_and_not_coalesced() {
     let text = std::fs::read_to_string(directory.join("segment-00000001.log")).unwrap();
     assert!(!json.contains("SECRET"));
     assert!(!text.contains("SECRET"));
-    let records: Vec<serde_json::Value> = json
+    let records: Vec<Value> = json
         .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|record| record["event"] == "client.worker.failed")
         .collect();
     assert_eq!(
@@ -123,7 +127,7 @@ fn observation_failures_are_scoped_private_and_not_coalesced() {
 fn test_logger() -> &'static Logger {
     static GUARD: OnceLock<LoggingGuard> = OnceLock::new();
     let guard = GUARD.get_or_init(|| {
-        octarium_logging::start(LoggingOptions::new().with_files(false).with_stderr(false)).unwrap()
+        logging::start(LoggingOptions::new().with_files(false).with_stderr(false)).unwrap()
     });
     let _ = LOGGER.set(guard.logger());
     LOGGER.get().expect("test logger installed")

@@ -1,8 +1,8 @@
 #[cfg(unix)]
 use std::sync::Arc;
 use std::{
-    fs::{self},
-    io,
+    fs,
+    io::{self, Error},
     path::{Component, Path, PathBuf},
 };
 
@@ -12,10 +12,11 @@ use atomic_write::unix_file;
 use octarium_domain::{
     files::FileOperationError,
     workspace::{
-        IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
-        WorkspaceRestoreResolver,
+        IdentityError, ProjectId, RestorePathError, RestoredPathStatus, WorkspaceFileId,
+        WorkspaceId, WorkspaceRestoreResolver,
     },
 };
+use octarium_logging::Logger;
 mod atomic_write;
 mod edit;
 mod image;
@@ -27,9 +28,7 @@ mod snapshot;
 pub use image::FileImageSnapshotExt;
 #[cfg(unix)]
 use snapshot::same_file;
-#[cfg(unix)]
 mod live_create;
-#[cfg(unix)]
 pub use live_create::FileCreateGrant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +83,7 @@ pub enum PreviewState {
 
 #[derive(Clone, Debug)]
 pub struct WorkspaceService {
-    pub(super) logger: Option<octarium_logging::Logger>,
+    pub(super) logger: Option<Logger>,
     root: PathBuf,
     workspace_id: WorkspaceId,
     #[cfg(unix)]
@@ -106,7 +105,7 @@ impl WorkspaceService {
         if !root.is_dir() {
             return Err(anyhow!("workspace root is not a directory"));
         }
-        octarium_domain::workspace::ProjectId::from_persisted_path(&root)?;
+        ProjectId::from_persisted_path(&root)?;
         #[cfg(unix)]
         let root_handle = {
             let before = fs::metadata(&root)?;
@@ -129,11 +128,11 @@ impl WorkspaceService {
         })
     }
 
-    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
         self
     }
-    pub fn logger(&self) -> Option<&octarium_logging::Logger> {
+    pub fn logger(&self) -> Option<&Logger> {
         self.logger.as_ref()
     }
 
@@ -392,7 +391,7 @@ fn restore_path_error(error: WorkspaceError) -> RestorePathError {
     }
 }
 
-fn map_io_error(error: std::io::Error) -> WorkspaceError {
+fn map_io_error(error: Error) -> WorkspaceError {
     match error.kind() {
         std::io::ErrorKind::NotFound => WorkspaceError::Missing,
         std::io::ErrorKind::PermissionDenied => WorkspaceError::Denied,

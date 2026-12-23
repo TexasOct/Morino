@@ -1,20 +1,20 @@
 use std::collections::BTreeMap;
 
+use octarium_domain::{
+    ActivityState,
+    session::{
+        conversation::{
+            CompactionItem, DiagnosticOrigin, MarkerKind, TimelineMarker, TimelineSource,
+        },
+        message::{ExtensionNotificationLevel, MessageVisibility, PayloadCoverage},
+    },
+};
 use serde_json::json;
 
 use super::*;
 use crate::{
-    domain::{
-        ActivityState,
-        session::{
-            conversation::{
-                CompactionItem, DiagnosticOrigin, MarkerKind, TimelineMarker, TimelineSource,
-            },
-            message::{ExtensionNotificationLevel, MessageVisibility},
-        },
-    },
     groups::ActivityGroups,
-    presentation::{DisplayKey, DisplayRow},
+    presentation::{DisplayKey, DisplayRow, SourceKey},
 };
 
 fn thinking(value: &str) -> TimelineItem {
@@ -60,7 +60,7 @@ fn reordered_sources_and_live_previews_do_not_invent_hidden_boundaries() {
         let mut live = original[0].clone();
         live.key = DisplayKey(100);
         for source in &mut live.sources {
-            source.key = crate::presentation::SourceKey(100);
+            source.key = SourceKey(100);
             source.timeline_index = None;
         }
         let rows = vec![
@@ -148,7 +148,7 @@ fn reordered_sources_stay_connected_across_suppressed_records() {
 }
 
 #[test]
-fn suppressed_records_and_errors_do_not_split_action_chains() {
+fn turn_fatal_errors_split_action_chains_while_diagnostics_join() {
     let rows = canonical(&[
         thinking("first"),
         marker(MarkerKind::ModelChange),
@@ -168,22 +168,32 @@ fn suppressed_records_and_errors_do_not_split_action_chains() {
     assert_eq!(rows.len(), 4);
     let mut groups = ActivityGroups::default();
     groups.rebuild(&rows, |_| false);
-    assert_eq!(groups.headers.len(), 1);
-    let group = groups.headers.values().next().unwrap();
-    assert_eq!(group.children.len(), 4);
+    assert_eq!(
+        groups.headers.len(),
+        2,
+        "the error boundary splits both sides"
+    );
     assert!(
-        group.children.iter().any(|child| matches!(
+        groups.headers.values().any(|group| group.children.iter().any(|child| matches!(
             &child.body,
             DisplayBody::Information(info) if info.kind == InformationKind::Diagnostic(DiagnosticOrigin::Unspecified)
-        )),
-        "errors join the surrounding work instead of forming their own chains"
+        ))),
+        "diagnostics join the surrounding work"
+    );
+    assert!(
+        groups.rows.iter().any(|row| {
+            !ActivityGroups::is_header(row.key)
+                && matches!(
+                    &row.body,
+                    DisplayBody::Information(info) if info.kind == InformationKind::Notice(ExtensionNotificationLevel::Error)
+                )
+        }),
+        "turn-fatal notifications stay a first-level item"
     );
 }
 
 #[test]
 fn failed_empty_messages_keep_residue_metadata_on_the_error_row() {
-    use crate::domain::session::message::PayloadCoverage;
-
     let failed = |text: &str| {
         let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
         message.error_message = Some(text.to_owned());
@@ -211,12 +221,16 @@ fn failed_empty_messages_keep_residue_metadata_on_the_error_row() {
     }));
     let mut groups = ActivityGroups::default();
     groups.rebuild(&rows, |_| false);
-    assert_eq!(groups.headers.len(), 1);
-    assert_eq!(groups.headers.values().next().unwrap().children.len(), 2);
+    assert_eq!(
+        groups.headers.len(),
+        0,
+        "turn-fatal message errors stay first-level items"
+    );
+    assert_eq!(groups.rows.len(), 2);
 }
 
 #[test]
-fn compaction_is_a_first_level_item_and_the_only_group_boundary() {
+fn compaction_is_a_first_level_item_and_a_group_boundary() {
     let compaction = TimelineItem::Compaction(CompactionItem::new(
         1,
         None,
@@ -284,7 +298,6 @@ fn user_messages_still_separate_action_chains() {
 
 #[test]
 fn all_user_sources_veto_grouping_even_when_payload_is_work_shaped() {
-    use crate::domain::session::message::PayloadCoverage;
     for coverage in [
         PayloadCoverage::source_envelope(),
         PayloadCoverage::normalized(vec![json!({"opaque":"annotation"})]),

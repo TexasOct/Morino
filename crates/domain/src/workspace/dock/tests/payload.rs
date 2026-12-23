@@ -6,7 +6,10 @@ use super::super::{
 };
 use crate::{
     session::identity::SessionId,
-    workspace::identity::{WorkspaceFileId, WorkspaceTerminalId},
+    workspace::{
+        identity::{WorkspaceFileId, WorkspaceTerminalId},
+        layout::PanelSnapshotInfo,
+    },
 };
 
 #[test]
@@ -288,7 +291,7 @@ fn a_raw_encoded_panel_round_trips_as_an_envelope_this_host_does_not_model() {
     let raw = json!({"kind": "demo", "key": "demo-1", "body": {"title": "one"}});
     let snapshot = encode_panel_snapshot_raw("demo", raw.clone());
     assert_eq!(snapshot.panel_name, "demo");
-    let crate::workspace::layout::PanelSnapshotInfo::Panel(value) = &snapshot.info else {
+    let PanelSnapshotInfo::Panel(value) = &snapshot.info else {
         panic!("a raw panel keeps its JSON payload");
     };
     assert_eq!(*value, raw);

@@ -7,17 +7,21 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use octarium_domain::session::history::{HistoryBatch, SessionEntryKind};
+use octarium_domain::{
+    SessionId,
+    session::{
+        history::{HistoryBatch, SessionEntryKind},
+        message::MessageRole,
+        subagents::observation::RetainedObservation,
+    },
+};
 use serde_json::Value;
 
 use super::{
     HistoryBatchWire, SessionHeaderWire,
     entry::{decode_history_wire, decode_session_entry},
 };
-use crate::{
-    domain::SessionId,
-    pi::protocol::{ModelIdentity, ThinkingLevel},
-};
+use crate::protocol::{ModelIdentity, ThinkingLevel};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordedSelection {
@@ -74,7 +78,7 @@ fn model(provider: &str, id: &str) -> ModelIdentity {
 pub struct SavedHistory {
     pub batch: HistoryBatch,
     pub selection: RecordedSelection,
-    pub observation: Box<octarium_domain::session::subagents::observation::RetainedObservation>,
+    pub observation: Box<RetainedObservation>,
 }
 
 pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHistory> {
@@ -83,7 +87,7 @@ pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHist
     let header = read_header(&mut reader, expected)?;
     if header.version.unwrap_or(1) < 3 {
         let entries =
-            crate::pi::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
+            crate::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
         return hydrate_records(path, expected, entries, None);
     }
     read_current_body(path, expected, reader)
@@ -251,9 +255,7 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
             SessionEntryKind::ThinkingLevelChange { level: Some(level) } => {
                 Some(SelectionChange::Thinking(level))
             }
-            SessionEntryKind::Message(message)
-                if message.role == octarium_domain::session::message::MessageRole::Assistant =>
-            {
+            SessionEntryKind::Message(message) if message.role == MessageRole::Assistant => {
                 raw = message.raw.value();
                 raw["provider"]
                     .as_str()

@@ -1,8 +1,8 @@
 //! Session-owned advertisement and retained atomic creation observer. Navigation
 //! revokes UI selection eligibility, never the original mutation or its receipt.
 use octarium_api::{
-    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId, RequestPoll,
-    ServiceId, SessionKey,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
+    RequestPoll, ServiceId, SessionKey,
     snapshots::{SessionSnapshot, SettingAction, SettingChoice, SettingControl},
 };
 use octarium_domain::workspace::ProjectId;
@@ -105,9 +105,7 @@ impl AgentPicker {
             .rev()
             .find(|original| original.intent.target.session == snapshot.key);
         AgentView {
-            enabled: target.is_some()
-                && !snapshot.transition_prepared
-                && original.is_none_or(|original| original.retryable),
+            enabled: target.is_some() && original.is_none_or(|original| original.retryable),
             target,
             control: snapshot.settings.controls.agent.clone(),
             status: original
@@ -139,10 +137,7 @@ impl AgentPicker {
         connection: u64,
         project: &ProjectId,
         intent: AgentIntent,
-        command: impl FnOnce(
-            Command,
-        )
-            -> Result<RequestHandle<CommandResult>, octarium_api::BackendError>,
+        command: impl FnOnce(Command) -> Result<RequestHandle<CommandResult>, BackendError>,
     ) -> Result<(), String> {
         let view = self.view(snapshot, Some(service), connection, Some(project));
         if self.originals.len() >= 64

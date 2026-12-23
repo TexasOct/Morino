@@ -8,16 +8,24 @@ use octarium_ui_core::runtime::draft::DraftOrigin;
 use crate::{runtime::DraftSettingsResult, snapshot::Snapshot};
 
 pub fn draft_origin(model: &Snapshot) -> Option<DraftOrigin> {
-    let registry = model.registry_service.as_ref()?;
     let key = model.selected.as_ref()?;
-    if !model.matches_registry(model.request, registry) || key.backend != registry.backend {
-        return None;
-    }
-    let project = &model
-        .workspaces
-        .iter()
-        .find(|row| row.key == *key)?
-        .project_id;
+    let (registry, workspace) = if model.daemons.is_empty() {
+        let registry = model.registry_service.as_ref()?;
+        if !model.matches_registry(model.request, registry) || key.backend != registry.backend {
+            return None;
+        }
+        let workspace = model.workspaces.iter().find(|row| row.key == *key)?;
+        (registry, workspace)
+    } else {
+        let daemon = model.daemon_for_backend(&key.backend)?;
+        if !daemon.connected {
+            return None;
+        }
+        let registry = daemon.service.as_ref()?;
+        let workspace = daemon.workspaces.iter().find(|row| row.key == *key)?;
+        (registry, workspace)
+    };
+    let project = &workspace.project_id;
     if !model
         .projects_for_backend(&key.backend)
         .iter()
@@ -100,5 +108,69 @@ mod tests {
         model.registry_request = Some(1);
         model.projects[0].archived = true;
         assert!(draft_origin(&model).is_none());
+    }
+
+    #[test]
+    fn draft_origin_resolves_selected_secondary_daemon_workspace() {
+        let primary = BackendId::parse("primary").unwrap();
+        let secondary = BackendId::parse("secondary").unwrap();
+        let sec_service = ServiceId {
+            backend: secondary.clone(),
+            epoch: 9,
+        };
+        let key = WorkspaceKey {
+            backend: secondary.clone(),
+            workspace: WorkspaceId::parse("ws-sec").unwrap(),
+        };
+        let project = ProjectId::from_persisted_path(Path::new("/remote/proj")).unwrap();
+        let mut model = Snapshot::connecting(2);
+        model.connected = true;
+        model.registry_service = Some(ServiceId {
+            backend: primary.clone(),
+            epoch: 1,
+        });
+        model.registry_request = Some(2);
+        model.selected = Some(key.clone());
+        model.daemons = vec![crate::snapshot::DaemonRow {
+            id: None,
+            key: "sec".into(),
+            label: "Secondary".into(),
+            primary: false,
+            endpoint: crate::snapshot::DaemonEndpointSummary::Remote {
+                host: "127.0.0.1".into(),
+                port: 9000,
+            },
+            service: Some(sec_service.clone()),
+            hostname: None,
+            verified_backend: Some(secondary),
+            connecting: false,
+            connected: true,
+            connect_supported: false,
+            can_manage_host: false,
+            can_manage_pairing: false,
+            member_feed: crate::snapshot::MemberFeedState::Live,
+            link_health: None,
+            reconnect: Default::default(),
+            error: None,
+            registry_version: None,
+            projects: vec![ProjectRow {
+                id: project.clone(),
+                title: "Remote".into(),
+                archived: false,
+                version: None,
+            }],
+            workspaces: vec![WorkspaceRow {
+                key: key.clone(),
+                title: "WS".into(),
+                project: "Remote".into(),
+                project_id: project.clone(),
+                checkout: None,
+                naming: None,
+            }],
+        }];
+        let origin = draft_origin(&model).expect("secondary draft origin");
+        assert_eq!(origin.registry, sec_service);
+        assert_eq!(origin.workspace, Some(key));
+        assert_eq!(origin.project, project);
     }
 }

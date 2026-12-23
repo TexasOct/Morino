@@ -8,17 +8,17 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{OutputGrant, OutputMessage};
+use octarium_protocol::{OutputErrorCode, OutputGrant, OutputMessage};
 use octarium_transport::{
-    DuplexTransport, OutputConnector, OutputLane, Transport, TransportError, UnixTransport,
+    DuplexTransport, FrameLane, OutputConnector, Transport, TransportError, UnixTransport,
 };
-
-use super::*;
 use octarium_wire::{WIRE_SCHEMA_VERSION, pty::WirePtyOutputMetadata};
 
-struct Connector(Mutex<Option<OutputLane>>);
+use super::*;
+
+struct Connector(Mutex<Option<FrameLane>>);
 impl OutputConnector for Connector {
-    fn connect(&self, _: OutputGrant) -> Result<OutputLane, TransportError> {
+    fn connect(&self, _: OutputGrant) -> Result<FrameLane, TransportError> {
         Ok(self.0.lock().unwrap().take().unwrap())
     }
 }
@@ -75,18 +75,16 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
         (Err(TransportError::Timeout), ErrorCode::Closed),
         (Ok(vec![0]), ErrorCode::InvalidInput),
         (
-            Ok(
-                OutputMessage::Error(octarium_protocol::OutputErrorCode::Revoked)
-                    .encode()
-                    .unwrap(),
-            ),
+            Ok(OutputMessage::Error(OutputErrorCode::Revoked)
+                .encode()
+                .unwrap()),
             ErrorCode::Closed,
         ),
         (Ok(ready(2, OUTPUT_WINDOW_BYTES)), ErrorCode::Unsupported),
         (Ok(ready(1, 1)), ErrorCode::Unsupported),
     ] {
         let cancellations = Arc::new(AtomicUsize::new(0));
-        let connector = Arc::new(Connector(Mutex::new(Some(OutputLane {
+        let connector = Arc::new(Connector(Mutex::new(Some(FrameLane {
             reader: Box::new(ReadyFailure(Some(response))),
             writer: Box::new(ReadyFailure(None)),
             cancel: Box::new(Cancel(cancellations.clone())),

@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -327,7 +328,7 @@ impl GitController {
     fn validate_selected_path(&self, path: &GitPath) -> Result<(), BackendError> {
         let relative = process::native_path(path.as_bytes())?;
         if relative.components().any(|part| match part {
-            Component::Normal(value) => value.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")),
+            Component::Normal(value) => value.eq_ignore_ascii_case(OsStr::new(".git")),
             _ => true,
         }) {
             return Err(process::invalid(
@@ -354,9 +355,7 @@ impl GitController {
                         "Git path escapes workspace through a symlink",
                     ));
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    parent = path.parent()
-                }
+                Err(error) if error.kind() == ErrorKind::NotFound => parent = path.parent(),
                 Err(error) => return Err(BackendError::new(ErrorCode::Denied, error.to_string())),
             }
         }

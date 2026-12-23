@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use octarium_api::{ErrorCode, identity::RuntimeLease};
+use octarium_api::{
+    ErrorCode,
+    identity::{RuntimeLease, SessionKey},
+};
 
 use super::*;
 
@@ -85,7 +88,7 @@ fn real_replacement_generation_strictly_returns_stale_generation_and_preserves_n
     let g2 = g1 + 100;
     let lease_g1 = RuntimeLease {
         service: service_id(),
-        session: octarium_api::identity::SessionKey {
+        session: SessionKey {
             workspace: workspace_key(),
             session: id.clone(),
         },

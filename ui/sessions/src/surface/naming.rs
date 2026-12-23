@@ -7,7 +7,9 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style::ColorRole};
 use octarium_ui_surface::{
     frame::{NamingForm, navigation_blocked, tab_inline_naming},
-    plugin::{GuardKind, GuardLease, HostBridge, HostCommand, TabInlineEditor},
+    plugin::{
+        GuardKind, GuardLease, GuardSnapshot, HostBridge, HostCommand, ResourceKey, TabInlineEditor,
+    },
 };
 
 use super::worker::SessionBinding;
@@ -254,7 +256,7 @@ pub(super) fn can_rename(
     state: &SessionBinding,
     key: &SessionKey,
     host: &HostBridge,
-    guards: Memo<octarium_ui_surface::plugin::GuardSnapshot>,
+    guards: Memo<GuardSnapshot>,
 ) -> bool {
     let guard_snapshot = guards.get();
     let blocked = guard_snapshot.is_active(GuardKind::NavigationBlock)
@@ -384,7 +386,7 @@ pub(super) fn guard_overlay(state: Rc<SessionBinding>, host: HostBridge) -> AnyE
         }
     });
 
-    let last_active = RefCell::new(None::<Option<octarium_ui_surface::plugin::ResourceKey>>);
+    let last_active = RefCell::new(None::<Option<ResourceKey>>);
     let nav_state = state;
     let nav_host = host;
     effect(move || {
@@ -449,9 +451,7 @@ pub(super) fn tab_editor(
             let state = state.clone();
             let host = host.clone();
             let capture = capture.clone();
-            computed(move || {
-                host.snapshot.connected.get() && capture_is_current(&state, &capture)
-            })
+            computed(move || host.snapshot.connected.get() && capture_is_current(&state, &capture))
         };
         let valid = computed(move || validate_trimmed_title(value.get().trim()).is_ok());
         let submitted_invalid_name = signal(false);
@@ -543,12 +543,8 @@ pub(super) fn tab_editor(
                             let message = match validate_trimmed_title(value.get().trim()) {
                                 Ok(()) => return (String::new(), ColorRole::Muted),
                                 Err(ValidationError::Empty) => MessageId::NavigatorRenameEmpty,
-                                Err(ValidationError::Invalid) => {
-                                    MessageId::NavigatorRenameInvalid
-                                }
-                                Err(ValidationError::TooLong) => {
-                                    MessageId::NavigatorRenameTooLong
-                                }
+                                Err(ValidationError::Invalid) => MessageId::NavigatorRenameInvalid,
+                                Err(ValidationError::TooLong) => MessageId::NavigatorRenameTooLong,
                             };
                             (message, ColorRole::Danger)
                         }

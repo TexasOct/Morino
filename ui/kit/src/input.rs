@@ -1,9 +1,13 @@
 //! Unified text input, search field, form field, and select trigger primitives.
 
-use crate::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
 use nsh_core::{
     element::{Hsla, Input, input},
     prelude::*,
+};
+
+use crate::{
+    occlusion::KeyboardYield,
+    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography},
 };
 
 /// Resolved `ColorRole::Quiet` placeholder tint matching the active light/dark appearance.
@@ -19,20 +23,31 @@ pub fn text_field() -> Input {
         .min_w(px(0.0))
         .min_h(px(dimension::CONTROL_HEIGHT))
         .px(px(space::SM))
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(|| px(style::mobile_touch_target()))
+                .px(px(space::MD + 2.0))
+                .modern_type(typography::MOBILE_UI)
+        })
         .modern_type(typography::UI)
         .text_color(style::color(ColorRole::Text))
         .placeholder_color(placeholder_quiet)
         .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::InputBorder))
-        .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-        .focus(|s| s.border_color(style::color(ColorRole::Accent)))
+        .hover(|s| s.bg(style::wash_surface()))
+        .focus(|s| s.bg(style::focus_surface()))
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_colors()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        )
 }
 
 /// Yield keyboard focus away from a native AppKit editor when a standard field focuses.
 pub fn yield_keyboard_on_focus(field: Input) -> Input {
-    let yield_keyboard = use_context::<crate::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
     field.on_focus(move || {
         if let Some(yield_keyboard) = &yield_keyboard {
             (yield_keyboard.0)();
@@ -61,7 +76,10 @@ pub fn search_inner_input() -> Input {
         .flex_1()
         .min_w(px(0.0))
         .p(px(0.0))
-        .modern_type(typography::SETTINGS_SEARCH)
+        .modern_type(typography::SEARCH_FIELD)
+        .style_when(style::is_touch_layout, |s| {
+            s.modern_type(typography::MOBILE_UI)
+        })
         .text_color(style::color(ColorRole::Text))
         .placeholder_color(placeholder_quiet)
         .bg(transparent_black())
@@ -76,18 +94,23 @@ pub fn search_field_frame(focused: Option<impl Fn() -> bool + 'static>, child: I
         .gap(px(space::SM))
         .modern_search_field()
         .bg(style::wash_surface())
-        .border_color(style::line_border())
-        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)));
+        .focus_within(|s| s.bg(style::focus_surface()))
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_colors()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        );
     let frame = if let Some(focused) = focused {
-        frame.style_when(focused, |s| s.border_color(style::color(ColorRole::Focus)))
+        frame.style_when(focused, |s| s.bg(style::focus_surface()))
     } else {
         frame
     };
     frame
         .child(
-            style::icon("search")
-                .w(px(dimension::ICON))
-                .h(px(dimension::ICON))
+            style::adaptive_icon("search", dimension::ICON, dimension::MOBILE_ICON_MD)
                 .text_color(style::color(ColorRole::Quiet))
                 .accessibility_elements_hidden(true),
         )
@@ -100,25 +123,36 @@ pub fn select_trigger(
     label: impl Fn() -> String + 'static,
     expanded: impl Fn() -> bool + Copy + 'static,
 ) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(space::SM))
-        .w_full()
-        .modern_value_field()
-        .bg(style::wash_surface())
-        .border_color(style::line_border())
-        .hover(|s| s.bg(style::tile_surface()))
-        .active(|s| s.bg(style::color(ColorRole::Inset)))
-        .style_when(expanded, |s| {
-            s.bg(style::selection_surface())
-                .border_color(style::selection_border())
-        })
-        .child(
-            style::icon(icon_name)
-                .text_color(style::color(ColorRole::Quiet))
-                .accessibility_elements_hidden(true),
-        )
-        .child(text(label).min_w(px(0.0)).flex_1().truncate())
-        .child(style::icon("chevron-down").accessibility_elements_hidden(true))
+    style::press_feedback(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(space::SM))
+            .w_full()
+            .modern_value_field()
+            .bg(style::wash_surface())
+            .hover(|s| s.bg(style::tile_surface()))
+            .active(|s| s.bg(style::color(ColorRole::Inset)))
+            .style_when(expanded, |s| s.bg(style::selection_surface()))
+            .child(
+                style::adaptive_icon(icon_name, dimension::ICON, dimension::MOBILE_ICON_MD)
+                    .text_color(style::color(ColorRole::Quiet))
+                    .accessibility_elements_hidden(true),
+            )
+            .child(text(label).min_w(px(0.0)).flex_1().truncate())
+            .child(
+                style::adaptive_icon("chevron-down", dimension::ICON, dimension::MOBILE_ICON_SM)
+                    .rotate(move || deg(if expanded() { 180.0 } else { 0.0 }))
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| {
+                            s.transition_transform()
+                                .duration(motion::FEEDBACK_MS)
+                                .ease_out()
+                        },
+                    )
+                    .accessibility_elements_hidden(true),
+            ),
+        motion::ROW_PRESS_SCALE,
+    )
 }

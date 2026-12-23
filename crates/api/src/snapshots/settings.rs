@@ -1,4 +1,12 @@
 //! Settings catalogs, selections and confirmation projections.
+use octarium_domain::{
+    session::{
+        prompt::PromptInputPolicy,
+        settings::{SessionOption, SessionOptionChoice},
+    },
+    workspace::ProjectId,
+};
+
 use super::controls::{SettingAction, SettingChoice, SettingsControls};
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
@@ -120,10 +128,10 @@ pub struct SessionSettingsAvailability {
     pub revision: u64,
     pub model_available: bool,
     pub thinking_available: bool,
-    pub input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
-    pub options: Vec<octarium_domain::session::settings::SessionOption>,
-    pub model_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
-    pub thinking_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+    pub input: Option<PromptInputPolicy>,
+    pub options: Vec<SessionOption>,
+    pub model_choices: Vec<SessionOptionChoice>,
+    pub thinking_choices: Vec<SessionOptionChoice>,
 }
 
 impl SessionSettingsAvailability {
@@ -141,26 +149,20 @@ impl SessionSettingsAvailability {
 
     pub fn with_choices(
         mut self,
-        models: Vec<octarium_domain::session::settings::SessionOptionChoice>,
-        thinking: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+        models: Vec<SessionOptionChoice>,
+        thinking: Vec<SessionOptionChoice>,
     ) -> Self {
         self.model_choices = models;
         self.thinking_choices = thinking;
         self
     }
 
-    pub fn with_options(
-        mut self,
-        options: Vec<octarium_domain::session::settings::SessionOption>,
-    ) -> Self {
+    pub fn with_options(mut self, options: Vec<SessionOption>) -> Self {
         self.options = options;
         self
     }
 
-    pub fn with_input(
-        mut self,
-        input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
-    ) -> Self {
+    pub fn with_input(mut self, input: Option<PromptInputPolicy>) -> Self {
         self.input = input;
         self
     }
@@ -173,7 +175,7 @@ pub struct SettingsSnapshot {
     /// Session ownership is independent of the mutable project default.
     pub agent: Option<String>,
     pub project_agent: Option<String>,
-    pub project: Option<octarium_domain::workspace::ProjectId>,
+    pub project: Option<ProjectId>,
     pub agents: Vec<AgentOption>,
     pub local: Option<Selection>,
     pub recorded: Option<Selection>,

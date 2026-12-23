@@ -1,14 +1,12 @@
 //! Activity facts from the admitted Terminal agent run or a program report.
-use octarium_api::terminal_agents::TerminalAgentLifecycle as L;
-use octarium_api::terminal_agents::TerminalAgentRunId;
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_api::terminal_agents::TerminalAgentTurn as T;
-use octarium_api::terminal_agents::TerminalAgentWork as W;
+use octarium_api::terminal_agents::{
+    TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentSnapshot, TerminalAgentTurn,
+    TerminalAgentWork,
+};
 use octarium_domain::workspace::TerminalAgentKind;
-
-use crate::pty::{ProgramState as P, ProgramStatus};
-
 use octarium_ui_surface::frame::activity::{Observation, Outcome};
+
+use crate::pty::{ProgramState, ProgramStatus};
 
 /// What identifies this activity source: one agent run, or a program report
 /// for a product when no agent was admitted.
@@ -37,20 +35,28 @@ pub fn activity(
     let osc = program.filter(|_| reported == Some(kind));
     // PTY lifecycle is not activity: a failed start or a non-zero exit stays
     // authoritative even if the program also claims to be working.
-    let start_failed = agent.is_some_and(|agent| agent.lifecycle == L::StartFailed);
+    let start_failed =
+        agent.is_some_and(|agent| agent.lifecycle == TerminalAgentLifecycle::StartFailed);
     let failed_exit = agent.is_some_and(|agent| agent.exit_code.is_some_and(|code| code != 0));
     let native_active = agent.is_some_and(|agent| {
-        matches!(agent.lifecycle, L::Starting | L::Stopping)
-            || (agent.lifecycle == L::Alive && agent.work == W::Working)
+        matches!(
+            agent.lifecycle,
+            TerminalAgentLifecycle::Starting | TerminalAgentLifecycle::Stopping
+        ) || (agent.lifecycle == TerminalAgentLifecycle::Alive
+            && agent.work == TerminalAgentWork::Working)
     });
-    let native_waiting = agent
-        .is_some_and(|agent| matches!(agent.work, W::WaitingForInput | W::WaitingForPermission));
+    let native_waiting = agent.is_some_and(|agent| {
+        matches!(
+            agent.work,
+            TerminalAgentWork::WaitingForInput | TerminalAgentWork::WaitingForPermission
+        )
+    });
     let native_outcome = agent.and_then(|agent| {
         if native_active {
             None
-        } else if start_failed || failed_exit || agent.last_turn == T::Failed {
+        } else if start_failed || failed_exit || agent.last_turn == TerminalAgentTurn::Failed {
             Some(Outcome::Error)
-        } else if agent.last_turn == T::Ended {
+        } else if agent.last_turn == TerminalAgentTurn::Ended {
             Some(Outcome::Success)
         } else {
             None
@@ -61,16 +67,22 @@ pub fn activity(
     let (active, waiting, outcome) = match osc {
         Some(report) => {
             let reported = match report.state {
-                P::Done => Some(Outcome::Success),
-                P::Error => Some(Outcome::Error),
+                ProgramState::Done => Some(Outcome::Success),
+                ProgramState::Error => Some(Outcome::Error),
                 _ => None,
             };
             (
                 matches!(
                     report.state,
-                    P::Working | P::WaitingForInput | P::WaitingForPermission | P::WaitingForAuth
+                    ProgramState::Working
+                        | ProgramState::WaitingForInput
+                        | ProgramState::WaitingForPermission
+                        | ProgramState::WaitingForAuth
                 ),
-                matches!(report.state, P::WaitingForInput | P::WaitingForPermission),
+                matches!(
+                    report.state,
+                    ProgramState::WaitingForInput | ProgramState::WaitingForPermission
+                ),
                 (start_failed || failed_exit)
                     .then_some(Outcome::Error)
                     .or(reported),
@@ -85,5 +97,6 @@ pub fn activity(
         outcome,
         receipt: None, // Revision also changes for names/coverage: not a turn ID.
         initially_unread: true,
+        acknowledged: false,
     })
 }

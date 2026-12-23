@@ -1,4 +1,5 @@
-use octarium_domain::workspace::TerminalAgentKind;
+use octarium_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
+use octarium_i18n::I18n;
 
 use super::*;
 
@@ -79,8 +80,7 @@ fn session_names_are_nonempty_and_already_trimmed() {
 #[test]
 fn close_copy_names_a_running_session() {
     let prompt = session_close_prompt("Deploy the daemon");
-    let mut copy =
-        octarium_i18n::I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
+    let mut copy = I18n::new(SupportedLocale::EnUs);
     let rendered = copy.render(&prompt.title);
     assert!(rendered.contains("Deploy the daemon"), "{rendered}");
     assert_eq!(

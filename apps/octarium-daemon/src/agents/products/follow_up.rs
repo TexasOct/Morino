@@ -22,6 +22,7 @@ use octarium_domain::{
     },
 };
 use octarium_logging::{LogContext, Logger};
+use serde_json::Value;
 
 pub(super) fn capabilities(base: AgentCapabilities) -> AgentCapabilities {
     base.with(Capability::QueueFollowUp)
@@ -29,15 +30,37 @@ pub(super) fn capabilities(base: AgentCapabilities) -> AgentCapabilities {
         .with(Capability::QueueResume)
 }
 
+pub(super) fn capabilities_with_steering(base: AgentCapabilities) -> AgentCapabilities {
+    capabilities(base).with(Capability::QueueSteering)
+}
+
 pub(super) fn wrap(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
+) -> Box<dyn AgentRuntimeHost> {
+    wrap_inner(native, validate, failed, false)
+}
+
+pub(super) fn wrap_with_steering(
+    native: impl AgentRuntimeHost + 'static,
+    validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
+    failed: fn(&Value) -> bool,
+) -> Box<dyn AgentRuntimeHost> {
+    wrap_inner(native, validate, failed, true)
+}
+
+fn wrap_inner(
+    native: impl AgentRuntimeHost + 'static,
+    validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
+    failed: fn(&Value) -> bool,
+    supports_steering: bool,
 ) -> Box<dyn AgentRuntimeHost> {
     Box::new(Host {
         native: Box::new(native),
         validate,
         failed,
+        supports_steering,
         wake: None,
         runs: HashMap::new(),
     })
@@ -46,7 +69,8 @@ pub(super) fn wrap(
 struct Host {
     native: Box<dyn AgentRuntimeHost>,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
+    supports_steering: bool,
     wake: Option<AgentWake>,
     runs: HashMap<SessionId, Run>,
 }
@@ -54,7 +78,8 @@ struct Host {
 #[derive(Default)]
 struct Run {
     generation: u64,
-    inputs: Inputs<Option<u64>>,
+    // `.0` is the confirmed settings revision; `.1` marks a Steer-lane item.
+    inputs: Inputs<(Option<u64>, bool)>,
     revision: Option<u64>,
     active: bool,
     accepting: Option<Receipt>,
@@ -68,10 +93,19 @@ struct Run {
 
 impl Run {
     fn publish(&mut self) {
+        let mut steering = Vec::new();
+        let mut follow_up = Vec::new();
+        for entry in self.inputs.entries() {
+            if entry.revision.1 {
+                steering.push(entry.text.clone());
+            } else {
+                follow_up.push(entry.text.clone());
+            }
+        }
         self.events
             .push(AgentEvent::Session(SessionEvent::QueueUpdate {
-                steering: vec![],
-                follow_up: self.inputs.captions(),
+                steering,
+                follow_up,
             }));
     }
 
@@ -111,33 +145,50 @@ impl Run {
             SessionIntent::Prompt {
                 text,
                 images,
-                delivery: PromptDelivery::FollowUp,
+                delivery: delivery @ (PromptDelivery::FollowUp | PromptDelivery::Steer),
             } => {
+                let is_steer = delivery == PromptDelivery::Steer;
                 let revision = match original {
-                    Some(old) => self
-                        .inputs
-                        .replay_revision(old, &text, &images)
-                        .ok_or(AgentCommandError::InvalidCommand)?,
+                    Some(old) => {
+                        self.inputs
+                            .replay_revision(old, &text, &images)
+                            .ok_or(AgentCommandError::InvalidCommand)?
+                            .0
+                    }
                     None => self.revision,
                 };
                 self.inputs.push(
-                    Pending::new(receipt.clone(), text, images, revision),
+                    Pending::new(receipt.clone(), text, images, (revision, is_steer)),
                     original,
                     id,
                 )?;
                 ResponsePayload::Prompt { queued: true }
             }
             SessionIntent::ClearQueue if control && original.is_none() => {
+                let mut steering = Vec::new();
+                let mut follow_up = Vec::new();
+                for entry in self.inputs.entries() {
+                    if entry.revision.1 {
+                        steering.push(entry.text.clone());
+                    } else {
+                        follow_up.push(entry.text.clone());
+                    }
+                }
+                let _ = self.inputs.clear();
                 ResponsePayload::ClearedQueue(ClearedQueue {
-                    steering: vec![],
-                    follow_up: self.inputs.clear(),
+                    steering,
+                    follow_up,
                 })
             }
             SessionIntent::ResumeQueue if control && original.is_none() => {
+                let next_rev = self.revision;
                 self.inputs
                     .gate
                     .clone()
-                    .with_selection(self.revision, || self.inputs.resume(self.revision))
+                    .with_selection(next_rev, || {
+                        self.inputs
+                            .resume_with(|(_, is_steer)| (next_rev, is_steer))
+                    })
                     .ok_or(AgentCommandError::InvalidCommand)?;
                 self.pause(None);
                 ResponsePayload::Ack
@@ -159,7 +210,7 @@ impl Run {
         Ok(receipt)
     }
 
-    fn observe(&mut self, event: &AgentEvent, failed: fn(&serde_json::Value) -> bool) {
+    fn observe(&mut self, event: &AgentEvent, failed: fn(&Value) -> bool) {
         match event {
             AgentEvent::Response(response)
                 if self
@@ -198,29 +249,44 @@ impl Run {
     }
 
     fn dispatch(&mut self, id: &SessionId, native: &mut dyn AgentRuntimeHost) {
-        if self.stopping || self.busy() || self.inputs.held() || self.inputs.pause.is_some() {
+        if self.stopping || self.inputs.held() || self.inputs.pause.is_some() {
             return;
         }
         let Some(head) = self.inputs.head() else {
             return;
         };
-        if head.revision != self.revision {
+        let (head_revision, is_steer) = head.revision;
+        if is_steer {
+            if self.accepting.is_some() {
+                return;
+            }
+        } else if self.busy() {
+            return;
+        }
+        if head_revision != self.revision {
             self.pause(Some(QueuePauseReason::SettingsChanged));
             return;
         }
+        let delivery = if is_steer && self.active {
+            PromptDelivery::Steer
+        } else {
+            PromptDelivery::Now
+        };
         let intent = SessionIntent::Prompt {
             text: head.text.clone(),
             images: head.images.clone(),
-            delivery: PromptDelivery::Now,
+            delivery,
         };
         let result = self
             .inputs
             .gate
-            .with_selection(head.revision, || native.send(id, intent));
+            .with_selection(head_revision, || native.send(id, intent));
         match result {
             Some(Ok(receipt)) => {
                 self.accepting = Some(receipt);
-                self.active = true;
+                if delivery == PromptDelivery::Now {
+                    self.active = true;
+                }
                 self.events.push(AgentEvent::PromptDispatched {
                     receipt: self.inputs.dispatched().receipt,
                 });
@@ -359,6 +425,28 @@ impl AgentRuntimeHost for Host {
                 run.submit(id, intent, None)
             }
             SessionIntent::Prompt {
+                delivery: PromptDelivery::Steer,
+                ..
+            } => {
+                if !self.supports_steering {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                intent.validate_command_target(AgentCapabilities::none())?;
+                (self.validate)(&intent)?;
+                if run.active
+                    && run.accepting.is_none()
+                    && !run.inputs.held()
+                    && run.inputs.pause.is_none()
+                    && run.inputs.is_empty()
+                {
+                    let receipt = self.native.send(id, intent)?;
+                    run.accepting = Some(receipt.clone());
+                    Ok(receipt)
+                } else {
+                    run.submit(id, intent, None)
+                }
+            }
+            SessionIntent::Prompt {
                 delivery: PromptDelivery::Now,
                 ..
             } => {
@@ -477,6 +565,16 @@ impl QueueCustody for Host {
         original: &Receipt,
         intent: SessionIntent,
     ) -> Result<Receipt, AgentCommandError> {
+        if matches!(
+            &intent,
+            SessionIntent::Prompt {
+                delivery: PromptDelivery::Steer,
+                ..
+            }
+        ) && !self.supports_steering
+        {
+            return Err(AgentCommandError::InvalidCommand);
+        }
         self.run(id, generation)
             .filter(|r| !r.stopping)
             .ok_or(AgentCommandError::InvalidCommand)?
@@ -509,25 +607,31 @@ impl QueueCustody for Host {
 #[cfg(test)]
 mod tests {
     use std::{
+        fs::Permissions,
         os::unix::fs::PermissionsExt as _,
+        panic::AssertUnwindSafe,
+        path::Path,
         time::{Duration, Instant},
     };
 
-    use octarium_api::snapshots::SessionSnapshot;
     use octarium_api::{
-        Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
+        BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
+        RequestPoll, SessionKey, WorkspaceKey,
+        commands::{PromptMode, QueueItemAction, QueueItemDisposition},
+        snapshots::{SessionSnapshot, SettingAction},
     };
-    use octarium_codex::CodexConfig;
-    use octarium_domain::session::{
-        PromptImage,
-        conversation::TimelineItem,
-        message::{ContentBlock, MessageRole},
+    use octarium_claude::ClaudeConfig;
+    use octarium_codex::{CodexConfig, CodexHost};
+    use octarium_domain::{
+        session::{
+            PromptImage,
+            conversation::TimelineItem,
+            message::{ContentBlock, MessageRole},
+        },
+        workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
     };
-    use octarium_domain::workspace::{
-        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId,
-    };
-    use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-    use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
+    use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
+    use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
     #[test]
     fn codex_follow_ups_are_visible_before_dispatch_and_land_once_in_order() {
         exercise_queue("codex", "follow-up");
@@ -568,21 +672,21 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let launcher = root.path().join("codex-fixture");
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../agents/codex/tests/support/app-server.mjs");
         std::fs::write(
             &launcher,
             format!("#!/bin/sh\nexec node '{}' 'normal'\n", script.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
 
         let make_host = || {
             super::wrap(
-                octarium_codex::CodexHost::new(
+                CodexHost::new(
                     CodexConfig::new(&launcher).with_startup_timeout(Duration::from_secs(8)),
                 ),
-                octarium_codex::CodexHost::validate_prompt,
+                CodexHost::validate_prompt,
                 |_| false,
             )
         };
@@ -621,44 +725,32 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let project = ProjectId::from_persisted_path(&root).unwrap();
         let workspace = WorkspaceId::parse("queue-fixture").unwrap();
-        let mut state = UiStateV3::default();
-        state.project_order.push(project.clone());
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: "Queue fixture".into(),
-                description: None,
-            },
-        );
-        state.workspace_order.push(workspace.clone());
-        state.workspaces.insert(
-            workspace.clone(),
-            WorkspaceDefinition {
+        let paths = SplitStorePaths::new(directory.path());
+        let adopted = activate(&paths).unwrap();
+        let registry = WorkspaceRegistryAdapter::open_published(
+            paths.clone(),
+            adopted.generation,
+            adopted.backend_id.clone(),
+        )
+        .unwrap();
+        registry
+            .register_project(root.clone(), "Queue fixture".into(), None)
+            .unwrap();
+        registry
+            .register_workspace(WorkspaceDefinition {
                 id: workspace.clone(),
                 project_id: project,
                 checkout: None,
                 name: "Queue".into(),
                 session_ids: vec![],
-            },
-        );
-        state.snapshots.insert(
-            workspace.clone(),
-            octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-                workspace.clone(),
-                &root,
-            ),
-        );
-        let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-        store.save(&state).unwrap();
-        let drafts = DraftStore::for_metadata_path(store.path());
-        let adopted = activate_for_desktop(&store, &drafts).unwrap();
+            })
+            .unwrap();
         let workspace = WorkspaceKey {
             backend: adopted.backend_id,
             workspace,
         };
         let launcher = directory.path().join(product);
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../agents")
             .join(product)
             .join("tests/support")
@@ -675,24 +767,23 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
         let registration = if product == "codex" {
             super::super::codex::registration_on(CodexConfig::new(launcher), None)
         } else {
             super::super::claude::registration_on(
-                octarium_claude::ClaudeConfig::new(launcher).with_native_home(directory.path()),
+                ClaudeConfig::new(launcher).with_native_home(directory.path()),
             )
         };
         let dependencies = RuntimeDependencies::from_registration(registration).unwrap();
         let mut host = LocalBackendHost::open_with_runtime_dependencies(
-            &store,
-            &drafts,
+            &paths,
             Some(workspace.clone()),
             None,
             dependencies,
         )
         .unwrap();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let handle = host.handle().unwrap();
             let approval = matches!(mode, "permission" | "permissions-approval");
             let _guard = approval.then(|| handle.permission_consumer(&workspace).unwrap());
@@ -769,8 +860,7 @@ mod tests {
                     "Plan"
                 };
                 let choice = control.choices.iter().find(|c| c.label == target).unwrap();
-                let octarium_api::snapshots::SettingAction::Settings(intent) = &choice.action
-                else {
+                let SettingAction::Settings(intent) = &choice.action else {
                     panic!("missing mode action")
                 };
                 let change = retry(|| {
@@ -830,7 +920,6 @@ mod tests {
             assert_eq!(users(&queued), ["first"]);
             let mut expected = vec!["first", "with attachment", "next"];
             if mode == "follow-up-send-now" {
-                use octarium_api::commands::{QueueItemAction, QueueItemDisposition};
                 let lease = queued.settings.confirmed_lease.clone().unwrap();
                 let send_now = retry(|| {
                     handle.command(Command::ChangeQueueItem {
@@ -844,15 +933,15 @@ mod tests {
                     matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueItemChanged(r))) if r.action == QueueItemAction::SendNow && r.disposition == QueueItemDisposition::Applied && r.error.is_none()),
                     "{outcome:?}"
                 );
-                let reordered = await_snapshot(&handle, &session, |s| {
-                    s.queue.len() == 2
-                        && s.queue.iter().all(|q| q.mutable)
-                        && s.queue[0].text == "next"
+                let steered = await_snapshot(&handle, &session, |s| {
+                    users(s) == ["first", "next"]
+                        && s.queue.len() == 1
+                        && s.queue[0].text == "with attachment"
+                        && s.queue[0].image_count == 1
+                        && s.queue[0].mutable
                 });
-                assert_eq!(reordered.queue[0].text, "next");
-                assert_eq!(reordered.queue[1].text, "with attachment");
-                assert_eq!(reordered.queue[0].image_count, 0);
-                assert_eq!(reordered.queue[1].image_count, 1);
+                assert_eq!(steered.queue[0].text, "with attachment");
+                assert_eq!(steered.queue[0].image_count, 1);
                 expected = vec!["first", "next", "with attachment"];
             }
             if mode == "active" {
@@ -875,7 +964,6 @@ mod tests {
             }
             std::fs::write(root.join("continue-turn-1"), "ok").unwrap();
             if mode == "follow-up-failed" {
-                use octarium_api::commands::{QueueItemAction, QueueItemDisposition};
                 use octarium_domain::session::queue::QueuePauseReason;
                 let paused = await_snapshot(&handle, &session, |s| {
                     s.queue_state
@@ -918,12 +1006,12 @@ mod tests {
         shutdown.unwrap();
     }
 
-    fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+    fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             match operation() {
                 Ok(value) => return value,
-                Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+                Err(error) if error.code == ErrorCode::Busy => {
                     assert!(Instant::now() < until);
                     std::thread::sleep(Duration::from_millis(2));
                 }
@@ -931,10 +1019,7 @@ mod tests {
             }
         }
     }
-    fn snapshot(
-        handle: &octarium_api::BackendHandle,
-        session: &octarium_api::SessionKey,
-    ) -> Box<SessionSnapshot> {
+    fn snapshot(handle: &BackendHandle, session: &SessionKey) -> Box<SessionSnapshot> {
         let query = retry(|| {
             handle.query(Query::Session {
                 session: session.clone(),
@@ -949,8 +1034,8 @@ mod tests {
     }
     #[track_caller]
     fn await_snapshot(
-        handle: &octarium_api::BackendHandle,
-        session: &octarium_api::SessionKey,
+        handle: &BackendHandle,
+        session: &SessionKey,
         ready: impl Fn(&SessionSnapshot) -> bool,
     ) -> Box<SessionSnapshot> {
         let deadline = Instant::now() + Duration::from_secs(5);

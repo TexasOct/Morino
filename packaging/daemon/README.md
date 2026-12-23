@@ -6,7 +6,7 @@ All templates run one non-root daemon with its own data root. Use only a dedicat
 
 ## One-click installation
 
-The release workflow uploads `install-daemon.sh` (source: [`packaging/daemon/install.sh`](install.sh)) as a release asset and includes its SHA-256 in `SHA256SUMS`. Run it as the user who will own the daemon, never with `sudo` or as root. The installer needs `curl` or `wget`, `tar`, `sha256sum` or `shasum`, and, when registering a service, `systemctl --user` or `launchctl`. It verifies the downloaded archive against the release `SHA256SUMS`, checks the archive layout and `build.json`, installs `~/.local/bin/morino-daemon` and `~/.local/bin/morino-supervisor`, and registers the systemd user unit on Linux or the LaunchAgent on macOS. Upgrades keep existing data, logs, and `daemon.env`; when an unchanged unit/plist is already running under `morino-supervisor`, upgrades perform a hot reload via `morino-supervisor reload` without stopping the supervisor or hosted processes. A failed reload or health check restores the previous binaries (and unit/environment on cold install).
+The installer ([`packaging/daemon/install.sh`](install.sh)) is fetched directly from GitHub raw rather than uploaded as a release asset. Run it as the user who will own the daemon, never with `sudo` or as root. The installer needs `curl` or `wget`, `tar`, `sha256sum` or `shasum`, and, when registering a service, `systemctl --user` or `launchctl`. It verifies the downloaded archive against the release `SHA256SUMS`, checks the archive layout and `build.json`, installs `~/.local/bin/morino-daemon` and `~/.local/bin/morino-supervisor`, and registers the systemd user unit on Linux or the LaunchAgent on macOS. Upgrades keep existing data, logs, and `daemon.env`; when an unchanged unit/plist is already running under `morino-supervisor`, upgrades perform a hot reload via `morino-supervisor reload` without stopping the supervisor or hosted processes. A failed reload or health check restores the previous binaries (and unit/environment on cold install).
 
 ```sh
 # Latest nightly (the current preview channel)
@@ -17,13 +17,13 @@ curl -fsSL https://raw.githubusercontent.com/TexasOct/Morino/main/packaging/daem
 wget -qO- https://raw.githubusercontent.com/TexasOct/Morino/main/packaging/daemon/install.sh \
   | sh -s -- --channel nightly
 
-# Pin an exact release from a tag that includes the installer asset
+# Pin an exact release version
 tag=nightly-YYYYMMDDHHMM-COMMIT  # or a stable vX.Y.Z tag
-curl -fsSL "https://github.com/TexasOct/Morino/releases/download/$tag/install-daemon.sh" \
+curl -fsSL https://raw.githubusercontent.com/TexasOct/Morino/main/packaging/daemon/install.sh \
   | sh -s -- --version "$tag"
 ```
 
-The `main` script changes over time. For repeatable deployment, pin a release tag and `--version`, and optionally add `--checksum <sha256>`. No stable release exists yet, so the default `stable` channel currently exits with an error until one is published; pass `--channel nightly` or `--version` for preview builds.
+The `main` script changes over time. For repeatable deployment, pass `--version "$tag"`, substitute `main` with `$tag` (or a commit SHA) in the `raw.githubusercontent.com` URL to pin the script itself, and optionally add `--checksum <sha256>`. No stable release exists yet, so the default `stable` channel currently exits with an error until one is published; pass `--channel nightly` or `--version` for preview builds.
 
 | Option | Meaning |
 | --- | --- |

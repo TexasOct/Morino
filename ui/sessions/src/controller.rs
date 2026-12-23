@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+use octarium_api::{SessionKey, snapshots::SessionSnapshot};
+
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
 const EVENT_QUOTA: usize = 64;
 
@@ -18,7 +20,7 @@ pub struct DrainResult {
     pub processed: usize,
     pub deferred: usize,
     pub needs_frame: bool,
-    pub dirty_sessions: Vec<octarium_api::SessionKey>,
+    pub dirty_sessions: Vec<SessionKey>,
 }
 
 pub struct SessionController {
@@ -52,22 +54,20 @@ pub mod closing;
 pub mod creation;
 pub mod details;
 pub(crate) mod error_copy;
+mod extensions;
 mod inspections;
 pub mod mailbox;
 pub mod naming;
-mod extensions;
 pub use extensions::{ExtensionIntent, ExtensionTarget, ExtensionView};
 mod permissions;
 pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
 mod queue;
-pub use queue::{QueueCard, QueueIntent, QueueView, StopIntent, StopTarget, StopView};
+pub use queue::{ClearIntent, QueueCard, QueueIntent, QueueView, StopIntent, StopTarget, StopView};
 pub mod transport;
 pub(crate) mod workspace;
 pub use workspace::WorkspaceObservation;
 
 /// Readable authoritative cards before custody/connection projection grants actions.
-pub(crate) fn queue_view_from_snapshot(
-    snapshot: &octarium_api::snapshots::SessionSnapshot,
-) -> QueueView {
+pub(crate) fn queue_view_from_snapshot(snapshot: &SessionSnapshot) -> QueueView {
     queue::items::Items::default().view(snapshot, None)
 }

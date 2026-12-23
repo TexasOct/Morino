@@ -1,4 +1,5 @@
 //! Permission interest exchanges on the lane that owns the grant.
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
@@ -7,8 +8,7 @@ use octarium_wire::{
         WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
     },
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+use serde_json::Value;
 
 pub fn acquire(
     requests: &Requests,
@@ -43,14 +43,14 @@ pub fn release_without_wait(requests: &Requests, grant: u64) -> Result<(), Reque
     requests.send_without_wait(OPERATION_PERMISSION_RELEASE, release_arguments(grant)?)
 }
 
-fn acquire_arguments(workspace: &WireWorkspaceKey) -> Result<serde_json::Value, RequestError> {
+fn acquire_arguments(workspace: &WireWorkspaceKey) -> Result<Value, RequestError> {
     Ok(serde_json::to_value(WirePermissionAcquireRequest {
         schema: WIRE_SCHEMA_VERSION,
         workspace: workspace.clone(),
     })?)
 }
 
-fn release_arguments(grant: u64) -> Result<serde_json::Value, RequestError> {
+fn release_arguments(grant: u64) -> Result<Value, RequestError> {
     Ok(serde_json::to_value(WirePermissionReleaseRequest {
         schema: WIRE_SCHEMA_VERSION,
         grant,

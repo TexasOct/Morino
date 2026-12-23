@@ -1,5 +1,31 @@
 //! Terminal as a surface plugin: one retained native panel per instance.
 
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{
+    SyncedTerminalStatus, TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
+};
+use octarium_ui_kit::{
+    self as ui_kit,
+    brand::agent_icon,
+    design::{FeedbackLevel, dimension::TAB_MARK_GAP},
+    file_links::{FileOpenHost, FileTarget},
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
+};
+use octarium_ui_surface::{
+    frame::{
+        RetainedContent,
+        close::{CloseJob, CloseKind, ClosePromptItem},
+    },
+    plugin::{
+        AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
+        GuardKind, GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RequestKind, ResourceKey, SurfaceSlot, TabPresentation,
+        WorkspaceVcsService,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 mod worker;
 
 use std::{
@@ -9,32 +35,13 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
-    brand::agent_icon,
-    design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
-};
-use octarium_ui_surface::{
-    frame::{
-        RetainedContent,
-        close::{CloseJob, CloseKind, ClosePromptItem},
-    },
-    plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor, PanelInstance,
-        PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
-    },
-};
-
 use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::{
     binding::SavedTerminal,
     view::{
-        KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont, TerminalLeaf,
+        KIND, PanelFocus, RetainedTerminalHost, TerminalDock, TerminalFont, TerminalLeaf,
         TerminalTab, agent_product_name, close_kind, close_summary_for_count,
     },
 };
@@ -42,9 +49,71 @@ use crate::{
 /// The panel kind.
 pub const TERMINAL_KIND: &str = "terminal";
 
+/// Daemon-synced metadata for one terminal tab (live OSC title, agent kind, status).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncedTerminalInfo {
+    pub title: String,
+    pub osc_title: Option<String>,
+    pub agent_kind: Option<TerminalAgentKind>,
+    pub status: SyncedTerminalStatus,
+}
+
+/// Frame-level table of daemon-synced terminal metadata keyed by `(workspace, terminal_id)`.
+#[derive(Clone)]
+pub struct SyncedTerminalMetadata {
+    pub entries: Signal<HashMap<(WorkspaceKey, WorkspaceTerminalId), SyncedTerminalInfo>>,
+}
+
+impl Default for SyncedTerminalMetadata {
+    fn default() -> Self {
+        Self {
+            entries: signal(HashMap::new()),
+        }
+    }
+}
+
+impl SyncedTerminalMetadata {
+    pub fn get(
+        &self,
+        workspace: &WorkspaceKey,
+        terminal: &WorkspaceTerminalId,
+    ) -> Option<SyncedTerminalInfo> {
+        self.entries
+            .with(|map| map.get(&(workspace.clone(), terminal.clone())).cloned())
+    }
+
+    pub fn set_workspace_entries(
+        &self,
+        workspace: &WorkspaceKey,
+        entries: HashMap<WorkspaceTerminalId, SyncedTerminalInfo>,
+    ) {
+        let mut next = self.entries.get_untracked();
+        let before = next.clone();
+        next.retain(|(ws, _), _| ws != workspace);
+        for (id, info) in entries {
+            next.insert((workspace.clone(), id), info);
+        }
+        if next != before {
+            self.entries.set(next);
+        }
+    }
+}
+
+/// Encode a canonical persisted terminal label for incrementally mounted remote tabs.
+pub fn encode_saved_terminal_label(
+    workspace: &WorkspaceKey,
+    terminal: &WorkspaceTerminalId,
+    agent: Option<TerminalAgentKind>,
+) -> Option<String> {
+    encode_saved_terminal(
+        workspace,
+        SavedTerminal::from_parts(terminal.clone(), agent.map(TerminalAgentRestore::new)),
+    )
+}
+
 /// Persisted terminal tab identity: enough to rebuild its binding and resume
 /// its shell or managed agent after a restart.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SavedTerminalTab {
     workspace: WorkspaceKey,
     terminal: String,
@@ -77,10 +146,29 @@ fn encode_saved_terminal(workspace: &WorkspaceKey, saved: SavedTerminal) -> Opti
     .ok()
 }
 
+/// Resolve either a legacy numeric resource key or a canonical
+/// `WorkspaceTerminalId` resource key into `(internal_mount_request, Option<WorkspaceTerminalId>)`.
+/// Checks `u64` first because `WorkspaceTerminalId::parse` accepts numeric strings.
+fn resolve_terminal_resource(
+    key: &str,
+    backend: Option<&dyn worker::TerminalBackend>,
+) -> Option<(u64, Option<WorkspaceTerminalId>)> {
+    if let Ok(request) = key.parse::<u64>() {
+        return Some((request, None));
+    }
+    let id = WorkspaceTerminalId::parse(key).ok()?;
+    let request = backend
+        .and_then(|backend| backend.binding_by_terminal(&id))
+        .map(|binding| binding.request)
+        .unwrap_or_else(|| crate::binding::stable_mount_key(&id));
+    Some((request, Some(id)))
+}
+
 /// Installs the Terminal panel.
 #[derive(Default)]
 pub struct TerminalPlugin {
     state: SharedState,
+    synced: SyncedTerminalMetadata,
 }
 
 impl TerminalPlugin {
@@ -95,9 +183,14 @@ impl OctariumPlugin for TerminalPlugin {
     }
 
     fn register(&self, registry: &mut PluginRegistry) {
+        let synced = Rc::new(self.synced.clone());
+        registry.on_frame_ready(move |host| {
+            host.services().register(synced.clone());
+        });
         registry
             .register_provider(Rc::new(TerminalProvider {
                 state: self.state.clone(),
+                synced: self.synced.clone(),
             }))
             .expect("the terminal kind is registered once");
     }
@@ -105,6 +198,7 @@ impl OctariumPlugin for TerminalPlugin {
 
 struct TerminalProvider {
     state: SharedState,
+    synced: SyncedTerminalMetadata,
 }
 
 impl PanelProvider for TerminalProvider {
@@ -180,22 +274,22 @@ impl PanelProvider for TerminalProvider {
         if let Err(error) = state.open_terminal(&host, agent, placement) {
             let phase = host.snapshot.link_phase.get_untracked();
             match octarium_ui_surface::plugin::evaluate_error_text(
-                octarium_ui_surface::plugin::RequestKind::Mutation,
+                RequestKind::Mutation,
                 &error,
                 phase,
             ) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     host.dispatch(HostCommand::RequestReconnect);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                FailureDisposition::WakeAndNotify(message) => {
                     host.dispatch(HostCommand::RequestReconnect);
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
                     });
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                FailureDisposition::Notify(message) => {
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
@@ -206,10 +300,11 @@ impl PanelProvider for TerminalProvider {
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
-        let request = resource.key.parse::<u64>().unwrap_or_default();
+        let state = shared_state(&self.state);
+        let (request, resource_terminal_id) =
+            resolve_terminal_resource(&resource.key, state.backend.as_deref()).unwrap_or((0, None));
         let saved_label = host.saved_label().map(str::to_owned);
         let restored = restored_terminal(saved_label.as_deref());
-        let state = shared_state(&self.state);
 
         // The IME guard follows the native composition pin for this window.
         let composing = state.mounts.composing();
@@ -231,9 +326,27 @@ impl PanelProvider for TerminalProvider {
         let binding_version = state.binding_version;
         let intent_state = state.clone();
         let copy = host.snapshot.locale;
+        let synced_meta = self.synced.clone();
+        let synced_id = resource_terminal_id.clone();
+        let synced_restored_ws = restored.as_ref().map(|entry| entry.workspace.clone());
+        let synced_host_ws = host.snapshot.workspace_id;
         let labels = computed(move || {
             let _ = binding_version.get();
-            let agent_kind = intent_state
+            let synced_info = synced_id.as_ref().and_then(|id| {
+                let ws = intent_state
+                    .backend
+                    .as_ref()
+                    .and_then(|backend| backend.binding(request))
+                    .map(|binding| binding.scope.workspace().clone())
+                    .or_else(|| synced_restored_ws.clone())
+                    .or_else(|| {
+                        synced_host_ws
+                            .get()
+                            .and_then(|raw| serde_json::from_str::<WorkspaceKey>(&raw).ok())
+                    })?;
+                synced_meta.get(&ws, id)
+            });
+            let local_agent_kind = intent_state
                 .backend
                 .as_ref()
                 .and_then(|backend| backend.binding(request))
@@ -243,13 +356,33 @@ impl PanelProvider for TerminalProvider {
                         .as_ref()
                         .and_then(|restore| restore.kind())
                 });
+            let agent_kind = local_agent_kind.or_else(|| synced_info.as_ref()?.agent_kind);
             projections.with(|map| {
-                TerminalTab {
-                    projection: map.get(&request).cloned(),
+                let projection = map.get(&request).cloned();
+                let has_local_projection = projection.is_some();
+                let mut label = TerminalTab {
+                    projection,
                     agent_kind,
                     copy: Some(copy),
                 }
-                .labels()
+                .labels();
+                if !has_local_projection && let Some(info) = synced_info {
+                    let remote_title = info
+                        .osc_title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| {
+                            let trimmed = info.title.trim();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        });
+                    if let Some(remote_title) = remote_title {
+                        label.title = remote_title.to_owned();
+                        label.close_title = remote_title.to_owned();
+                        label.accessibility = remote_title.to_owned();
+                    }
+                }
+                label
             })
         });
         let title = computed(move || labels.with(|l| l.title.clone()));
@@ -275,11 +408,102 @@ impl PanelProvider for TerminalProvider {
                 reading_state.set_reading(request, is_reading);
             });
         }
+        if state.backend.is_some() {
+            let retire_state = state.clone();
+            let retire_host = host.clone();
+            let retire_resource = resource.clone();
+            let retire_restored = restored.clone();
+            let retire_terminal_id = resource_terminal_id.clone();
+            let retired_once = Rc::new(Cell::new(false));
+            let retire_guard = Rc::downgrade(&reading_guard);
+            effect(move || {
+                let Some(guard) = retire_guard.upgrade() else {
+                    return;
+                };
+                if !guard.get() || retired_once.get() {
+                    return;
+                }
+                let _ = retire_state.binding_version.get();
+                let scope = retire_state.scope.get();
+                if !retire_host.snapshot.connected.get() {
+                    return;
+                }
+                let Some(backend) = retire_state.backend.as_deref() else {
+                    return;
+                };
+                let live_binding = backend.binding(request);
+                // Case 1: attach-only lookup proved the daemon PTY no longer exists.
+                if live_binding
+                    .as_ref()
+                    .and_then(|binding| binding.controller.latest())
+                    .is_some_and(|view| {
+                        view.state == crate::controller::TerminalState::Failed && view.no_process
+                    })
+                {
+                    retired_once.set(true);
+                    backend.retire_binding(request);
+                    retire_state.close_activity(request);
+                    retire_host.dispatch(HostCommand::RetirePanel(retire_resource.clone()));
+                    return;
+                }
+                // Case 2: authoritative `pty.list.v1` omits this terminal.
+                let Some(service) = scope.service.as_ref() else {
+                    return;
+                };
+                let target_ws = live_binding
+                    .as_ref()
+                    .map(|binding| binding.scope.workspace())
+                    .or_else(|| retire_restored.as_ref().map(|entry| &entry.workspace))
+                    .or(scope.workspace.as_ref());
+                let Some(workspace) = target_ws else {
+                    return;
+                };
+                if scope.workspace.as_ref() != Some(workspace) {
+                    return;
+                }
+                if live_binding.as_ref().is_some_and(|binding| {
+                    binding.scope.workspace() == workspace
+                        && binding.controller.latest().is_some_and(|view| {
+                            matches!(
+                                view.state,
+                                crate::controller::TerminalState::Launching
+                                    | crate::controller::TerminalState::Running
+                                    | crate::controller::TerminalState::Exited
+                            )
+                        })
+                }) {
+                    return;
+                }
+                let terminal_id = live_binding
+                    .as_ref()
+                    .map(|binding| binding.scope.terminal().clone())
+                    .or_else(|| {
+                        retire_restored
+                            .as_ref()
+                            .map(|entry| entry.saved.id().clone())
+                    })
+                    .or_else(|| retire_terminal_id.clone());
+                let Some(terminal_id) = terminal_id else {
+                    return;
+                };
+                if backend
+                    .authoritative_live_terminals(workspace, service)
+                    .is_some_and(|live_set| !live_set.contains(&terminal_id))
+                {
+                    retired_once.set(true);
+                    backend.retire_binding(request);
+                    retire_state.close_activity(request);
+                    retire_host.dispatch(HostCommand::RetirePanel(retire_resource.clone()));
+                }
+            });
+        }
 
         Box::new(TerminalInstance {
             request,
             saved_label,
             restored,
+            resource_terminal_id,
+            synced: self.synced.clone(),
             state,
             host,
             title,
@@ -314,10 +538,11 @@ impl PanelProvider for TerminalProvider {
         workspace_scope: Option<&str>,
         label: Option<&str>,
     ) -> bool {
-        let Ok(request) = resource.key.parse::<u64>() else {
+        let backend = self.state.get().and_then(|state| state.backend.as_deref());
+        let Some((request, terminal_id)) = resolve_terminal_resource(&resource.key, backend) else {
             return false;
         };
-        if let Some(backend) = self.state.get().and_then(|state| state.backend.as_ref())
+        if let Some(backend) = backend
             && let Some(binding) = backend.binding(request)
         {
             if let Some(scope_raw) = workspace_scope
@@ -330,6 +555,11 @@ impl PanelProvider for TerminalProvider {
         let Some(restored) = restored_terminal(label) else {
             return false;
         };
+        if let Some(id) = terminal_id
+            && restored.saved.id() != &id
+        {
+            return false;
+        }
         if let Some(scope_raw) = workspace_scope {
             match serde_json::from_str::<WorkspaceKey>(scope_raw) {
                 Ok(target_ws) => restored.workspace == target_ws,
@@ -345,6 +575,8 @@ struct TerminalInstance {
     request: u64,
     saved_label: Option<String>,
     restored: Option<RestoredTerminal>,
+    resource_terminal_id: Option<WorkspaceTerminalId>,
+    synced: SyncedTerminalMetadata,
     state: Rc<TerminalBinding>,
     host: HostBridge,
     title: Memo<String>,
@@ -381,29 +613,51 @@ impl PanelInstance for TerminalInstance {
             SignalEquals::Never,
         );
         let restored = self.restored.clone();
-        if state.backend.is_some() || restored.is_some() {
+        let resource_terminal_id = self.resource_terminal_id.clone();
+        let synced = self.synced.clone();
+        if state.backend.is_some() || restored.is_some() || resource_terminal_id.is_some() {
             let watch_state = state.clone();
-            let last_restore: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
-                Rc::new(RefCell::new(None));
+            let last_restore: Rc<RefCell<Option<(u64, ServiceId)>>> = Rc::new(RefCell::new(None));
             effect(move || {
                 let _ = watch_state.binding_version.get();
-                if binding_signal.with_untracked(Option::is_some) {
+                let current_incarnation =
+                    binding_signal.with_untracked(|b| b.as_ref().map(|b| b.incarnation));
+                let Some(backend) = watch_state.backend.as_ref() else {
+                    return;
+                };
+                if let Some(next) = backend.binding(request) {
+                    if current_incarnation != Some(next.incarnation) {
+                        if !TerminalDock::can_reclaim(
+                            watch_state.mounts.composing().get_untracked(),
+                        ) {
+                            return;
+                        }
+                        binding_signal.set(Some(next));
+                    }
+                    return;
+                }
+                if current_incarnation.is_some() {
                     return;
                 }
                 if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
                     return;
                 }
-                let Some(backend) = watch_state.backend.as_ref() else {
-                    return;
-                };
-                if let Some(next) = backend.binding(request) {
-                    binding_signal.set(Some(next));
-                    return;
-                }
-                let Some(restored) = &restored else {
-                    return;
-                };
                 let scope = watch_state.scope.get();
+                let effective_restored = restored.clone().or_else(|| {
+                    let id = resource_terminal_id.clone()?;
+                    let workspace = scope.workspace.clone()?;
+                    let synced_agent = synced.get(&workspace, &id).and_then(|info| info.agent_kind);
+                    Some(RestoredTerminal {
+                        workspace,
+                        saved: SavedTerminal::from_parts(
+                            id,
+                            synced_agent.map(TerminalAgentRestore::new),
+                        ),
+                    })
+                });
+                let Some(restored) = effective_restored else {
+                    return;
+                };
                 if scope.workspace.as_ref() != Some(&restored.workspace) {
                     return;
                 }
@@ -441,7 +695,7 @@ impl PanelInstance for TerminalInstance {
             .h_full()
             .child(each(
                 move || binding_signal.get().into_iter().collect::<Vec<_>>(),
-                |binding| binding.request,
+                |binding| (binding.request, binding.incarnation),
                 move |live_binding, _| {
                     let binding = live_binding.get_untracked();
                     let req = binding.request;
@@ -454,8 +708,7 @@ impl PanelInstance for TerminalInstance {
                     let focused = host.snapshot.focused;
                     let compact = host.snapshot.compact;
                     let copy = host.snapshot.locale;
-                    let prefs =
-                        host.service::<octarium_ui_surface::plugin::ClientPreferencesService>();
+                    let prefs = host.service::<ClientPreferencesService>();
                     let font_tokens = host.snapshot.font_tokens;
                     let font = computed(move || {
                         if let Some(prefs) = &prefs {
@@ -468,14 +721,15 @@ impl PanelInstance for TerminalInstance {
                         } else {
                             let mono = font_tokens.get().mono;
                             TerminalFont {
+                                #[cfg(any(target_os = "ios", target_os = "android"))]
+                                family: Some(ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
                                 size: Some(f64::from(mono.size)),
                                 ..TerminalFont::default()
                             }
                         }
                     });
-                    let focus_bridge = TerminalFocus::current().unwrap_or_else(|| {
-                        TerminalFocus::new(move || visible.get() && focused.get())
-                    });
+                    let focus_bridge = PanelFocus::current()
+                        .unwrap_or_else(|| PanelFocus::new(move || visible.get() && focused.get()));
                     let open_file_host = host.clone();
                     let toast_host = host.clone();
                     let close_host = host.clone();
@@ -503,22 +757,22 @@ impl PanelInstance for TerminalInstance {
                                         last_failure.set(Some(failure.id));
                                         let phase = toast_host.snapshot.link_phase.get_untracked();
                                         match octarium_ui_surface::plugin::evaluate_error_text(
-                                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                                            RequestKind::Mutation,
                                             &failure.message,
                                             phase,
                                         ) {
-                                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                            FailureDisposition::Silent => {}
+                                            FailureDisposition::WakeSilently => {
                                                 toast_host.dispatch(HostCommand::RequestReconnect);
                                             }
-                                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                                            FailureDisposition::WakeAndNotify(message) => {
                                                 toast_host.dispatch(HostCommand::RequestReconnect);
                                                 toast_host.dispatch(HostCommand::ShowToast {
                                                     message,
                                                     level: FeedbackLevel::Error,
                                                 });
                                             }
-                                            octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                                            FailureDisposition::Notify(message) => {
                                                 toast_host.dispatch(HostCommand::ShowToast {
                                                     message,
                                                     level: FeedbackLevel::Error,
@@ -543,7 +797,7 @@ impl PanelInstance for TerminalInstance {
                         .min_h(px(0.0))
                         .h_full()
                         .element_ref(&focus)
-                        .child(octarium_ui_kit::native::clip_scope(focus, || 0.0, body))
+                        .child(ui_kit::native::clip_scope(focus, || 0.0, body))
                 },
             ))
             .into_element()
@@ -558,8 +812,18 @@ impl PanelInstance for TerminalInstance {
             // restored from disk instead of dropping it on the first capture.
             return self.saved_label.clone();
         };
-        let workspace = self.host.snapshot.workspace_id.get_untracked()?;
-        let workspace = serde_json::from_str::<WorkspaceKey>(&workspace).ok()?;
+        let workspace = backend
+            .binding(self.request)
+            .map(|binding| binding.scope.workspace().clone())
+            .or_else(|| {
+                self.restored
+                    .as_ref()
+                    .map(|restored| restored.workspace.clone())
+            })
+            .or_else(|| {
+                let raw = self.host.snapshot.workspace_id.get_untracked()?;
+                serde_json::from_str::<WorkspaceKey>(&raw).ok()
+            })?;
         encode_saved_terminal(&workspace, saved).or_else(|| self.saved_label.clone())
     }
 
@@ -576,10 +840,10 @@ impl PanelInstance for TerminalInstance {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .gap(px(octarium_ui_kit::design::dimension::TAB_MARK_GAP))
+                    .gap(px(TAB_MARK_GAP))
                     .child(style::status_glyph(status, "terminal"));
                 if let Some(kind) = agent.get() {
-                    leading = leading.child(octarium_ui_kit::brand::agent_icon(kind));
+                    leading = leading.child(ui_kit::brand::agent_icon(kind));
                 }
                 leading.into_element()
             }),
@@ -587,9 +851,7 @@ impl PanelInstance for TerminalInstance {
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        let vcs = self
-            .host
-            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let vcs = self.host.service::<WorkspaceVcsService>()?;
         let state = self.state.clone();
         let request = self.request;
         let restored_ws = self.restored.as_ref().map(|r| r.workspace.clone());
@@ -636,8 +898,6 @@ impl PanelInstance for TerminalInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("git-branch")
                                     .size(px(12.0))
@@ -665,8 +925,6 @@ impl PanelInstance for TerminalInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("worktree")
                                     .size(px(12.0))
@@ -693,19 +951,19 @@ impl PanelInstance for TerminalInstance {
         true
     }
 
-    fn tab_sidebar_decoration(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         let agent = self.agent;
-        Some(std::rc::Rc::new(move || {
+        Some(Rc::new(move || {
             agent.get().map_or_else(
                 || view().into_element(),
-                |kind| octarium_ui_kit::brand::agent_icon(kind).into_element(),
+                |kind| ui_kit::brand::agent_icon(kind).into_element(),
             )
         }))
     }
 
-    fn tab_sidebar_status(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         let status = self.status;
-        Some(std::rc::Rc::new(move || {
+        Some(Rc::new(move || {
             style::status_glyph(status, "terminal").into_element()
         }))
     }
@@ -733,10 +991,15 @@ impl PanelInstance for TerminalInstance {
         backend.admit_close(self.request, prompt)
     }
 
-    fn handle_action(&self, action: &str, payload: &serde_json::Value) {
+    fn handle_action(&self, action: &str, payload: &Value) {
         match action {
             "focus" | "select" => {
-                if let Some(request) = payload.as_u64() {
+                if let Some(key) = payload.as_str() {
+                    self.host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
+                        TERMINAL_KIND,
+                        key.to_owned(),
+                    )));
+                } else if let Some(request) = payload.as_u64() {
                     self.host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
                         TERMINAL_KIND,
                         request.to_string(),
@@ -756,8 +1019,8 @@ impl PanelInstance for TerminalInstance {
     }
 }
 
-fn open_file_link(host: &HostBridge, target: &octarium_ui_kit::file_links::FileTarget) -> bool {
-    host.service::<octarium_ui_kit::file_links::FileOpenHost>()
+fn open_file_link(host: &HostBridge, target: &FileTarget) -> bool {
+    host.service::<FileOpenHost>()
         .is_some_and(|service| (service.open)(target))
 }
 

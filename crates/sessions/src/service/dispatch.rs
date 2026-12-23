@@ -5,9 +5,13 @@
 //! the callback. The trusted reserved-prompt dispatcher uses this gate around
 //! one bounded send; ordinary prompt scheduling does not derive authority here.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU8, Ordering},
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 #[cfg(test)]
@@ -183,13 +187,13 @@ pub enum DispatchRevocation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DispatchRevoked;
 
-impl std::fmt::Display for DispatchRevoked {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for DispatchRevoked {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("original runtime dispatch was revoked")
     }
 }
 
-impl std::error::Error for DispatchRevoked {}
+impl Error for DispatchRevoked {}
 
 /// Retained withdrawal ownership for one original dispatch. Dropping it revokes
 /// unused authority without waiting for an already admitted callback.

@@ -1,6 +1,8 @@
 //! Session, settings and delivery command payloads.
 use std::path::PathBuf;
 
+use octarium_domain::session::{catalog::SessionSummary, settings::SessionOptionChange};
+
 use crate::identity::{RequestId, RuntimeLease};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,7 +74,7 @@ impl SessionSettingsFence {
 pub enum SettingsChange {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
-    Option(octarium_domain::session::settings::SessionOptionChange),
+    Option(SessionOptionChange),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,7 +90,7 @@ pub enum SettingsIntent {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
     /// Only legal inside `Fenced`; there is no dormant/local form.
-    Option(octarium_domain::session::settings::SessionOptionChange),
+    Option(SessionOptionChange),
     /// Session-only choices must retain their original lease and inventory.
     Fenced {
         fence: SessionSettingsFence,
@@ -102,7 +104,7 @@ pub enum SettingsIntent {
 pub enum SessionOpenSource {
     /// Exact candidate returned by this workspace's successful discovery.
     /// Missing or changed staged provenance is rejected, never opened fresh.
-    Discovered(octarium_domain::session::catalog::SessionSummary),
+    Discovered(SessionSummary),
     Pathless,
     SavedFile(PathBuf),
 }
@@ -127,7 +129,7 @@ pub struct SessionInitialState {
     pub thinking: Option<ThinkingChoice>,
     /// Explicit first-turn options selected before the runtime starts
     /// (permission/mode/provider options), applied before the first prompt.
-    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
+    pub options: Vec<SessionOptionChange>,
 }
 
 #[derive(Clone, Debug)]

@@ -1,14 +1,19 @@
 //! Bounded evidence from explicit settings reads. Validation never initiates discovery.
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use octarium_agent_protocol::{
     AgentAvailability, ModelCatalog, ModelDefaults, ModelIdentity, SettingsDiscovery, ThinkingLevel,
 };
-use octarium_api::workspace::{
-    drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftSettings},
-    provisioning::WorkspaceReservationPreflight,
+use octarium_api::{
+    BackendError, ErrorCode,
+    workspace::{
+        drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftSettings},
+        provisioning::WorkspaceReservationPreflight,
+    },
 };
-use octarium_api::{BackendError, ErrorCode};
 use octarium_domain::{
     session::{PromptFile, prompt::prompt_delivery_text},
     workspace::ProjectId,
@@ -31,7 +36,7 @@ struct CacheEntry {
 }
 struct CachedCatalog {
     models: HashMap<ModelIdentity, Vec<ThinkingLevel>>,
-    image_models: std::collections::HashSet<ModelIdentity>,
+    image_models: HashSet<ModelIdentity>,
     default: ModelDefaults,
 }
 impl CachedCatalog {
@@ -48,7 +53,7 @@ impl CachedCatalog {
             return None;
         }
         let mut models = HashMap::new();
-        let mut image_models = std::collections::HashSet::new();
+        let mut image_models = HashSet::new();
         for model in &catalog.models {
             let identity = model.identity();
             if model.supports_image_input() {
@@ -58,7 +63,7 @@ impl CachedCatalog {
                 return None;
             }
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for capability in &catalog.capabilities {
             if capability.levels.len() > 32 || !seen.insert(&capability.model) {
                 return None;
@@ -116,7 +121,7 @@ impl CachedCatalog {
         }
         if let Some(level) = &settings.thinking {
             let level = ThinkingLevel::from(level.as_str());
-            if !level.is_known() || !levels.contains(&level) {
+            if !levels.contains(&level) {
                 return Err(unavailable(
                     "Requested thinking level is not in the cached model policy",
                 ));

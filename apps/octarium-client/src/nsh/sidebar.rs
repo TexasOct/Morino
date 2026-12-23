@@ -1,6 +1,25 @@
 //! Workspace sidebar container: hosts filter, mode switcher, project/activity rows,
 //! drag-to-reorder targets, footer actions, and resize edge grip.
 
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+use octarium_api::BackendId;
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_settings::surface::SETTINGS_KIND;
+use octarium_ui_workspace::{
+    hosts::HostConnectionPhase,
+    snapshot::{ProjectRow, WorkspaceRow},
+};
+
+use crate::nsh::{
+    app::Locale,
+    projects::{naming, registration},
+    shell::{ShellState, SidebarPresentation},
+};
 pub(in crate::nsh) mod footer;
 pub(in crate::nsh) mod menu;
 pub(in crate::nsh) mod model;
@@ -10,13 +29,11 @@ pub(in crate::nsh) mod rows;
 pub(in crate::nsh) mod search;
 pub(in crate::nsh) mod updates;
 
-use std::{cell::RefCell, rc::Rc};
-
 use nsh_base::button;
 use nsh_core::{AccessibilityState, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::button::toolbar_icon_button;
 use octarium_ui_kit::{
+    button::toolbar_icon_button,
     occlusion::region,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
@@ -27,21 +44,38 @@ use octarium_ui_kit::{
 use self::{
     footer::{footer, view_switcher},
     menu::{row_action_menu, row_has_actions, row_menu},
-    model::{Mode, Row, RowFacts, SidebarProjection, Target},
+    model::{NavigatorMode, NavigatorTarget, Row, RowFacts, SidebarProjection},
     resize::{resize_edge_grip, sessions_resize_grip},
     rows::{directory_empty, row_content, row_label, section_heading},
-};
-use crate::nsh::{
-    app::Locale,
-    projects::{naming, registration as projects},
-    shell::ShellState,
 };
 
 pub(super) fn tr(copy: Locale, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 
-pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Memo<f32>) -> View {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::nsh) struct FullScreenSidebarScrim {
+    pub mounted: bool,
+    pub opacity: f32,
+    pub entering: bool,
+}
+
+impl Default for FullScreenSidebarScrim {
+    fn default() -> Self {
+        Self {
+            mounted: false,
+            opacity: 0.0,
+            entering: true,
+        }
+    }
+}
+
+pub(in crate::nsh) fn navigation(
+    state: ShellState,
+    copy: Locale,
+    nav_width: Memo<f32>,
+    fs_scrim: Signal<FullScreenSidebarScrim>,
+) -> View {
     let model = state.link.model;
     let compact = state.compact;
     let sidebar_mode = state.sidebar_mode;
@@ -55,17 +89,136 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
             navigation.get()
         }
     });
+    let fs_mounted = signal(false);
+    let fs_closing = signal(false);
+    let fs_animating = signal(false);
+    let fs_offset_x = signal(0.0_f32);
+    let fs_drag_x = signal(0.0_f32);
+    let fs_dragging = signal(false);
+    let fs_entering = signal(true);
+    let fs_enter_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let fs_close_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let cleanup_enter = fs_enter_timer.clone();
+    let cleanup_close = fs_close_timer.clone();
+    cleanup(move || {
+        if let Some(handle) = cleanup_enter.borrow_mut().take() {
+            handle.cancel();
+        }
+        if let Some(handle) = cleanup_close.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    effect(move || {
+        let mode = sidebar_mode.get();
+        let is_open = overlay.get();
+        if let Some(handle) = fs_enter_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+        if let Some(handle) = fs_close_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+        if mode != SidebarPresentation::FullScreen {
+            fs_mounted.set(false);
+            fs_closing.set(false);
+            fs_animating.set(false);
+            fs_offset_x.set(0.0);
+            fs_drag_x.set(0.0);
+            fs_dragging.set(false);
+            fs_entering.set(true);
+            fs_scrim.set(FullScreenSidebarScrim::default());
+            return;
+        }
+        fs_drag_x.set(0.0);
+        fs_dragging.set(false);
+        let slide_w = nav_width.get_untracked().max(window().width.0).max(320.0);
+        if is_open {
+            fs_entering.set(true);
+            if reduce_motion() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_mounted.set(true);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 1.0,
+                    entering: true,
+                });
+            } else if fs_closing.get_untracked() {
+                fs_closing.set(false);
+                fs_animating.set(true);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 1.0,
+                    entering: true,
+                });
+            } else if !fs_mounted.get_untracked() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_offset_x.set(-slide_w);
+                fs_mounted.set(true);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 0.0,
+                    entering: true,
+                });
+                *fs_enter_timer.borrow_mut() =
+                    Some(set_timeout(Duration::from_millis(16), move || {
+                        fs_animating.set(true);
+                        fs_offset_x.set(0.0);
+                        fs_scrim.set(FullScreenSidebarScrim {
+                            mounted: true,
+                            opacity: 1.0,
+                            entering: true,
+                        });
+                    }));
+            }
+        } else {
+            if !fs_mounted.get_untracked() {
+                return;
+            }
+            if reduce_motion() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_mounted.set(false);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim::default());
+            } else {
+                fs_entering.set(false);
+                fs_closing.set(true);
+                fs_animating.set(true);
+                fs_offset_x.set(-slide_w);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 0.0,
+                    entering: false,
+                });
+                let finish_ms = motion::DRAWER_EXIT_MS as u64 + 16;
+                *fs_close_timer.borrow_mut() =
+                    Some(set_timeout(Duration::from_millis(finish_ms), move || {
+                        if fs_closing.get_untracked() {
+                            fs_closing.set(false);
+                            fs_animating.set(false);
+                            fs_mounted.set(false);
+                            fs_scrim.set(FullScreenSidebarScrim::default());
+                        }
+                    }));
+            }
+        }
+    });
 
     let page_check = state.clone();
     let active_page = computed(move || {
         page_check.read(|s| {
             s.main_page()
-                .filter(|k| k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND)
+                .filter(|k| k.resource.kind == SETTINGS_KIND)
                 .cloned()
         })
     });
 
-    let mode = signal(Mode::Projects);
+    let mode = signal(NavigatorMode::Projects);
     let nav_naming = use_context::<naming::NamingState>().expect("naming state");
     let host_filter = state.host_filter;
 
@@ -74,7 +227,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     let search_query = state.sidebar_search;
     let searching = computed(move || !search_query.get().trim().is_empty());
     effect(move || {
-        if floating.get() && !visible.get() && !search_query.get_untracked().is_empty() {
+        if floating.get()
+            && !visible.get()
+            && !fs_mounted.get()
+            && !search_query.get_untracked().is_empty()
+        {
             search_query.set(String::new());
         }
     });
@@ -106,9 +263,9 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     });
     let search_state = state.clone();
     let search_proj = projection.clone();
-    let on_pick_project: Rc<dyn Fn(octarium_domain::workspace::ProjectId)> = Rc::new(move |id| {
+    let on_pick_project: Rc<dyn Fn(Option<BackendId>, ProjectId)> = Rc::new(move |backend, id| {
         let mut proj = search_proj.borrow_mut();
-        proj.expand(&id);
+        proj.expand(backend.as_ref(), &id);
         disclosure_revision.update(|rev| *rev += 1);
     });
 
@@ -162,11 +319,9 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     let has_projects = computed(move || {
         let filter = host_filter.get();
         model.with(|m| {
-            let has_in =
-                |projects: &[octarium_ui_workspace::snapshot::ProjectRow],
-                 workspaces: &[octarium_ui_workspace::snapshot::WorkspaceRow]| {
-                    projects.iter().any(|p| !p.archived) || !workspaces.is_empty()
-                };
+            let has_in = |registration: &[ProjectRow], workspaces: &[WorkspaceRow]| {
+                registration.iter().any(|p| !p.archived) || !workspaces.is_empty()
+            };
             if m.daemons.is_empty() {
                 return has_in(&m.projects, &m.workspaces);
             }
@@ -259,63 +414,132 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
 
     view()
         .test_id("workspace-navigation")
-        .element_ref(&region(move || floating.get() && visible.get()))
+        .element_ref(&region(move || floating.get() && (visible.get() || fs_mounted.get())))
         .relative()
         .flex_col()
         .flex_none()
         .w(move || {
-            px(if visible.get() || floating.get() {
-                nav_width.get()
+            if sidebar_mode.get() == SidebarPresentation::FullScreen {
+                Length::from(relative(1.0))
+            } else if visible.get() || floating.get() {
+                Length::from(px(nav_width.get()))
             } else {
-                0.0
-            })
+                Length::from(px(0.0))
+            }
         })
-        .h_full()
         .min_h(px(0.0))
         .overflow_hidden()
         .style_when(
-            move || {
-                if floating.get() {
-                    !overlay.get()
-                } else {
-                    !navigation.get()
-                }
+            move || match sidebar_mode.get() {
+                SidebarPresentation::FullScreen => !fs_mounted.get(),
+                SidebarPresentation::Overlay => !overlay.get(),
+                SidebarPresentation::Docked => !navigation.get(),
             },
             |s| s.hidden(),
         )
         .style_when(
+            move || sidebar_mode.get() == SidebarPresentation::Docked,
+            |s| {
+                s.mt(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
+                    .ml(move || safe_area().left)
+                    .mb(move || {
+                        let kb = keyboard_height().0;
+                        if kb > 0.0 {
+                            px(kb)
+                        } else {
+                            safe_area().bottom
+                        }
+                    })
+            },
+        )
+        .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Overlay
+                sidebar_mode.get() == SidebarPresentation::Overlay
             },
             |s| {
                 s.absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .left(px(0.0))
+                    .top(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
+                    .bottom(move || {
+                        let kb = keyboard_height().0;
+                        if kb > 0.0 {
+                            px(kb)
+                        } else {
+                            safe_area().bottom
+                        }
+                    })
+                    .left(move || safe_area().left)
                     .z_index(6)
                     .rounded_r(px(shape::PANE))
                     .bg(style::surface_fill(SurfaceRole::Popover))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::surface_edge(SurfaceRole::Popover))
+
                     .shadow(style::popover_shadows())
             },
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Overlay
+                sidebar_mode.get() == SidebarPresentation::Overlay
                     && dark()
             },
             |s| s.shadow(style::popover_shadows_for(true)),
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
             },
             |s| {
                 s.absolute()
                     .inset_0()
-                    .z_index(6)
-                    .bg(style::surface_fill(SurfaceRole::Shell))
+                    .z_index(11)
+                    .pt(move || safe_area().top)
+                    .pl(move || safe_area().left)
+                    .pr(move || safe_area().right)
+                    .pb(move || px(keyboard_height().0))
+                    .rounded(px(0.0))
+                    .bg(style::surface_fill(SurfaceRole::Popover))
+                    .border_t(px(0.0))
+                    .border_l(px(0.0))
+                    .border_b(px(0.0))
+                    .shadow(style::canvas_shadows())
+            },
+        )
+        .style_when(
+            move || {
+                sidebar_mode.get() == SidebarPresentation::FullScreen
+                    && dark()
+            },
+            |s| s.shadow(style::canvas_shadows_for(true)),
+        )
+        .translate_x(move || {
+            if sidebar_mode.get() == SidebarPresentation::FullScreen {
+                px(fs_offset_x.get() + fs_drag_x.get())
+            } else {
+                px(0.0)
+            }
+        })
+        .style_when(
+            move || {
+                sidebar_mode.get() == SidebarPresentation::FullScreen
+                    && fs_closing.get()
+            },
+            |s| s.pointer_events(PointerEvents::None),
+        )
+        .style_when(
+            move || {
+                sidebar_mode.get() == SidebarPresentation::FullScreen
+                    && !reduce_motion()
+                    && !fs_dragging.get()
+                    && fs_animating.get()
+            },
+            move |s| {
+                s.transition_transform()
+                    .duration(move || {
+                        if fs_entering.get() {
+                            motion::DRAWER_ENTER_MS
+                        } else {
+                            motion::DRAWER_EXIT_MS
+                        }
+                    })
+                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
             },
         )
         .child(when(
@@ -341,26 +565,57 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .style_when(move || active_page.get().is_some(), |s| s.hidden())
                 .child(when(
                     move || {
-                        sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                        sidebar_mode.get() == SidebarPresentation::FullScreen
+                            && fs_mounted.get()
                             && active_page.get().is_none()
                     },
                     {
                         let host_state = state.clone();
                         move || {
+                            let target = style::mobile_touch_target();
+                            let header_row = attach_left_drawer_drag(
+                                view()
+                                    .flex_row()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .items_center()
+                                    .px(inset)
+                                    .gap(px(space::XS))
+                                    .modern_type(typography::MOBILE_HOST)
+                                    .font_weight(weight::BRAND)
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .flex_shrink(1.0)
+                                            .min_w(px(0.0))
+                                            .ml(px(-space::SM))
+                                            .child(crate::nsh::hosts::host_menu_pill(
+                                                host_state.clone(),
+                                                host_filter,
+                                                copy,
+                                            )),
+                                    )
+                                    .child(view().flex_1().min_w(px(0.0)))
+                                    .child(
+                                        style::mobile_close_button("mobile-sidebar-close")
+                                            .mr(px(-4.0))
+                                            .accessibility_label(move || {
+                                                Some(tr(copy, MessageId::ShellHideSidebar).into())
+                                            })
+                                            .on_press(move || overlay.set(false)),
+                                    ),
+                                fs_drag_x,
+                                fs_dragging,
+                                overlay,
+                            );
                             view()
                                 .test_id("mobile-sidebar-host-row")
-                                .flex_row()
+                                .flex_col()
                                 .flex_none()
-                                .items_center()
-                                .h(px(dimension::MOBILE_PROJECT_ROW))
-                                .px(inset)
-                                .modern_type(typography::MOBILE_HOST)
-                                .font_weight(weight::BRAND)
-                                .child(crate::nsh::hosts::host_menu_pill(
-                                    host_state.clone(),
-                                    host_filter,
-                                    copy,
-                                ))
+                                .h(px(target + 14.0))
+                                .child(header_row)
+                                .child(style::divider())
                         }
                     },
                 ))
@@ -370,9 +625,17 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .pt(px(4.0))
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
-                        .style_when(move || compact.get(), |s| s.pt(px(space::XS)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.pt(px(space::MOBILE_SECTION_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(when(
-                            move || visible.get() && active_page.get().is_none(),
+                            move || {
+                                (visible.get() || fs_mounted.get()) && active_page.get().is_none()
+                            },
                             {
                                 let search_state = search_state.clone();
                                 move || search::search_bar(search_query, search_state.clone(), copy)
@@ -387,14 +650,20 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
                         .style_when(move || searching.get(), |s| s.hidden())
-                        .style_when(move || compact.get(), |s| s.pb(px(space::MD)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(view_switcher(mode, compact, copy))
                         .child(view().flex_1().min_w(px(0.0)))
-                        .child(projects::add_project_button(
+                        .child(registration::add_project_button(
                             state.clone(),
                             host_filter.read_only(),
                             copy,
-                            Rc::new(move || mode.set(Mode::Projects)),
+                            Rc::new(move || mode.set(NavigatorMode::Projects)),
                         )),
                 )
                 .child(
@@ -434,12 +703,12 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     octarium_ui_workspace::hosts::selected_link_phase(m)
                                 });
                                 let (icon, heading, detail) = match phase {
-                                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => (
+                                    HostConnectionPhase::Reconnecting => (
                                         "refresh-cw",
                                         tr(copy, MessageId::ShellReconnecting),
                                         String::new(),
                                     ),
-                                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => (
+                                    HostConnectionPhase::Connecting => (
                                         "loader",
                                         tr(copy, MessageId::NavigatorHostConnecting),
                                         String::new(),
@@ -481,6 +750,14 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                             view()
                                 .flex_col()
                                 .w_full()
+                                .style_when(
+                                    move || compact.get(),
+                                    |s| {
+                                        s.pt(px(space::MOBILE_LIST_GAP))
+                                            .pb(px(space::MOBILE_GROUP_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    },
+                                )
                                 .style_when(move || searching.get(), |s| s.hidden())
                                 .child(each(
                             move || rows.get(),
@@ -496,12 +773,12 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                 let each_state = state.clone();
                                 move |row: ReadSignal<Row>, index| {
                                     let captured = row.get_untracked();
-                                    let add_ws = if matches!(captured.target, Target::Project(_)) {
+                                    let add_ws = if matches!(captured.target, NavigatorTarget::Project(_)) {
                                         let backend =
                                             captured.service.as_ref().map(|s| s.backend.clone());
-                                        if let Target::Project(project_id) = &captured.target {
+                                        if let NavigatorTarget::Project(project_id) = &captured.target {
                                             Some(
-                                                projects::create(
+                                                registration::create(
                                                     each_state.clone(),
                                                     copy,
                                                     backend,
@@ -515,7 +792,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     } else {
                                         None
                                     };
-                                    let is_project = matches!(captured.target, Target::Project(_));
+                                    let is_project = matches!(captured.target, NavigatorTarget::Project(_));
                                     let select = each_state.clone();
                                     let guarded = each_state.clone();
                                     let proj_toggle = projection.clone();
@@ -549,6 +826,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             || hovered.get()
                                             || action_open.get())
                                 });
+                                let show_add_ws = computed(move || {
+                                    is_project
+                                        && !is_dragged.get()
+                                        && (compact.get() || hovered.get() || action_open.get())
+                                });
 
                                 let row_button = button()
                                     .element_ref(&trigger)
@@ -575,26 +857,46 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     .gap(px(3.0))
                                     .py(px(dimension::SIDEBAR_ROW_INSET_Y))
                                     .pr(move || {
+                                        let action_w = if compact.get() {
+                                            style::mobile_touch_target()
+                                        } else {
+                                            dimension::SIDEBAR_ROW_ACTION + 4.0
+                                        };
                                         px(dimension::SIDEBAR_ROW_INSET_X
-                                            + if show_options.get() {
-                                                dimension::SIDEBAR_ROW_ACTION + 4.0
-                                            } else {
-                                                0.0
-                                            })
+                                            + if show_options.get() { action_w } else { 0.0 })
                                     })
                                     .pl(px(if is_project {
                                         dimension::SIDEBAR_ROW_INSET_X
                                     } else {
                                         dimension::WORKSPACE_INDENT
                                     }))
-                                    .rounded(px(shape::WORKSPACE_ROW))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(AdaptiveColor::TRANSPARENT)
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| {
+                                            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+                                                .py(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_Y
+                                                }))
+                                                .pl(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_X
+                                                }))
+                                        },
+                                    )
+                                    .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
+
                                     .modern_type(if is_project {
                                         typography::PROJECT_TITLE
                                     } else {
                                         typography::WORKSPACE
                                     })
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| s.modern_type(typography::MOBILE_UI),
+                                    )
                                     .text_color(style::color(if is_project {
                                         ColorRole::SidebarGroup
                                     } else {
@@ -605,16 +907,31 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             .text_color(style::color(ColorRole::Text))
                                             .selected(|s| {
                                                 s.bg(style::color(ColorRole::SelectedRow))
-                                                    .border_color(style::line_border())
                                                     .text_color(style::color(ColorRole::Text))
                                             })
                                     })
                                     .active(|s| s.bg(style::line_border()))
+                                    .style_when(
+                                        move || !reduce_motion() && !is_dragged.get(),
+                                        |s| {
+                                            s.transition()
+                                                .duration(motion::FEEDBACK_MS)
+                                                .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                                        },
+                                    )
+                                    .active(move |a| {
+                                        a.scale(move || {
+                                            if !reduce_motion() && !is_dragged.get() {
+                                                motion::ROW_PRESS_SCALE
+                                            } else {
+                                                1.0_f32
+                                            }
+                                        })
+                                    })
                                     .disabled_style(|s| s.opacity(1.0))
                                     .selected(move || row.get().selected)
                                     .selected_style(|s| {
                                         s.bg(style::color(ColorRole::SelectedRow))
-                                            .border_color(style::line_border())
                                             .text_color(style::color(ColorRole::Text))
                                             .font_weight(weight::SELECTED_ROW)
                                     })
@@ -625,10 +942,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     .style_when(
                                         move || row.get().selected && dark(),
                                         |s| s.shadow(style::selected_row_shadows_for(true)),
-                                    )
-                                    .style_when(
-                                        || !reduce_motion(),
-                                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                                     )
                                     .accessibility_label(move || {
                                         Some(row_label(&row.get(), copy).into())
@@ -642,7 +955,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             if m.daemons.is_empty() {
                                                 return m.connected;
                                             }
-                                            if matches!(current.target, Target::Project(_)) {
+                                            if matches!(current.target, NavigatorTarget::Project(_)) {
                                                 return m.connected
                                                     || m.daemons.iter().any(|d| d.connected);
                                             }
@@ -651,8 +964,8 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                 .as_ref()
                                                 .map(|s| &s.backend)
                                                 .or(match &current.target {
-                                                    Target::Workspace(_, key) => Some(&key.backend),
-                                                    Target::Project(_) => None,
+                                                    NavigatorTarget::Workspace(_, key) => Some(&key.backend),
+                                                    NavigatorTarget::Project(_) => None,
                                                 });
                                             if let Some(backend) = backend
                                                 && let Some(daemon) = m.daemons.iter().find(|d| {
@@ -675,12 +988,15 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             return;
                                         }
                                         match &captured.target {
-                                            Target::Project(id) => {
+                                            NavigatorTarget::Project(id) => {
                                                 style::animate_disclosure();
-                                                proj_toggle.borrow_mut().toggle(id);
+                                                proj_toggle.borrow_mut().toggle(
+                                                    captured.service.as_ref().map(|s| &s.backend),
+                                                    id,
+                                                );
                                                 disclosure_revision.update(|rev| *rev += 1);
                                             }
-                                            Target::Workspace(_, key) => {
+                                            NavigatorTarget::Workspace(_, key) => {
                                                 select.select_workspace(key.clone());
                                             }
                                         }
@@ -699,9 +1015,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                         move || is_drag_handle.get(),
                                         |s| {
                                             s.bg(style::raised_surface())
-                                                .border_color(style::neutral(
-                                                    style::surface::ACTION_EDGE,
-                                                ))
                                                 .text_color(style::color(ColorRole::Text))
                                                 .shadow_md()
                                         },
@@ -721,7 +1034,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                 let reorder_state = each_state.clone();
                                 let can_reorder = computed(move || {
                                     compact.get()
-                                        && mode.get() == Mode::Projects
+                                        && mode.get() == NavigatorMode::Projects
                                         && reorder::can_reorder(
                                             &reorder_state,
                                             &row.get(),
@@ -781,7 +1094,15 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     )
                                     .style_when(
                                         move || is_project && index.get() > 0,
-                                        |s| s.pt(px(dimension::SIDEBAR_GROUP_GAP)),
+                                        |s| {
+                                            s.pt(move || {
+                                                px(if compact.get() {
+                                                    space::MOBILE_GROUP_GAP
+                                                } else {
+                                                    dimension::SIDEBAR_GROUP_GAP
+                                                })
+                                            })
+                                        },
                                     )
                                     .accessibility_state(move || AccessibilityState {
                                         expanded: is_project.then(|| row.get().expanded),
@@ -797,10 +1118,13 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             .w_full()
                                             .flex_row()
                                             .items_center()
-                                            .child(view().relative().flex_1().min_w(px(0.0)).on_mouse_enter(
-                                                move |_: &MouseEvent| hovered.set(true),
-                                            )
+                                            .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                                             .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                                            .style_when(
+                                                move || compact.get(),
+                                                |s| s.gap(px(space::MOBILE_ACTION_GAP)),
+                                            )
+                                            .child(view().relative().flex_1().min_w(px(0.0))
                                             .child(row_button)
                                             .child(
                                                 view()
@@ -812,6 +1136,10 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                     } else {
                                                         2.0
                                                     }))
+                                                    .style_when(
+                                                        move || compact.get() && !is_project,
+                                                        |s| s.right(px(space::XS)),
+                                                    )
                                                     .items_center()
                                                     .justify_center()
                                                     .style_when(
@@ -828,7 +1156,29 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                     .focus_within(|s| s.opacity(1.0))
                                                     .child(action_menu),
                                             ))
-                                            .children(add_ws)
+                                            .children(add_ws.map(|btn| {
+                                                view()
+                                                    .flex_none()
+                                                    .style_when(
+                                                        move || {
+                                                            !reduce_motion() && !is_dragged.get()
+                                                        },
+                                                        |s| {
+                                                            s.transition()
+                                                                .duration(motion::FEEDBACK_MS)
+                                                                .ease_out()
+                                                        },
+                                                    )
+                                                    .style_when(
+                                                        move || !show_add_ws.get(),
+                                                        |s| {
+                                                            s.opacity(0.0)
+                                                                .pointer_events(PointerEvents::None)
+                                                        },
+                                                    )
+                                                    .focus_within(|s| s.opacity(1.0))
+                                                    .child(btn)
+                                            }))
                                             .child(when(
                                                 move || can_reorder.get(),
                                                 {
@@ -840,16 +1190,16 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                             view()
                                                                 .test_id("sidebar-drag-handle")
                                                                 .flex_none()
-                                                                .w(px(32.0))
-                                                                .h(px(dimension::MOBILE_TOUCH))
+                                                                .w(px(36.0))
+                                                                .h(px(style::mobile_touch_target()))
                                                                 .items_center()
                                                                 .justify_center()
-                                                                .rounded(px(shape::CONTROL))
+                                                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                                                 .hit_slop(nsh_core::EdgeInsets {
                                                                     top: px(0.0),
-                                                                    right: px(6.0),
+                                                                    right: px(4.0),
                                                                     bottom: px(0.0),
-                                                                    left: px(6.0),
+                                                                    left: px(4.0),
                                                                 })
                                                                 .optional_label(move || {
                                                                     Some(
@@ -877,7 +1227,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                                 )
                                                                 .child(
                                                                     style::icon("grip-vertical")
-                                                                        .size(px(14.0))
+                                                                        .size(px(dimension::MOBILE_ICON_SM))
                                                                         .accessibility_elements_hidden(
                                                                             true,
                                                                         ),
@@ -903,16 +1253,17 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .mt(px(space::SM))
                         .style_when(
                             move || {
-                                !has_provider_sections
+                                compact.get()
+                                    || !has_provider_sections
                                     || model.with(|m| m.selected.is_none())
                             },
                             |s| s.hidden(),
                         )
-                        .child(style::divider())
+                        .child(style::divider().bg(style::line_border()))
                         .child(when(
                             move || {
                                 sidebar_mode.get()
-                                    != crate::nsh::shell::SidebarPresentation::FullScreen
+                                    != SidebarPresentation::FullScreen
                             },
                             {
                                 let grip_state = state.clone();
@@ -946,5 +1297,64 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .child(updates::banner(copy))
                 .child(footer(state.clone(), copy)),
         )
+        .child(when(
+            move || {
+                sidebar_mode.get() == SidebarPresentation::FullScreen
+                    && fs_mounted.get()
+            },
+            move || {
+                attach_left_drawer_drag(
+                    view()
+                        .test_id("sidebar-left-edge-grip")
+                        .absolute()
+                        .right(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(px(14.0))
+                        .z_index(2),
+                    fs_drag_x,
+                    fs_dragging,
+                    overlay,
+                )
+            },
+        ))
         .child(resize_edge_grip(state, floating, visible, nav_width, copy))
+}
+
+fn attach_left_drawer_drag(
+    view: View,
+    drag_x: Signal<f32>,
+    dragging: Signal<bool>,
+    overlay: Signal<bool>,
+) -> View {
+    let start_x = Rc::new(Cell::new(0.0_f32));
+    let grant_start = start_x.clone();
+    let move_start = start_x.clone();
+    view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+        let delta = request.event.gesture.delta;
+        if delta.x.0 < -7.0 && delta.x.0.abs() > delta.y.0.abs() {
+            request.claim();
+        }
+    }))
+    .keep_touches(true)
+    .on_responder_grant(move |event: &ResponderEvent| {
+        grant_start.set(event.page.x.0);
+        dragging.set(true);
+    })
+    .on_responder_move(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - move_start.get()).min(0.0);
+        drag_x.set(dx);
+    })
+    .on_responder_release(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - start_x.get()).min(0.0);
+        dragging.set(false);
+        drag_x.set(0.0);
+        if dx < -dimension::MOBILE_SHEET_DISMISS_THRESHOLD || event.gesture.vx < -600.0 {
+            overlay.set(false);
+        }
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+        dragging.set(false);
+        drag_x.set(0.0);
+    })
 }

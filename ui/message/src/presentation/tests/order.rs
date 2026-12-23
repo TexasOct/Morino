@@ -1,12 +1,19 @@
 //! Live receive order is independent of canonical completion order.
+use std::time::{Duration, Instant};
+
+use octarium_domain::{
+    ActivityState,
+    session::{
+        conversation::HistoryApplyMode,
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{HistoryReconciliation, MessageDelta, MessageVisibility, PayloadCoverage},
+        projection::{ConversationState, StreamingMessage},
+        provenance::StreamEpoch,
+    },
+};
 mod aggregate;
 mod canonical_payload;
-use octarium_domain::session::{
-    event::SessionEvent,
-    message::{MessageDelta, MessageVisibility},
-    projection::ConversationState,
-    provenance::StreamEpoch,
-};
 
 use super::*;
 use crate::presentation::DisplayRow;
@@ -284,7 +291,7 @@ fn sparse_native_result_is_one_row_and_keeps_its_key_on_completion() {
         ContentBlock::Text("part 2".into()),
         ContentBlock::Text("part 7".into()),
     ];
-    result.state = Some(octarium_domain::ActivityState::Succeeded);
+    result.state = Some(ActivityState::Succeeded);
     state.apply(SessionEvent::MessageEnd { message: result });
     presentation.update_read(observed(&state, 2), |_, _| true);
     assert_eq!(presentation.rows.len(), 1);
@@ -324,13 +331,6 @@ fn final_payload_enrichment_keeps_exact_producer_reading_identity() {
 
 #[test]
 fn settled_work_footer_precedes_prompt_observed_after_agent_end() {
-    use std::time::{Duration, Instant};
-
-    use octarium_domain::session::{
-        conversation::HistoryApplyMode,
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    };
-
     let start = Instant::now();
     let elapsed = Duration::from_secs(138);
     let mut state = ConversationState::default();
@@ -391,7 +391,7 @@ fn settled_work_footer_precedes_prompt_observed_after_agent_end() {
 #[test]
 fn live_work_timer_stays_after_new_user_when_earlier_previews_remain() {
     let mut state = ConversationState::default();
-    state.start_work(std::time::Instant::now());
+    state.start_work(Instant::now());
     let mut presentation = Presentation::default();
     for id in ["a", "b", "c"] {
         state.apply(SessionEvent::MessageStart {
@@ -447,7 +447,7 @@ fn live_work_timer_stays_after_new_user_when_earlier_previews_remain() {
 #[test]
 fn live_work_timer_stays_after_new_user_when_earlier_tools_remain() {
     let mut state = ConversationState::default();
-    state.start_work(std::time::Instant::now());
+    state.start_work(Instant::now());
     let mut presentation = Presentation::default();
     for id in ["a", "b", "c"] {
         state.apply(SessionEvent::ToolStart {
@@ -482,11 +482,6 @@ fn live_work_timer_stays_after_new_user_when_earlier_tools_remain() {
 
 #[test]
 fn user_precedes_streaming_reply_during_history_handoff() {
-    use octarium_domain::session::{
-        conversation::HistoryApplyMode,
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    };
-
     for identified in [false, true] {
         for mode in [HistoryApplyMode::Full, HistoryApplyMode::Incremental] {
             for history_at in 2..=5 {
@@ -540,7 +535,8 @@ fn user_precedes_streaming_reply_during_history_handoff() {
                         if step == history_at {
                             let mut saved_user = user.clone();
                             saved_user.raw = json!({"role":"user", "content":[{"type":"text","text":"request"}],"timestamp":1}).into();
-                            saved_user.history_reconciliation = octarium_domain::session::message::HistoryReconciliation::NormalizedContent;
+                            saved_user.history_reconciliation =
+                                HistoryReconciliation::NormalizedContent;
                             let mut entries = vec![SessionEntry {
                                 meta: EntryMeta::new(
                                     Some("user-entry".into()),
@@ -610,11 +606,6 @@ fn user_precedes_streaming_reply_during_history_handoff() {
 
 #[test]
 fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
-    use octarium_domain::session::{
-        conversation::HistoryApplyMode,
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    };
-
     for blocks in [
         vec![ContentBlock::Text("request".into())],
         vec![ContentBlock::Image {
@@ -641,8 +632,7 @@ fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
                 json!({"role":"user","content":"request"}),
             );
             if blocks.is_empty() {
-                user.coverage =
-                    octarium_domain::session::message::PayloadCoverage::source_envelope();
+                user.coverage = PayloadCoverage::source_envelope();
             }
             let mut reply = NormalizedMessage::new(
                 MessageRole::Assistant,
@@ -780,7 +770,6 @@ fn same_topology_with_new_local_order_repositions_rows() {
 
 #[test]
 fn anonymous_native_preview_keeps_reducer_order_across_opaque_source_metadata() {
-    use octarium_domain::session::{message::PayloadCoverage, provenance::StreamEpoch};
     let mut state = ConversationState::default();
     let mut user = NormalizedMessage::new(
         MessageRole::User,
@@ -888,7 +877,6 @@ fn anonymous_native_preview_keeps_reducer_order_across_opaque_source_metadata() 
 }
 
 fn settled_preview_state() -> (ConversationState, StreamEpoch) {
-    use octarium_domain::session::projection::StreamingMessage;
     let mut canonical = identified("retained", ContentBlock::Text("settled".into()));
     canonical.observation_sequence = Some(7);
     let mut preview = canonical.clone();
@@ -948,7 +936,6 @@ fn consumed_native_previews_do_not_fall_back_to_the_legacy_stream() {
 
 #[test]
 fn mixed_consumed_and_ongoing_native_previews_project_the_ongoing_one() {
-    use octarium_domain::session::projection::StreamingMessage;
     let (mut state, epoch) = settled_preview_state();
     let mut ongoing = identified("ongoing", ContentBlock::Text("ongoing".into()));
     ongoing.observation_sequence = Some(9);
@@ -977,7 +964,6 @@ fn mixed_consumed_and_ongoing_native_previews_project_the_ongoing_one() {
 
 #[test]
 fn unsequenced_native_preview_without_a_producer_stays_visible() {
-    use octarium_domain::session::projection::StreamingMessage;
     let legacy = anonymous("legacy");
     let mut state = ConversationState::default();
     state.streaming = Some(StreamingMessage {

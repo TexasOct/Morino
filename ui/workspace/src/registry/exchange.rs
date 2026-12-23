@@ -1,5 +1,9 @@
 //! Registry reads on the caller's authenticated connection.
+use std::path::Path;
+
 use octarium_api::{Command, ServiceId, WorkspaceKey, git::GitBranch, snapshots::RegistryVersion};
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -24,12 +28,11 @@ use octarium_wire::{
         WireWorkspaceArchives,
     },
 };
-
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use serde_json::Value;
 
 pub fn project_branches(
     requests: &Requests,
-    project: &octarium_domain::workspace::ProjectId,
+    project: &ProjectId,
 ) -> Result<Vec<GitBranch>, RequestError> {
     let path = WirePath::from_path(project.as_path())
         .map_err(|error| RequestError::Operation(error.to_api()))?;
@@ -47,7 +50,7 @@ pub fn project_branches(
 
 /// Encoded registry mutation. Sending consumes the original arguments.
 #[must_use]
-pub struct RegistryCommand(serde_json::Value);
+pub struct RegistryCommand(Value);
 
 impl RegistryCommand {
     pub fn encode(command: &Command) -> Result<Self, RequestError> {
@@ -157,7 +160,7 @@ pub fn authority(requests: &Requests) -> Result<WireCapturedRegistryAuthority, R
     requests.call(OPERATION_REGISTRY_AUTHORITY, snapshot_arguments()?)
 }
 
-fn snapshot_arguments() -> Result<serde_json::Value, RequestError> {
+fn snapshot_arguments() -> Result<Value, RequestError> {
     Ok(serde_json::to_value(WireRegistrySnapshotRequest {
         schema: WIRE_SCHEMA_VERSION,
     })?)
@@ -204,7 +207,7 @@ pub fn set_host_name(
 pub fn set_project_archived(
     requests: &Requests,
     service: &ServiceId,
-    project: &std::path::Path,
+    project: &Path,
     version: RegistryVersion,
     archived: bool,
 ) -> Result<(), RequestError> {
@@ -223,7 +226,7 @@ pub fn set_project_archived(
 pub fn remove_project(
     requests: &Requests,
     service: &ServiceId,
-    project: &std::path::Path,
+    project: &Path,
     version: RegistryVersion,
 ) -> Result<(), RequestError> {
     requests.call(
@@ -256,7 +259,7 @@ pub fn set_workspace_archived(
     )
 }
 
-fn wire_project(project: &std::path::Path) -> Result<WirePath, RequestError> {
+fn wire_project(project: &Path) -> Result<WirePath, RequestError> {
     WirePath::from_path(project).map_err(|error| RequestError::Unsupported(error.to_string()))
 }
 

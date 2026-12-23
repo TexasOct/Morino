@@ -1,17 +1,23 @@
 use std::{
-    ops::{Deref, DerefMut},
+    collections::BTreeMap,
+    ops::{Deref, DerefMut, Range},
     sync::Arc,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::history::HistoryRaw;
+use super::{
+    activity::{ActivityState, DetachedActivitySnapshot, ToolActivityProjection},
+    history::HistoryRaw,
+    tool::ToolPresentation,
+};
 
 mod coverage;
 mod wire_serde;
 pub use coverage::PayloadCoverage;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionNotificationLevel {
     Info,
     Warning,
@@ -38,7 +44,7 @@ impl ExtensionNotificationLevel {
 
 /// Adapter-validated informational request facts, not a reply capability or
 /// evidence that a historical request is still pending. No operation outcome.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupervisorNotice {
     pub reason: SupervisorNoticeReason,
     pub expects_reply: Option<bool>,
@@ -46,7 +52,7 @@ pub struct SupervisorNotice {
     pub request_body: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupervisorNoticeReason {
     Decision,
@@ -57,13 +63,13 @@ pub enum SupervisorNoticeReason {
 /// Optional, adapter-supplied information for a quiet transcript disclosure.
 /// Independent of producer schemas: plain messages need no notice metadata.
 /// These are delivered facts, never live execution state or control authority.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageNotice {
     pub kind: MessageNoticeKind,
     pub summary: Vec<MessageNoticeFact>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageNoticeKind {
     Info,
@@ -85,7 +91,7 @@ pub enum MessageNoticeFact {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageNoticeOutcome {
     Completed,
@@ -94,7 +100,7 @@ pub enum MessageNoticeOutcome {
     Stopped,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionRequest {
     pub id: String,
     pub method: ExtensionMethod,
@@ -107,7 +113,7 @@ pub struct ExtensionRequest {
     pub raw: Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionMethod {
     Select,
     Confirm,
@@ -119,7 +125,7 @@ pub enum ExtensionMethod {
 pub enum MessageDelta {
     /// Adapter annotations accompany the original delta in source order.
     Batch(Vec<MessageDelta>),
-    ToolPresentations(std::collections::BTreeMap<String, super::tool::ToolPresentation>),
+    ToolPresentations(BTreeMap<String, ToolPresentation>),
     Text {
         index: usize,
         delta: String,
@@ -178,13 +184,13 @@ impl MessageDelta {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MessageVisibility {
     Visible,
     Hidden,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MessageRole {
     System,
     User,
@@ -216,7 +222,7 @@ impl MessageRole {
 pub type ContentBlock = MessageBlock<String>;
 
 /// Block shape shared by canonical messages and sparse streaming drafts.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MessageBlock<T = String> {
     Text(T),
     Thinking(T),
@@ -290,9 +296,7 @@ impl<T> MessageBlock<T> {
 /// Producer-reported wall-clock instant at which the message was created,
 /// Unix epoch milliseconds. Distinct from local observation order and from the
 /// saved entry's append timestamp.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MessageTimestamp(u64);
 
@@ -316,7 +320,7 @@ pub enum MessageDuration {
 
 /// Source-validated boundary of the context being compacted. Equal summary
 /// prose alone cannot identify an operation across live/history observations.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionBoundary {
     pub first_kept_entry_id: String,
     pub tokens_before: u64,
@@ -324,7 +328,7 @@ pub struct CompactionBoundary {
 
 /// How a saved message may replace a live projection. Native record tags are
 /// interpreted by the source adapter, never by the generic conversation reducer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HistoryReconciliation {
     /// Ordinary messages require complete original-source equality.
     #[default]
@@ -336,7 +340,7 @@ pub enum HistoryReconciliation {
 
 /// An immutable message version shared by history, snapshots and presentation.
 /// Mutating a cloned message isolates that version through copy-on-write.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NormalizedMessage(Arc<MessageData>);
 
@@ -346,7 +350,7 @@ impl PartialEq for NormalizedMessage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MessageData {
     /// Stable committed source entry identity, assigned by the source adapter.
@@ -361,7 +365,7 @@ pub struct MessageData {
     pub observation_sequence: Option<u64>,
     /// First appearance of sparse content slots within this message.
     #[serde(with = "crate::numeric_map")]
-    pub block_sequences: std::collections::BTreeMap<usize, u64>,
+    pub block_sequences: BTreeMap<usize, u64>,
     pub model_identity: Option<(String, Option<String>)>,
     /// Source-reported creation instant; absent when the producer omitted it or
     /// sent a value that is not a nonnegative safe integer.
@@ -373,7 +377,7 @@ pub struct MessageData {
     pub compaction_boundary: Option<CompactionBoundary>,
     pub role: MessageRole,
     /// Source-reported lifecycle; absence is unknown, never inferred from role.
-    pub state: Option<super::activity::ActivityState>,
+    pub state: Option<ActivityState>,
     /// Source-declared context/annotation, not a conversational action boundary.
     pub annotation: bool,
     /// Whether normalized text represents real user content eligible for a
@@ -384,11 +388,11 @@ pub struct MessageData {
     pub blocks: Vec<ContentBlock>,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,
-    pub tool_presentations: std::collections::BTreeMap<String, super::tool::ToolPresentation>,
-    pub result_presentation: Option<super::tool::ToolPresentation>,
+    pub tool_presentations: BTreeMap<String, ToolPresentation>,
+    pub result_presentation: Option<ToolPresentation>,
     /// Adapter-validated original text-block offsets, never execution receipts.
     #[serde(with = "wire_serde::execution_ranges")]
-    pub execution_ranges: std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>,
+    pub execution_ranges: BTreeMap<usize, Vec<Range<usize>>>,
     pub is_error: bool,
     /// Explicit terminal failure marker for an adapter that cannot recover
     /// its body. Kept local to the reducer; this is not a canonical receipt.
@@ -409,8 +413,8 @@ pub struct MessageData {
     pub command: Option<String>,
     /// Source-adapter proof; opaque JSON is never reinterpreted by consumers.
     pub coverage: PayloadCoverage,
-    pub detached_tool: Option<super::activity::ToolActivityProjection>,
-    pub detached_custom: Option<Vec<super::activity::DetachedActivitySnapshot>>,
+    pub detached_tool: Option<ToolActivityProjection>,
+    pub detached_custom: Option<Vec<DetachedActivitySnapshot>>,
 }
 
 impl Deref for NormalizedMessage {

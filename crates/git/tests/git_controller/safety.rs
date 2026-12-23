@@ -1,4 +1,7 @@
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use octarium_api::{
     error::ErrorCode,
@@ -139,7 +142,7 @@ fn worktree_destination_must_be_new_and_branch_names_cannot_inject_flags() {
     let before = git(&repo.root, &["show-ref"]);
     for path in [
         repo.root.clone(),
-        std::path::PathBuf::from("relative"),
+        PathBuf::from("relative"),
         repo.temp.path().join("../escape"),
     ] {
         assert!(

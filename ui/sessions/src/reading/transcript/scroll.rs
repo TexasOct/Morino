@@ -17,12 +17,11 @@ use std::{
 use nsh_core::prelude::{Point, Points};
 use octarium_ui_kit::style::space;
 
-use super::HistoryLoad;
-use super::paging::{
-    self, EdgeAnchor, FailureScope, PageDirection, Prepend, ScrollGeometry, UpwardBurst,
+use super::{
+    HistoryLoad,
+    paging::{self, EdgeAnchor, FailureScope, PageDirection, Prepend, ScrollGeometry, UpwardBurst},
 };
 
-const FOLLOW_END_THRESHOLD: f32 = 24.0;
 const USER_INPUT_GRACE: Duration = Duration::from_millis(250);
 const COASTING_STEP_GRACE: Duration = Duration::from_millis(120);
 const COASTING_IDLE_TIMEOUT: Duration = Duration::from_millis(150);
@@ -159,6 +158,7 @@ impl TailScroll {
 #[derive(Clone, Default)]
 struct ScrollPhase {
     coasting: bool,
+    gesture_end_offset: Option<f32>,
     dragging: bool,
     gesture: u64,
     last_user_input_at: Option<Instant>,
@@ -214,6 +214,7 @@ impl ScrollPhase {
     }
 
     fn interrupted(&mut self) {
+        self.gesture_end_offset = None;
         self.dragging = false;
         self.coasting = false;
     }
@@ -454,6 +455,9 @@ impl ScrollController {
 
     pub(super) fn drag_start(&mut self, now: Instant) {
         self.phase.drag_start(now);
+        self.phase.gesture_end_offset = self
+            .geometry
+            .map(|size| (size.content.height.0 - size.viewport.height.0).max(0.0));
         self.cancel_tail();
         self.clear_disclosure_hold();
         self.reset_anchor_attempts();
@@ -846,12 +850,17 @@ impl ScrollController {
         let content_delta = previous_geometry.map_or(0.0, |previous| {
             geometry.content.height.0 - previous.content.height.0
         });
-        // A coasting reader who is still following has not sent an upward
-        // wheel/key input (that pauses follow immediately). An upward offset
-        // move here is the platform's rebound or compensation returning from
-        // past the end, not a reader leaving the tail.
-        let platform_rebound =
-            self.phase.coasting && !self.phase.dragging && delta_y < 0.0 && env.following;
+        // Touch offsets can first arrive after release. Only treat motion
+        // back toward the original end as a rebound. Crossing that edge
+        // into older messages is a swipe, even while coasting.
+        let platform_rebound = self.phase.coasting
+            && !self.phase.dragging
+            && delta_y < 0.0
+            && env.following
+            && self
+                .phase
+                .gesture_end_offset
+                .is_some_and(|end| old_offset.y.0 > end && offset.y.0 >= end - space::XS);
         let now_at_start = offset.y.0 <= (geometry.viewport.height.0 * 0.75).max(space::LG * 4.0);
         // A revision this reader did not ask for replaced rows under it: the
         // following offset report is NSH re-pinning them, not the reader moving
@@ -871,7 +880,17 @@ impl ScrollController {
         } else if offset.y.0 > old_offset.y.0 || !now_at_start {
             self.window.spliced_underneath = false;
         }
-        let (mut tail, auto_tail_report, retry_tail) = if can_follow {
+        let (mut tail, auto_tail_report, retry_tail) = if can_follow
+            && tail_was_active
+            && same_geometry
+            && old_offset == offset
+            && remaining > space::XS
+            && !explicit_user_input
+        {
+            // An identical callback is neither a landing nor a new measurement.
+            // Keep the outstanding command without spending a retry.
+            (self.tail, true, false)
+        } else if can_follow {
             let end = (geometry.content.height.0 - geometry.viewport.height.0).max(0.0);
             let extent_changed_at_end = previous_geometry.is_some_and(|previous| {
                 let previous_end =
@@ -899,11 +918,10 @@ impl ScrollController {
         let retry_tail = retry_tail && tail_auto;
         self.tail = tail;
         self.clear_tail_if_idle();
-        if retry_tail
-            && !explicit_user_input
-            && let Some(command) = self.request_tail(env, true)
-        {
-            outcome.commands.push(command);
+        // Continue the same measured landing. A forced request would restart
+        // Settling at retry zero and override the active gesture guards.
+        if retry_tail && self.can_tail(env, env.now) {
+            outcome.commands.push(ScrollCommand::ToEnd);
         }
         let before_splice = pending_page
             .zip(env.cache_revision)
@@ -976,13 +994,12 @@ impl ScrollController {
             } else if remaining > space::XS && env.following {
                 outcome.follow = Some(false);
             }
-        } else if (retry_tail
-            || (!tail_auto
-                && !same_geometry
-                && remaining > space::XS
-                && can_follow
-                && !user_moved
-                && !explicit_user_input))
+        } else if !tail_auto
+            && !same_geometry
+            && remaining > space::XS
+            && can_follow
+            && !user_moved
+            && !explicit_user_input
             && let Some(command) = self.request_tail(env, false)
         {
             outcome.commands.push(command);
@@ -990,47 +1007,18 @@ impl ScrollController {
         if old_offset != offset {
             let was_following = env.following;
             if user_moved {
-                let following = if offset.y.0 < old_offset.y.0 {
-                    let should_pause =
-                        should_pause_follow_on_upward_move(user_moved, self.programmatic.get());
-                    if should_pause {
-                        was_following && remaining <= FOLLOW_END_THRESHOLD
-                    } else {
-                        was_following
-                    }
+                // Use the same end tolerance as layout and scroll_end. A wider
+                // follow region would pull a reader back after a small move.
+                let following = if offset.y.0 < old_offset.y.0
+                    && should_pause_follow_on_upward_move(user_moved, self.programmatic.get())
+                {
+                    was_following && self.at_latest
                 } else {
-                    was_following || (!env.detached && remaining <= FOLLOW_END_THRESHOLD)
+                    was_following || (!env.detached && self.at_latest)
                 };
                 if following != was_following {
                     outcome.follow = Some(following);
-                    if following {
-                        let mut tail_env = *env;
-                        tail_env.following = true;
-                        if let Some(command) = self.request_tail(&tail_env, false) {
-                            outcome.commands.push(command);
-                        }
-                    }
-                } else if was_following
-                    && offset.y.0 < old_offset.y.0
-                    && remaining > space::XS
-                    && !explicit_user_input
-                    && !env.detached
-                    && self.window.pending_page.is_none()
-                    && !self.disclosure_held(env.now)
-                    && let Some(command) = self.request_tail(env, false)
-                {
-                    outcome.commands.push(command);
                 }
-            } else if was_following
-                && offset.y.0 < old_offset.y.0
-                && remaining > space::XS
-                && !explicit_user_input
-                && !env.detached
-                && self.window.pending_page.is_none()
-                && !self.disclosure_held(env.now)
-                && let Some(command) = self.request_tail(env, false)
-            {
-                outcome.commands.push(command);
             }
             outcome.report_viewport = true;
         }
@@ -1124,11 +1112,11 @@ pub(super) fn disclosure_scroll_target(actual: f32, pending: f32, delta: f32) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use nsh_core::prelude::*;
-
     use octarium_domain::session::message::MessageRole;
     use octarium_ui_message::rows::RowId;
+
+    use super::*;
 
     fn row_ids() -> (RowId, RowId) {
         let rows = crate::test_transcript::projected_with_roles(
@@ -1203,6 +1191,72 @@ mod tests {
             controller.on_rows_mutated(&env, true),
             Some(ScrollCommand::ToEnd)
         ));
+    }
+
+    #[test]
+    fn unchanged_scroll_reports_do_not_reissue_a_pending_pin() {
+        let env = env_at(Instant::now(), true);
+        let mut controller = ScrollController::new(0);
+        controller.on_scroll(&env, offset(600.0), geometry(1000.0, 400.0));
+        let size = geometry(1040.0, 400.0);
+        assert_eq!(
+            controller
+                .on_scroll(&env, offset(600.0), size)
+                .commands
+                .len(),
+            1
+        );
+        for _ in 0..10 {
+            assert!(
+                controller
+                    .on_scroll(&env, offset(600.0), size)
+                    .commands
+                    .is_empty()
+            );
+            assert!(controller.on_layout(&env).is_none());
+        }
+    }
+
+    #[test]
+    fn reading_just_above_the_end_stays_put_until_the_actual_end() {
+        let now = Instant::now();
+        let mut env = env_at(now, true);
+        let mut controller = ScrollController::new(0);
+        let size = geometry(1000.0, 400.0);
+        controller.on_scroll(&env, offset(600.0), size);
+        let step = controller.on_scroll(&env, offset(588.0), size);
+        assert!(step.commands.is_empty());
+        assert_eq!(step.follow, Some(false));
+        env.following = false;
+        for y in [580.0, 588.0, 590.0, 588.0] {
+            let step = controller.on_scroll(&env, offset(y), size);
+            assert!(step.commands.is_empty());
+            assert!(step.follow.is_none());
+            assert!(controller.scroll_end(&env).is_none());
+            assert!(controller.on_layout(&env).is_none());
+        }
+        let landed = controller.on_scroll(&env, offset(600.0), size);
+        assert_eq!(landed.follow, Some(true));
+        assert!(landed.commands.is_empty());
+    }
+
+    #[test]
+    fn measured_tail_retries_keep_their_budget_across_command_dispatch() {
+        let env = env_at(Instant::now(), true);
+        let mut controller = ScrollController::new(0);
+        controller.on_scroll(&env, offset(600.0), geometry(1000.0, 400.0));
+        assert!(controller.on_rows_mutated(&env, true).is_some());
+        for step in 1..=10 {
+            let shrink = step as f32 * 8.0;
+            let outcome = controller.on_scroll(
+                &env,
+                offset(560.0 - shrink),
+                geometry(1000.0 - shrink, 400.0),
+            );
+            assert_eq!(outcome.commands.len(), usize::from(step <= 4));
+            assert!(outcome.follow.is_none());
+            assert!(controller.on_layout(&env).is_none());
+        }
     }
 
     #[test]
@@ -1440,6 +1494,30 @@ mod tests {
         let outcome = controller.on_scroll(&spliced, offset(200.0), geometry(1000.0, 400.0));
         assert!(outcome.invalidate_navigation);
         assert!(!controller.spliced_underneath());
+    }
+
+    #[test]
+    fn touch_swipe_away_from_tail_can_first_arrive_during_momentum() {
+        let now = Instant::now();
+        let mut env = env_at(now, true);
+        let mut controller = ScrollController::new(0);
+        let size = geometry(1000.0, 400.0);
+        controller.on_scroll(&env, offset(600.0), size);
+        controller.drag_start(now);
+        controller.drag_end(now);
+        controller.momentum_start(now);
+        let step = controller.on_scroll(&env, offset(588.0), size);
+        assert_eq!(step.follow, Some(false));
+        env.following = false;
+        assert!(
+            controller
+                .on_scroll(&env, offset(514.0), size)
+                .commands
+                .is_empty()
+        );
+        controller.momentum_end(now);
+        assert!(controller.scroll_end(&env).is_none());
+        assert!(controller.on_rows_mutated(&env, true).is_none());
     }
 
     #[test]

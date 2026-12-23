@@ -1,22 +1,29 @@
 //! Original API observers for the runtime host's single unsent prompt slot.
 use std::time::Instant;
 
+use octarium_agent_protocol::{AgentRuntimeHost, PromptDelivery, SessionIntent, SettingsDiscovery};
 use octarium_api::{
     BackendError, CommandResult, ErrorCode,
     commands::{DeliveryReceipt, PromptMode},
-    identity::SessionKey,
+    identity::{RequestId, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
 };
+use octarium_domain::{
+    DiagnosticOrigin, SessionId,
+    session::{PromptImage, event::SessionEvent, presentation::ClosePhase},
+};
+use octarium_sessions::{
+    SettingsFailureKind,
+    service::{
+        CaptureAttemptError, ExecutionFeedback, PromptFailure, RuntimeOwnership, START_TIMEOUT,
+    },
+};
+use octarium_telemetry::PROMPT_SUPERSEDED;
 
 use super::{composer_for, feedback_error};
-use crate::backend::lifecycle::session_error;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use crate::sessions::service::ExecutionFeedback;
-use crate::sessions::service::PromptFailure;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::session::presentation::ClosePhase;
+use crate::backend::{
+    LocalBackendWorker, lifecycle::session_error, queue::completion::CommandCompletion,
+};
 
 mod naming;
 pub(in crate::backend) use naming::{NativePromptNaming, PromptNamingCandidate};
@@ -47,7 +54,7 @@ struct PromptBootstrap {
     history: Option<(String, bool)>,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn bind_prompt_bootstrap(
         &mut self,
         id: &SessionId,
@@ -82,9 +89,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         context: u64,
         request: &str,
-        command: &octarium_agent_protocol::SessionIntent,
+        command: &SessionIntent,
     ) {
-        let octarium_agent_protocol::SessionIntent::ReadHistory { anchor } = command else {
+        let SessionIntent::ReadHistory { anchor } = command else {
             return;
         };
         let Some(slot) = self.state.sessions.prompts.get_mut(id) else {
@@ -179,9 +186,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.get_mut(id) else {
             return;
         };
-        resource.apply_session_event(octarium_domain::session::event::SessionEvent::Diagnostic {
+        resource.apply_session_event(SessionEvent::Diagnostic {
             message,
-            origin: crate::domain::DiagnosticOrigin::Unspecified,
+            origin: DiagnosticOrigin::Unspecified,
         });
     }
 
@@ -191,7 +198,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn pending_prompt_outcome(
         &self,
-        request: &octarium_api::identity::RequestId,
+        request: &RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .sessions
@@ -217,7 +224,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: SessionKey,
         text: String,
-        images: Vec<octarium_domain::session::PromptImage>,
+        images: Vec<PromptImage>,
         mode: PromptMode,
         completion: CommandCompletion,
     ) {
@@ -274,16 +281,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ))
             } else {
                 let delivery = match mode {
-                    PromptMode::Prompt => octarium_agent_protocol::PromptDelivery::Now,
-                    PromptMode::Steer => octarium_agent_protocol::PromptDelivery::Steer,
-                    PromptMode::FollowUp => octarium_agent_protocol::PromptDelivery::FollowUp,
+                    PromptMode::Prompt => PromptDelivery::Now,
+                    PromptMode::Steer => PromptDelivery::Steer,
+                    PromptMode::FollowUp => PromptDelivery::FollowUp,
                 };
                 self.state
                     .services
                     .runtime
                     .validate_intent(
                         &key.session,
-                        &octarium_agent_protocol::SessionIntent::Prompt {
+                        &SessionIntent::Prompt {
                             text: text.clone(),
                             images: Vec::new(),
                             delivery,
@@ -308,7 +315,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.lock_draft_agent(&key);
         // The display label belongs to this exact unsent slot; a superseded
         // predecessor withdraws its own label before the replacement is noted.
-        let command = crate::sessions::resource::command_name(&text).map(str::to_owned);
+        let command = octarium_sessions::resource::command_name(&text).map(str::to_owned);
         let (queue, composer) = composer_for(mode);
         self.state.services.runtime.hold_prompt_with_images(
             &key.session,
@@ -409,7 +416,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 bootstrap: None,
                 deadline: retirement
                     .or(draining)
-                    .map(|_| Instant::now() + crate::sessions::service::START_TIMEOUT),
+                    .map(|_| Instant::now() + START_TIMEOUT),
                 observers: vec![],
             })
             .observers
@@ -484,8 +491,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 slot.queue_source = None;
                 slot.bootstrap = None;
                 slot.reads_required = true;
-                slot.deadline
-                    .get_or_insert(Instant::now() + crate::sessions::service::START_TIMEOUT);
+                slot.deadline.get_or_insert(Instant::now() + START_TIMEOUT);
                 continue;
             }
             let slot = &self.state.sessions.prompts[&id];
@@ -592,16 +598,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match self.state.services.runtime.generation(&id) {
                     Some(current) if current == generation => {
                         match self.state.services.runtime.classify_ownership(&id) {
-                            Ok((crate::sessions::service::RuntimeOwnership::Draining(_), _))
-                            | Err(crate::sessions::service::CaptureAttemptError::MutexWouldBlock) =>
-                            {
+                            Ok((RuntimeOwnership::Draining(_), _))
+                            | Err(CaptureAttemptError::MutexWouldBlock) => {
                                 let _ = self.state.services.runtime.request_poll();
                                 continue;
                             }
-                            Ok((
-                                crate::sessions::service::RuntimeOwnership::Replaced { .. },
-                                _,
-                            )) => {
+                            Ok((RuntimeOwnership::Replaced { .. }, _)) => {
                                 self.reject_prompt(
                                     &id,
                                     ErrorCode::StaleGeneration,
@@ -609,7 +611,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 );
                                 continue;
                             }
-                            Ok((crate::sessions::service::RuntimeOwnership::Uncertain(_), _)) => {
+                            Ok((RuntimeOwnership::Uncertain(_), _)) => {
                                 self.reject_prompt(
                                     &id,
                                     ErrorCode::NotRunning,
@@ -704,10 +706,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .services
                 .runtime
                 .session_profile(&id)
-                .is_some_and(|profile| {
-                    profile.settings_discovery()
-                        == octarium_agent_protocol::SettingsDiscovery::Session
-                });
+                .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session);
             let bootstrap = if !session_discovery {
                 None
             } else if generation.is_none() {
@@ -747,8 +746,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             slot.queue_source = Some(queue_source);
             slot.generation = generation;
             slot.bootstrap = bootstrap;
-            slot.deadline
-                .get_or_insert(now + crate::sessions::service::START_TIMEOUT);
+            slot.deadline.get_or_insert(now + START_TIMEOUT);
             self.state
                 .services
                 .runtime
@@ -832,12 +830,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.reject_prompt_error(&id, error.clone());
                 if diagnose {
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
-                        resource.apply_session_event(
-                            octarium_domain::session::event::SessionEvent::Diagnostic {
-                                message: error.detail.clone(),
-                                origin: crate::domain::DiagnosticOrigin::Unspecified,
-                            },
-                        );
+                        resource.apply_session_event(SessionEvent::Diagnostic {
+                            message: error.detail.clone(),
+                            origin: DiagnosticOrigin::Unspecified,
+                        });
                     }
                     let _ = self.publish_session(&id);
                 }
@@ -908,14 +904,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if superseded && won && completion.observe_once() {
             if let Some(logger) = self.state.services.runtime.logger() {
                 logger.emit(
-                    &crate::instrumentation::PROMPT_SUPERSEDED,
-                    &crate::instrumentation::request_context(logger, completion.id()),
+                    &PROMPT_SUPERSEDED,
+                    &octarium_telemetry::request_context(logger, completion.id()),
                     |f| {
                         f.label("reason", "superseded");
                         f.label("effect", "none");
                         f.label("phase", "transport_admission");
                         f.label("operation", completion.operation());
-                        f.label("result", crate::instrumentation::result_kind(&result));
+                        f.label("result", octarium_telemetry::result_kind(&result));
                         if let Some(duration) = completion.take_duration() {
                             f.unsigned(
                                 "duration_ms",

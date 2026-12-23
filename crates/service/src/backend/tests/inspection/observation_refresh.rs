@@ -2,11 +2,14 @@
 
 use std::time::Instant;
 
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::{BackendError, CommandResult, identity::RuntimeLease};
+use octarium_pi::process::RuntimeEventKind;
+use serde_json::Value;
 
 use super::*;
 
-fn snapshot(owner: &str, epoch: &str, revision: u64) -> serde_json::Value {
+fn snapshot(owner: &str, epoch: &str, revision: u64) -> Value {
     serde_json::json!({
         "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":owner,
         "epoch":epoch, "revision":revision,
@@ -16,18 +19,16 @@ fn snapshot(owner: &str, epoch: &str, revision: u64) -> serde_json::Value {
     })
 }
 
-fn publish(h: &mut Harness, lease: &RuntimeLease, snapshot: Option<serde_json::Value>) {
+fn publish(h: &mut Harness, lease: &RuntimeLease, snapshot: Option<Value>) {
     let lines = snapshot.map(|snapshot| vec![format!("MORINO_SUBAGENTS_JSON:{snapshot}")]);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
-            serde_json::json!({
-                "type":"extension_ui_request", "method":"setWidget",
-                "widgetKey":"octarium-subagents", "widgetLines":lines,
-            }),
-        )),
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({
+            "type":"extension_ui_request", "method":"setWidget",
+            "widgetKey":"octarium-subagents", "widgetLines":lines,
+        }))),
     });
     h.drain_runtime();
 }

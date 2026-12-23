@@ -10,7 +10,6 @@ use octarium_sync::PoisonExt;
 use octarium_wire::error::{WireBackendError, WireErrorCode};
 
 use super::DaemonState;
-
 use crate::backend::files::create::{DirectoryCapture, inspect};
 
 struct FileMutation<'a> {
@@ -118,19 +117,29 @@ impl DaemonState {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     use octarium_api::files::operations::FileOperationRefusal;
-    use octarium_api::files::operations::{FileCreateKind, FileOperationId, FileOperationStatus};
+    use octarium_api::{
+        BackendId, Command,
+        files::operations::{FileCreateKind, FileOperationId, FileOperationStatus},
+    };
+    use octarium_host::StartupConfig;
+    use octarium_protocol::Epoch;
     use octarium_wire::catalog::WireWorkspacePoll;
 
     use super::*;
+    use crate::backend::host::Host;
 
     mod wire {
         //! Exercise the real named dispatcher and strict typed DTOs over the real store.
         use octarium_protocol::{OperationName, OperationRequest, Outcome, RequestId};
         use octarium_wire::{WIRE_SCHEMA_VERSION, files::create::*};
+        use serde_json::Value;
 
         use super::*;
 
@@ -159,7 +168,7 @@ mod tests {
         fn answer_json(
             state: &DaemonState,
             origin: u64,
-            arguments: serde_json::Value,
+            arguments: Value,
         ) -> Result<WireFileCreateReply, String> {
             let request = OperationRequest {
                 id: RequestId::new(state.info().backend_id.clone(), state.info().epoch, 1),
@@ -389,7 +398,7 @@ mod tests {
                 },
             )
             .unwrap();
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             assert!(matches!(
                 reply.value,
                 WireFileCreateValue::Original {
@@ -403,9 +412,9 @@ mod tests {
                     ..
                 }
             ));
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             assert!(!dir.path().join("project/folder").exists());
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 assert!(matches!(
                     reply.value,
@@ -663,7 +672,7 @@ mod tests {
                 ),
             )
             .unwrap();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             assert!(matches!(
                 receipt.status,
@@ -671,7 +680,7 @@ mod tests {
             ));
             assert!(dir.path().join("project/folder").is_dir());
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             assert!(matches!(
                 receipt.status,
@@ -695,8 +704,8 @@ mod tests {
             state.workspaces.lock().unwrap()[&workspace].active_file_creates,
             1
         );
-        let called = std::cell::Cell::new(false);
-        let command = octarium_api::Command::PrepareWorkspaceRelease {
+        let called = Cell::new(false);
+        let command = Command::PrepareWorkspaceRelease {
             workspace: workspace.clone(),
         };
         let result = state.admit_command(&workspace, &command, || {
@@ -747,12 +756,12 @@ mod tests {
         drop(state);
         // Same activated backend, new service epoch; no acquired workspace or root
         // reconstruction is involved in asking about the original durable record.
-        let host = crate::backend::host::Host::open(
-            octarium_host::StartupConfig {
+        let host = Host::open(
+            StartupConfig {
                 session_root_override: Some(dir.path().join("sessions")),
-                metadata_path: dir.path().join("metadata.json"),
+                data_dir: dir.path().to_path_buf(),
             },
-            octarium_protocol::Epoch(2),
+            Epoch(2),
             crate::agents::fixture_dependencies(),
         )
         .unwrap();
@@ -765,7 +774,7 @@ mod tests {
             Some(receipt)
         );
         let mut foreign = key;
-        foreign.backend = octarium_api::BackendId::parse("foreign-backend").unwrap();
+        foreign.backend = BackendId::parse("foreign-backend").unwrap();
         assert_eq!(
             reopened.inspect_file_operation(&foreign).unwrap_err().code,
             WireErrorCode::WrongBackend

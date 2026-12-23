@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use octarium_api::{self as api, BackendError, RequestHandle};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -9,12 +13,8 @@ struct FileState {
     bytes: Vec<u8>,
 }
 
-fn file_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, FileState> {
-    fn visit(
-        root: &Path,
-        directory: &Path,
-        files: &mut std::collections::BTreeMap<PathBuf, FileState>,
-    ) {
+fn file_tree(root: &Path) -> BTreeMap<PathBuf, FileState> {
+    fn visit(root: &Path, directory: &Path, files: &mut BTreeMap<PathBuf, FileState>) {
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
             let metadata = fs::symlink_metadata(&path).unwrap();
@@ -36,7 +36,7 @@ fn file_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, FileState> {
             }
         }
     }
-    let mut files = std::collections::BTreeMap::new();
+    let mut files = BTreeMap::new();
     visit(root, root, &mut files);
     files
 }
@@ -63,7 +63,7 @@ fn join_captured_jobs(h: &Harness) -> usize {
     count
 }
 
-fn finish_preview(h: &mut Harness, query: &octarium_api::RequestHandle<QueryResult>) {
+fn finish_preview(h: &mut Harness, query: &RequestHandle<QueryResult>) {
     h.worker.inner.run_once();
     assert!(matches!(query.try_poll().unwrap(), RequestPoll::Pending));
     assert!(
@@ -87,7 +87,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     let mut h = harness();
     let key = h.session_key("preview-雪");
     let (source, bytes) = h.saved_fixture(&key.session.0);
-    let raw: Vec<serde_json::Value> = std::str::from_utf8(&bytes)
+    let raw: Vec<Value> = std::str::from_utf8(&bytes)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -144,14 +144,14 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     assert_eq!(preview.history.leaf_id.as_deref(), Some("tail"));
     assert_eq!(
         preview.recorded.model,
-        Some(octarium_api::commands::ModelChoice {
+        Some(api::commands::ModelChoice {
             provider: "p".into(),
             id: "a".into()
         }),
     );
     assert_eq!(
         preview.recorded.thinking,
-        Some(octarium_api::commands::ThinkingChoice("high".into())),
+        Some(api::commands::ThinkingChoice("high".into())),
     );
     assert!(preview.recorded.has_messages);
     assert!(preview.recorded.preceding_model_change.is_none());
@@ -187,7 +187,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
                 2
             ),
             TimelineItem::HistoryMessage({
-                let mut message = crate::pi::protocol::normalize_message(
+                let mut message = octarium_pi::protocol::normalize_message(
                     serde_json::json!({"role":"user", "content":"First exact message\nnext line"}),
                 );
                 message.source_entry_id = Some("user".into());
@@ -244,7 +244,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
         matches!(
             actual,
             RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                octarium_api::requests::RetainedOutcome::TransientCompleted,
+                api::requests::RetainedOutcome::TransientCompleted,
             )))
         ),
         "{actual:?}"
@@ -280,7 +280,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     assert_eq!(after.snapshot.cursor, before.snapshot.cursor);
     assert!(matches!(
         before.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        api::SubscriptionPoll::Empty
     ));
     assert_eq!(h.worker.state.services.catalog.sessions, catalog.sessions);
     assert_eq!(
@@ -323,7 +323,7 @@ fn preview_header_refusals_are_typed_and_leave_source_unchanged() {
             "invalid history format version",
         ),
         (
-            Some(serde_json::Value::Null),
+            Some(Value::Null),
             ErrorCode::ReadFailed,
             "invalid history format version",
         ),
@@ -375,7 +375,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&calls);
     let message = "isolated preview reader refused 🦀\nsecond exact line";
-    let policy = crate::sessions::service::HistoryPreviewPolicy::new(
+    let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
         64 * 1024 * 1024,
         Arc::new(move |path, session, bytes| {
             captured
@@ -411,7 +411,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
         *calls.lock().unwrap(),
         vec![(source.canonicalize().unwrap(), key.session, bytes)],
     );
-    let expected = octarium_api::BackendError::new(ErrorCode::ReadFailed, message);
+    let expected = BackendError::new(ErrorCode::ReadFailed, message);
     for _ in 0..2 {
         let observer = h.backend.snapshot_subscribe(vec![], None).unwrap();
         assert!(observer.snapshot.sessions.is_empty());
@@ -425,7 +425,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
         h.worker.inner.run_once();
         let actual = receipt.try_poll().unwrap();
         let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Query(Err(error)),
+            api::requests::RetainedOutcome::Query(Err(error)),
         ))) = actual
         else {
             panic!("missing original refusal: {actual:?}");
@@ -460,8 +460,7 @@ fn preview_cancel_before_execution_retains_the_original_terminal_without_jobs() 
         h.backend.cancel(&id).unwrap(),
         Cancellation::CancelledBeforeExecution
     );
-    let expected =
-        octarium_api::BackendError::new(ErrorCode::Cancelled, "cancelled before execution");
+    let expected = BackendError::new(ErrorCode::Cancelled, "cancelled before execution");
     let actual = query.try_poll().unwrap();
     let RequestPoll::Ready(Err(error)) = actual else {
         panic!("cancellation did not win: {actual:?}");
@@ -475,9 +474,9 @@ fn preview_cancel_before_execution_retains_the_original_terminal_without_jobs() 
         .unwrap();
     h.worker.inner.run_once();
     let actual = receipt.try_poll().unwrap();
-    let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-        octarium_api::requests::RetainedOutcome::Query(Err(error)),
-    ))) = actual
+    let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(api::requests::RetainedOutcome::Query(
+        Err(error),
+    )))) = actual
     else {
         panic!("retained cancellation disagrees: {actual:?}");
     };
@@ -530,7 +529,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         } else {
             64 * 1024 * 1024
         };
-        let policy = crate::sessions::service::HistoryPreviewPolicy::new(
+        let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
             limit,
             Arc::new(move |_, _, _| {
                 captured.fetch_add(1, Ordering::SeqCst);
@@ -632,10 +631,10 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         if matches!(case, Refusal::Budget) {
             assert_eq!(
                 error.limit.as_deref(),
-                Some(&octarium_api::error::LimitExceeded {
+                Some(&api::error::LimitExceeded {
                     actual: source_size,
                     limit,
-                    unit: octarium_api::error::LimitUnit::Bytes,
+                    unit: api::error::LimitUnit::Bytes,
                 })
             );
         }
@@ -650,7 +649,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         let actual = receipt.try_poll().unwrap();
         assert!(
             matches!(actual, RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Query(Err(retained)),
+            api::requests::RetainedOutcome::Query(Err(retained)),
         ))) if retained == error)
         );
         let after = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -669,7 +668,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
 #[test]
 fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_eq!(
-        crate::sessions::service::HistoryPreviewPolicy::default().max_bytes,
+        octarium_sessions::service::HistoryPreviewPolicy::default().max_bytes,
         64 * 1024 * 1024
     );
     let mut h = harness();
@@ -711,7 +710,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
         preview.conversation.timeline,
         vec![
             octarium_domain::session::conversation::TimelineItem::HistoryMessage({
-                let mut message = crate::pi::protocol::normalize_message(message);
+                let mut message = octarium_pi::protocol::normalize_message(message);
                 message.source_entry_id = Some("large-user".into());
                 message
             },),
@@ -740,7 +739,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
 
 #[test]
 fn captured_decoder_policy_owns_body_failures_after_catalog_source_validation() {
-    let policy = crate::sessions::service::HistoryPreviewPolicy::new(
+    let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
         64 * 1024 * 1024,
         Arc::new(|_, _, bytes| {
             assert!(bytes.ends_with(b"malformed body\n"));

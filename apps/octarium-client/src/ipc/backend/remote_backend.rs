@@ -2,18 +2,20 @@
 //! and typed error translation over a live `RemoteClient`.
 
 use std::{
+    num::NonZeroUsize,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::Waker,
     thread,
     time::Duration,
 };
 
 use octarium_api::{
     Backend, BackendError, BackendSnapshot, Cancellation, Capabilities, Command, CommandResult,
-    ErrorCode, Query, QueryResult, RequestHandle, ServiceId, SnapshotSubscription, Wake,
-    WorkspaceKey,
+    ErrorCode, PermissionConsumerRequest, Query, QueryResult, QueueRecoveryConsumer, RequestHandle,
+    RequestId, ServiceId, SnapshotSubscription, Wake, WorkspaceKey,
     events::{BackendEvent, EventWakes, SubscriptionSource},
     identity::{EventCursor, ResourceKey},
     requests::RequestSequence,
@@ -31,6 +33,7 @@ use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{lease::LeaseScope, request::RequestError};
 use octarium_ui_workspace::transport::{
     commands::{Commands, QueuedCommand},
+    permissions::Permissions,
     query_queue::Queries,
     recovery::Recoveries,
 };
@@ -41,6 +44,7 @@ use octarium_wire::{
         WireCancellation, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
     },
 };
+use tokio::{sync::Notify, task::AbortHandle};
 
 use crate::ipc::remote::{
     Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription,
@@ -61,7 +65,7 @@ pub struct RemoteBackend {
     pub(super) observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
-    permission_control: octarium_ui_workspace::transport::permissions::Permissions,
+    permission_control: Permissions,
     recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
@@ -69,7 +73,7 @@ pub struct RemoteBackend {
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
-    bridge: Mutex<Option<tokio::task::AbortHandle>>,
+    bridge: Mutex<Option<AbortHandle>>,
 }
 
 impl RemoteBackend {
@@ -108,7 +112,7 @@ impl RemoteBackend {
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
-        let permission_control = octarium_ui_workspace::transport::permissions::Permissions::start(
+        let permission_control = Permissions::start(
             client.requests.clone(),
             workspace.clone(),
             permissions.clone(),
@@ -257,9 +261,7 @@ impl Backend for RemoteBackend {
     }
 
     fn supports_strict_history_anchor(&self) -> bool {
-        self.bootstrap.capabilities.features.iter().any(|feature| {
-            feature == octarium_wire::conversation::FEATURE_HISTORY_PAGE_STRICT_ANCHOR
-        })
+        true
     }
 
     fn permission_consumer(
@@ -283,7 +285,7 @@ impl Backend for RemoteBackend {
         &self,
         workspace: &WorkspaceKey,
         wake: Option<Wake>,
-    ) -> Result<octarium_api::PermissionConsumerRequest, BackendError> {
+    ) -> Result<PermissionConsumerRequest, BackendError> {
         if WireWorkspaceKey::from(workspace) != self.wire_workspace {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -343,7 +345,7 @@ impl Backend for RemoteBackend {
     fn queue_recovery_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+    ) -> Result<QueueRecoveryConsumer, BackendError> {
         let commands = self.commands.clone();
         self.recovery_control.acquire(
             workspace,
@@ -380,19 +382,6 @@ impl Backend for RemoteBackend {
     }
 
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
-        if matches!(
-            &query,
-            Query::SessionHistoryPage {
-                strict_anchor: true,
-                ..
-            }
-        ) && !self.supports_strict_history_anchor()
-        {
-            return Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "daemon does not support strict history anchors",
-            ));
-        }
         self.queries.submit(query)
     }
 
@@ -422,7 +411,7 @@ impl Backend for RemoteBackend {
         let capacity = self
             .capabilities
             .subscription_capacity
-            .max(std::num::NonZeroUsize::MIN);
+            .max(NonZeroUsize::MIN);
         // Snapshot capture and listener registration share the publication
         // barrier. Only in-memory commits hold this lock: resubscribe RPCs
         // and observer wakes run outside it, preserving local bootstrap.
@@ -446,7 +435,7 @@ impl Backend for RemoteBackend {
         })
     }
 
-    fn cancel(&self, id: &octarium_api::RequestId) -> Result<Cancellation, BackendError> {
+    fn cancel(&self, id: &RequestId) -> Result<Cancellation, BackendError> {
         self.service.validate_request(id)?;
         let reply = self
             .client
@@ -476,13 +465,10 @@ pub(super) fn apply_event(
     match event {
         WireSubscriptionEventBody::MemberObservation { .. }
         | WireSubscriptionEventBody::GitOverviewObservation { .. }
-        | WireSubscriptionEventBody::SessionDetailObservation { .. } => Err(BackendError::new(
+        | WireSubscriptionEventBody::SessionDetailObservation { .. }
+        | WireSubscriptionEventBody::SurfaceSnapshot(_) => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "typed observation on a workspace subscription",
-        )),
-        WireSubscriptionEventBody::SessionMetadataChanged { .. } => Err(BackendError::new(
-            ErrorCode::InvalidInput,
-            "metadata cannot replace canonical session state",
         )),
         WireSubscriptionEventBody::RegistryChanged { registry } => {
             let registry = registry.to_api().map_err(|error| error.to_api())?;
@@ -557,7 +543,7 @@ pub(super) fn apply_event(
     }
 }
 
-struct EventBridgeWake(Arc<tokio::sync::Notify>);
+struct EventBridgeWake(Arc<Notify>);
 
 impl std::task::Wake for EventBridgeWake {
     fn wake(self: Arc<Self>) {
@@ -582,8 +568,8 @@ pub(super) async fn event_loop_async(
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     output_scope: Arc<LeaseScope>,
 ) {
-    let notify = Arc::new(tokio::sync::Notify::new());
-    let waker = std::task::Waker::from(Arc::new(EventBridgeWake(notify.clone())));
+    let notify = Arc::new(Notify::new());
+    let waker = Waker::from(Arc::new(EventBridgeWake(notify.clone())));
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -659,11 +645,44 @@ pub(super) async fn event_loop_async(
                 continue;
             }
             Dequeue::NeedRefresh(min_rev) | Dequeue::Resync(min_rev) => {
-                let mut sub = subscription.lock().await;
-                let refreshed = refresh_snapshot_locked_async(
-                    &client, &workspace, &events, &snapshot, &mut sub, min_rev,
-                )
-                .await;
+                const BACKOFF_MS: [u64; 3] = [200, 500, 1000];
+                let mut refreshed = None;
+                for attempt in 0..=BACKOFF_MS.len() {
+                    if stop.load(Ordering::Acquire) || client.closed_reason().is_some() {
+                        break;
+                    }
+                    let mut sub = subscription.lock().await;
+                    let result = refresh_snapshot_locked_async(
+                        &client, &workspace, &events, &snapshot, &mut sub, min_rev,
+                    )
+                    .await;
+                    drop(sub);
+                    let retryable = matches!(
+                        &result,
+                        Err(error)
+                            if matches!(
+                                error.code,
+                                ErrorCode::Busy
+                                    | ErrorCode::Backpressure
+                                    | ErrorCode::QueueFull
+                                    | ErrorCode::DeadlineExceeded
+                            )
+                    );
+                    refreshed = Some(result);
+                    if !retryable {
+                        break;
+                    }
+                    let Some(delay_ms) = BACKOFF_MS.get(attempt).copied() else {
+                        break;
+                    };
+                    if stop.load(Ordering::Acquire) || client.closed_reason().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+                let Some(refreshed) = refreshed else {
+                    continue;
+                };
                 (refreshed, false)
             }
             Dequeue::Closed(reason) => {
@@ -786,12 +805,6 @@ async fn refresh_snapshot_locked_async(
         result => result.map_err(remote_failed)?,
     };
     let fresh = match reply.result {
-        WireSubscribeResult::MetadataSnapshot { .. } => {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "metadata cannot replace a full workspace snapshot",
-            ));
-        }
         WireSubscribeResult::Snapshot { snapshot } => {
             snapshot.to_api().map_err(|error| error.to_api())?
         }
@@ -830,7 +843,6 @@ pub(super) fn all_subscription_resources(
 ) -> Vec<WireSubscriptionResource> {
     vec![
         WireSubscriptionResource::Registry,
-        WireSubscriptionResource::TerminalAgents,
         WireSubscriptionResource::QueueRecoveries,
         WireSubscriptionResource::Workspace(workspace.clone()),
     ]

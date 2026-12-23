@@ -2,7 +2,7 @@
 //! No native identifiers, input contents, per-placement logging or owner retention.
 use std::{
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -47,9 +47,8 @@ static LEDGER: Ledger = Ledger([
 
 fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("MORINO_NATIVE_SURFACE_MEMORY").is_some_and(|v| v == "1")
-    })
+    *ENABLED
+        .get_or_init(|| std::env::var_os("MORINO_NATIVE_SURFACE_MEMORY").is_some_and(|v| v == "1"))
 }
 
 pub(super) fn record(event: Event) {
@@ -59,7 +58,7 @@ pub(super) fn record(event: Event) {
     LEDGER.record(event);
     // Lifecycle only, at most one output per five seconds. Never on draw/placement.
     // A final run() snapshot below flushes transitions inside the last interval.
-    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let Ok(mut last) = LAST.try_lock() else {
         return;
     };

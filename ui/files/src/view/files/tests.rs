@@ -1,12 +1,19 @@
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_ui_kit::occlusion::Occlusion;
+
+use super::{super::FilesFeedback, *};
 mod modern_tests;
-use std::{cell::RefCell, collections::HashMap};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
 
-use super::*;
-use crate::{FilesTreeModel, FilesTreePath, WorkspaceNode, browser::FilesView};
+use crate::{DirectoryEntry, FilesTreeModel, FilesTreePath, browser::FilesView};
 
 mod invalidation;
 mod open;
@@ -47,7 +54,7 @@ pub(super) fn model() -> Model {
     let load = tree.begin_root_load().unwrap();
     tree.apply_loaded(
         &load,
-        vec![WorkspaceNode {
+        vec![DirectoryEntry {
             name: "src".into(),
             relative_path: "src".into(),
             is_directory: true,
@@ -63,15 +70,15 @@ pub(super) fn model() -> Model {
 }
 #[component]
 fn Fixture() -> impl IntoElement {
-    let occlusion = octarium_ui_kit::occlusion::Occlusion::install();
-    provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
+    let occlusion = Occlusion::install();
+    provide_context(FilesFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|messages| messages.borrow_mut().push(message));
     })));
     let model = signal(model());
     MODEL.with(|slot| *slot.borrow_mut() = Some(model));
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
+            SupportedLocale::EnUs,
         ))),
         SignalEquals::Never,
     );
@@ -125,7 +132,7 @@ struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
     parents: HashMap<NodeId, NodeId>,
-    context_hosts: std::collections::HashSet<NodeId>,
+    context_hosts: HashSet<NodeId>,
     texts: HashMap<NodeId, String>,
     accessibility: HashMap<NodeId, nsh_core::Accessibility>,
     keys: Vec<nsh_core::keymap::KeyBinding>,
@@ -170,7 +177,7 @@ impl Mounted {
             core,
             labels: HashMap::new(),
             parents: HashMap::new(),
-            context_hosts: std::collections::HashSet::new(),
+            context_hosts: HashSet::new(),
             texts: HashMap::new(),
             accessibility: HashMap::new(),
             keys: Vec::new(),
@@ -493,7 +500,7 @@ fn cached_rows_are_visible_before_live_tree_and_cannot_dispatch() {
     let mut ui = Mounted::new();
     ui.update(|model| {
         model.update(|model| {
-            model.files.cached_tree = model.files.tree.take().map(std::sync::Arc::new);
+            model.files.cached_tree = model.files.tree.take().map(Arc::new);
             model.files.loading = Some(FilesTreePath::Root);
         });
     });
@@ -618,7 +625,7 @@ fn expanded_tree_scrolls_vertically_instead_of_clipping() {
             tree.apply_loaded(
                 &load,
                 (0..60)
-                    .map(|i| WorkspaceNode {
+                    .map(|i| DirectoryEntry {
                         name: format!("file_{i:02}.rs"),
                         relative_path: format!("file_{i:02}.rs").into(),
                         is_directory: false,

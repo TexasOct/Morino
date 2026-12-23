@@ -5,6 +5,35 @@
 //! File activation opens
 //! the workspace editor, never a session composer.
 
+use std::{cell::RefCell, path::Path, rc::Rc};
+
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
+use octarium_ui_kit::{
+    self as ui_kit,
+    design::FeedbackLevel,
+    style::{
+        self, ColorRole,
+        dimension::{
+            FILE_TREE_ICON, FILE_TREE_INSET_X, FILE_TREE_ROW_HEIGHT, MOBILE_ICON_MD,
+            MOBILE_ROW_HEIGHT,
+        },
+        space,
+        weight::SELECTED_ROW,
+    },
+};
+use octarium_ui_surface::plugin::LinkPhase;
+
+use super::{FilesFeedback, FilesLinkState, FilesModel};
+use crate::{
+    DirectoryFailure, FilesTreePath, TreeProjectionKey,
+    browser::{FilesAction, FilesIntent, FilesScope, FilesView},
+    navigator::projection::{TreeProjectionItem, TreeProjectionKind},
+    style::dimension::FILE_TREE_HIDDEN_OPACITY,
+};
 pub(crate) mod icons;
 mod media;
 mod resources;
@@ -18,24 +47,14 @@ pub mod form;
 pub use dialogs::{CreateCopy, DeleteCopy, DeleteStatus, create_copy, delete_copy, delete_status};
 mod tab;
 pub use tab::{
-    CloseSnapshot, Copy as FileCopy, FileTab, KIND_ID, RenameDraft, RenameStatus, close_summary,
+    CloseSnapshot, FileCopy, FileTab, KIND_ID, RenameDraft, RenameStatus, close_summary,
     file_close_prompt, file_entry_name, rename_caret_end, unsaved_documents, validate_entry_name,
     validate_entry_rename,
 };
 mod toolbar;
 
-use std::rc::Rc;
-
 pub use icons::file_source;
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, space};
-
-use super::FilesModel;
-use crate::{
-    browser::{FilesAction, FilesIntent, FilesScope},
-    navigator::projection::{TreeProjectionItem, TreeProjectionKind},
-};
 
 /// One workspace file tree. The browser belongs to the connection; this surface
 /// only reads its latest projection and submits exact intents. `submit` admits a
@@ -48,7 +67,7 @@ pub fn files_panel(
     open: Open,
     create: Create,
     visible: Memo<bool>,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -56,28 +75,32 @@ pub fn files_panel(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .gap(px(space::XS))
-        .px(px(style::dimension::FILE_TREE_INSET_X))
+        .px(px(FILE_TREE_INSET_X))
         .pb(px(space::SM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.gap(px(space::SM))
+                .px(px(space::MOBILE_PAGE_X))
+                .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+        })
         .style_when(move || !visible.get(), |s| s.hidden())
         .child(contents(model, submit, open, create, copy))
 }
 
 pub type Submit = Rc<dyn Fn(FilesIntent) -> Result<(), UiText>>;
-pub type Open =
-    Rc<dyn Fn(FilesScope, octarium_domain::workspace::WorkspaceFileId) -> Result<(), UiText>>;
+pub type Open = Rc<dyn Fn(FilesScope, WorkspaceFileId) -> Result<(), UiText>>;
 
 /// A lexical tree observation, not directory authority. Capture pins the actual
 /// parent at the daemon; a stale observation must never become a root request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateTarget {
     pub scope: FilesScope,
-    pub key: crate::TreeProjectionKey,
-    pub path: crate::FilesTreePath,
+    pub key: TreeProjectionKey,
+    pub path: FilesTreePath,
     pub kind: TreeProjectionKind,
     pub create_kind: FileCreateKind,
 }
 impl CreateTarget {
-    pub fn current_in(&self, files: &crate::browser::FilesView) -> bool {
+    pub fn current_in(&self, files: &FilesView) -> bool {
         files.scope.as_ref() == Some(&self.scope)
             && (self.create_kind == FileCreateKind::File || files.can_create_directory)
             && files.tree.as_ref().is_some_and(|root| self.matches(root))
@@ -114,8 +137,7 @@ pub type Create = Rc<dyn Fn(CreateTarget, ElementRef) -> Result<(), UiText>>;
 /// Client-owned naming state, mounted in the tree at the captured parent.
 #[derive(Clone)]
 pub struct InlineCreate(pub Rc<InlineCreateSlot>);
-pub type InlineCreateSlot =
-    dyn Fn(Option<(FilesScope, crate::TreeProjectionKey, usize)>) -> AnyElement;
+pub type InlineCreateSlot = dyn Fn(Option<(FilesScope, TreeProjectionKey, usize)>) -> AnyElement;
 
 /// Client-owned inline rename state, replacing the target row in-place at its depth.
 #[derive(Clone)]
@@ -123,22 +145,22 @@ pub struct InlineRename {
     pub active: Rc<InlineRenameActive>,
     pub slot: Rc<InlineRenameSlot>,
 }
-pub type InlineRenameActive = dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> bool;
-pub type InlineRenameSlot = dyn Fn(FilesScope, crate::TreeProjectionKey, usize) -> AnyElement;
+pub type InlineRenameActive = dyn Fn(&FilesScope, &TreeProjectionKey) -> bool;
+pub type InlineRenameSlot = dyn Fn(FilesScope, TreeProjectionKey, usize) -> AnyElement;
 
 fn contents(
     model: Prop<FilesModel>,
     submit: Submit,
     open: Open,
     create: Create,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> impl IntoElement {
-    let feedback = stored(use_context::<super::FilesFeedback>());
+    let feedback = stored(use_context::<FilesFeedback>());
     let refused = move |result: Result<(), UiText>| {
         if let Err(error) = result {
             feedback.with(|feedback| {
                 if let Some(feedback) = feedback {
-                    (feedback.0)(error, octarium_ui_kit::design::FeedbackLevel::Warning);
+                    (feedback.0)(error, FeedbackLevel::Warning);
                 }
             });
         }
@@ -159,7 +181,7 @@ fn contents(
             && model.with(|model| {
                 model.connected()
                     && model.selected().is_some()
-                    && model.files().loading.as_ref() == Some(&crate::FilesTreePath::Root)
+                    && model.files().loading.as_ref() == Some(&FilesTreePath::Root)
             })
     });
     let empty_root = computed(move || {
@@ -184,12 +206,12 @@ fn contents(
         .child(when(
             move || model.with(|model| model.selected().is_some() && !model.connected()),
             {
-                let link_state = use_context::<super::FilesLinkState>();
+                let link_state = use_context::<FilesLinkState>();
                 move || {
                     dynamic(move || {
                         let phase = link_state
                             .map(|state| state.0.get())
-                            .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Disconnected);
+                            .unwrap_or(LinkPhase::Disconnected);
                         let (tone, id) = if phase.is_recovering() {
                             (
                                 ColorRole::Muted,
@@ -200,7 +222,7 @@ fn contents(
                         } else {
                             (ColorRole::Warning, MessageId::ShellNotConnected)
                         };
-                        octarium_ui_kit::surface::pane_notice(tone, move || {
+                        ui_kit::surface::pane_notice(tone, move || {
                             copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
                         })
                     })
@@ -210,7 +232,7 @@ fn contents(
         .child(when(
             move || loading_root.get(),
             move || {
-                octarium_ui_kit::surface::loading_state(move || {
+                ui_kit::surface::loading_state(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileLoadingFolder, &[]))
                 })
             },
@@ -303,7 +325,7 @@ fn contents(
                         .child(when(
                             move || empty_root.get() && !loading_root.get(),
                             move || {
-                                octarium_ui_kit::surface::empty_state(
+                                ui_kit::surface::empty_state(
                                     "folder",
                                     move || {
                                         copy.with(|i18n| {
@@ -321,7 +343,7 @@ fn contents(
 type TreeSource = (FilesScope, Rc<TreeProjectionItem>);
 
 fn tree_source(model: Prop<FilesModel>) -> Memo<Option<TreeSource>> {
-    let previous = std::cell::RefCell::new(None::<TreeSource>);
+    let previous = RefCell::new(None::<TreeSource>);
     computed(move || {
         model.with(|model| {
             let files = model.files();
@@ -410,10 +432,10 @@ type TreeRow = (FilesScope, TreeProjectionItem, usize, bool);
 fn row_copy(item: &TreeProjectionItem) -> (UiText, ColorRole) {
     match &item.kind {
         TreeProjectionKind::Directory => (
-            UiText::verbatim(if item.path == crate::FilesTreePath::Root {
+            UiText::verbatim(if item.path == FilesTreePath::Root {
                 // Presentation only: the absolute backend label never becomes
                 // a relative path or replaces the root's exact intent key.
-                std::path::Path::new(&item.name)
+                Path::new(&item.name)
                     .file_name()
                     .and_then(|name| name.to_str())
                     .filter(|name| !name.is_empty())
@@ -431,9 +453,9 @@ fn row_copy(item: &TreeProjectionItem) -> (UiText, ColorRole) {
         ),
         TreeProjectionKind::Error { error } => (
             match error {
-                crate::WorkspaceError::Denied => UiText::message(MessageId::FileAccessDenied),
-                crate::WorkspaceError::Missing => UiText::message(MessageId::FileFolderNotFound),
-                crate::WorkspaceError::Unreadable(reason) => {
+                DirectoryFailure::Denied => UiText::message(MessageId::FileAccessDenied),
+                DirectoryFailure::Missing => UiText::message(MessageId::FileFolderNotFound),
+                DirectoryFailure::Unreadable(reason) => {
                     UiText::message(MessageId::FileFolderUnreadable)
                         .with_arg("reason", UiValue::Text(reason.clone()))
                 }
@@ -459,7 +481,7 @@ fn tree_row(
     open: Open,
     selected_target: Signal<Option<ResourceTarget>>,
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> impl IntoElement {
     // Only content/state props react. A same-identity row never remounts its command.
     let (scope, item, _, _) = row.get_untracked();
@@ -517,10 +539,10 @@ fn tree_row(
         .items_center()
         .min_w(px(0.0))
         .h(move || {
-            px(if style::is_touch_layout() {
-                style::dimension::MOBILE_TOUCH
+            px(if style::is_mobile_layout() {
+                MOBILE_ROW_HEIGHT
             } else {
-                style::dimension::FILE_TREE_ROW_HEIGHT
+                FILE_TREE_ROW_HEIGHT
             })
         })
         .child(dynamic(move || style::files_tree_guides(row.get().2)))
@@ -541,10 +563,7 @@ fn tree_row(
                         AdaptiveColor::TRANSPARENT
                     }
                 })
-                .style_when(
-                    move || selected.get(),
-                    |s| s.font_weight(style::weight::SELECTED_ROW),
-                )
+                .style_when(move || selected.get(), |s| s.font_weight(SELECTED_ROW))
                 .selected(|style| style.bg(style::color(ColorRole::Selection)))
                 .hover(move |style| {
                     style.bg(move || {
@@ -603,11 +622,9 @@ fn tree_row(
                             FilesAction::Expand
                         });
                     } else if matches!(item.kind, TreeProjectionKind::File) {
-                        let result = octarium_domain::workspace::WorkspaceFileId::new(
-                            item.path.as_relative_path(),
-                        )
-                        .map_err(|error| UiText::verbatim(error.to_string()))
-                        .and_then(|file| open(scope.clone(), file));
+                        let result = WorkspaceFileId::new(item.path.as_relative_path())
+                            .map_err(|error| UiText::verbatim(error.to_string()))
+                            .and_then(|file| open(scope.clone(), file));
                         refused(result);
                     }
                 })
@@ -620,7 +637,7 @@ fn tree_row(
                         let item = row.get().1;
                         if core_folder(&item) {
                             nsh_core::element::ImageSrc::svg_markup(
-                                octarium_ui_kit::icons::markup(if item.expanded {
+                                ui_kit::icons::markup(if item.expanded {
                                     "folder-open"
                                 } else {
                                     "folder"
@@ -631,7 +648,8 @@ fn tree_row(
                             icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
                         }
                     })
-                    .size(px(style::dimension::FILE_TREE_ICON))
+                    .size(px(FILE_TREE_ICON))
+                    .style_when(style::is_touch_layout, |s| s.size(px(MOBILE_ICON_MD)))
                     .text_color(move || {
                         row.with(|row| {
                             style::color(if core_folder(&row.1) {
@@ -664,7 +682,7 @@ fn tree_row(
         )
 }
 
-fn core_folder(item: &crate::navigator::projection::TreeProjectionItem) -> bool {
+fn core_folder(item: &TreeProjectionItem) -> bool {
     !item.is_symlink
         && matches!(item.kind, TreeProjectionKind::Directory)
         && matches!(
@@ -675,7 +693,7 @@ fn core_folder(item: &crate::navigator::projection::TreeProjectionItem) -> bool 
 
 fn dot_entry_opacity(name: &str) -> f32 {
     if name.starts_with('.') {
-        style::dimension::FILE_TREE_HIDDEN_OPACITY
+        FILE_TREE_HIDDEN_OPACITY
     } else {
         1.0
     }
@@ -684,7 +702,7 @@ fn dot_entry_opacity(name: &str) -> f32 {
 fn refresh_available_without_ime(
     model: &FilesModel,
     scope: &FilesScope,
-    key: &crate::TreeProjectionKey,
+    key: &TreeProjectionKey,
 ) -> bool {
     model.connected()
         && model.request() == scope.request
@@ -695,11 +713,7 @@ fn refresh_available_without_ime(
         })
 }
 
-fn refresh_available(
-    model: &FilesModel,
-    scope: &FilesScope,
-    key: &crate::TreeProjectionKey,
-) -> bool {
+fn refresh_available(model: &FilesModel, scope: &FilesScope, key: &TreeProjectionKey) -> bool {
     refresh_available_without_ime(model, scope, key) && !model.files_composing()
 }
 

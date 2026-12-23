@@ -14,6 +14,7 @@
 //! first close reason recorded here.
 use std::{
     collections::{HashMap, VecDeque},
+    io::{BufWriter, Error, ErrorKind},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -24,19 +25,25 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, CodecError, FrameHeader, FrameKind, HistoryData, Limits,
-    OperationResult, Outcome, RequestId, decode_chunk, decode_payload, encode, encode_payload,
-    serialize, split_borrowed,
+    ChannelId, ChunkTarget, CodecError, ErrorBody, FrameHeader, FrameKind, HEADER_BYTES,
+    HistoryData, Limits, OperationResult, Outcome, RequestId, decode_chunk, decode_payload, encode,
+    encode_payload, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
-use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError};
-use octarium_wire::error::{WireBackendError, WireErrorCode};
-use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
-use tokio::sync::{Notify, mpsc};
 #[cfg(test)]
-use {octarium_transport::send_frame, std::sync::mpsc as test_mpsc};
+use octarium_transport::send_frame;
+use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError};
+use octarium_wire::{
+    error::{WireBackendError, WireErrorCode},
+    lifecycle::{WireResync, WireSubscriptionEvent},
+};
+use serde::Serialize;
+use tokio::sync::{Notify, mpsc};
 
-use crate::ipc::{outcome, unix::UnixHalf};
+use crate::{
+    ipc::{outcome, unix::UnixHalf},
+    logging::Lane,
+};
 
 /// Frames queued for one client before a slow consumer is told to resync.
 #[cfg(not(test))]
@@ -57,7 +64,7 @@ pub(crate) const RESULT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(2);
 enum FrameSender {
     Async(mpsc::Sender<Vec<u8>>),
     #[cfg(test)]
-    Test(test_mpsc::SyncSender<Vec<u8>>),
+    Test(std::sync::mpsc::SyncSender<Vec<u8>>),
 }
 
 impl FrameSender {
@@ -107,13 +114,13 @@ enum ChunkSendError {
 
 /// Serialize large bootstrap replies without first cloning them into a JSON
 /// value. These private types preserve the public OperationResult wire shape.
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 struct CompletedResult<T> {
     id: RequestId,
     outcome: CompletedOutcome<T>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum CompletedOutcome<T> {
     Completed { body: T },
@@ -134,10 +141,10 @@ impl HistoryStream<'_> {
             bytes,
         }
         .encode(self.writer.channel, &self.writer.limits)
-        .map_err(std::io::Error::other)?;
+        .map_err(Error::other)?;
         if !self.writer.enqueue(frame, RESULT_DELIVERY_TIMEOUT) {
             self.writer.close(CloseReason::PeerStoppedReading);
-            return Err(std::io::ErrorKind::BrokenPipe.into());
+            return Err(ErrorKind::BrokenPipe.into());
         }
         self.offset += bytes.len() as u64;
         Ok(())
@@ -356,13 +363,13 @@ impl Writer {
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(sender: test_mpsc::SyncSender<Vec<u8>>, limits: Limits) -> Self {
+    pub(crate) fn for_test(sender: std::sync::mpsc::SyncSender<Vec<u8>>, limits: Limits) -> Self {
         Self::for_test_with_queued_bytes(sender, limits, 0)
     }
 
     #[cfg(test)]
     pub(crate) fn for_test_with_queued_bytes(
-        sender: test_mpsc::SyncSender<Vec<u8>>,
+        sender: std::sync::mpsc::SyncSender<Vec<u8>>,
         limits: Limits,
         queued_bytes: usize,
     ) -> Self {
@@ -387,9 +394,9 @@ impl Writer {
     pub(super) fn spawn_test_lane(
         lane: Box<dyn Transport>,
         limits: Limits,
-        on_exit: test_mpsc::Sender<()>,
+        on_exit: std::sync::mpsc::Sender<()>,
     ) -> (Self, thread::JoinHandle<()>) {
-        let (sender, receiver) = test_mpsc::sync_channel(WRITER_QUEUE);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(WRITER_QUEUE);
         let writer = Self::for_test(sender, limits);
         let join = writer.spawn_test_loop(lane, receiver, on_exit);
         (writer, join)
@@ -399,8 +406,8 @@ impl Writer {
     pub(super) fn spawn_test_loop(
         &self,
         lane: Box<dyn Transport>,
-        receiver: test_mpsc::Receiver<Vec<u8>>,
-        on_exit: test_mpsc::Sender<()>,
+        receiver: std::sync::mpsc::Receiver<Vec<u8>>,
+        on_exit: std::sync::mpsc::Sender<()>,
     ) -> thread::JoinHandle<()> {
         let closed = self.closed.clone();
         let shutdown = self.shutdown.clone();
@@ -440,7 +447,7 @@ impl Writer {
     #[cfg(test)]
     pub(super) fn run_test_loop_with_pong(
         lane: Box<dyn Transport>,
-        receiver: test_mpsc::Receiver<Vec<u8>>,
+        receiver: std::sync::mpsc::Receiver<Vec<u8>>,
         queued_bytes: Arc<AtomicUsize>,
         pong: Vec<u8>,
     ) -> bool {
@@ -486,7 +493,7 @@ impl Writer {
 
     /// Deliver a non-replayable result on the ordinary result lane. Expose
     /// encoding/size refusals to the caller so it can retain the exact error.
-    pub(super) fn deliver_history_result<T: serde::Serialize>(
+    pub(super) fn deliver_history_result<T: Serialize>(
         &self,
         id: RequestId,
         body: T,
@@ -518,11 +525,7 @@ impl Writer {
         Ok(self.deliver_prepared_result(id, Ok(prepared)))
     }
 
-    pub(super) fn send_history_page(
-        &self,
-        id: &RequestId,
-        page: &(impl serde::Serialize + ?Sized),
-    ) {
+    pub(super) fn send_history_page(&self, id: &RequestId, page: &(impl Serialize + ?Sized)) {
         use std::io::Write as _;
 
         let started = Instant::now();
@@ -538,7 +541,7 @@ impl Writer {
         self.history_targets
             .lock_or_recover()
             .insert(id.sequence, id.clone());
-        let mut stream = std::io::BufWriter::with_capacity(
+        let mut stream = BufWriter::with_capacity(
             capacity,
             HistoryStream {
                 writer: self,
@@ -601,7 +604,7 @@ impl Writer {
         }
     }
 
-    pub(crate) fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
+    pub(crate) fn deliver_completed<T: Serialize>(&self, id: RequestId, body: T) -> bool {
         let result = CompletedResult {
             id: id.clone(),
             outcome: CompletedOutcome::Completed { body },
@@ -610,7 +613,7 @@ impl Writer {
             Err(CodecError::Encode(error)) => {
                 self.send_result(OperationResult::new(
                     id,
-                    Outcome::failed(octarium_protocol::ErrorBody::new(
+                    Outcome::failed(ErrorBody::new(
                         "encode_failed",
                         format!("the daemon could not encode its answer: {error}"),
                     )),
@@ -672,7 +675,7 @@ impl Writer {
 
     /// Serialize once and release the owned wire snapshot before allocating a
     /// complete frame or waiting for any chunk to enter the writer queue.
-    pub(crate) fn prepare_payload<T: serde::Serialize>(
+    pub(crate) fn prepare_payload<T: Serialize>(
         &self,
         kind: FrameKind,
         payload: T,
@@ -738,8 +741,7 @@ impl Writer {
         let reserved = self.queued_bytes.fetch_add(length, Ordering::AcqRel) + length;
         let result = if reserved <= WRITER_QUEUE_BYTES {
             self.sender.try_send(frame).map_err(|error| match error {
-                std::sync::mpsc::TrySendError::Full(frame)
-                | std::sync::mpsc::TrySendError::Disconnected(frame) => frame,
+                TrySendError::Full(frame) | TrySendError::Disconnected(frame) => frame,
             })
         } else {
             Err(frame)
@@ -850,12 +852,12 @@ impl Writer {
         self.closed.load(Ordering::Acquire)
     }
 
-    pub(crate) fn send_failed(&self, id: octarium_protocol::RequestId, error: WireBackendError) {
+    pub(crate) fn send_failed(&self, id: RequestId, error: WireBackendError) {
         self.send_result(OperationResult::new(id, outcome::failed(error)));
     }
 
     #[cfg(test)]
-    pub(crate) fn try_frame<T: serde::Serialize>(&self, kind: FrameKind, payload: &T) -> bool {
+    pub(crate) fn try_frame<T: Serialize>(&self, kind: FrameKind, payload: &T) -> bool {
         if self.closed.load(Ordering::Acquire) {
             return false;
         }
@@ -1050,8 +1052,7 @@ impl Writer {
 const PONG_SLOTS: usize = 8;
 // Accept even a negotiated ceiling-size opaque legacy probe. Normal client
 // probes are 16 B; malformed/flooding peers cannot grow this queue unboundedly.
-const PONG_BYTES: usize =
-    Limits::CEILING.max_control_frame as usize + octarium_protocol::HEADER_BYTES;
+const PONG_BYTES: usize = Limits::CEILING.max_control_frame as usize + HEADER_BYTES;
 const PONG_BURST: usize = 4;
 const RECEIPT_SLOTS: usize = 16;
 const RECEIPT_BYTES: usize = 256 * 1024;
@@ -1122,13 +1123,13 @@ impl<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>
 #[cfg(test)]
 fn writer_loop(
     mut lane: Box<dyn Transport>,
-    receiver: test_mpsc::Receiver<Vec<u8>>,
+    receiver: std::sync::mpsc::Receiver<Vec<u8>>,
     closed: Arc<AtomicBool>,
     shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
     queued_bytes: Arc<AtomicUsize>,
     priority: Arc<PriorityFrames>,
 ) {
-    use test_mpsc::TryRecvError;
+    use std::sync::mpsc::TryRecvError;
     let mut pongs = 0;
     let mut receipts = 0;
     let mut waiting_frame = None;
@@ -1214,10 +1215,10 @@ fn close_lane(
         reason,
         CloseReason::EndOfStream | CloseReason::DaemonShutdown
     ) {
-        crate::logging::client_disconnected(crate::logging::Lane::Business, reason.label());
+        crate::logging::client_disconnected(Lane::Business, reason.label());
     } else {
         crate::logging::connection_failed_with_write(
-            crate::logging::Lane::Business,
+            Lane::Business,
             reason.label(),
             error,
             progress.frame_kind,

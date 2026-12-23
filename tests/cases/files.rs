@@ -2,36 +2,41 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::Arc,
+    process::Command,
+    sync::{Arc, mpsc},
+    task::{Wake, Waker},
     thread,
     time::{Duration, Instant},
 };
 
+use octarium_api::{WorkspaceKey, observe::resources::GitOverview};
+use octarium_client::{
+    MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteSubscription, RemoteWorkspace, SubscriptionFrame,
+};
 use octarium_protocol::ClientIdentity;
+use octarium_service_tests::process::SpawnedDaemon;
+use octarium_ui_core as ui_core;
+use octarium_ui_files::{
+    DirectoryReplica, browser::DirectoryLane, runtime::FilesWorkspaceOwner as _,
+};
+use octarium_ui_git::ipc::overview::Overview;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspaceDefinition,
     files::{
-        OPERATION_FILES_TREE, WireDirectoryChange, WireDirectoryInterest, WireFilesTreeAction,
-        WireFilesTreeRequest,
+        OPERATION_FILES_TREE, WireDirectoryChange, WireDirectoryInterest, WireFileNode,
+        WireFilesTreeAction, WireFilesTreeRequest,
     },
     ids::WirePath,
     lifecycle::WireSubscriptionEventBody,
 };
-
-use octarium_client::{
-    MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteSubscription, RemoteWorkspace, SubscriptionFrame,
-};
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_files::DirectoryReplica;
-use octarium_ui_files::runtime::FilesWorkspaceOwner as _;
 
 struct Fixture {
     _daemon: SpawnedDaemon,
     _directory: tempfile::TempDir,
     socket: PathBuf,
     root: PathBuf,
-    key: octarium_api::WorkspaceKey,
+    key: WorkspaceKey,
 }
 
 impl Fixture {
@@ -39,7 +44,7 @@ impl Fixture {
         self.open_key(&self.key, name)
     }
 
-    fn register(&self, name: &str) -> octarium_api::WorkspaceKey {
+    fn register(&self, name: &str) -> WorkspaceKey {
         self._daemon
             .control()
             .register_workspace(WireWorkspaceDefinition {
@@ -56,7 +61,7 @@ impl Fixture {
     }
 
     fn git(&self, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = Command::new("git")
             .current_dir(&self.root)
             .args(args)
             .output()
@@ -68,7 +73,7 @@ impl Fixture {
         );
     }
 
-    fn open_key(&self, key: &octarium_api::WorkspaceKey, name: &str) -> RemoteWorkspace {
+    fn open_key(&self, key: &WorkspaceKey, name: &str) -> RemoteWorkspace {
         RemoteWorkspace::open_key(
             &self.socket,
             key.clone(),
@@ -123,8 +128,8 @@ fn fixture() -> Fixture {
     }
 }
 
-fn register_directory_lane(files: &RemoteWorkspace) -> octarium_ui_files::browser::DirectoryLane {
-    octarium_ui_files::browser::DirectoryLane::new(
+fn register_directory_lane(files: &RemoteWorkspace) -> DirectoryLane {
+    DirectoryLane::new(
         files.requests().clone(),
         files.key().clone(),
         files.supports_directory_patches(),
@@ -136,7 +141,7 @@ fn open_root(files: &RemoteWorkspace) -> RemoteSubscription {
         register_directory_lane(files).supports_patches(),
         "a current daemon must advertise directory patches"
     );
-    let stream = octarium_ui_core::ipc::async_runtime::runtime()
+    let stream = ui_core::ipc::async_runtime::runtime()
         .block_on(files.subscribe_files())
         .unwrap();
     stream.wake_current_thread();
@@ -226,11 +231,6 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
 
 #[test]
 fn git_overview_wakes_reader_when_repository_changes() {
-    use std::{
-        sync::{Arc, mpsc},
-        task::{Wake, Waker},
-    };
-
     struct WakeReader(mpsc::Sender<()>);
     impl Wake for WakeReader {
         fn wake(self: Arc<Self>) {
@@ -310,7 +310,7 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
         if event.reason.contains("client buffer overflowed"))
     );
     assert!(
-        matches!(slow_git.poll(), Err(octarium_ui_core::ipc::request::RequestError::Closed(reason))
+        matches!(slow_git.poll(), Err(ui_core::ipc::request::RequestError::Closed(reason))
         if reason.contains("client buffer overflowed"))
     );
 
@@ -397,7 +397,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match a_git.poll() {
-            Err(octarium_ui_core::ipc::request::RequestError::Closed(reason))
+            Err(ui_core::ipc::request::RequestError::Closed(reason))
                 if reason.contains("lease ended") =>
             {
                 break;
@@ -413,10 +413,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     }
 }
 
-fn wait_git(
-    stream: &mut octarium_ui_git::ipc::overview::Overview,
-    accepts: impl Fn(&octarium_api::observe::resources::GitOverview) -> bool,
-) {
+fn wait_git(stream: &mut Overview, accepts: impl Fn(&GitOverview) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if stream.poll().unwrap().is_some_and(&accepts) {
@@ -432,7 +429,7 @@ fn assert_delta(
     revision: u64,
     added: &[&str],
     removed: &[&str],
-) -> Vec<octarium_wire::files::WireFileNode> {
+) -> Vec<WireFileNode> {
     let WireDirectoryChange::Delta { upserts, removes } = next_change(stream, revision) else {
         panic!("expected an entry delta at revision {revision}");
     };

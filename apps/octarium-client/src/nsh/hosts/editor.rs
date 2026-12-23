@@ -1,16 +1,22 @@
 //! Shared host form controls, profile add/edit/remove forms, and host/project rename form.
 
+use std::cell::Cell;
+
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::button::with_availability;
-use octarium_ui_kit::style::{ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::{
+    button::with_availability,
+    style::{ColorRole, ModernStyled, space, typography},
+};
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::snapshot::HostChange;
 
 use super::{
     details::{HostScope, HostTarget},
-    manager::{HostManager, Page, address_locked},
+    manager::{HostManager, Page, address_locked, endpoint_text},
+    style as host_style,
 };
 use crate::{
     daemon::ProfileRecord,
@@ -38,12 +44,14 @@ pub(super) fn profile_form(
     let intrinsically_unavailable = move || manager.busy.get() || form_incomplete();
     let submit = {
         let page = page.clone();
+        let state = state.clone();
         move || {
             if !unavailable() {
                 manager.submit(&state, revision, &page);
             }
         }
     };
+    let cancel_state = state.clone();
     let (body, confirm) = match &page {
         Page::Remove(record) => (
             remove_body(body, copy, record),
@@ -55,6 +63,7 @@ pub(super) fn profile_form(
                 body.child(field(
                     copy,
                     MessageId::NavigatorHostName,
+                    "host-form-name",
                     manager.name,
                     name_composing,
                     move || manager.busy.get(),
@@ -64,6 +73,7 @@ pub(super) fn profile_form(
                 .child(field(
                     copy,
                     MessageId::NavigatorHostAddress,
+                    "host-form-address",
                     manager.address,
                     address_composing,
                     move || locked || manager.busy.get(),
@@ -89,30 +99,71 @@ pub(super) fn profile_form(
     };
     body.child(
         dialog::actions()
+            .pt(px(space::XS))
             .child(action(
                 copy,
                 MessageId::NavigatorCancel,
                 blocked,
                 move || manager.busy.get(),
-                move || manager.show(Page::List),
+                move || manager.dismiss_subdialog(&cancel_state),
             ))
-            .child(action(
-                copy,
-                confirm,
-                unavailable,
-                intrinsically_unavailable,
-                submit,
-            )),
+            .child(
+                action(
+                    copy,
+                    confirm,
+                    unavailable,
+                    intrinsically_unavailable,
+                    submit,
+                )
+                .test_id("host-form-confirm"),
+            ),
     )
 }
 
 fn remove_body(body: View, copy: Locale, record: &ProfileRecord) -> View {
-    body.child(text(record.configuration.label.clone()).modern_type(typography::HEADING))
-        .child(dialog::notice(
-            "alert-circle",
-            move || localize(copy, MessageId::NavigatorHostRemoveHint),
-            ColorRole::Danger,
-        ))
+    let address = endpoint_text(&record.configuration.endpoint);
+    body.child(
+        host_style::group_surface().child(
+            view()
+                .flex_row()
+                .items_center()
+                .min_h(px(host_style::COMPACT_ROW_HEIGHT))
+                .px(px(space::SM + 2.0))
+                .py(px(space::XS + 2.0))
+                .gap(px(space::SM))
+                .child(
+                    octarium_ui_kit::style::adaptive_icon(
+                        "server",
+                        octarium_ui_kit::style::dimension::ICON - 1.0,
+                        octarium_ui_kit::style::dimension::MOBILE_ICON_MD,
+                    )
+                    .flex_none()
+                    .text_color(octarium_ui_kit::style::color(ColorRole::Muted))
+                    .accessibility_elements_hidden(true),
+                )
+                .child(
+                    text(record.configuration.label.clone())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .modern_type(typography::PROJECT)
+                        .font_weight(octarium_ui_kit::style::weight::EMPHASIS)
+                        .text_color(octarium_ui_kit::style::color(ColorRole::Text))
+                        .truncate(),
+                )
+                .child(
+                    text(address)
+                        .modern_type(typography::SECONDARY)
+                        .font_family(typography::KEYBOARD_FAMILY)
+                        .text_color(octarium_ui_kit::style::color(ColorRole::Quiet))
+                        .truncate(),
+                ),
+        ),
+    )
+    .child(dialog::notice(
+        "alert-circle",
+        move || localize(copy, MessageId::NavigatorHostRemoveHint),
+        ColorRole::Danger,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -128,7 +179,7 @@ pub(super) fn name_form(
     composing: Signal<bool>,
 ) -> View {
     let next = match &project {
-        Some(id) => Page::Project(target.clone(), id.clone()),
+        Some(_) => Page::Projects(target.clone()),
         None => Page::Details(target.clone()),
     };
     let state = state.clone();
@@ -170,6 +221,7 @@ pub(super) fn name_form(
     body.child(field(
         copy,
         label,
+        "host-form-name",
         manager.name,
         composing,
         blocked,
@@ -178,6 +230,7 @@ pub(super) fn name_form(
     ))
     .child(
         dialog::actions()
+            .pt(px(space::XS))
             .child(action(
                 copy,
                 MessageId::NavigatorCancel,
@@ -195,9 +248,11 @@ pub(super) fn name_form(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn field(
     copy: Locale,
     label: MessageId,
+    test_id: &'static str,
     value: Signal<String>,
     composing: Signal<bool>,
     disabled: impl Fn() -> bool + 'static,
@@ -205,7 +260,7 @@ pub(super) fn field(
     submit: impl Fn() + 'static,
 ) -> impl IntoElement {
     let field = element_ref();
-    let focused = stored(std::cell::Cell::new(false));
+    let focused = stored(Cell::new(false));
     let title = move || localize(copy, label);
     view()
         .flex_col()
@@ -218,6 +273,7 @@ pub(super) fn field(
         .child(text(title).modern_secondary())
         .child(
             dialog::field()
+                .test_id(test_id)
                 .element_ref(&field)
                 .on_submit(move |_: &str| {
                     if !composing.get_untracked() {
@@ -239,7 +295,7 @@ pub(super) fn action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     labeled_action(
         label,
         move || localize(copy, label),
@@ -277,7 +333,7 @@ fn labeled_action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     let (icon, tone) = match label {
         MessageId::NavigatorHostAdd => ("plus", Action::Primary),
         MessageId::SettingsSave => ("check", Action::Primary),
@@ -302,7 +358,7 @@ fn labeled_action(
     let accessibility = title.clone();
     let unavailable = computed(unavailable);
     with_availability(
-        dialog::action(icon, tone)
+        host_style::pill_action(icon, tone)
             .accessibility_label(move || Some(accessibility().into()))
             .disabled(disabled)
             .on_press(press)

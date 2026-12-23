@@ -102,11 +102,11 @@ pub(super) fn commit_staged_update(
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use std::cell::RefCell;
+    use std::{cell::RefCell, sync::Mutex};
 
     use super::*;
 
-    static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static STATE_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn checkpoint_failure_recorded_before_commit_is_preserved() {

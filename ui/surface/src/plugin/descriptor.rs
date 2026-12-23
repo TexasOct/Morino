@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::design::dimension::{PANE_MIN_HEIGHT, WORKSPACE_MIN};
 
 /// Where a panel may appear.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -114,8 +115,8 @@ pub struct PaneSizeConstraints {
 impl Default for PaneSizeConstraints {
     fn default() -> Self {
         Self {
-            min_width: octarium_ui_kit::design::dimension::WORKSPACE_MIN,
-            min_height: octarium_ui_kit::design::dimension::PANE_MIN_HEIGHT,
+            min_width: WORKSPACE_MIN,
+            min_height: PANE_MIN_HEIGHT,
         }
     }
 }

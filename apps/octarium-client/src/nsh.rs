@@ -4,6 +4,7 @@
 //! sequence live in [`framework`]; process-wide state lives in [`process`].
 //! Everything else here is the app itself.
 
+use std::process::ExitCode;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -38,7 +39,7 @@ mod updates;
 pub use app::App;
 
 /// Runs the desktop client on the host selected by the crate features.
-pub fn run() -> std::process::ExitCode {
+pub fn run() -> ExitCode {
     framework::run()
 }
 

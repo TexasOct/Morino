@@ -1,5 +1,13 @@
 //! Registry authority and captured removal, independent of a selected workspace.
-use octarium_api as api;
+use std::{collections::HashMap, path::Path};
+
+use octarium_api::commands::CapturedRegistryAuthority;
+use octarium_domain::{
+    SessionId,
+    workspace::{ProjectId, WorkspaceId},
+};
+
+use super::ids::WireWorkspaceKey;
 pub const OPERATION_WORKSPACE_ARCHIVES: &str = "registry.workspace_archives";
 pub const OPERATION_SET_WORKSPACE_ARCHIVED: &str = "registry.set_workspace_archived";
 pub const OPERATION_SET_PROJECT_ARCHIVED: &str = "registry.set_project_archived";
@@ -37,7 +45,7 @@ pub struct WireWorkspaceArchives {
 pub struct WireSetWorkspaceArchived {
     pub schema: u32,
     pub service: super::ids::WireServiceId,
-    pub workspace: super::ids::WireWorkspaceKey,
+    pub workspace: WireWorkspaceKey,
     pub version: super::catalog::WireRegistryVersion,
     pub archived: bool,
 }
@@ -69,19 +77,6 @@ pub struct WireProjectValidation {
     pub schema: u32,
     pub path: crate::ids::WirePath,
 }
-pub const OPERATION_CLIENT_IMPORT: &str = "client.import";
-/// A one-time transfer of the already-versioned client persistence artifact.
-/// This is not a domain message: only the named client document codec may
-/// interpret the bytes. Backend definitions remain separate registry DTOs.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct WireClientImport {
-    pub schema: u32,
-    pub backend: WireBackendId,
-    pub format: String,
-    pub bytes: Vec<u8>,
-}
-pub const CLIENT_IMPORT_FORMAT: &str = "octarium-client-state-v4";
-pub const MAX_CLIENT_IMPORT_BYTES: usize = 1024 * 1024;
 pub const OPERATION_REGISTRY_REMOVE: &str = "registry.remove_captured";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireRegistryRemoval {
@@ -116,18 +111,18 @@ pub struct WireRegistryRemovalReceipt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireCapturedRegistryAuthority {
-    pub backend_id: crate::ids::WireBackendId,
+    pub backend_id: WireBackendId,
     pub generation: String,
     pub revision: u64,
-    pub session_epochs: std::collections::HashMap<String, u64>,
-    pub projects: std::collections::HashMap<String, crate::catalog::WireProjectMetadata>,
-    pub workspaces: std::collections::HashMap<String, crate::catalog::WireWorkspaceDefinition>,
+    pub session_epochs: HashMap<String, u64>,
+    pub projects: HashMap<String, WireProjectMetadata>,
+    pub workspaces: HashMap<String, crate::catalog::WireWorkspaceDefinition>,
 }
 
-impl From<&api::commands::CapturedRegistryAuthority> for WireCapturedRegistryAuthority {
-    fn from(value: &api::commands::CapturedRegistryAuthority) -> Self {
+impl From<&CapturedRegistryAuthority> for WireCapturedRegistryAuthority {
+    fn from(value: &CapturedRegistryAuthority) -> Self {
         Self {
-            backend_id: crate::ids::WireBackendId::from_api(&value.backend_id),
+            backend_id: WireBackendId::from_api(&value.backend_id),
             generation: value.generation.clone(),
             revision: value.revision,
             session_epochs: value
@@ -150,24 +145,21 @@ impl From<&api::commands::CapturedRegistryAuthority> for WireCapturedRegistryAut
 }
 
 impl WireCapturedRegistryAuthority {
-    pub fn to_api(&self) -> Result<api::commands::CapturedRegistryAuthority, WireBackendError> {
-        Ok(api::commands::CapturedRegistryAuthority {
+    pub fn to_api(&self) -> Result<CapturedRegistryAuthority, WireBackendError> {
+        Ok(CapturedRegistryAuthority {
             backend_id: self.backend_id.to_api()?,
             generation: self.generation.clone(),
             revision: self.revision,
             session_epochs: self
                 .session_epochs
                 .iter()
-                .map(|(session, epoch)| (octarium_domain::SessionId::new(session.clone()), *epoch))
+                .map(|(session, epoch)| (SessionId::new(session.clone()), *epoch))
                 .collect(),
             projects: self
                 .projects
                 .iter()
                 .map(|(id, metadata)| {
-                    let id = octarium_domain::workspace::ProjectId::from_persisted_path(
-                        std::path::Path::new(id),
-                    )
-                    .map_err(|error| {
+                    let id = ProjectId::from_persisted_path(Path::new(id)).map_err(|error| {
                         WireBackendError::invalid(format!("project id is not canonical: {error}"))
                     })?;
                     Ok((id, metadata.to_api()?))
@@ -177,11 +169,9 @@ impl WireCapturedRegistryAuthority {
                 .workspaces
                 .iter()
                 .map(|(id, definition)| {
-                    let id = octarium_domain::workspace::WorkspaceId::parse(id.clone()).map_err(
-                        |error| {
-                            WireBackendError::invalid(format!("workspace id is invalid: {error}"))
-                        },
-                    )?;
+                    let id = WorkspaceId::parse(id.clone()).map_err(|error| {
+                        WireBackendError::invalid(format!("workspace id is invalid: {error}"))
+                    })?;
                     Ok((id, definition.to_api()?))
                 })
                 .collect::<Result<_, WireBackendError>>()?,

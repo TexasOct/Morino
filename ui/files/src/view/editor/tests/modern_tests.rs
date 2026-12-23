@@ -1,9 +1,26 @@
 //! Modern presentation projections without changing the editor actor.
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
+use octarium_domain::{
+    files::{EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest},
+    settings::locale::SupportedLocale,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
+use octarium_i18n::I18n;
+use tokio::runtime::Builder;
 
 use super::*;
+use crate::{
+    editor::{source::SourceFiles, tests::Drafts},
+    style::dimension::FILE_MODE_INSET_Y,
+    view::editor::FileHeaderState,
+};
 
 thread_local! {
     static EDITOR: RefCell<Option<Editor>> = const { RefCell::new(None) };
@@ -18,9 +35,7 @@ fn PreviewFixture() -> impl IntoElement {
 fn BodyFixture() -> impl IntoElement {
     let editor = EDITOR.with(|slot| slot.borrow().clone().unwrap());
     let copy = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only();
@@ -40,9 +55,7 @@ fn retained_fixture() -> impl IntoElement {
     let composing = signal(false);
     let custody = CompositionPin::new(composing);
     let copy = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only();
@@ -197,7 +210,7 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
             let check = target(&mounted.labels, "Check disk");
             let (sx, sy, sw, sh) = mounted.rect(save);
             let (cx, cy, cw, _) = mounted.rect(check);
-            assert!((mx - dimension::FILE_MODE_INSET_X).abs() < 0.1);
+            assert!((mx - crate::style::dimension::FILE_MODE_INSET_X).abs() < 0.1);
             assert!(mx + mw <= sx && sx + sw <= cx);
             assert!(my < sy + sh && (sy - cy).abs() < 0.1);
             assert!(mounted.disabled[&save]);
@@ -206,8 +219,7 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
             // The native input's mount node is inside the expanding source
             // host; the host, not its intrinsic text frame, fills the body.
             let (_, iy, _, ih) = mounted.rect(mounted.parents[&input]);
-            let header_height =
-                dimension::CONTROL_HEIGHT + 2.0 * dimension::FILE_MODE_INSET_Y + dimension::BORDER;
+            let header_height = dimension::CONTROL_HEIGHT + 2.0 * FILE_MODE_INSET_Y;
             assert!((iy - header_height).abs() < 0.1, "header height: {iy}");
             assert!((iy + ih - 700.0).abs() < 0.1, "no footer below source host");
             if path.ends_with(".md") {
@@ -215,10 +227,10 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
                 let (tx, ty, tw, _) = mounted.rect(toggle);
                 assert!(cx + cw <= tx);
                 assert!((ty - sy).abs() < 0.1);
-                assert!((tx + tw + dimension::FILE_MODE_INSET_X - width).abs() < 0.1);
+                assert!((tx + tw + crate::style::dimension::FILE_MODE_INSET_X - width).abs() < 0.1);
                 assert!(!mounted.disabled[&toggle]);
             } else {
-                assert!((cx + cw + dimension::FILE_MODE_INSET_X - width).abs() < 0.1);
+                assert!((cx + cw + crate::style::dimension::FILE_MODE_INSET_X - width).abs() < 0.1);
             }
         }
         if path.ends_with(".md") {
@@ -244,11 +256,9 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
 
 #[test]
 fn unavailable_source_mounts_only_a_centered_retry_until_the_read_succeeds() {
-    use octarium_domain::files::FileOperationError;
-
     use crate::editor::tests::{editor_with_scripted_loads, wait};
 
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock = clock.enter();
     let (editor, loads) = editor_with_scripted_loads("notes.md");
     let incarnation = wait(&editor, |view| {
@@ -421,8 +431,7 @@ fn tab_label_projects_only_the_active_canonical_document() {
             dirty: false,
         })
     );
-    snapshot.documents[0].file =
-        octarium_domain::workspace::WorkspaceFileId::new("src/路径.rs").unwrap();
+    snapshot.documents[0].file = WorkspaceFileId::new("src/路径.rs").unwrap();
     snapshot.active = Some(snapshot.documents[0].file.clone());
     snapshot.documents[0].dirty = true;
     assert_eq!(
@@ -473,12 +482,10 @@ fn localized_status_prioritizes_in_flight_and_decision_states() {
 fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
     use std::sync::{Arc, atomic::AtomicU64};
 
-    use octarium_domain::files::{EditableText, FileFingerprint, FileImage, FileOperationError};
-    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
     use octarium_store::files::WorkspaceService;
 
     struct PngSource {
-        dir: std::path::PathBuf,
+        dir: PathBuf,
         workspace: WorkspaceId,
         file: WorkspaceFileId,
     }
@@ -487,7 +494,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
-    impl crate::editor::source::SourceFiles for PngSource {
+    impl SourceFiles for PngSource {
         fn resolve(&self, _file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
             Ok(self.file.clone())
         }
@@ -499,10 +506,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
                 WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
             service.load_image(&self.workspace, &self.file)
         }
-        fn save(
-            &self,
-            _request: octarium_domain::files::FileSaveRequest,
-        ) -> Result<FileFingerprint, FileOperationError> {
+        fn save(&self, _request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {
             Err(FileOperationError::Denied)
         }
         fn stat(&self, _file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
@@ -527,7 +531,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
             workspace: scope.workspace.workspace.clone(),
             file: file.clone(),
         }),
-        Arc::new(crate::editor::tests::Drafts::default()),
+        Arc::new(Drafts::default()),
         Arc::new(AtomicU64::new(1)),
     )
     .unwrap();
@@ -543,15 +547,12 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
         ApproxTextEngine,
         nsh_core::Size::new(Points(900.0), Points(600.0)),
     );
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
     core.set_task_runtime(rt.handle().clone());
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<BodyFixture>(|| ()));
     let mut layout = MountedLayout::default();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
         rt.block_on(async { tokio::task::yield_now().await });
         core.run_component_tasks();
@@ -567,7 +568,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
             std::time::Instant::now() < deadline,
             "image tab did not mount"
         );
-        std::thread::sleep(std::time::Duration::from_millis(4));
+        std::thread::sleep(Duration::from_millis(4));
     }
     assert!(
         !layout.text.values().any(|text| text.contains("UTF-8")),
@@ -592,13 +593,11 @@ fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guar
     fn HeaderFixture() -> impl IntoElement {
         let composing = signal(false);
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         )
         .read_only();
-        let header = crate::view::editor::FileHeaderState::new(composing, copy);
+        let header = FileHeaderState::new(composing, copy);
         *header.on_action.borrow_mut() = Some(Rc::new(move |action| {
             DISPATCHED.with(|slot| slot.borrow_mut().push(action));
         }));
@@ -645,10 +644,7 @@ fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guar
         ApproxTextEngine,
         nsh_core::Size::new(Points(600.0), Points(120.0)),
     );
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
     core.set_task_runtime(rt.handle().clone());
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<HeaderFixture>(|| ()));
@@ -659,9 +655,11 @@ fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guar
             EventKind::Press,
             &EventPayload::None,
         ));
-        rt.block_on(async { tokio::task::yield_now().await });
-        core.run_component_tasks();
-        layout.collect(core);
+        for _ in 0..2 {
+            rt.block_on(async { tokio::task::yield_now().await });
+            core.run_component_tasks();
+            layout.collect(core);
+        }
     };
     layout.collect(&mut core);
 

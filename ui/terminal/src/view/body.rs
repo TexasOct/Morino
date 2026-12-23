@@ -3,14 +3,26 @@
 //! One lease per mount owns the reactive facts the body and shell projections
 //! read; dropping it only detaches observation.
 
+use super::{
+    TerminalLeaf,
+    mailbox::Notice,
+    nsh, observation,
+    protocol::{Geometry, StrokeReset},
+};
+use crate::{
+    controller::{TerminalReceipt, TerminalReceiptKind, TerminalState},
+    perf::Counter,
+};
 mod actions;
 mod render;
 
-use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use nsh_core::prelude::*;
-
-use super::nsh;
 
 pub(crate) use self::actions::terminal_tab_metadata;
 pub use self::{
@@ -21,8 +33,6 @@ pub use self::{
     },
     render::terminal_body,
 };
-use super::{TerminalLeaf, observation, protocol};
-use crate::controller::{TerminalReceipt, TerminalReceiptKind, TerminalState};
 
 #[derive(Clone)]
 pub(super) struct Observation {
@@ -32,11 +42,11 @@ pub(super) struct Observation {
     available: bool,
     worker: Option<Rc<observation::Worker>>,
     status: Signal<Option<observation::Status>>,
-    frame: Signal<Option<super::mailbox::Notice>>,
+    frame: Signal<Option<Notice>>,
     #[cfg(target_os = "macos")]
     termini_tick: Signal<u64>,
-    geometry: Signal<Option<protocol::Geometry>>,
-    stroke: Signal<Option<protocol::StrokeReset>>,
+    geometry: Signal<Option<Geometry>>,
+    stroke: Signal<Option<StrokeReset>>,
     /// Latest OSC 52 write, applied once per serial on the native side.
     clipboard: Signal<Option<(u64, String)>>,
     failure: Signal<Option<String>>,
@@ -156,8 +166,8 @@ fn initialize(
             if !observed.alive.get() {
                 return;
             }
-            crate::perf::count(crate::perf::Counter::PollTick);
-            if active.get() || crate::perf::legacy() {
+            crate::perf::count(Counter::PollTick);
+            if active.get() {
                 parked.set(0);
             } else {
                 parked.set(parked.get().saturating_add(1));
@@ -172,7 +182,7 @@ fn initialize(
                     .update(|tick| *tick = tick.wrapping_add(1));
             }
             if let Some(update) = polling.poll() {
-                crate::perf::count(crate::perf::Counter::PollApplied);
+                crate::perf::count(Counter::PollApplied);
                 observed.update(update);
             }
         });

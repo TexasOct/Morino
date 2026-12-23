@@ -5,22 +5,25 @@
 
 use std::time::Instant;
 
+use octarium_agent_protocol::{
+    AgentRuntimeHost, Capability, ModelIdentity, SessionIntent, SessionSelection,
+    SettingsDiscovery, ThinkingLevel,
+};
 use octarium_api::{
     BackendError, ErrorCode,
-    commands::{CommandResult, SettingsIntent, ThinkingChoice},
-    identity::SessionKey,
+    commands::{CommandResult, SettingsChange, SettingsIntent, ThinkingChoice},
+    identity::{ResourceKey, SessionKey},
+};
+use octarium_domain::{SessionId, session::presentation::ClosePhase};
+use octarium_sessions::{
+    SessionSettings, SettingsFailureKind, SettingsStage,
+    service::{ExecutionFeedback, ExecutionReady},
 };
 
 use super::feedback_error;
 use crate::backend::LocalBackendWorker;
-use crate::sessions::SettingsFailureKind;
-use crate::sessions::SettingsStage;
-use crate::sessions::service::ExecutionFeedback;
-use crate::sessions::service::ExecutionReady;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::SessionId;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn settings(
         &mut self,
         session: SessionKey,
@@ -70,15 +73,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ));
                 }
                 match change {
-                    octarium_api::commands::SettingsChange::Model(choice) => {
-                        SettingsIntent::Model(choice)
-                    }
-                    octarium_api::commands::SettingsChange::Thinking(choice) => {
-                        SettingsIntent::Thinking(choice)
-                    }
-                    octarium_api::commands::SettingsChange::Option(choice) => {
-                        SettingsIntent::Option(choice)
-                    }
+                    SettingsChange::Model(choice) => SettingsIntent::Model(choice),
+                    SettingsChange::Thinking(choice) => SettingsIntent::Thinking(choice),
+                    SettingsChange::Option(choice) => SettingsIntent::Option(choice),
                 }
             }
             SettingsIntent::Option(change) => {
@@ -103,8 +100,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .runtime
                     .session_profile(&session.session)
                     .is_some_and(|profile| {
-                        profile.settings_discovery()
-                            == octarium_agent_protocol::SettingsDiscovery::Session
+                        profile.settings_discovery() == SettingsDiscovery::Session
                     })
                 {
                     return Err(BackendError::new(
@@ -139,10 +135,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 && resource.settings.confirmed.is_none()
                 && resource.settings.failure.is_none()
                 && !resource.settings.catalog_loading
-                && matches!(
-                    resource.close_phase(),
-                    octarium_domain::session::presentation::ClosePhase::Open
-                )
+                && matches!(resource.close_phase(), ClosePhase::Open)
                 && !resource.workspace_switch_prepared()
                 && resource.settings.operation.as_ref().is_some_and(|op| {
                     op.stage == SettingsStage::Synchronizing
@@ -205,15 +198,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ErrorCode::Busy,
                     "Refresh or retry settings before changing the local selection",
                 );
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                    session.clone(),
-                )));
+                error.resource = Some(Box::new(ResourceKey::Session(session.clone())));
                 return Err(error);
             }
-            if !matches!(
-                resource.close_phase(),
-                octarium_domain::session::presentation::ClosePhase::Open
-            ) || resource.workspace_switch_prepared()
+            if !matches!(resource.close_phase(), ClosePhase::Open)
+                || resource.workspace_switch_prepared()
             {
                 resource.settings.fail(
                     SettingsFailureKind::Busy,
@@ -268,26 +257,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 result
             }
             SettingsIntent::Model(choice) => {
-                let identity = octarium_agent_protocol::ModelIdentity {
+                let identity = ModelIdentity {
                     provider: choice.provider.clone(),
                     id: choice.id.clone(),
                 };
                 self.apply_setter_command(
                     &session,
-                    octarium_agent_protocol::SessionIntent::SetModel { model: identity },
+                    SessionIntent::SetModel { model: identity },
                     "model change was refused",
                 )
             }
             SettingsIntent::Option(choice) => self.apply_setter_command(
                 &session,
-                octarium_agent_protocol::SessionIntent::SetOption(choice),
+                SessionIntent::SetOption(choice),
                 "session option change was refused",
             ),
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let parsed = octarium_agent_protocol::ThinkingLevel::from(level.clone());
+                let parsed = ThinkingLevel::from(level.clone());
                 self.apply_setter_command(
                     &session,
-                    octarium_agent_protocol::SessionIntent::SetThinking { level: parsed },
+                    SessionIntent::SetThinking { level: parsed },
                     "thinking change was refused",
                 )
             }
@@ -305,11 +294,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .session_profile(&session.session)
             .as_ref()
-            .is_none_or(|profile| {
-                profile
-                    .capabilities()
-                    .supports(octarium_agent_protocol::Capability::ThinkingLevels)
-            });
+            .is_none_or(|profile| profile.capabilities().supports(Capability::ThinkingLevels));
         let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
         let resource = self
             .state
@@ -317,10 +302,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get_mut(&session.session)
             .expect("validated open");
-        if !matches!(
-            resource.close_phase(),
-            octarium_domain::session::presentation::ClosePhase::Open
-        ) || resource.workspace_switch_prepared()
+        if !matches!(resource.close_phase(), ClosePhase::Open)
+            || resource.workspace_switch_prepared()
             || resource.has_active_work()
             || resource.settings.catalog_loading
             || self
@@ -355,7 +338,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Err(feedback_error(
                 session,
                 ExecutionFeedback::Unsupported {
-                    capability: octarium_agent_protocol::Capability::ThinkingLevels,
+                    capability: Capability::ThinkingLevels,
                 },
             ));
         }
@@ -365,7 +348,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = match intent {
             SettingsIntent::Option(change) => settings.set_local_option(change),
             SettingsIntent::Model(choice) => {
-                let identity = octarium_agent_protocol::ModelIdentity {
+                let identity = ModelIdentity {
                     provider: choice.provider,
                     id: choice.id,
                 };
@@ -386,7 +369,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             && !capability.levels.is_empty()
                             && capability.levels.contains(&capability.default_thinking) =>
                     {
-                        settings.local = Some(octarium_agent_protocol::SessionSelection {
+                        settings.local = Some(SessionSelection {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: Some(capability.default_thinking.clone()),
@@ -405,7 +388,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // chooses the model alone; the agent reports the level it
                     // actually applies once the session is live.
                     (Some(model), _) => {
-                        settings.local = Some(octarium_agent_protocol::SessionSelection {
+                        settings.local = Some(SessionSelection {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: None,
@@ -419,7 +402,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let level = octarium_agent_protocol::ThinkingLevel::from(level);
+                let level = ThinkingLevel::from(level);
                 let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
                 // The catalog is the authority for what this model offers; ACP
                 // names its levels opaquely, so a canonical name is not required.
@@ -444,9 +427,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .fail(SettingsFailureKind::Rejected, message.clone());
             self.publish_session(&session.session)?;
             let mut error = BackendError::new(ErrorCode::Rejected, message);
-            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                session.clone(),
-            )));
+            error.resource = Some(Box::new(ResourceKey::Session(session.clone())));
             return Err(error);
         }
         if !option_only {
@@ -467,7 +448,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn persist_composer(
         &self,
         id: &SessionId,
-        settings: &crate::sessions::SessionSettings,
+        settings: &SessionSettings,
     ) -> Result<(), BackendError> {
         // Direct, unscoped runtime hosts have no durable workspace membership.
         if let Some(epoch) = self
@@ -522,7 +503,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn apply_setter_command(
         &mut self,
         session: &SessionKey,
-        command: octarium_agent_protocol::SessionIntent,
+        command: SessionIntent,
         refusal: &str,
     ) -> Result<CommandResult, BackendError> {
         if let Some(resource) = self.state.sessions.get(&session.session) {
@@ -533,14 +514,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "The previous settings outcome is unknown; recover it before changing settings",
                 ));
             }
-            if matches!(
-                command,
-                octarium_agent_protocol::SessionIntent::SetOption(_)
-            ) && (!settings.runtime_confirmed
-                || settings
-                    .confirmed
-                    .as_ref()
-                    .is_none_or(|selection| selection.settings.is_none()))
+            if matches!(command, SessionIntent::SetOption(_))
+                && (!settings.runtime_confirmed
+                    || settings
+                        .confirmed
+                        .as_ref()
+                        .is_none_or(|selection| selection.settings.is_none()))
             {
                 return Err(BackendError::new(
                     ErrorCode::Rejected,
@@ -554,17 +533,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .and_then(|selection| selection.settings.as_ref())
             {
                 let available = match &command {
-                    octarium_agent_protocol::SessionIntent::SetModel { model } => {
+                    SessionIntent::SetModel { model } => {
                         facts.model_available
                             && facts
                                 .models
                                 .iter()
                                 .any(|option| option.identity() == *model)
                     }
-                    octarium_agent_protocol::SessionIntent::SetThinking { level } => {
+                    SessionIntent::SetThinking { level } => {
                         facts.thinking_available && facts.thinking_levels.contains(level)
                     }
-                    octarium_agent_protocol::SessionIntent::SetOption(change) => facts
+                    SessionIntent::SetOption(change) => facts
                         .options
                         .iter()
                         .any(|option| option.id == change.id && option.accepts(&change.value)),

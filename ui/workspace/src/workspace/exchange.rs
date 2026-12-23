@@ -1,10 +1,12 @@
 //! Request and poll a workspace lease on one already authenticated lane.
 use std::{
     future::Future,
+    path::Path,
     time::{Duration, Instant},
 };
 
 use octarium_api::ServiceId;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -15,20 +17,16 @@ use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     ids::WireWorkspaceKey,
 };
+use serde_json::Value;
 
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-
-pub fn resolve(
-    requests: &Requests,
-    root: &std::path::Path,
-) -> Result<WireWorkspaceDefinition, RequestError> {
+pub fn resolve(requests: &Requests, root: &Path) -> Result<WireWorkspaceDefinition, RequestError> {
     requests.call(
         OPERATION_WORKSPACE_RESOLVE,
-        serde_json::json!({"root": root.to_string_lossy()}),
+        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "root": root.to_string_lossy()}),
     )
 }
 
-fn release_arguments(workspace: &WireWorkspaceKey) -> serde_json::Value {
+fn release_arguments(workspace: &WireWorkspaceKey) -> Value {
     serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": workspace})
 }
 
@@ -48,10 +46,7 @@ pub async fn release_async(
 }
 
 pub fn retire(requests: &Requests, workspace: &WireWorkspaceKey) -> Result<(), RequestError> {
-    requests.call::<WireRetired>(
-        OPERATION_WORKSPACE_RETIRE,
-        serde_json::json!({"workspace": workspace}),
-    )?;
+    requests.call::<WireRetired>(OPERATION_WORKSPACE_RETIRE, release_arguments(workspace))?;
     Ok(())
 }
 
@@ -69,13 +64,13 @@ pub enum AcquireError<E> {
 /// an explicit Busy response, never an uncertain result or transport failure.
 pub async fn acquire<E, F, Nap>(
     workspace: &WireWorkspaceKey,
-    mut exchange: impl FnMut(&'static str, serde_json::Value) -> F,
+    mut exchange: impl FnMut(&'static str, Value) -> F,
     is_busy: impl Fn(&E) -> bool,
     mut sleep: impl FnMut(Duration) -> Nap,
     may_have_interest: &mut bool,
 ) -> Result<ServiceId, AcquireError<E>>
 where
-    F: Future<Output = Result<serde_json::Value, E>>,
+    F: Future<Output = Result<Value, E>>,
     Nap: Future<Output = ()>,
 {
     let started = Instant::now();
@@ -84,7 +79,8 @@ where
         seconds: TIMEOUT.as_secs(),
     };
     let mut operation = OPERATION_WORKSPACE_ACQUIRE;
-    let mut arguments = serde_json::json!({ "workspace": workspace });
+    let mut arguments =
+        serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace });
     loop {
         if operation == OPERATION_WORKSPACE_ACQUIRE {
             *may_have_interest = true;
@@ -116,7 +112,8 @@ where
                     }
                     sleep(POLL_INTERVAL).await;
                     operation = OPERATION_WORKSPACE_POLL;
-                    arguments = serde_json::json!({ "ticket": ticket });
+                    arguments =
+                        serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "ticket": ticket });
                 }
             },
             Err(error) if is_busy(&error) => {
@@ -133,6 +130,8 @@ where
 #[cfg(test)]
 mod tests {
     use std::future::ready;
+
+    use tokio::runtime::Builder;
 
     use super::*;
 
@@ -159,7 +158,7 @@ mod tests {
         .into_iter();
         let mut calls = Vec::new();
         let mut may_have_interest = false;
-        let result = tokio::runtime::Builder::new_current_thread()
+        let result = Builder::new_current_thread()
             .build()
             .unwrap()
             .block_on(acquire(
@@ -174,13 +173,17 @@ mod tests {
                 |_| ready(()),
                 &mut may_have_interest,
             ));
-        let acquire_args = serde_json::json!({ "workspace": workspace });
+        let acquire_args =
+            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace });
         assert_eq!(
             calls,
             [
                 (OPERATION_WORKSPACE_ACQUIRE, acquire_args.clone()),
                 (OPERATION_WORKSPACE_ACQUIRE, acquire_args),
-                (OPERATION_WORKSPACE_POLL, serde_json::json!({ "ticket": 7 })),
+                (
+                    OPERATION_WORKSPACE_POLL,
+                    serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "ticket": 7 })
+                ),
             ]
         );
         assert!(

@@ -4,16 +4,13 @@
 //! instance reads the same state, builds its view-facing services from
 //! [`HostBridge`], and talks to the rest of the frame only through commands.
 
-mod state;
-mod worker;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-use std::{path::Path, rc::Rc};
-
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, Prop, computed, provide_context};
-use octarium_api::{WorkspaceKey, git::GitCommitTarget};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{design::FeedbackLevel, style};
+use octarium_api::{BackendId, WorkspaceKey, git::GitCommitTarget};
 use octarium_ui_surface::{
     frame::{
         SplitEdge,
@@ -21,26 +18,31 @@ use octarium_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec,
-        DrawerWidthRange, GuardKind, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        DrawerWidthRange, GuardKind, HostBridge, HostCommand, LinkPhase, MountMode, OctariumPlugin,
         PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey,
         SurfaceSlot, TabPresentation, fixed_width_policy,
     },
 };
+mod state;
+mod worker;
 
+use nsh_core::prelude::{AnyElement, IntoElement, Memo, Prop, computed, provide_context};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{design::FeedbackLevel, style};
 pub use state::{GitState, GitStore};
 use worker::{GitBinding, SharedState, shared_state};
 
 use crate::{
     pane::{GitPaneBinding, GitPaneView},
     reader::{GitIntent, GitScope},
-};
-
-use crate::view::{
-    GitFeedback, GitLinkState, GitReconnect,
-    git::{
-        self, GitCopy, GitDockProps, GitWorkspaceOpen, OpenGitBeside, Submit,
-        header::GitHeader,
-        tiled::{GitTile, Open, OpenGitTile, TileControls},
+    view::{
+        GitFeedback, GitLinkState, GitReconnect,
+        git::{
+            self, GitCopy, GitDockProps, OpenGitBeside, Submit, WorkspaceOpen,
+            header::GitHeader,
+            tiled::{GitTile, Open, OpenGitTile, TileControls},
+        },
     },
 };
 
@@ -54,7 +56,7 @@ pub const GIT_KIND: &str = "git";
 #[derive(Clone)]
 pub struct GitViewServices {
     pub connected: Rc<dyn Fn() -> bool>,
-    pub link_phase: Memo<octarium_ui_surface::plugin::LinkPhase>,
+    pub link_phase: Memo<LinkPhase>,
     pub request_reconnect: Rc<dyn Fn()>,
     pub copy: GitCopy,
     pub active: Rc<dyn Fn() -> Memo<bool>>,
@@ -326,7 +328,7 @@ fn workspace_of(resource: &ResourceKey, state: &GitState) -> WorkspaceKey {
         return scope.workspace;
     }
     WorkspaceKey {
-        backend: octarium_api::BackendId::parse("local").expect("a backend id is a non-empty name"),
+        backend: BackendId::parse("local").expect("a backend id is a non-empty name"),
         workspace: WorkspaceId::new(),
     }
 }
@@ -365,7 +367,7 @@ fn tile_header(
                 .as_ref()
                 .filter(|scope| scope.workspace == workspace)?;
             view.displayed_status().map(|status| {
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = HashSet::new();
                 status
                     .paths
                     .iter()
@@ -417,12 +419,10 @@ impl PanelInstance for GitInstance {
         provide_context(GitLinkState(self.services.link_phase));
         provide_context(GitReconnect(self.services.request_reconnect.clone()));
         let open_worktree = self.services.open_worktree.clone();
-        provide_context(GitWorkspaceOpen(Rc::new(
-            move |path: std::path::PathBuf| {
-                open_worktree(&path);
-                Ok(())
-            },
-        )));
+        provide_context(WorkspaceOpen(Rc::new(move |path: PathBuf| {
+            open_worktree(&path);
+            Ok(())
+        })));
         let Some(workspace) = self.workspace.clone() else {
             return self.drawer();
         };
@@ -538,7 +538,7 @@ impl GitInstance {
 /// refused.
 fn admit_pane_navigation(
     state: &GitState,
-    scope: &crate::reader::GitScope,
+    scope: &GitScope,
     target: Option<GitCommitTarget>,
 ) -> bool {
     let view = state.view();

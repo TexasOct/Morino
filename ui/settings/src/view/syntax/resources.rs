@@ -9,11 +9,18 @@ use std::{
 use nsh_core::{Color, prelude::*};
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{
+    self, ColorRole, ModernStyled,
+    shape::{CARD, INLINE, MOBILE_ROW},
+    space, typography,
+};
 use octarium_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
-    service::{CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAppearance, SyntaxService},
+    service::{
+        CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAdmissionError, SyntaxAppearance,
+        SyntaxService,
+    },
 };
 
 use super::{
@@ -77,6 +84,93 @@ pub(in crate::view) fn attach(
     let metrics = move || style::scale_type(typography::CODE, size.get(), typography::CODE.size);
     panel.set_syntax_preview(Rc::new(move |dark| {
         let selected = computed(move || paints.get()[usize::from(dark)].clone());
+        let badge = view()
+            .flex_none()
+            .max_w(percentage(0.45))
+            .style_when(style::is_mobile_layout, |s| {
+                s.max_w(percentage(1.0)).self_start()
+            })
+            .px(px(7.0))
+            .py(px(2.0))
+            .rounded(px(INLINE))
+            .bg(if dark {
+                style::surface_tint().dark
+            } else {
+                style::surface_tint().light
+            })
+            .style_when(
+                move || names.with(|names| names[usize::from(dark)].is_none()),
+                |s| s.hidden(),
+            )
+            .child(
+                text(move || {
+                    names.with(|names| names[usize::from(dark)].clone().unwrap_or_default())
+                })
+                .min_w(px(0.0))
+                .truncate()
+                .modern_type(typography::SETTINGS_NOTE)
+                .text_color(move || preview_color(ColorRole::Muted, dark)),
+            );
+        let code_body = dynamic(move || {
+            let paint = selected.get();
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let _ = &family;
+            let base = text(if paint.runs.is_empty() {
+                preview::SOURCE
+            } else {
+                ""
+            })
+            .flex_1()
+            .min_w(px(0.0))
+            .text_size(move || px(metrics().size))
+            .line_height(move || px(metrics().line_height));
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let base = base.font_family(octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK);
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let base = base.font_family(move || family.get());
+            base.children(paint.runs.into_iter().map(|run| {
+                let fragment = text(run.text)
+                    .text_color(color_value(run.style.color))
+                    .font_weight(if run.style.bold {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    });
+                let fragment = if run.style.italic {
+                    fragment.italic()
+                } else {
+                    fragment
+                };
+                if run.style.underline {
+                    fragment.underline()
+                } else {
+                    fragment
+                }
+            }))
+        });
+        let sample = view()
+            .flex_row()
+            .items_start()
+            .justify_between()
+            .gap(px(space::SM))
+            .style_when(style::is_mobile_layout, |s| {
+                s.flex_col_reverse().items_stretch().gap(px(space::SM))
+            })
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .style_when(style::is_mobile_layout, |s| s.w_full())
+                    .child(if style::is_mobile_layout() {
+                        style::quiet_scroll_x()
+                            .w_full()
+                            .child(code_body)
+                            .into_element()
+                    } else {
+                        code_body.into_element()
+                    }),
+            )
+            .child(badge);
         view()
             .test_id(if dark {
                 "syntax-preview-dark"
@@ -85,9 +179,8 @@ pub(in crate::view) fn attach(
             })
             .flex_col()
             .min_w(px(0.0))
-            .rounded(px(style::shape::CARD))
-            .border(px(dimension::BORDER))
-            .border_color(move || preview_color(ColorRole::SoftBorder, dark))
+            .adaptive_rounded(CARD, MOBILE_ROW)
+            .border_curve(style::mobile_border_curve())
             .overflow_hidden()
             .bg(move || {
                 selected.get().background.map_or_else(
@@ -97,94 +190,12 @@ pub(in crate::view) fn attach(
             })
             .child(
                 view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .border_b(px(dimension::BORDER))
-                    .border_color(move || preview_color(ColorRole::SoftBorder, dark))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                style::icon("code")
-                                    .w(px(12.0))
-                                    .h(px(12.0))
-                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            )
-                            .child(
-                                text(move || copy.text(MessageId::SettingsSyntaxPreview))
-                                    .modern_type(typography::SETTINGS_NOTE)
-                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .min_w(px(0.0))
-                            .flex_shrink(1.0)
-                            .px(px(6.0))
-                            .rounded(px(style::shape::INLINE))
-                            .bg(if dark {
-                                style::surface_tint().dark
-                            } else {
-                                style::surface_tint().light
-                            })
-                            .style_when(
-                                move || names.with(|names| names[usize::from(dark)].is_none()),
-                                |s| s.hidden(),
-                            )
-                            .child(
-                                text(move || {
-                                    names.with(|names| {
-                                        names[usize::from(dark)].clone().unwrap_or_default()
-                                    })
-                                })
-                                .min_w(px(0.0))
-                                .truncate()
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            ),
-                    ),
-            )
-            .child(
-                view()
+                    .relative()
                     .flex_col()
                     .min_w(px(0.0))
                     .px(px(14.0))
                     .py(px(12.0))
-                    .child(dynamic(move || {
-                        let paint = selected.get();
-                        text(if paint.runs.is_empty() {
-                            preview::SOURCE
-                        } else {
-                            ""
-                        })
-                        .font_family(move || family.get())
-                        .text_size(move || px(metrics().size))
-                        .line_height(move || px(metrics().line_height))
-                        .children(paint.runs.into_iter().map(|run| {
-                            let fragment = text(run.text)
-                                .text_color(color_value(run.style.color))
-                                .font_weight(if run.style.bold {
-                                    FontWeight::BOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                });
-                            let fragment = if run.style.italic {
-                                fragment.italic()
-                            } else {
-                                fragment
-                            };
-                            if run.style.underline {
-                                fragment.underline()
-                            } else {
-                                fragment
-                            }
-                        }))
-                    }))
+                    .child(sample)
                     .child(
                         text(move || {
                             let paint = selected.get();
@@ -309,7 +320,7 @@ fn admit(
     pending: &Pending,
     owner: SyntaxOwner,
     kind: SyntaxOperationKind,
-    outcome: Result<u64, octarium_ui_syntax::service::SyntaxAdmissionError>,
+    outcome: Result<u64, SyntaxAdmissionError>,
 ) -> Result<SyntaxRequest, String> {
     let request = SyntaxRequest(outcome.map_err(|error| error.to_string())?);
     pending.borrow_mut().push((request, kind));
@@ -346,8 +357,6 @@ mod tests {
         //! Mounted Settings over the shared parser and preference store.
         use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
-        use super::*;
-        use crate::{preferences::Preferences, view::SettingsFeedback};
         use nsh_core::{
             ApproxTextEngine, AttributedText, Command, Core, EventKind, EventPayload, MountItem,
             NodeId, ROOT_ID, Size, element::Root, time::Clock,
@@ -355,7 +364,13 @@ mod tests {
         use octarium_api::{BackendId, snapshots::RegistrySnapshot};
         use octarium_client_store::ClientPreferenceStore;
         use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::I18n;
+        use octarium_i18n::{
+            I18n,
+            message::{MessageId, UiValue},
+        };
+
+        use super::*;
+        use crate::{preferences::Preferences, view::SettingsFeedback};
 
         thread_local! {
             static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -657,7 +672,6 @@ mod tests {
             let store = ClientPreferenceStore::remote(
                 directory.path().join("client-state-v4.json"),
                 BackendId::parse("syntax-settings").unwrap(),
-                None,
                 || {
                     Ok(RegistrySnapshot {
                         version: None,
@@ -686,11 +700,15 @@ mod tests {
             assert_eq!(service.retained_source(), 0);
             ui.press("Settings");
             ui.press("Code highlighting");
-            ui.until(|ui| ui.preview(false).is_some() && ui.preview(true).is_some());
-            let dark = ui.preview(true).unwrap().clone();
+            ui.until(|ui| ui.preview(false).is_some());
             let light = ui.preview(false).unwrap().clone();
+            ui.press("Dark");
+            ui.until(|ui| ui.preview(true).is_some());
+            let dark = ui.preview(true).unwrap().clone();
             assert_ne!(light.spans, dark.spans);
             assert_eq!(light.text, preview::SOURCE);
+            ui.press("Light");
+            ui.until(|ui| ui.preview(false).is_some());
             ui.press("Light highlight theme");
             ui.key("home");
             let index = initial_catalog
@@ -714,6 +732,8 @@ mod tests {
                         .as_deref()
                         == Some(theme.id.as_str())
             });
+            ui.press("Dark");
+            ui.until(|ui| ui.preview(true).is_some());
             assert_eq!(ui.preview(true).unwrap(), &dark);
             assert!(store.load_document().unwrap().syntax_themes.dark.is_none());
             assert_eq!(service.live_bindings(), 1);
@@ -738,15 +758,9 @@ mod tests {
             // before testing its virtualized options, not just the service snapshot.
             let imported_catalog = catalog(&service);
             let count = imported_catalog.themes().len().to_string();
-            let grammar = imported_catalog.status().syntax_revision.to_string();
-            let revision = imported_catalog.status().theme_revision.to_string();
             let resources = I18n::new(SupportedLocale::EnUs).tr(
-                octarium_i18n::message::MessageId::SettingsSyntaxResourcesCount,
-                &[
-                    ("count", octarium_i18n::message::UiValue::Text(count)),
-                    ("used", octarium_i18n::message::UiValue::Text(grammar)),
-                    ("window", octarium_i18n::message::UiValue::Text(revision)),
-                ],
+                MessageId::SettingsSyntaxThemesCount,
+                &[("count", UiValue::Text(count))],
             );
             ui.until(|ui| ui.texts.values().any(|text| text.text == resources));
             // Reveal the imported option with the same keyboard path as a native host.

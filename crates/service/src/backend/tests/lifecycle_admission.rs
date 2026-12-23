@@ -4,12 +4,13 @@
 use octarium_agent_protocol::{
     AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ExitReason,
 };
-
 use octarium_api::CommandResult;
+use octarium_domain::session::event::SessionEvent;
+use octarium_pi::process::RuntimeEventKind;
+use octarium_sessions::service::ConnectionLifecycle;
 
 use super::*;
 use crate::backend::lifecycle::admission::{AdmissionPolicyDecision, SessionOperationKind};
-use crate::sessions::service::ConnectionLifecycle;
 
 #[test]
 fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
@@ -96,7 +97,7 @@ fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
         observation: AgentObservation::synthetic(),
         session_id: attached.session.clone(),
         generation: g1,
-        kind: AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled),
+        kind: AgentEvent::Session(SessionEvent::AgentSettled),
     });
     h.drain_runtime();
     h.worker
@@ -117,7 +118,7 @@ fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
         observation: AgentObservation::synthetic(),
         session_id: attached.session.clone(),
         generation: g1,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(9) },
+        kind: RuntimeEventKind::Exited { code: Some(9) },
     });
     assert_eq!(
         h.worker
@@ -215,7 +216,6 @@ fn p1_exit_reason_tracks_diagnostics_explicit_stop_and_intentional_close() {
 #[test]
 fn p1_healthy_runtime_is_reused_across_turns_and_retained_when_observers_detach() {
     let mut h = harness();
-    h.worker.inner.retain_until_explicit_close();
     let key = open_and_attach(&mut h, "reuse-retain");
     let g1 = h.worker.attached_generation(&key).unwrap();
     let starts_before = h.trace.lock().unwrap().start_calls;

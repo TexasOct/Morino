@@ -5,11 +5,11 @@ use super::*;
 fn interleaved_chunks_keep_unknown_item_state_until_the_matching_prompt_settles() {
     for (result, expected) in [
         (
-            Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)),
+            Ok(schema::PromptResponse::new(schema::StopReason::EndTurn)),
             ActivityState::Succeeded,
         ),
         (
-            Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
+            Ok(schema::PromptResponse::new(schema::StopReason::Cancelled)),
             ActivityState::Cancelled,
         ),
         (Err("fixture prompt failure".into()), ActivityState::Failed),

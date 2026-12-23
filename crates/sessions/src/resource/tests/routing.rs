@@ -1,9 +1,12 @@
+use octarium_agent_protocol::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation};
+use octarium_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
+use serde_json::Value;
+
 use super::{
     ClosePhase, CloseRequest, DecodedRecord, EventRejection, Instant, PiEvent, RoutedEvent,
     RpcResponse, RuntimeAttachError, RuntimeEventKind, RuntimeState, event, json, message_end,
     pi_event, resource,
 };
-use crate::domain::DiagnosticOrigin;
 mod draft_continuity;
 mod entry_appended;
 mod extension_resolution;
@@ -16,11 +19,11 @@ fn neutral_unknown_origin_survives_routing_without_decoding_native_type() {
     let mut resource = resource("neutral-origin");
     resource.attach_runtime(1).unwrap();
     let raw = json!({"type":"wrong-native-type","content":"preserved"});
-    let envelope = |generation| octarium_agent_protocol::AgentEnvelope {
+    let envelope = |generation| AgentEnvelope {
         session_id: resource.session_id().clone(),
         generation,
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
-        kind: octarium_agent_protocol::AgentEvent::Unknown {
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Unknown {
             origin: "adapter-declared-origin".into(),
             raw: raw.clone(),
         },
@@ -34,7 +37,7 @@ fn neutral_unknown_origin_survives_routing_without_decoding_native_type() {
     assert!(resource.conversation().timeline.is_empty());
     assert_eq!(resource.route_runtime_event(genuine), RoutedEvent::Applied);
     assert!(
-        matches!(&resource.conversation().timeline[0], crate::domain::TimelineItem::Unknown(item)
+        matches!(&resource.conversation().timeline[0], TimelineItem::Unknown(item)
         if item.label == "Unknown event: adapter-declared-origin" && item.raw == raw)
     );
 }
@@ -61,7 +64,7 @@ fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
                 aborted: false,
                 will_retry: false,
                 error_message: None,
-                raw: serde_json::Value::Null,
+                raw: Value::Null,
             },
             RuntimeState::Running,
         ),
@@ -97,7 +100,7 @@ fn failed_generation_exit_requires_actual_parent_settlement() {
                 "failed-generation",
                 1,
                 PiEvent::MessageEnd {
-                    message: crate::pi::protocol::normalize_message(
+                    message: octarium_pi::protocol::normalize_message(
                         json!({"role":"assistant","content":[],
                 "stopReason":"error","errorMessage":"stream failed"}),
                     ),
@@ -105,10 +108,7 @@ fn failed_generation_exit_requires_actual_parent_settlement() {
             ))
             .into(),
         );
-        assert_eq!(
-            resource.conversation().phase,
-            crate::domain::ConversationPhase::Failed
-        );
+        assert_eq!(resource.conversation().phase, ConversationPhase::Failed);
         assert!(!resource.has_finished_turn());
         if settled {
             resource.route_runtime_event(
@@ -123,10 +123,7 @@ fn failed_generation_exit_requires_actual_parent_settlement() {
             );
         }
         resource.note_exit(Some(0));
-        assert_eq!(
-            resource.conversation().phase,
-            crate::domain::ConversationPhase::Failed
-        );
+        assert_eq!(resource.conversation().phase, ConversationPhase::Failed);
         if settled {
             assert_eq!(resource.runtime_state(), &RuntimeState::Dormant);
         } else {
@@ -274,12 +271,12 @@ fn inactive_resources_keep_applying_model_updates() {
     assert_eq!(resource.conversation().timeline.len(), 2);
     assert!(matches!(
         resource.conversation().timeline.last(),
-        Some(crate::domain::TimelineItem::WorkDuration(_))
+        Some(TimelineItem::WorkDuration(_))
     ));
     assert_eq!(resource.conversation().work_started_at, None);
     let settled = resource.conversation().timeline.clone();
     assert_eq!(&settled[..1], original_content.as_slice());
-    let crate::domain::TimelineItem::WorkDuration(elapsed) = settled[1] else {
+    let TimelineItem::WorkDuration(elapsed) = settled[1] else {
         unreachable!()
     };
     assert!(elapsed >= before_settle.duration_since(started));
@@ -336,15 +333,69 @@ fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
     assert_eq!(timeline.len(), 3);
     assert_eq!(
         timeline[1],
-        crate::domain::TimelineItem::Diagnostic {
+        TimelineItem::Diagnostic {
             message: "Ignored malformed agent record: unexpected end of input. Record: {".into(),
             origin: DiagnosticOrigin::Unspecified,
         }
     );
-    assert!(matches!(
-        timeline.last(),
-        Some(crate::domain::TimelineItem::Unknown(_))
-    ));
+    assert!(matches!(timeline.last(), Some(TimelineItem::Unknown(_))));
+}
+
+#[test]
+fn agent_diagnostics_are_user_readable_not_debug_shapes() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    let cases = [
+        (
+            AgentDiagnostic::Advisory {
+                code: "codex_transport".into(),
+                detail: "Codex request deadline exceeded; delivery is uncertain".into(),
+            },
+            "Codex request deadline exceeded; delivery is uncertain",
+        ),
+        (
+            AgentDiagnostic::Advisory {
+                code: "acp_projection_ignored".into(),
+                detail: String::new(),
+            },
+            "Agent advisory: acp_projection_ignored",
+        ),
+        (
+            AgentDiagnostic::MalformedFrame {
+                detail: "bad json".into(),
+            },
+            "Malformed agent frame: bad json",
+        ),
+        (
+            AgentDiagnostic::TruncatedTail,
+            "Agent output ended mid-frame",
+        ),
+        (
+            AgentDiagnostic::DroppedOutput { count: 3 },
+            "Dropped 3 agent output event(s)",
+        ),
+    ];
+    for (index, (diagnostic, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            resource.route_runtime_event(AgentEnvelope {
+                session_id: resource.session_id().clone(),
+                generation: 1,
+                observation: AgentObservation::synthetic(),
+                kind: AgentEvent::Diagnostic(diagnostic),
+            }),
+            RoutedEvent::Applied
+        );
+        let message = match resource.conversation().timeline.last().unwrap() {
+            TimelineItem::Diagnostic { message, origin } => {
+                assert_eq!(*origin, DiagnosticOrigin::Unspecified);
+                message
+            }
+            other => panic!("unexpected timeline item: {other:?}"),
+        };
+        assert_eq!(message, expected, "case {index}");
+        assert!(!message.contains("Advisory {"));
+        assert!(!message.contains("MalformedFrame {"));
+    }
 }
 
 #[test]
@@ -502,11 +553,11 @@ fn observed_compaction_preserves_the_parent_until_settlement() {
         (SessionEvent::AgentSettled, RuntimeState::Idle),
         (observed(ActivityState::Succeeded), RuntimeState::Idle),
     ] {
-        r.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+        r.route_runtime_event(AgentEnvelope {
             session_id: r.session_id().clone(),
             generation: 1,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: octarium_agent_protocol::AgentEvent::Session(event),
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(event),
         });
         assert_eq!(r.runtime_state(), &expected);
     }

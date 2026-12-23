@@ -1,14 +1,23 @@
 //! DTOs for typed observation; not registered as served operations by this crate.
 use std::num::NonZeroU64;
 
-use octarium_api::observe::{
-    Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
-    Interest, InterestGeneration, Open, ResyncReason, StreamId, StreamState, SubscriptionId,
+use octarium_api::{
+    SessionKey,
+    identity::RuntimeLease,
+    observe::{
+        Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
+        Interest, InterestGeneration, ObservationError, Open, ResyncReason, StreamId, StreamState,
+        SubscriptionId,
+    },
+    snapshots::SessionSnapshot,
 };
-use octarium_domain::session::{
-    conversation::{TimelineItem, TimelineSource},
-    history::CanonicalEntryKind,
-    projection::ConversationSnapshot,
+use octarium_domain::{
+    session::{
+        conversation::{TimelineItem, TimelineSource},
+        history::CanonicalEntryKind,
+        projection::ConversationSnapshot,
+    },
+    workspace::ClientFormFactor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +69,10 @@ pub enum WireInterest {
         workspace: WireWorkspaceKey,
         scope: GitScope,
     },
+    SurfaceState {
+        backend: WireBackendId,
+        form_factor: ClientFormFactor,
+    },
 }
 
 impl TryFrom<&Interest> for WireInterest {
@@ -91,6 +104,13 @@ impl TryFrom<&Interest> for WireInterest {
                 workspace: workspace.into(),
                 scope: *scope,
             },
+            Interest::SurfaceState {
+                backend,
+                form_factor,
+            } => Self::SurfaceState {
+                backend: WireBackendId::from_api(backend),
+                form_factor: *form_factor,
+            },
         })
     }
 }
@@ -121,6 +141,13 @@ impl WireInterest {
             Self::GitOverview { workspace, scope } => Interest::GitOverview {
                 workspace: workspace.to_api()?,
                 scope: *scope,
+            },
+            Self::SurfaceState {
+                backend,
+                form_factor,
+            } => Interest::SurfaceState {
+                backend: backend.to_api()?,
+                form_factor: *form_factor,
             },
         };
         value.validate().map_err(invalid)?;
@@ -323,29 +350,27 @@ impl Receiver {
             WireDelivery::Resync { reason } => Delivery::Resync(*reason),
             WireDelivery::Closed { reason } => Delivery::Closed(*reason),
         };
-        self.state
-            .check(&stream, &interest, delivery)
-            .map_err(invalid)?;
-        let next = match event.delivery {
-            WireDelivery::Baseline { opened, value, .. } => {
-                if opened.to_api()? != self.state.open().request {
-                    return Err(WireBackendError::invalid(
-                        "baseline answers a different Open",
-                    ));
-                }
-                Some(value.decode(&stream, &interest)?)
-            }
-            WireDelivery::Change {
-                base,
-                cursor,
-                value,
-            } => Some(value.apply(&stream, &interest, self.value.as_ref(), base, cursor)?),
-            WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
-        };
-        self.state
-            .advance(&stream, &interest, delivery)
-            .map_err(invalid)?;
-        self.value = next;
+        let current = self.value.as_ref();
+        self.value = self
+            .state
+            .advance_with(&stream, &interest, delivery, |open| {
+                Ok::<_, WireBackendError>(match event.delivery {
+                    WireDelivery::Baseline { opened, value, .. } => {
+                        if opened.to_api()? != open.request {
+                            return Err(WireBackendError::invalid(
+                                "baseline answers a different Open",
+                            ));
+                        }
+                        Some(value.decode(&stream, &interest)?)
+                    }
+                    WireDelivery::Change {
+                        base,
+                        cursor,
+                        value,
+                    } => Some(value.apply(&stream, &interest, current, base, cursor)?),
+                    WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
+                })
+            })?;
         Ok(())
     }
 
@@ -361,8 +386,14 @@ impl Receiver {
     }
 }
 
-fn invalid(error: octarium_api::observe::ObservationError) -> WireBackendError {
+fn invalid(error: ObservationError) -> WireBackendError {
     WireBackendError::invalid(error.to_string())
+}
+
+impl From<ObservationError> for WireBackendError {
+    fn from(error: ObservationError) -> Self {
+        invalid(error)
+    }
 }
 
 impl TryFrom<&Baseline> for WireBaseline {
@@ -550,12 +581,12 @@ fn starts_at_provisional_boundary(conversation: &ConversationSnapshot) -> bool {
 }
 
 fn validate_session(
-    snapshot: &octarium_api::snapshots::SessionSnapshot,
+    snapshot: &SessionSnapshot,
     stream: &StreamId,
-    session: &octarium_api::SessionKey,
+    session: &SessionKey,
     limit: NonZeroU64,
 ) -> Result<(), WireBackendError> {
-    let check_lease = |lease: &octarium_api::identity::RuntimeLease| {
+    let check_lease = |lease: &RuntimeLease| {
         lease.session == *session
             && lease.service == stream.service
             && Some(lease.generation) == snapshot.generation
@@ -567,8 +598,8 @@ fn validate_session(
     // `pending_history_updates`, marking those unconfirmed entries as
     // `CanonicalEntryKind::Unknown` in `history_entries`.
     let exceeds_limit = snapshot.conversation.timeline.len() as u64 > limit.get();
-    let provisional_tail = snapshot.reading_window.is_some()
-        && starts_at_provisional_boundary(&snapshot.conversation);
+    let provisional_tail =
+        snapshot.reading_window.is_some() && starts_at_provisional_boundary(&snapshot.conversation);
     if snapshot.key != *session
         || snapshot.summary.id != session.session
         || (exceeds_limit && !provisional_tail)

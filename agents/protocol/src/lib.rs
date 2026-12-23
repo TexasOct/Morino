@@ -44,9 +44,9 @@ pub use catalog::{
     AgentCatalog, CapturedHistory, CapturedHistorySource, SavedHistory, SavedOpening, SavedSession,
     SavedSessionBinding,
 };
-pub use custody::dispatch::QueueDispatchHold;
-pub use custody::gate::QueueDispatchGate;
-pub use custody::{QueueCustody, QueueDispatchPolicy};
+pub use custody::{
+    QueueCustody, QueueDispatchPolicy, dispatch::QueueDispatchHold, gate::QueueDispatchGate,
+};
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
 pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, ExitReason};
 pub use history::{
@@ -65,8 +65,8 @@ pub use model::{
 pub use observation::{AgentObservation, ObservationOrigin};
 pub use octarium_domain::session::model::ThinkingLevel;
 pub use profile::{
-    AgentProfile, AttachHistoryMode, SessionRecoverySupport, SettingsDiscovery,
-    ToolDisplayProfile, ToolMatcher, ToolRule, WorkspaceReservationInputPolicy,
+    AgentProfile, AttachHistoryMode, SessionRecoverySupport, SettingsDiscovery, ToolDisplayProfile,
+    ToolMatcher, ToolRule, WorkspaceReservationInputPolicy,
 };
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};

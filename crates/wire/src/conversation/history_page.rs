@@ -110,7 +110,12 @@ impl<'a> From<&'a SessionHistoryPage> for BorrowedSessionHistoryPage<'a> {
 #[cfg(test)]
 mod tests {
     use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{
+        SessionId,
+        session::history::{EntryMeta, SessionEntry, SessionEntryKind},
+        workspace::WorkspaceId,
+    };
+    use serde_json::Value;
 
     use super::*;
 
@@ -206,7 +211,7 @@ mod tests {
             "canonical_kind": "unknown", "raw": {"number": number}
         });
         let wire: WireEntryMetadata = serde_json::from_value(original.clone()).unwrap();
-        let meta = octarium_domain::session::history::EntryMeta::from(wire);
+        let meta = EntryMeta::from(wire);
 
         assert_eq!(
             meta.raw.value()["number"].as_f64().unwrap().to_bits(),
@@ -242,15 +247,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(api.continuity, None);
-        api.entries
-            .push(octarium_domain::session::history::SessionEntry {
-                meta: octarium_domain::session::history::EntryMeta::without_raw(
-                    Some("e0".into()),
-                    None,
-                    None,
-                ),
-                kind: octarium_domain::session::history::SessionEntryKind::Usage,
-            });
+        api.entries.push(SessionEntry {
+            meta: EntryMeta::without_raw(Some("e0".into()), None, None),
+            kind: SessionEntryKind::Usage,
+        });
         api.continuity = Some(HistoryPageContinuity {
             certified_entries: vec![0],
         });
@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn expanded_page_boundary_is_accepted_but_not_one_extra_entry() {
         use crate::conversation::{
-            WireCanonicalEntryKind, WireEntryMetadata, WireSessionEntry, WireSessionEntryKind,
+            CanonicalEntryKind, WireEntryMetadata, WireSessionEntry, WireSessionEntryKind,
         };
         let mut value = page();
         value.source_bytes = 9 * 1024 * 1024;
@@ -288,8 +288,8 @@ mod tests {
                     id: Some(id.to_string()),
                     parent_id: None,
                     timestamp: None,
-                    raw: serde_json::Value::Null.into(),
-                    canonical_kind: WireCanonicalEntryKind::Unknown,
+                    raw: Value::Null.into(),
+                    canonical_kind: CanonicalEntryKind::Unknown,
                 },
                 kind: WireSessionEntryKind::Usage,
             })

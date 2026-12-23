@@ -18,6 +18,7 @@ pub struct ReconnectState {
     pub next_at: Option<Instant>,
     pub started: Option<Instant>,
     pub exhausted: bool,
+    pub suspended: bool,
 }
 
 impl ReconnectState {
@@ -33,12 +34,23 @@ impl ReconnectState {
         *self = Self::default();
     }
 
+    pub fn set_suspended(&mut self, suspended: bool) {
+        self.suspended = suspended;
+        if suspended {
+            self.next_at = None;
+        }
+    }
+
     pub fn schedule(&mut self, now: Instant) {
         const BASE: Duration = Duration::from_millis(500);
         const MAX: Duration = Duration::from_secs(30);
         const BUDGET: Duration = Duration::from_secs(300);
         const ATTEMPTS: u32 = 8;
         if self.exhausted {
+            return;
+        }
+        if self.suspended {
+            self.next_at = None;
             return;
         }
         let started = *self.started.get_or_insert(now);
@@ -60,6 +72,10 @@ impl ReconnectState {
         const BASE: Duration = Duration::from_millis(500);
         const MAX: Duration = Duration::from_secs(30);
         self.exhausted = false;
+        if self.suspended {
+            self.next_at = None;
+            return;
+        }
         let _ = self.started.get_or_insert(now);
         let factor = 1_u32 << self.attempts.min(6);
         let delay = BASE.saturating_mul(factor).min(MAX);
@@ -70,11 +86,24 @@ impl ReconnectState {
     /// Schedule an immediate retry attempt without clearing prior backoff history.
     pub fn retry_now(&mut self, now: Instant) {
         self.exhausted = false;
+        self.suspended = false;
+        self.started = Some(now);
+        self.next_at = Some(now);
+    }
+
+    /// Reset backoff counters and schedule an immediate reconnect (e.g. after wake or unpark).
+    pub fn reset_and_retry_now(&mut self, now: Instant) {
+        self.attempts = 0;
+        self.exhausted = false;
+        self.suspended = false;
         self.started = Some(now);
         self.next_at = Some(now);
     }
 
     pub fn take_due(&mut self, now: Instant) -> bool {
+        if self.suspended {
+            return false;
+        }
         let Some(at) = self.next_at else {
             return false;
         };
@@ -134,5 +163,30 @@ mod tests {
         assert_eq!(state.started, Some(start));
         assert!(state.take_due(start));
         assert!(state.next_at.is_none());
+    }
+
+    #[test]
+    fn suspended_freezes_backoff_and_reset_and_retry_now_clears_attempts() {
+        let start = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_suspended(true);
+        state.schedule(start);
+        state.schedule_keepalive(start);
+        assert_eq!(state.attempts, 0);
+        assert!(!state.exhausted);
+        assert!(state.next_at.is_none());
+        assert!(!state.take_due(start + Duration::from_secs(60)));
+
+        state.set_suspended(false);
+        for _ in 0..9 {
+            state.schedule(start);
+        }
+        assert!(state.exhausted);
+        state.reset_and_retry_now(start);
+        assert!(!state.exhausted);
+        assert!(!state.suspended);
+        assert_eq!(state.attempts, 0);
+        assert_eq!(state.next_at, Some(start));
+        assert!(state.take_due(start));
     }
 }

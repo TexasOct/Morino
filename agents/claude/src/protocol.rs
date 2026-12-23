@@ -4,14 +4,19 @@
 //! messages, streamed message deltas, tool results and one `result` per turn.
 //! The product sends prompts as `user` frames and administers the session with
 //! `control_request` frames. Everything in this module is adapter-private.
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use octarium_agent_protocol::{
-    AgentEvent, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults, ResponsePayload,
-    SessionOperation, SessionSelection, SessionSettingsFacts, SubagentCapabilities, ThinkingLevel,
+    AgentDiagnostic, AgentEvent, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults,
+    ResponsePayload, SessionOperation, SessionSelection, SessionSettingsFacts,
+    SubagentCapabilities, ThinkingLevel,
     response::{AgentCommand, AgentResponse, CommandInventory, SelectionMetadata},
 };
 use octarium_domain::session::{
+    PromptImage,
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
@@ -210,11 +215,7 @@ pub(crate) fn mode_frame(request_id: &str, mode: &str) -> Value {
 
 /// One prompt, in the agent's own user-frame shape. Images are forwarded as
 /// base64 content blocks; admission bounds live in the host, not here.
-pub(crate) fn prompt_frame(
-    text: &str,
-    images: &[octarium_domain::session::PromptImage],
-    session: &str,
-) -> Value {
+pub(crate) fn prompt_frame(text: &str, images: &[PromptImage], session: &str) -> Value {
     let mut content = vec![json!({"type": "text", "text": text})];
     content.extend(images.iter().map(|image| {
         json!({
@@ -461,7 +462,12 @@ mod catalog_option_tests {
             .expect("offline permission modes");
         assert_eq!(option.current, "default");
         assert_eq!(option.choices.len(), 4);
-        assert!(option.choices.iter().any(|choice| choice.value == "default"));
+        assert!(
+            option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "default")
+        );
         assert!(!option.choices.iter().any(|choice| choice.value == "manual"));
         assert!(
             option
@@ -469,10 +475,7 @@ mod catalog_option_tests {
                 .iter()
                 .any(|choice| choice.value == "plan" && choice.label == "Plan")
         );
-        let manual = catalog_from_models(
-            Vec::new(),
-            &json!({"current_permission_mode": "manual"}),
-        );
+        let manual = catalog_from_models(Vec::new(), &json!({"current_permission_mode": "manual"}));
         let manual_option = manual
             .session_options
             .iter()
@@ -480,8 +483,18 @@ mod catalog_option_tests {
             .expect("manual offline permission modes");
         assert_eq!(manual_option.current, "manual");
         assert_eq!(manual_option.choices.len(), 4);
-        assert!(manual_option.choices.iter().any(|choice| choice.value == "manual"));
-        assert!(!manual_option.choices.iter().any(|choice| choice.value == "default"));
+        assert!(
+            manual_option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "manual")
+        );
+        assert!(
+            !manual_option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "default")
+        );
         assert!(known_mode("acceptEdits"));
         assert!(!known_mode("invented"));
     }
@@ -687,7 +700,7 @@ pub(crate) struct Projection {
     stream_message_id: Option<String>,
     stream_block: Option<StreamBlock>,
     tools: HashMap<String, (String, ToolPresentation)>,
-    announced_tools: std::collections::HashSet<String>,
+    announced_tools: HashSet<String>,
     pending_permissions: HashMap<String, String>,
     session_name: Option<String>,
     session_file: Option<PathBuf>,
@@ -717,7 +730,7 @@ impl Projection {
             stream_message_id: None,
             stream_block: None,
             tools: HashMap::new(),
-            announced_tools: std::collections::HashSet::new(),
+            announced_tools: HashSet::new(),
             pending_permissions: HashMap::new(),
             session_name: None,
             session_file: None,
@@ -1035,12 +1048,10 @@ impl Projection {
                         .map(|subtype| format!("Claude Code turn ended: {subtype}"))
                 })
                 .unwrap_or_else(|| "Claude Code turn failed".into());
-            events.push(AgentEvent::Diagnostic(
-                octarium_agent_protocol::AgentDiagnostic::Advisory {
-                    code: "turn_failed".into(),
-                    detail: message,
-                },
-            ));
+            events.push(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                code: "turn_failed".into(),
+                detail: message,
+            }));
         }
         self.aborted = false;
         events.push(AgentEvent::Session(SessionEvent::TurnEnd {
@@ -1406,9 +1417,9 @@ impl Projection {
             return None;
         }
         let count = std::mem::take(&mut self.dropped);
-        Some(AgentEvent::Diagnostic(
-            octarium_agent_protocol::AgentDiagnostic::DroppedOutput { count },
-        ))
+        Some(AgentEvent::Diagnostic(AgentDiagnostic::DroppedOutput {
+            count,
+        }))
     }
 }
 
@@ -1458,7 +1469,10 @@ pub(crate) fn selection_metadata(selection: &SessionSelection) -> SelectionMetad
 #[cfg(test)]
 mod tests {
     //! Wire normalization tests: real frame vocabulary, no network, no model.
-    use octarium_agent_protocol::AgentEvent;
+    use octarium_agent_protocol::{AgentEvent, ModelIdentity};
+    use octarium_domain::session::{
+        PromptImage, activity::ActivityState, projection::ConversationState, tool::ToolCategory,
+    };
 
     use super::*;
 
@@ -1661,7 +1675,7 @@ mod tests {
         assert!(matches!(
             &end.events[1],
             AgentEvent::Session(SessionEvent::ToolPresentationUpdated { presentation, .. })
-                if presentation.category == octarium_domain::session::tool::ToolCategory::Execute
+                if presentation.category == ToolCategory::Execute
         ));
         assert!(matches!(
             &end.events[2],
@@ -1684,7 +1698,7 @@ mod tests {
             AgentEvent::Session(SessionEvent::ToolEnd { tool_call_id, tool_name, state, is_error, .. })
                 if tool_call_id == "call_1"
                     && tool_name == "Bash"
-                    && *state == octarium_domain::session::activity::ActivityState::Succeeded
+                    && *state == ActivityState::Succeeded
                     && !*is_error
         ));
         assert!(matches!(
@@ -1695,8 +1709,8 @@ mod tests {
                     && message.tool_name.as_deref() == Some("Bash")
                     && !message.is_error
                     && message.result_presentation.as_ref().is_some_and(|p| {
-                        p.category == octarium_domain::session::tool::ToolCategory::Execute
-                            && p.state == Some(octarium_domain::session::activity::ActivityState::Succeeded)
+                        p.category == ToolCategory::Execute
+                            && p.state == Some(ActivityState::Succeeded)
                     })
         ));
     }
@@ -1768,7 +1782,7 @@ mod tests {
         .collect();
         // The neutral draft has one unkeyed update stream. Each native assistant
         // receipt settles its own slot-0 draft before the next block begins.
-        let mut conversation = octarium_domain::session::projection::ConversationState::default();
+        let mut conversation = ConversationState::default();
         let mut step = Vec::new();
         for event in &events {
             if let AgentEvent::Session(event) = event {
@@ -2011,7 +2025,7 @@ mod tests {
 
     #[test]
     fn prompts_follow_the_agent_user_frame_shape() {
-        let image = octarium_domain::session::PromptImage {
+        let image = PromptImage {
             mime_type: "image/png".into(),
             data: "AAAA".into(),
             display_name: None,
@@ -2070,9 +2084,7 @@ mod tests {
         let catalog = catalog_from_models(models, &settings);
         assert_eq!(catalog.capabilities.len(), 3);
         let opus = catalog
-            .capabilities_of(&octarium_agent_protocol::ModelIdentity::new(
-                "claude", "opus",
-            ))
+            .capabilities_of(&ModelIdentity::new("claude", "opus"))
             .expect("opus capability");
         assert_eq!(
             opus.levels,
@@ -2085,9 +2097,7 @@ mod tests {
         );
         assert_eq!(opus.default_thinking, ThinkingLevel::High);
         let haiku = catalog
-            .capabilities_of(&octarium_agent_protocol::ModelIdentity::new(
-                "claude", "haiku",
-            ))
+            .capabilities_of(&ModelIdentity::new("claude", "haiku"))
             .expect("haiku capability");
         assert_eq!(haiku.levels, [ThinkingLevel::Off]);
         assert_eq!(haiku.default_thinking, ThinkingLevel::Off);

@@ -1,4 +1,27 @@
 //! Session panels share a scoped store and mailbox.
+use octarium_ui_kit::{
+    brand::AgentMark,
+    design::FeedbackLevel,
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
+};
+use octarium_ui_surface::{
+    frame::close::{CloseJob, CloseKind, ClosePromptItem},
+    plugin::{
+        AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, DemandHandle,
+        DemandKey, FailureDisposition, GuardKind, GuardLease, HostBridge, HostCommand,
+        LifecycleEvent, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
+        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind, ResourceKey,
+        SearchEntry, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        WorkspaceResourceSummary, WorkspaceVcsService,
+    },
+};
+
+use crate::{
+    composer::view::{ComposerFont, ComposerShortcuts},
+    reading::row::SessionRow,
+    store::SessionsStore,
+    window::{identity, tab::SessionTab},
+};
 mod closing;
 mod conversation;
 mod draft;
@@ -7,40 +30,24 @@ mod naming;
 mod sidebar;
 mod worker;
 
-use crate::window::{identity, tab::SessionTab};
-pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
-use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_domain::workspace::SessionTabLabel;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
-    design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
-};
-use octarium_ui_surface::{
-    frame::close::{CloseJob, CloseKind, ClosePromptItem},
-    plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
-        HostBridge, HostCommand, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
-        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SearchEntry,
-        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
-    },
-};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
+
+pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
+use nsh_core::prelude::*;
+use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_domain::workspace::SessionTabLabel;
+use octarium_i18n::message::{MessageId, UiText};
 use worker::{SessionBinding, SharedState, shared_state};
 
 pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
 
 const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
 
-fn session_priority_tier(
-    row: &crate::reading::row::SessionRow,
-    preferred: Option<&SessionKey>,
-) -> u8 {
+fn session_priority_tier(row: &SessionRow, preferred: Option<&SessionKey>) -> u8 {
     use octarium_domain::RuntimeState;
     if preferred == Some(&row.key) {
         0
@@ -63,7 +70,7 @@ fn session_priority_tier(
 }
 
 fn prioritized_workspace_sessions(
-    store: &crate::store::SessionsStore,
+    store: &SessionsStore,
     workspace: &WorkspaceKey,
     preferred: Option<&SessionKey>,
 ) -> Vec<(SessionKey, u8)> {
@@ -94,12 +101,7 @@ fn prioritized_workspace_sessions(
 
 /// Observed agent brand marks for the active workspace, published to the shell sidebar.
 pub struct WorkspaceAgents(
-    pub  nsh_core::prelude::ReadSignal<
-        Option<(
-            octarium_api::WorkspaceKey,
-            Vec<&'static octarium_ui_kit::brand::AgentMark>,
-        )>,
-    >,
+    pub nsh_core::prelude::ReadSignal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
 );
 
 /// Queues an initial empty session to be created as soon as a freshly
@@ -143,13 +145,9 @@ impl OctariumPlugin for SessionsPlugin {
 }
 
 fn provide_composer_preferences(host: &HostBridge) {
-    if let Some(prefs) = host.service::<octarium_ui_surface::plugin::ClientPreferencesService>() {
-        nsh_core::prelude::provide_context(crate::composer::view::ComposerFont(
-            prefs.resolved_ui_font_family,
-        ));
-        nsh_core::prelude::provide_context(crate::composer::view::ComposerShortcuts(
-            prefs.shortcuts,
-        ));
+    if let Some(prefs) = host.service::<ClientPreferencesService>() {
+        nsh_core::prelude::provide_context(ComposerFont(prefs.resolved_ui_font_family));
+        nsh_core::prelude::provide_context(ComposerShortcuts(prefs.shortcuts));
     }
 }
 
@@ -248,22 +246,22 @@ impl PanelProvider for SessionProvider {
             state.awaiting_placement.set(None);
             let phase = host.snapshot.link_phase.get_untracked();
             match octarium_ui_surface::plugin::evaluate_error_text(
-                octarium_ui_surface::plugin::RequestKind::Mutation,
+                RequestKind::Mutation,
                 &error,
                 phase,
             ) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     host.dispatch(HostCommand::RequestReconnect);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                FailureDisposition::WakeAndNotify(message) => {
                     host.dispatch(HostCommand::RequestReconnect);
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
                     });
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                FailureDisposition::Notify(message) => {
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
@@ -381,13 +379,24 @@ impl PanelProvider for SessionProvider {
         let Some(session_key) = identity::session(resource) else {
             return false;
         };
-        let Some(scope_raw) = workspace_scope else {
-            return true;
-        };
-        let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw) else {
+        if let Some(scope_raw) = workspace_scope {
+            let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw) else {
+                return false;
+            };
+            if session_key.workspace != target_ws {
+                return false;
+            }
+        }
+        if let Some(state) = self.state.get()
+            && state.scope.get_untracked().workspace.as_ref() == Some(&session_key.workspace)
+            && state
+                .window
+                .store
+                .with_untracked(|store| store.snapshot_ready && store.row(&session_key).is_none())
+        {
             return false;
-        };
-        session_key.workspace == target_ws
+        }
+        true
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
@@ -402,7 +411,6 @@ impl PanelProvider for SessionProvider {
         let saved_label = host
             .saved_label()
             .and_then(|raw| serde_json::from_str::<SessionTabLabel>(raw).ok());
-        let restored_without_label = host.restored() && saved_label.is_none();
         let store = state.window.store;
         let session = key.clone();
         let facts = computed(move || {
@@ -434,50 +442,42 @@ impl PanelProvider for SessionProvider {
         });
         let dirty = computed(|| false);
         let status = state.tab_status(key.clone());
-        if restored_without_label && let Some(session_key) = key.clone() {
+        let reading_guard = Rc::new(Cell::new(true));
+        if let Some(session_key) = key.clone() {
             let binding = state.clone();
             let bridge = host.clone();
-            let last_requested: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
-                Rc::new(RefCell::new(None));
+            let res = resource.clone();
+            let retired = Rc::new(Cell::new(false));
+            let retire_guard = Rc::downgrade(&reading_guard);
             effect(move || {
-                if !bridge.snapshot.connected.get() {
+                let Some(guard) = retire_guard.upgrade() else {
+                    return;
+                };
+                if !guard.get() || retired.get() || !bridge.snapshot.connected.get() {
                     return;
                 }
                 let scope = binding.scope.get();
                 if scope.workspace.as_ref() != Some(&session_key.workspace) {
                     return;
                 }
-                let Some(service) = scope
+                if !scope
                     .service
-                    .clone()
-                    .filter(|service| service.backend == session_key.workspace.backend)
-                else {
+                    .as_ref()
+                    .is_some_and(|service| service.backend == session_key.workspace.backend)
+                {
                     return;
-                };
-                let missing = binding
+                }
+                let missing_in_authoritative_snapshot = binding
                     .window
                     .store
-                    .with(|store| store.row(&session_key).is_none());
-                if !missing {
-                    return;
-                }
-                let stamp = (scope.request, service);
-                if last_requested.borrow().as_ref() == Some(&stamp) {
-                    return;
-                }
-                let Some(handle) = binding.handle.as_ref() else {
-                    return;
-                };
-                if handle
-                    .mailbox()
-                    .restore(stamp.0, stamp.1.clone(), session_key.clone())
-                    .is_ok()
-                {
-                    *last_requested.borrow_mut() = Some(stamp);
+                    .with(|store| store.snapshot_ready && store.row(&session_key).is_none());
+                if missing_in_authoritative_snapshot {
+                    retired.set(true);
+                    binding.invalidate_visited_session(&session_key);
+                    bridge.dispatch(HostCommand::RetirePanel(res.clone()));
                 }
             });
         }
-        let reading_guard = Rc::new(Cell::new(true));
         if let Some(session_key) = key.clone() {
             let focused = host.snapshot.focused;
             let foreground = host.snapshot.window_foreground;
@@ -563,14 +563,19 @@ impl Drop for SessionInstance {
 }
 
 impl PanelInstance for SessionInstance {
+    fn on_lifecycle(&self, event: LifecycleEvent) {
+        if matches!(event, LifecycleEvent::Disposed) {
+            self.reading_guard.set(false);
+        }
+    }
+
     fn mount(&self) -> AnyElement {
         provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {
             let copy = self.host.snapshot.locale;
-            return octarium_ui_kit::surface::pane_notice(
-                octarium_ui_kit::style::ColorRole::Warning,
-                move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[])),
-            )
+            return octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+                copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[]))
+            })
             .into_element();
         };
         conversation::conversation(conversation::ConversationContext {
@@ -602,9 +607,7 @@ impl PanelInstance for SessionInstance {
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        let vcs = self
-            .host
-            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let vcs = self.host.service::<WorkspaceVcsService>()?;
         let state = self.state.clone();
         let session_ws = self.key.as_ref().map(|key| key.workspace.clone());
         let facts = computed(move || {
@@ -643,8 +646,6 @@ impl PanelInstance for SessionInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("git-branch")
                                     .size(px(12.0))
@@ -672,8 +673,6 @@ impl PanelInstance for SessionInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("worktree")
                                     .size(px(12.0))

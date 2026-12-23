@@ -63,8 +63,10 @@ Settled（默认）
 `SessionOpenSource` 三态：`Discovered(SessionSummary)`（必须是本 workspace 发现到的候选，
 staged provenance 缺失或被改动就拒绝，不会"当新会话打开"）、`Pathless`、`SavedFile(path)`。
 
-会话 key 保留注册时的原始空白，显示名是另一回事：`RenameSession` 需要
+`SessionKey` 保留注册时的原始空白，显示名是另一回事：`RenameSession` 需要
 `expected_service` 与 `expected_opening_incarnation`，防止把重命名打到别的进程世代上。
+
+会话的打开、创建、关闭（Prepare/Cancel/Commit）、归档与重命名由 daemon 侧钩子同步到 `SurfaceService`。客户端拒绝从本地缓存或预热快照复活已不在权威快照中的会话标签；离线或快照未就绪时，会话关闭路径拒绝静默删除本地条目。
 
 ## 输入与队列
 
@@ -92,13 +94,13 @@ Prompt / PromptWithImages { text, mode }
 - **错误表达隔离**：控制器通过 `ui/sessions/src/controller/error_copy.rs` 将内部 `BackendError` 映射为本地化 `MessageId` / 清晰文案，`StaleGeneration`、`RuntimeLease`、`Incarnation mismatch`、`Queue custody` 等内部术语不直接展示给普通用户；自动恢复期间（`Retrying` / `Starting`）抑制短暂过渡期的错误 Toast 弹框。
 
 四个内置会话 Agent 都支持在当前回合运行时发送追问。客户端收到交付回执后清除本次提交的文字与附件，待发内容显示在队列中，实际发出后才进入消息历史。
-Pi 使用原生队列，ACP、Codex 和 Claude Code 由宿主管理待发内容。宿主按会话和运行时世代隔离队列，上一轮结束且设置已同步后按顺序投递。取消、失败或设置变化时暂停后续自动投递。
+Pi 使用原生队列，Codex 通过原生 `turn/steer` 支持中途引导（`Capability::QueueSteering`）并由宿主管理待发项，Claude Code 和 Agy 由宿主管理 `FollowUp` 待发内容。宿主按会话和运行时世代隔离队列，上一轮结束且设置已同步后按顺序投递。取消、失败或设置变化时暂停后续自动投递。
 
 **队列顺序与投递保证**：
 
 - 每个会话只有一个由 daemon 拥有的有序队列；客户端快照按投递优先级给出唯一顺序：`Steer` 条目在前、`FollowUp` 条目在后，各泳道内部保持接受时的 FIFO 顺序。`QueueCard.mode` 只用于展示和局部重排，不另造隐藏次序。
-- **顺序交替**：`FollowUp` 自动投递每轮只取队首一条，作为独立用户消息开启下一回合，等该回合 settled 后再取再下一轮；多条排队消息与 Agent 回合一一交替，不拼接、不并批。`Steer`（仅声明 `QueueSteering` 的 Agent）按 FIFO 在下一次引导边界插入当前回合。`AgentSettled`、设置确认、队列恢复与世代/租约校验共同决定何时可取队首。
-- **Composer 默认队列语义**：运行中的会话且 Agent 支持队列时，客户端默认以 `FollowUp` 泳道接续下一稿，不提供 `Steer` / `FollowUp` 切换选择器；队列卡片只显示待发条目与操作，不显示汇总标题栏。已有 `Steer` 条目仍按上述优先级投递。回合结束后回到 `Prompt`，下一轮默认仍为 `FollowUp`。
+- **顺序交替**：`FollowUp` 自动投递每轮只取队首一条，作为独立用户消息开启下一回合，等该回合 settled 后再取再下一轮；多条排队消息与 Agent 回合一一交替，不拼接、不并批。`Steer`（仅声明 `QueueSteering` 的 Agent，含 Pi 与 Codex）按 FIFO 在下一次引导边界插入当前回合。`AgentSettled`、设置确认、队列恢复与世代/租约校验共同决定何时可取队首。
+- **Composer 与队列卡片交互**：运行中的会话且 Agent 支持队列时，客户端默认以 `FollowUp` 泳道接续下一稿，不在输入框提供 `Steer` / `FollowUp` 切换选择器；队列卡片顶栏展示计数与一键「清空」，暂停横幅展示精确暂停原因（失败 / 设置变更 / 取消 / 输入被拒 / 停止）并提供内联「继续」与「清空」按钮（不再重复弹出暂停 Toast）。支持 `Steer` 的 Agent 在队列项行内提供「立即插话」，所有队列项支持原地编辑（`ReplaceText`，保留槽位顺序与图片、不污染主草稿）、同泳道上移/下移（`MoveUp` / `MoveDown`）、点击展开全文以及无 `pause` 闪烁的局部 loading。
 - **即时插队发送**：`QueueItemAction::SendNow` 把任意位置的精确条目移到队首，并按下一可用时机立即投递——运行中且 Agent 支持 steering 时转换为 `Steer` 在下一引导边界发送；否则以 `FollowUp` 成为紧接着的下一回合（空闲时立即开始）。它不会中断当前正在运行的工作，也不会把多条合并成一轮。若队列处于暂停状态，`SendNow` 仅在 Agent 声明 `QueueResume` 且当前设置已确认时显式恢复该队列；缺少恢复能力或设置未确认时在准入前排空拒绝而不清理队列。
 - 沿用既有安全边界：所有条目操作绑定精确 `RuntimeLease`/世代与原始回执，必要经过 clear→rebuild→逐条 replay；未知结果保留恢复载荷、绝不自动重放已发送内容；`StopWork` 先清空未发送条目再请求中断。
 
@@ -106,7 +108,7 @@ Pi 使用原生队列，ACP、Codex 和 Claude Code 由宿主管理待发内容�
 
 - `ClearQueue` 清空未发送条目。
 - `ChangeQueueItem { item, action }` 改写单条；`QueueItemId` 绑定 `RuntimeLease` 与序号，
-  换世代后旧 id 无效。`action` 支持 `Edit`、`Delete`、`Priority`、`SendNow`、`Resume`；
+  换世代后旧 id 无效。`action` 支持 `Edit`、`ReplaceText`、`Delete`、`Priority`、`MoveUp`、`MoveDown`、`SendNow`、`Resume`；
   `SendNow` 与 `Resume` 的暂停恢复约束见上。
 - `ClaimQueueRecovery` / `AcknowledgeQueueRecovery`：进程重启后，未决条目需要显式认领再确认，
   不会自动重发。
@@ -202,6 +204,13 @@ daemon 按会话成员身份保存 Composer 的显式选择，包括模型、思
 
 关闭决策是显式的（`CloseDecision::StopAndClose` / `Cancel`），不会因为客户端退出而自动
 停止执行。详情见[运行时](../architecture/runtime.md#关闭)。
+
+打开/关闭集合的唯一权威归 daemon 所有（`BackendStateV7.open_sessions`，随工作区释放与
+daemon 重启持久保留）：创建或显式打开会话时写入，仅显式 `CommitSessionClose` 时移除；
+`CommitWorkspaceRelease` 不改动该集合。工作区组合时 daemon 将 `open_sessions` 以 dormant
+状态水合进初始快照，不主动启动 agent 子进程。客户端聚焦、恢复标签或 reveal 时绝不隐式
+发送 `OpenSession`；一旦权威快照落地（`snapshot_ready`），客户端对快照中已缺失的会话
+标签通过 `HostCommand::RetirePanel` 非破坏性移除（不触发 `begin_close` 或确认框）。
 
 ## 快照与事件
 

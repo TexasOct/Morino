@@ -6,20 +6,25 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendError, BackendHandle, ErrorCode, Query, QueryResult, RequestHandle, RequestPoll,
-    ServiceId, SessionHistoryPage, SessionKey, Wake,
+    BackendError, BackendHandle, ErrorCode, MessageKey, Query, QueryResult, RequestHandle,
+    RequestPoll, ServiceId, SessionHistoryPage, SessionKey, Wake,
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_domain::session::history::SessionEntry;
+use octarium_domain::{
+    TimelineItem,
+    session::history::{CanonicalEntryKind, EntryMeta, SessionEntry, SessionEntryKind},
+    settings::locale::SupportedLocale,
+};
 use octarium_logging::Logger;
 use octarium_ui_message::{
-    navigation::{Navigation, NavigationIntent, NavigationView, ViewportSample},
-    rows::TranscriptRow,
+    navigation::{Navigation, NavigationIntent, NavigationView, ViewportAnchor, ViewportSample},
+    rows::{RowId, TranscriptRow},
     transcripts::{CapturedViewport, HistoryJoin, Transcripts},
 };
 
@@ -107,7 +112,7 @@ struct PagedSession {
     key: SessionKey,
     service: ServiceId,
     incarnation: u64,
-    source_file: Option<std::path::PathBuf>,
+    source_file: Option<PathBuf>,
     identity: u64,
     last_accessed: u64,
     entries: Vec<SessionEntry>,
@@ -129,7 +134,7 @@ struct PagedSession {
     revision: u64,
     read: ReadState,
     recovery: Recovery,
-    confirmed_source: Option<octarium_api::MessageKey>,
+    confirmed_source: Option<MessageKey>,
     next_older: Option<String>,
     tail_available: bool,
     tail_anchor: Option<String>,
@@ -242,7 +247,7 @@ impl PagedSession {
         }
     }
 
-    fn same_recovery_source(&self, key: &octarium_api::MessageKey) -> bool {
+    fn same_recovery_source(&self, key: &MessageKey) -> bool {
         key.session == self.key
             && self.confirmed_source.as_ref().is_some_and(|source| {
                 source.source_epoch == key.source_epoch
@@ -360,7 +365,7 @@ impl PagedSession {
         let Ok(merged) = checked_entries(self.entries.iter().chain(&entries).chain(suffix)) else {
             return;
         };
-        use octarium_domain::session::history::CanonicalEntryKind;
+
         let unstable: HashSet<_> = snapshot
             .conversation
             .pending_appended_entries
@@ -751,7 +756,6 @@ const MAX_WINDOW_BYTES: usize = 24 * 1024 * 1024;
 const MIN_WINDOW_ENTRIES: usize = 64;
 
 fn estimate_entry_bytes(entry: &SessionEntry) -> usize {
-    use octarium_domain::session::history::SessionEntryKind;
     let kind_bytes = match &entry.kind {
         SessionEntryKind::Message(msg) => msg.payload_bytes().saturating_add(128),
         _ => 192,
@@ -1293,10 +1297,7 @@ impl HistoryPager {
     }
 
     /// Presentation locale is a rendering input, not a reader generation.
-    pub(super) fn set_locale(
-        &mut self,
-        locale: octarium_domain::settings::locale::SupportedLocale,
-    ) -> bool {
+    pub(super) fn set_locale(&mut self, locale: SupportedLocale) -> bool {
         self.transcripts.set_locale(locale)
     }
 
@@ -1308,11 +1309,7 @@ impl HistoryPager {
     /// Published navigation state for one reading.
     /// Native entry id of one rendered row, for position markers that outlive
     /// the measured excerpt.
-    pub(super) fn entry_for_row(
-        &self,
-        key: &SessionKey,
-        row: octarium_ui_message::rows::RowId,
-    ) -> Option<String> {
+    pub(super) fn entry_for_row(&self, key: &SessionKey, row: RowId) -> Option<String> {
         self.transcripts.entry_ids(key, &[row]).into_iter().next()
     }
 
@@ -1350,7 +1347,7 @@ impl HistoryPager {
                 .transcripts
                 .proves_paged_entry(key, &capture.anchor.entry_id)
         {
-            capture.bookmark = Some(octarium_api::MessageKey {
+            capture.bookmark = Some(MessageKey {
                 entry_id: capture.anchor.entry_id.to_string(),
                 ..latest.clone()
             });
@@ -1377,7 +1374,7 @@ impl HistoryPager {
         &self,
         key: &SessionKey,
         capture: &CapturedViewport,
-    ) -> Option<octarium_ui_message::navigation::ViewportAnchor> {
+    ) -> Option<ViewportAnchor> {
         let session = self.sessions.get(key)?;
         if session.pages != 0 || session.stale {
             return None;
@@ -1405,7 +1402,7 @@ impl HistoryPager {
         // anchor must resolve inside the current rows (checked below).
         let current = capture.current_bookmark(detail);
         let marker = capture.bookmark.as_ref();
-        let scoped = |key: &octarium_api::MessageKey| {
+        let scoped = |key: &MessageKey| {
             key.session == detail.key
                 && marker.is_none_or(|marker| marker.native_session == key.native_session)
         };
@@ -1960,7 +1957,6 @@ impl HistoryPager {
 
 /// The committed messages one publication carries, as window entries.
 fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
-    use octarium_domain::{TimelineItem, session::history::CanonicalEntryKind};
     let pending: HashSet<_> = snapshot
         .conversation
         .pending_appended_entries
@@ -1995,7 +1991,7 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
             }
             Some(SessionEntry {
                 meta: meta.clone(),
-                kind: octarium_domain::session::history::SessionEntryKind::Message(message.clone()),
+                kind: SessionEntryKind::Message(message.clone()),
             })
         })
         .collect()
@@ -2003,9 +1999,11 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
 
 fn has_confirmed_history(snapshot: &SessionSnapshot) -> bool {
     snapshot.conversation.leaf_id.is_some()
-        && snapshot.conversation.history_entries.iter().any(|entry| {
-            entry.canonical_kind == octarium_domain::session::history::CanonicalEntryKind::Message
-        })
+        && snapshot
+            .conversation
+            .history_entries
+            .iter()
+            .any(|entry| entry.canonical_kind == CanonicalEntryKind::Message)
 }
 
 fn tail_available(snapshot: &SessionSnapshot) -> bool {
@@ -2014,10 +2012,7 @@ fn tail_available(snapshot: &SessionSnapshot) -> bool {
         .is_some_and(|window| window.timeline_start > 0)
 }
 
-fn oldest_native_boundary(
-    snapshot: &SessionSnapshot,
-) -> Option<&octarium_domain::session::history::EntryMeta> {
-    use octarium_domain::TimelineItem;
+fn oldest_native_boundary(snapshot: &SessionSnapshot) -> Option<&EntryMeta> {
     let id = snapshot
         .conversation
         .timeline

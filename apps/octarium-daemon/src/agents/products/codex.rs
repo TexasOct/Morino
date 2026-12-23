@@ -1,32 +1,32 @@
 //! Native Codex product identity and launch selection.
 use std::sync::Arc;
 
-use super::follow_up;
-
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport,
+    WorkspaceReservationInputPolicy,
 };
-use octarium_codex::{CodexCatalog, CodexConfig, CodexHost};
+use octarium_codex::{CodexCatalog, CodexConfig, CodexHost, KEY, MAX_PROMPT_BYTES};
+use tokio::runtime::Handle;
+
+use super::follow_up;
 
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new(octarium_codex::KEY),
+            key: AgentKey::new(KEY),
             display_name: "Codex".into(),
             version: AgentVersion::default(),
         }
     }
-    fn workspace_reservation_input_policy(
-        &self,
-    ) -> Option<octarium_agent_protocol::WorkspaceReservationInputPolicy> {
-        Some(octarium_agent_protocol::WorkspaceReservationInputPolicy {
-            max_text_bytes: Some(octarium_codex::MAX_PROMPT_BYTES),
+    fn workspace_reservation_input_policy(&self) -> Option<WorkspaceReservationInputPolicy> {
+        Some(WorkspaceReservationInputPolicy {
+            max_text_bytes: Some(MAX_PROMPT_BYTES),
         })
     }
     fn capabilities(&self) -> AgentCapabilities {
-        follow_up::capabilities(AgentCapabilities::none())
+        follow_up::capabilities_with_steering(AgentCapabilities::none())
             .with(Capability::StreamingDeltas)
             .with(Capability::UsageReporting)
             .with(Capability::SavedHistory)
@@ -47,7 +47,7 @@ impl AgentProfile for Profile {
         }
     }
 }
-struct Factory(CodexConfig, Option<tokio::runtime::Handle>);
+struct Factory(CodexConfig, Option<Handle>);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
         let host = CodexHost::new(self.0.clone());
@@ -55,15 +55,12 @@ impl AgentFactory for Factory {
             Some(runtime) => host.with_runtime(runtime.clone()),
             None => host,
         };
-        follow_up::wrap(host, CodexHost::validate_prompt, |turn| {
+        follow_up::wrap_with_steering(host, CodexHost::validate_prompt, |turn| {
             turn["turn"]["status"] == "failed"
         })
     }
 }
-pub(crate) fn registration_on(
-    config: CodexConfig,
-    runtime: Option<tokio::runtime::Handle>,
-) -> AgentRegistration {
+pub(crate) fn registration_on(config: CodexConfig, runtime: Option<Handle>) -> AgentRegistration {
     AgentRegistration::new(
         Arc::new(Profile),
         Arc::new(Factory(config.clone(), runtime)),

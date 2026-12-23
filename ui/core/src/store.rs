@@ -1,5 +1,4 @@
 //! Client-owned presentation only. No resource authority or legacy document paths.
-pub mod client_import;
 mod document;
 mod file_view;
 mod layout;
@@ -7,8 +6,8 @@ pub mod private;
 mod writer;
 
 pub use document::{
-    Navigation, Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
-    SettingsPatch, Versioned, WindowId,
+    GlobalProjectListOrder, Navigation, Patch, ProjectKey, ProjectListOrderIntent,
+    ProjectOrderIntent, Revision, Selector, SettingsPatch, Versioned, WindowId,
 };
 pub use file_view::{
     FileViewMode, FileViewState, FileViews, MAX_FILE_VIEWS, MAX_SCROLL_OFFSET, ScrollOffset,

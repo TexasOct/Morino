@@ -3,24 +3,25 @@
 //! Terminal IDs are never process IDs or independent tool-outcome authority.
 use std::collections::BTreeMap;
 
-use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v1::schema::{TerminalId, ToolCall, ToolCallContent};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::StreamError;
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Terminals(BTreeMap<String, Buffer>);
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Buffer {
     output: String,
     exit: Option<Value>,
 }
 
 impl Terminals {
-    pub(super) fn observe(&mut self, call: &acp::ToolCall) -> Result<(), StreamError> {
+    pub(super) fn observe(&mut self, call: &ToolCall) -> Result<(), StreamError> {
         for content in &call.content {
-            if let acp::ToolCallContent::Terminal(terminal) = content {
+            if let ToolCallContent::Terminal(terminal) = content {
                 self.0.entry(terminal.terminal_id.to_string()).or_default();
             }
         }
@@ -67,7 +68,7 @@ impl Terminals {
         Ok(())
     }
 
-    pub(super) fn output(&self, id: &acp::TerminalId) -> Option<&str> {
+    pub(super) fn output(&self, id: &TerminalId) -> Option<&str> {
         self.0
             .get(&id.to_string())
             .map(|buffer| buffer.output.as_str())

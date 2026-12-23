@@ -1,7 +1,7 @@
 //! The daemon owns both enumeration and the native change feed. This worker
 //! sends directory baselines and patches, never a hint requiring a second client read.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -594,6 +594,23 @@ impl Baseline {
     }
 }
 
+/// Normalize Windows extended-length drive paths (`\\?\C:\...`) before comparing
+/// canonicalized entries against lexical workspace-relative paths.
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = raw.strip_prefix(r"\\?\")
+        && rest.len() >= 3
+        && rest.as_bytes()[0].is_ascii_alphabetic()
+        && rest.as_bytes()[1] == b':'
+        && (rest.as_bytes()[2] == b'\\' || rest.as_bytes()[2] == b'/')
+    {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
 /// Lexical directory aliases can be invalidated by canonical events.
 fn alias_invalidations(
     service: &WorkspaceService,
@@ -604,12 +621,15 @@ fn alias_invalidations(
     candidates
         .iter()
         .filter(|path| {
-            root.join(path).canonicalize().is_ok_and(|canonical| {
-                canonical != root.join(path)
-                    && changed
-                        .iter()
-                        .any(|changed| canonical == root.join(changed))
-            })
+            root.join(path)
+                .canonicalize()
+                .map(strip_windows_verbatim)
+                .is_ok_and(|canonical| {
+                    canonical != strip_windows_verbatim(root.join(path))
+                        && changed
+                            .iter()
+                            .any(|changed| canonical == strip_windows_verbatim(root.join(changed)))
+                })
         })
         .cloned()
         .collect()
@@ -617,7 +637,7 @@ fn alias_invalidations(
 
 fn fingerprint(entries: &Result<Vec<WireFileNode>, WireFileFailure>) -> Result<u64, String> {
     use std::hash::Hasher;
-    struct Sink(std::collections::hash_map::DefaultHasher);
+    struct Sink(DefaultHasher);
     impl std::io::Write for Sink {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0.write(bytes);
@@ -792,6 +812,22 @@ mod tests {
         );
         assert!(
             alias_invalidations(&service, &candidates, &[PathBuf::from("unrelated")]).is_empty()
+        );
+    }
+
+    #[test]
+    fn strip_windows_verbatim_normalizes_drive_paths_only() {
+        assert_eq!(
+            super::strip_windows_verbatim(PathBuf::from(r"\\?\C:\repo\src")),
+            PathBuf::from(r"C:\repo\src")
+        );
+        assert_eq!(
+            super::strip_windows_verbatim(PathBuf::from(r"\\?\UNC\server\share\repo")),
+            PathBuf::from(r"\\?\UNC\server\share\repo")
+        );
+        assert_eq!(
+            super::strip_windows_verbatim(PathBuf::from("/Users/dev/repo")),
+            PathBuf::from("/Users/dev/repo")
         );
     }
 }

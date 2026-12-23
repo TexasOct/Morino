@@ -78,9 +78,10 @@ impl Pool {
         workspace: &WorkspaceKey,
         root: &Path,
     ) -> Result<Arc<Source>, WireBackendError> {
-        let root = root
-            .canonicalize()
-            .map_err(|_| unavailable("Git workspace root is unavailable"))?;
+        let root = strip_windows_verbatim(
+            root.canonicalize()
+                .map_err(|_| unavailable("Git workspace root is unavailable"))?,
+        );
         let identity = directory_identity(&root)?;
         let key = Key(workspace.backend.clone(), root.clone(), identity);
         let mut sources = self.sources.lock_or_recover();
@@ -109,7 +110,7 @@ impl Pool {
     /// Live subscribers keep their own replica until their next sample, so they
     /// are woken here instead of being served the stale absence value.
     pub(crate) fn invalidate(&self, root: &Path) {
-        let Ok(root) = root.canonicalize() else {
+        let Ok(root) = root.canonicalize().map(strip_windows_verbatim) else {
             return;
         };
         let mut sources = self.sources.lock_or_recover();
@@ -501,6 +502,23 @@ fn directory_identity(path: &Path) -> Result<Identity, WireBackendError> {
     ))
 }
 
+/// Normalize Windows extended-length drive paths (`\\?\C:\...`) to standard
+/// drive form so canonicalized paths compare equal to user/config roots.
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = raw.strip_prefix(r"\\?\")
+        && rest.len() >= 3
+        && rest.as_bytes()[0].is_ascii_alphabetic()
+        && rest.as_bytes()[1] == b':'
+        && (rest.as_bytes()[2] == b'\\' || rest.as_bytes()[2] == b'/')
+    {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
 fn unavailable(detail: &str) -> WireBackendError {
     WireBackendError::new(WireErrorCode::Unsupported, detail)
 }
@@ -509,6 +527,7 @@ fn unavailable(detail: &str) -> WireBackendError {
 mod tests {
     use std::process::Command;
 
+    use octarium_api::git::{GitRepository, GitStatus};
     use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
@@ -533,11 +552,11 @@ mod tests {
         }
     }
 
-    fn repository(value: &GitOverview) -> &octarium_api::git::GitRepository {
+    fn repository(value: &GitOverview) -> &GitRepository {
         value.repository().expect("repository overview")
     }
 
-    fn status(value: &GitOverview) -> &octarium_api::git::GitStatus {
+    fn status(value: &GitOverview) -> &GitStatus {
         value.status().expect("repository overview")
     }
 

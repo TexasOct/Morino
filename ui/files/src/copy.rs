@@ -24,29 +24,28 @@ pub enum FilesText {
 }
 pub type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
 pub fn translate(i18n: &mut I18n, text: FilesText) -> String {
-    use FilesText as F;
     let (id, args): (MessageId, Vec<(&'static str, UiValue)>) = match text {
-        F::EmptyFolder => (MessageId::FileEmptyFolder, vec![]),
-        F::Loading => (MessageId::FileLoading, vec![]),
-        F::FolderNotLoaded => (MessageId::FileFolderNotLoaded, vec![]),
-        F::LoadingFolder => (MessageId::FileLoadingFolder, vec![]),
-        F::UnsupportedFilename => (MessageId::FileUnsupportedFilename, vec![]),
-        F::UnsupportedFilenames(count) => (
+        FilesText::EmptyFolder => (MessageId::FileEmptyFolder, vec![]),
+        FilesText::Loading => (MessageId::FileLoading, vec![]),
+        FilesText::FolderNotLoaded => (MessageId::FileFolderNotLoaded, vec![]),
+        FilesText::LoadingFolder => (MessageId::FileLoadingFolder, vec![]),
+        FilesText::UnsupportedFilename => (MessageId::FileUnsupportedFilename, vec![]),
+        FilesText::UnsupportedFilenames(count) => (
             MessageId::FileUnsupportedFilenames,
             vec![("count", UiValue::Unsigned(count as u64))],
         ),
-        F::FilenameNotUtf8 => (MessageId::FileFilenameNotUtf8, vec![]),
-        F::SymbolicLink => (MessageId::FileSymbolicLink, vec![]),
-        F::Folder => (MessageId::FileFolder, vec![]),
-        F::PanelHeading => (MessageId::FilePanelHeading, vec![]),
-        F::OpenFile => (MessageId::FileOpenFile, vec![]),
-        F::AccessDenied => (MessageId::FileAccessDenied, vec![]),
-        F::FolderNotFound => (MessageId::FileFolderNotFound, vec![]),
-        F::MonitoringUnavailable(reason) => (
+        FilesText::FilenameNotUtf8 => (MessageId::FileFilenameNotUtf8, vec![]),
+        FilesText::SymbolicLink => (MessageId::FileSymbolicLink, vec![]),
+        FilesText::Folder => (MessageId::FileFolder, vec![]),
+        FilesText::PanelHeading => (MessageId::FilePanelHeading, vec![]),
+        FilesText::OpenFile => (MessageId::FileOpenFile, vec![]),
+        FilesText::AccessDenied => (MessageId::FileAccessDenied, vec![]),
+        FilesText::FolderNotFound => (MessageId::FileFolderNotFound, vec![]),
+        FilesText::MonitoringUnavailable(reason) => (
             MessageId::FileMonitoringUnavailable,
             vec![("reason", UiValue::Text(reason))],
         ),
-        F::FolderUnreadable(reason) => (
+        FilesText::FolderUnreadable(reason) => (
             MessageId::FileFolderUnreadable,
             vec![("reason", UiValue::Text(reason))],
         ),

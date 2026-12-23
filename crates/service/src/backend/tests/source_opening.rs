@@ -1,15 +1,26 @@
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
+use octarium_agent_protocol::{
+    AgentCatalog, AgentCatalogError, AgentKey, AgentRegistry, CapturedHistory, ModelCatalog,
+    NativeSessionIdentity, NativeSessionRef, SavedOpening, SavedSession, SavedSessionBinding,
+};
 use octarium_api::{
-    Backend, Command, CommandResult, ErrorCode, Query, QueryResult, commands::SessionOpenSource,
+    Backend, Command, CommandResult, ErrorCode, Query, QueryResult,
+    commands::{SessionInitialState, SessionOpenSource},
+    identity::RuntimeLease,
     requests::RequestPoll,
 };
-use octarium_domain::SessionId;
+use octarium_domain::{
+    SessionId, SessionSummary,
+    session::history::{EntryMeta, HistoryBatch},
+    workspace::WorkspaceId,
+};
+use octarium_pi::agent::catalog::PiCatalog;
 
-use super::{FakeRuntime, RuntimeService, WorkerSpawner, fs, harness, local_catalog};
+use super::{FakeRuntime, RuntimeService, RuntimeTrace, WorkerSpawner, fs, harness, local_catalog};
 
 #[test]
 fn explicit_saved_source_is_read_outside_the_creation_directory() {
@@ -156,10 +167,12 @@ fn explicit_pathless_source_is_not_replaced_by_a_discovered_saved_file() {
     assert!(
         matches!(discover.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Sessions(ref records))) if records.iter().any(|record| record.key == key && record.summary.session_file.as_ref() == Some(&path)))
     );
-    h.worker.state.sessions.opening.native.insert(
-        key.session.clone(),
-        octarium_agent_protocol::NativeSessionRef::file(&path),
-    );
+    h.worker
+        .state
+        .sessions
+        .opening
+        .native
+        .insert(key.session.clone(), NativeSessionRef::file(&path));
     let open = h
         .backend
         .command(Command::OpenSessionAt {
@@ -199,8 +212,7 @@ fn foreign_scope_and_relative_saved_source_refuse_before_retention() {
         let mut h = harness();
         let mut key = h.session_key("refused-explicit-source");
         if foreign {
-            key.workspace.workspace =
-                crate::domain::workspace::WorkspaceId::parse("other").unwrap();
+            key.workspace.workspace = WorkspaceId::parse("other").unwrap();
         }
         let command = h
             .backend
@@ -231,7 +243,7 @@ fn changed_or_relative_workspace_roots_refuse_before_retention() {
         let mut h = harness();
         let key = h.session_key("refused-root");
         let root = if relative {
-            std::path::PathBuf::from(".")
+            PathBuf::from(".")
         } else {
             let root = h._dir.path().join("other-project");
             fs::create_dir_all(&root).unwrap();
@@ -334,8 +346,8 @@ fn close_preparation_refuses_reopened_identity_and_foreign_runtime_before_effect
         matches!(stale.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleRevision)
     );
     let mut foreign = key.clone();
-    foreign.session = crate::domain::SessionId::new("other");
-    let bad_lease = octarium_api::identity::RuntimeLease {
+    foreign.session = SessionId::new("other");
+    let bad_lease = RuntimeLease {
         service: h.backend.identity(),
         session: foreign,
         generation: 41,
@@ -360,14 +372,11 @@ fn close_preparation_refuses_reopened_identity_and_foreign_runtime_before_effect
 
 #[test]
 fn staged_discovery_rejects_changed_or_duplicate_provenance_without_partial_publication() {
-    use octarium_agent_protocol::{
-        AgentKey, NativeSessionIdentity, NativeSessionRef, SavedSession, SavedSessionBinding,
-    };
     let mut h = harness();
     let key = h.session_key("staged-local");
     let native = NativeSessionRef::opaque("first", "native");
     let saved = SavedSession {
-        summary: octarium_domain::SessionSummary {
+        summary: SessionSummary {
             id: key.session.clone(),
             session_file: None,
             workspace_root: h.project_root.clone(),
@@ -381,14 +390,14 @@ fn staged_discovery_rejects_changed_or_duplicate_provenance_without_partial_publ
         native: native.clone(),
         binding: Some(SavedSessionBinding {
             agent: AgentKey::new("first"),
-            native: NativeSessionIdentity::new(octarium_domain::SessionId::new("native"), native),
+            native: NativeSessionIdentity::new(SessionId::new("native"), native),
         }),
     };
     h.worker
         .merge_catalog_sessions(vec![saved.clone()])
         .unwrap();
     let mut changed = saved.clone();
-    changed.summary.id = octarium_domain::SessionId::new("new-provisional");
+    changed.summary.id = SessionId::new("new-provisional");
     changed.native = NativeSessionRef::opaque("first", "changed-locator");
     changed.binding.as_mut().unwrap().native.locator = changed.native.clone();
     assert!(h.worker.merge_catalog_sessions(vec![changed]).is_err());
@@ -409,104 +418,72 @@ fn staged_discovery_rejects_changed_or_duplicate_provenance_without_partial_publ
 
 /// A cold durable binding without an opening-cache entry or discovery fallback.
 struct ConfirmedSourceCatalog {
-    pi: octarium_pi::agent::catalog::PiCatalog,
-    confirmed: Option<octarium_agent_protocol::NativeSessionIdentity>,
+    pi: PiCatalog,
+    confirmed: Option<NativeSessionIdentity>,
     refuse_admission: bool,
 }
-impl octarium_agent_protocol::AgentCatalog for ConfirmedSourceCatalog {
-    fn confirmed_identity(
-        &self,
-        _: &SessionId,
-    ) -> Option<octarium_agent_protocol::NativeSessionIdentity> {
+impl AgentCatalog for ConfirmedSourceCatalog {
+    fn confirmed_identity(&self, _: &SessionId) -> Option<NativeSessionIdentity> {
         self.confirmed.clone()
     }
     fn admit_sessions(
         &self,
-        sessions: Vec<octarium_agent_protocol::SavedSession>,
-    ) -> Result<
-        Vec<octarium_agent_protocol::SavedSession>,
-        octarium_agent_protocol::AgentCatalogError,
-    > {
+        sessions: Vec<SavedSession>,
+    ) -> Result<Vec<SavedSession>, AgentCatalogError> {
         if self.refuse_admission {
-            return Err(octarium_agent_protocol::AgentCatalogError::Conflict {
+            return Err(AgentCatalogError::Conflict {
                 detail: "controlled admission failure".into(),
             });
         }
         Ok(sessions)
     }
-    fn storage_root(
-        &self,
-        workspace: &Path,
-    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
+    fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         self.pi.storage_root(workspace)
     }
-    fn saved_sessions(
-        &self,
-        _: &Path,
-        _: &Path,
-    ) -> Result<
-        Vec<octarium_agent_protocol::SavedSession>,
-        octarium_agent_protocol::AgentCatalogError,
-    > {
+    fn saved_sessions(&self, _: &Path, _: &Path) -> Result<Vec<SavedSession>, AgentCatalogError> {
         panic!("confirmed binding must bypass discovery")
     }
     fn open_saved(
         &self,
         workspace: &Path,
         expected: &SessionId,
-        native: &octarium_agent_protocol::NativeSessionRef,
-    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
-    {
+        native: &NativeSessionRef,
+    ) -> Result<SavedOpening, AgentCatalogError> {
         self.pi.open_saved(workspace, expected, native)
     }
-    fn model_catalog(
-        &self,
-        workspace: &Path,
-    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
-    {
+    fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.pi.model_catalog(workspace)
     }
     fn read_captured(
         &self,
         workspace: &Path,
         expected: &SessionId,
-        native: &octarium_agent_protocol::NativeSessionRef,
+        native: &NativeSessionRef,
         bytes: &[u8],
-    ) -> Result<octarium_agent_protocol::CapturedHistory, octarium_agent_protocol::AgentCatalogError>
-    {
+    ) -> Result<CapturedHistory, AgentCatalogError> {
         self.pi.read_captured(workspace, expected, native, bytes)
     }
     fn retained_history(
         &self,
-        entries: &[octarium_domain::session::history::EntryMeta],
+        entries: &[EntryMeta],
         leaf: Option<String>,
-    ) -> Result<
-        octarium_domain::session::history::HistoryBatch,
-        octarium_agent_protocol::AgentCatalogError,
-    > {
+    ) -> Result<HistoryBatch, AgentCatalogError> {
         self.pi.retained_history(entries, leaf)
     }
-    fn native_ref(
-        &self,
-        workspace: &Path,
-        path: &Path,
-    ) -> Option<octarium_agent_protocol::NativeSessionRef> {
+    fn native_ref(&self, workspace: &Path, path: &Path) -> Option<NativeSessionRef> {
         self.pi.native_ref(workspace, path)
     }
 }
 
 #[test]
 fn rejected_explicit_source_leaves_cold_binding_cache_unchanged_then_plain_open_restores() {
-    use octarium_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
     let mut h = harness();
     let key = h.session_key("cold-binding");
     let (a, a_bytes) = h.saved_fixture(&key.session.0);
     let b = h.project_root.join("wrong-source.jsonl");
     fs::write(&b, &a_bytes).unwrap();
     let catalog = Arc::new(ConfirmedSourceCatalog {
-        pi: octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-            Ok(local_catalog("a"))
-        })),
+        pi: PiCatalog::with_model_reader(Arc::new(|_| Ok(local_catalog("a")))),
         confirmed: Some(NativeSessionIdentity::new(
             key.session.clone(),
             NativeSessionRef::file(&a),
@@ -580,12 +557,9 @@ fn rejected_explicit_source_leaves_cold_binding_cache_unchanged_then_plain_open_
 
 #[test]
 fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
-    use octarium_agent_protocol::{
-        AgentKey, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
-    };
     use octarium_agents::AgentDirectory;
     use octarium_store::{
-        persistence::{SessionBinding, UiMetadataStore, paths_for_metadata_store},
+        persistence::{SessionBinding, SplitStorePaths},
         workspaces::WorkspaceRegistryAdapter,
     };
 
@@ -599,8 +573,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     let path = h._dir.path().join("outside-session-root.jsonl");
     fs::rename(original, &path).unwrap();
     let registry = h.worker.state.services.registry.clone();
-    let metadata = UiMetadataStore::new(h._dir.path().join("ui-metadata.json"));
-    let paths = paths_for_metadata_store(&metadata);
+    let paths = SplitStorePaths::new(h._dir.path());
     let generation = registry.key().generation.clone();
     let workspace = h.workspace.clone();
     let root = h.project_root.canonicalize().unwrap();
@@ -609,11 +582,9 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     let directory = |store: WorkspaceRegistryAdapter| {
         let mut agents = AgentRegistry::new();
         let mut pi = octarium_pi::test_support::registration();
-        pi.catalog = Some(Arc::new(
-            octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-                Ok(local_catalog("a"))
-            })),
-        ));
+        pi.catalog = Some(Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
+            Ok(local_catalog("a"))
+        }))));
         agents.register(pi).unwrap();
         AgentDirectory::new(agents, AgentKey::new("pi"))
             .unwrap()
@@ -643,7 +614,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
         NativeSessionRef::file(&path)
     );
     let jobs = Default::default();
-    let trace = Arc::new(std::sync::Mutex::new(super::RuntimeTrace::default()));
+    let trace = Arc::new(Mutex::new(RuntimeTrace::default()));
     let catalog = agents.composite_catalog();
     let runtime = RuntimeService::with_catalog_runtime(
         super::super::allocate_service_id(workspace.backend.clone()),
@@ -707,7 +678,6 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
 
 #[test]
 fn failed_saved_admission_keeps_native_cache_and_resources_unchanged() {
-    use octarium_agent_protocol::{NativeSessionRef, SavedSession};
     let mut h = harness();
     let key = h.session_key("refused-admission");
     let (path, bytes) = h.saved_fixture(&key.session.0);
@@ -722,13 +692,11 @@ fn failed_saved_admission_keeps_native_cache_and_resources_unchanged() {
     );
     h.worker.state.services.runtime =
         runtime.with_agent_catalog(Arc::new(ConfirmedSourceCatalog {
-            pi: octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-                Ok(local_catalog("a"))
-            })),
+            pi: PiCatalog::with_model_reader(Arc::new(|_| Ok(local_catalog("a")))),
             confirmed: None,
             refuse_admission: true,
         }));
-    let summary = octarium_domain::SessionSummary {
+    let summary = SessionSummary {
         id: key.session.clone(),
         session_file: Some(path.clone()),
         workspace_root: h.project_root.clone(),
@@ -806,7 +774,7 @@ fn discovered_source_requires_exact_staged_candidate_before_retention() {
         } else {
             None
         };
-        let initial = octarium_api::commands::SessionInitialState {
+        let initial = SessionInitialState {
             agent: (scenario == "wrong-agent").then(|| "not-registered".into()),
             ..Default::default()
         };

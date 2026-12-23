@@ -1,7 +1,9 @@
 //! Latest-wins Git publication payload and snapshot updates.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;

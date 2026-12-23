@@ -4,11 +4,19 @@
 //! map their own identifier schemes onto [`ModelIdentity`]; the product never
 //! parses provider-specific model strings.
 
+use std::{
+    fmt::{Display, Formatter},
+    path::Path,
+    sync::Arc,
+};
+
+use octarium_domain::session::{
+    model::ThinkingLevel,
+    prompt::PromptInputPolicy,
+    settings::{SessionOption, SessionOptionChange, SessionOptionChoice},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-
-use octarium_domain::session::settings::SessionOption;
-use octarium_domain::session::{model::ThinkingLevel, settings::SessionOptionChange};
 
 /// Stable model identity: provider namespace plus model id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -27,8 +35,8 @@ impl ModelIdentity {
     }
 }
 
-impl std::fmt::Display for ModelIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ModelIdentity {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.provider, self.id)
     }
 }
@@ -95,8 +103,7 @@ pub struct ModelDefaults {
 }
 
 /// Compatibility reader for clients that need only the session-free model catalog.
-pub type ModelCatalogReader =
-    std::sync::Arc<dyn Fn(&std::path::Path) -> Result<ModelCatalog, String> + Send + Sync>;
+pub type ModelCatalogReader = Arc<dyn Fn(&Path) -> Result<ModelCatalog, String> + Send + Sync>;
 
 impl ModelCatalog {
     pub fn recorded_identity<'a>(
@@ -246,10 +253,10 @@ pub struct SessionSettingsFacts {
     /// Complete advertised values for this exact settings observation.
     pub thinking_levels: Vec<ThinkingLevel>,
     /// Advertised presentation only; opaque values remain the selection identity.
-    pub model_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
-    pub thinking_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
-    pub input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
-    pub options: Vec<octarium_domain::session::settings::SessionOption>,
+    pub model_choices: Vec<SessionOptionChoice>,
+    pub thinking_choices: Vec<SessionOptionChoice>,
+    pub input: Option<PromptInputPolicy>,
+    pub options: Vec<SessionOption>,
     pub can_resolve_uncertainty: bool,
 }
 
@@ -276,26 +283,20 @@ impl SessionSettingsFacts {
 
     pub fn with_choices(
         mut self,
-        models: Vec<octarium_domain::session::settings::SessionOptionChoice>,
-        thinking: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+        models: Vec<SessionOptionChoice>,
+        thinking: Vec<SessionOptionChoice>,
     ) -> Self {
         self.model_choices = models;
         self.thinking_choices = thinking;
         self
     }
 
-    pub fn with_options(
-        mut self,
-        options: Vec<octarium_domain::session::settings::SessionOption>,
-    ) -> Self {
+    pub fn with_options(mut self, options: Vec<SessionOption>) -> Self {
         self.options = options;
         self
     }
 
-    pub fn with_input(
-        mut self,
-        input: octarium_domain::session::prompt::PromptInputPolicy,
-    ) -> Self {
+    pub fn with_input(mut self, input: PromptInputPolicy) -> Self {
         self.input = Some(input);
         self
     }

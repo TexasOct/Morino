@@ -7,8 +7,13 @@ use std::{
     sync::Mutex,
 };
 
-use agent_client_protocol::v1::schema as acp;
-use octarium_domain::session::history::{EntryMeta, SessionEntry};
+use agent_client_protocol::v1::schema::{
+    ContentBlock, SessionNotification, SessionUpdate, ToolCallContent,
+};
+use octarium_domain::session::{
+    history::{EntryMeta, SessionEntry, SessionEntryKind},
+    message::NormalizedMessage,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
@@ -284,18 +289,11 @@ impl Store {
             .transpose()
     }
 
-    pub(crate) fn put_message(
-        &self,
-        id: &str,
-        message: &octarium_domain::session::message::NormalizedMessage,
-    ) -> Result<(), String> {
+    pub(crate) fn put_message(&self, id: &str, message: &NormalizedMessage) -> Result<(), String> {
         self.put("messages", id, &crate::history::encode(message))
     }
 
-    pub(crate) fn message(
-        &self,
-        id: &str,
-    ) -> Result<Option<octarium_domain::session::message::NormalizedMessage>, String> {
+    pub(crate) fn message(&self, id: &str) -> Result<Option<NormalizedMessage>, String> {
         self.get::<Value>("messages", id)?
             .map(|raw| {
                 let meta = EntryMeta::new(Some(id.to_owned()), None, None, raw);
@@ -305,9 +303,7 @@ impl Store {
                     .into_iter()
                     .next()
                     .ok_or_else(|| "Missing ACP message".to_owned())?;
-                let octarium_domain::session::history::SessionEntryKind::Message(mut message) =
-                    entry.kind
-                else {
+                let SessionEntryKind::Message(mut message) = entry.kind else {
                     return Err("Invalid ACP message".into());
                 };
                 // Accumulators are source messages, not yet committed entries.
@@ -341,7 +337,7 @@ fn encode_entry_bytes(entry: &SessionEntry) -> Result<(&str, Vec<u8>), String> {
         .id
         .as_deref()
         .ok_or("ACP history entry has no identity")?;
-    let octarium_domain::session::history::SessionEntryKind::Message(message) = &entry.kind else {
+    let SessionEntryKind::Message(message) = &entry.kind else {
         return Err("ACP retained a non-message history entry".into());
     };
     let payload = serde_json::to_vec(&json!({
@@ -357,7 +353,7 @@ fn encode_entry_bytes(entry: &SessionEntry) -> Result<(&str, Vec<u8>), String> {
 
 enum ReplayBacking {
     Memory {
-        items: Vec<acp::SessionNotification>,
+        items: Vec<SessionNotification>,
         approx_bytes: usize,
     },
     Spilled {
@@ -393,7 +389,7 @@ impl ReplayCapture {
         }
     }
 
-    pub(crate) fn push(&mut self, update: &acp::SessionNotification) -> Result<(), String> {
+    pub(crate) fn push(&mut self, update: &SessionNotification) -> Result<(), String> {
         let item_bytes = approx_notification_bytes(update);
         let mut backing = self
             .backing
@@ -443,35 +439,33 @@ impl ReplayCapture {
     }
 }
 
-fn approx_content_bytes(block: &acp::ContentBlock) -> usize {
+fn approx_content_bytes(block: &ContentBlock) -> usize {
     match block {
-        acp::ContentBlock::Text(text) => text.text.len(),
-        acp::ContentBlock::Image(image) => image.data.len() + image.mime_type.len(),
-        acp::ContentBlock::Audio(audio) => audio.data.len() + audio.mime_type.len(),
-        acp::ContentBlock::ResourceLink(link) => link.uri.len() + link.name.len(),
+        ContentBlock::Text(text) => text.text.len(),
+        ContentBlock::Image(image) => image.data.len() + image.mime_type.len(),
+        ContentBlock::Audio(audio) => audio.data.len() + audio.mime_type.len(),
+        ContentBlock::ResourceLink(link) => link.uri.len() + link.name.len(),
         _ => 256,
     }
 }
 
-fn approx_notification_bytes(notification: &acp::SessionNotification) -> usize {
+fn approx_notification_bytes(notification: &SessionNotification) -> usize {
     let payload = match &notification.update {
-        acp::SessionUpdate::UserMessageChunk(chunk)
-        | acp::SessionUpdate::AgentMessageChunk(chunk)
-        | acp::SessionUpdate::AgentThoughtChunk(chunk) => approx_content_bytes(&chunk.content),
-        acp::SessionUpdate::ToolCall(call) => {
+        SessionUpdate::UserMessageChunk(chunk)
+        | SessionUpdate::AgentMessageChunk(chunk)
+        | SessionUpdate::AgentThoughtChunk(chunk) => approx_content_bytes(&chunk.content),
+        SessionUpdate::ToolCall(call) => {
             call.title.len()
                 + call
                     .content
                     .iter()
                     .map(|c| match c {
-                        acp::ToolCallContent::Content(value) => {
-                            approx_content_bytes(&value.content)
-                        }
+                        ToolCallContent::Content(value) => approx_content_bytes(&value.content),
                         _ => 128,
                     })
                     .sum::<usize>()
         }
-        acp::SessionUpdate::ToolCallUpdate(update) => update
+        SessionUpdate::ToolCallUpdate(update) => update
             .fields
             .content
             .as_ref()
@@ -479,15 +473,13 @@ fn approx_notification_bytes(notification: &acp::SessionNotification) -> usize {
                 items
                     .iter()
                     .map(|c| match c {
-                        acp::ToolCallContent::Content(value) => {
-                            approx_content_bytes(&value.content)
-                        }
+                        ToolCallContent::Content(value) => approx_content_bytes(&value.content),
                         _ => 128,
                     })
                     .sum::<usize>()
             })
             .unwrap_or(64),
-        acp::SessionUpdate::Plan(plan) => plan
+        SessionUpdate::Plan(plan) => plan
             .entries
             .iter()
             .map(|entry| entry.content.len() + 32)
@@ -499,13 +491,13 @@ fn approx_notification_bytes(notification: &acp::SessionNotification) -> usize {
 
 pub(crate) trait ReplaySource {
     fn len(&self) -> usize;
-    fn get(&self, index: usize) -> Result<acp::SessionNotification, String>;
+    fn get(&self, index: usize) -> Result<SessionNotification, String>;
 }
 impl ReplaySource for ReplayCapture {
     fn len(&self) -> usize {
         self.len
     }
-    fn get(&self, index: usize) -> Result<acp::SessionNotification, String> {
+    fn get(&self, index: usize) -> Result<SessionNotification, String> {
         let mut backing = self
             .backing
             .lock()
@@ -527,11 +519,11 @@ impl ReplaySource for ReplayCapture {
     }
 }
 #[cfg(test)]
-impl ReplaySource for Vec<acp::SessionNotification> {
+impl ReplaySource for Vec<SessionNotification> {
     fn len(&self) -> usize {
         Vec::len(self)
     }
-    fn get(&self, index: usize) -> Result<acp::SessionNotification, String> {
+    fn get(&self, index: usize) -> Result<SessionNotification, String> {
         self.as_slice()
             .get(index)
             .cloned()
@@ -651,7 +643,7 @@ mod tests {
 
     #[test]
     fn replay_capture_stays_in_memory_then_spills_losslessly_above_threshold() {
-        let make = |text: String| -> acp::SessionNotification {
+        let make = |text: String| -> SessionNotification {
             serde_json::from_value(json!({
                 "sessionId": "session",
                 "update": {

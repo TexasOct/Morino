@@ -1,16 +1,26 @@
 //! Read-only presentation: no repository commands or mutable path targets.
-use nsh_core::prelude::*;
-use octarium_api::git::GitDiffContent;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use std::collections::BTreeSet;
 
-use super::status::{self, Group};
-use super::{GitCopy, GitView, changed_file_icon, changes, count, head, tr};
+use nsh_core::prelude::*;
+use octarium_api::git::{GitDiffContent, GitLineStats};
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::{
+    self as ui_kit,
+    badge::BadgeTone,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography::MOBILE_META},
+};
+
+use super::{
+    GitCopy, GitView, changed_file_icon, changes, count, head,
+    status::{self, Group},
+    tr,
+};
+use crate::style::dimension::GIT_STAT_GAP;
 
 pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
     // One fold set for the whole pane: a directory the reader collapsed stays
     // collapsed in every group it appears in.
-    let folded = signal(std::collections::BTreeSet::<String>::new());
+    let folded = signal(BTreeSet::<String>::new());
     view()
         .flex_col()
         .gap(px(space::SM))
@@ -23,9 +33,9 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                     .items_center()
                     .gap(px(space::XS))
                     .py(px(space::LG))
-                    .child(octarium_ui_kit::badge::icon_circle(
+                    .child(ui_kit::badge::icon_circle(
                         "check",
-                        octarium_ui_kit::badge::BadgeTone::Success,
+                        BadgeTone::Success,
                         dimension::CONTROL_HEIGHT,
                         dimension::ICON,
                     ))
@@ -58,7 +68,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                 .flex_col()
                 .min_w(px(0.0))
                 .style_when(move || paths.with(Vec::is_empty), |s| s.hidden())
-                .child(octarium_ui_kit::row::collapsible_header(
+                .child(ui_kit::row::collapsible_header(
                     move || expanded.get(),
                     move || count(copy, group.title(), paths.with(Vec::len)),
                     move || expanded.update(|open| *open = !*open),
@@ -97,7 +107,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
 /// and accessible label, not on the decorative file icon.
 fn status_row(
     row: ReadSignal<changes::ChangeRow>,
-    folded: Signal<std::collections::BTreeSet<String>>,
+    folded: Signal<BTreeSet<String>>,
     copy: GitCopy,
 ) -> impl IntoElement {
     view()
@@ -105,13 +115,15 @@ fn status_row(
         .items_center()
         .min_w(px(0.0))
         .h(move || {
-            px(if style::is_touch_layout() {
-                dimension::MOBILE_TOUCH
+            px(if style::is_mobile_layout() {
+                dimension::MOBILE_ROW_HEIGHT
             } else {
                 dimension::FILE_TREE_ROW_HEIGHT
             })
         })
-        .child(dynamic(move || style::git_tree_guides(row.get().depth)))
+        .child(dynamic(move || {
+            crate::style::git_tree_guides(row.get().depth)
+        }))
         .child(when(move || row.get().directory, {
             move || {
                 // A folder is tinted with the strongest status below it, so a
@@ -133,7 +145,7 @@ fn status_row(
                     .child(
                         nsh_core::element::svg(move || {
                             nsh_core::element::ImageSrc::svg_markup(
-                                octarium_ui_kit::icons::markup(if row.get().expanded {
+                                ui_kit::icons::markup(if row.get().expanded {
                                     "folder-open"
                                 } else {
                                     "folder"
@@ -142,12 +154,15 @@ fn status_row(
                             )
                         })
                         .size(px(dimension::FILE_TREE_ICON))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.size(px(dimension::MOBILE_ICON_MD))
+                        })
                         .text_color(tone)
                         .flex_none(),
                     )
                     .child(
                         text(move || row.get().name.clone())
-                            .text_color(style::color(style::ColorRole::Muted))
+                            .text_color(style::color(ColorRole::Muted))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate(),
@@ -187,11 +202,7 @@ fn status_row(
                     .child(
                         text(move || row.get().name.clone())
                             .text_color(move || {
-                                style::color(
-                                    row.get()
-                                        .change
-                                        .map_or(style::ColorRole::Body, status::tone),
-                                )
+                                style::color(row.get().change.map_or(ColorRole::Body, status::tone))
                             })
                             .flex_1()
                             .min_w(px(0.0))
@@ -203,16 +214,15 @@ fn status_row(
 }
 
 /// Render only nonzero stats, flush right even for a one-sided diff.
-fn line_stats(
-    lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
-) -> impl IntoElement {
-    let side = move |sign, role, count: fn(octarium_api::git::GitLineStats) -> u64| {
+fn line_stats(lines: impl Fn() -> Option<GitLineStats> + Copy + 'static) -> impl IntoElement {
+    let side = move |sign, role, count: fn(GitLineStats) -> u64| {
         let value = move || lines().map_or(0, count);
         when(
             move || value() > 0,
             move || {
                 text(move || format!("{sign}{}", value()))
                     .modern_secondary()
+                    .style_when(style::is_touch_layout, |s| s.modern_type(MOBILE_META))
                     .tabular_nums()
                     .text_color(style::color(role))
                     .flex_none()
@@ -224,13 +234,13 @@ fn line_stats(
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(dimension::GIT_STAT_GAP))
+        .gap(px(GIT_STAT_GAP))
         .style_when(
             move || lines().is_none_or(|n| n.added == 0 && n.removed == 0),
             |s| s.hidden(),
         )
-        .child(side('+', style::ColorRole::GitAdded, |n| n.added))
-        .child(side('−', style::ColorRole::GitDeleted, |n| n.removed))
+        .child(side('+', ColorRole::GitAdded, |n| n.added))
+        .child(side('−', ColorRole::GitDeleted, |n| n.removed))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {

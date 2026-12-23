@@ -1,5 +1,12 @@
 //! History demand, scroll classification and prepend anchoring.
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
 use nsh_core::prelude::{Points, Size};
+use octarium_api::ErrorCode;
 use octarium_ui_kit::style::space;
 use octarium_ui_message::rows::{RowId, TranscriptRow};
 
@@ -154,16 +161,16 @@ pub(super) fn can_request(
 /// gap, including ticks received during I/O. Page revisions never re-arm it.
 #[derive(Default)]
 pub(super) struct UpwardBurst {
-    last: Option<std::time::Instant>,
+    last: Option<Instant>,
     id: u64,
     consumed: Option<u64>,
 }
 
 impl UpwardBurst {
-    pub fn observe(&mut self, now: std::time::Instant) {
+    pub fn observe(&mut self, now: Instant) {
         if self
             .last
-            .is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_millis(250))
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(250))
         {
             self.id = self.id.wrapping_add(1);
         }
@@ -234,8 +241,8 @@ pub(super) fn locally_failed(
 /// Exactly one admission retry is kept for a full mailbox: the wait is short
 /// and the reader is at the edge, so one fresh resend is worth it. Every other
 /// refusal, and a second full mailbox, is final for this demand.
-pub(super) fn may_retry_admission(attempts: u32, code: octarium_api::ErrorCode) -> bool {
-    attempts == 0 && code == octarium_api::ErrorCode::QueueFull
+pub(super) fn may_retry_admission(attempts: u32, code: ErrorCode) -> bool {
+    attempts == 0 && code == ErrorCode::QueueFull
 }
 
 /// Whether a demand admitted before its measurement is still what the reader
@@ -268,11 +275,11 @@ pub(super) fn demand_accepted(
 /// only clear path, so a cancelled or failed attempt cannot keep the next
 /// demand out.
 pub(super) struct MeasurementGuard {
-    measuring: std::rc::Rc<std::cell::Cell<bool>>,
+    measuring: Rc<Cell<bool>>,
 }
 
 impl MeasurementGuard {
-    pub(super) fn acquire(measuring: std::rc::Rc<std::cell::Cell<bool>>) -> Option<Self> {
+    pub(super) fn acquire(measuring: Rc<Cell<bool>>) -> Option<Self> {
         if measuring.replace(true) {
             None
         } else {
@@ -310,6 +317,15 @@ pub(super) fn near_newer_edge(remaining: f32, viewport_height: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        time::{Duration, Instant},
+    };
+
+    use octarium_api::ErrorCode;
+    use octarium_domain::TimelineItem;
+
     use super::*;
 
     fn demand(jump_epoch: u64, direction_revision: u64) -> DemandFence {
@@ -325,8 +341,6 @@ mod tests {
 
     #[test]
     fn a_full_local_mailbox_gets_one_retry() {
-        use octarium_api::ErrorCode;
-
         assert!(may_retry_admission(0, ErrorCode::QueueFull));
         assert!(!may_retry_admission(1, ErrorCode::QueueFull));
         for terminal in [
@@ -471,7 +485,7 @@ mod tests {
 
     #[test]
     fn failed_refresh_accepts_explicit_retry_without_background_retry() {
-        let failed = Some(HistoryLoad::Failed(octarium_api::ErrorCode::Backpressure));
+        let failed = Some(HistoryLoad::Failed(ErrorCode::Backpressure));
         assert!(can_request(true, failed, true));
         assert!(!can_request(true, failed, false));
         assert!(!can_request(false, Some(HistoryLoad::Idle), true));
@@ -480,7 +494,7 @@ mod tests {
 
     #[test]
     fn one_measurement_at_a_time_blocks_overlapping_demands() {
-        let measuring = std::rc::Rc::new(std::cell::Cell::new(false));
+        let measuring = Rc::new(Cell::new(false));
         let first = MeasurementGuard::acquire(measuring.clone()).expect("first measurement");
         assert!(MeasurementGuard::acquire(measuring.clone()).is_none());
         drop(first);
@@ -489,8 +503,6 @@ mod tests {
 
     #[test]
     fn continuous_upward_input_stays_consumed_until_an_idle_gap_or_reversal() {
-        use std::time::{Duration, Instant};
-
         let start = Instant::now();
         let mut burst = UpwardBurst::default();
         assert!(!burst.available());
@@ -606,7 +618,7 @@ mod tests {
             false,
             true,
             true,
-            Some(HistoryLoad::Failed(octarium_api::ErrorCode::Backpressure))
+            Some(HistoryLoad::Failed(ErrorCode::Backpressure))
         ));
         assert!(demand_accepted(
             demand(1, 0),
@@ -621,7 +633,7 @@ mod tests {
 
     #[test]
     fn explicit_retry_repeats_away_from_the_edge_and_through_failure() {
-        let failed = Some(HistoryLoad::Failed(octarium_api::ErrorCode::Backpressure));
+        let failed = Some(HistoryLoad::Failed(ErrorCode::Backpressure));
         // A reversal, distance from the edge and the failed load are all bypassed,
         // but the same source and JumpLatest epoch still fence the retry.
         assert!(demand_accepted(
@@ -648,7 +660,7 @@ mod tests {
     fn pending_reads_coalesce_and_failure_requires_explicit_retry() {
         for load in [
             HistoryLoad::Loading,
-            HistoryLoad::Failed(octarium_api::ErrorCode::ReadFailed),
+            HistoryLoad::Failed(ErrorCode::ReadFailed),
         ] {
             assert!(!should_prefetch(true, 100.0, 50.0, 800.0, true, Some(load)));
         }
@@ -722,9 +734,7 @@ mod tests {
                 serde_json::json!({"id": format!("m-{index}")}),
             );
             msg.source_entry_id = Some(format!("m-{index}"));
-            conversation
-                .timeline
-                .push(octarium_domain::TimelineItem::Message(msg));
+            conversation.timeline.push(TimelineItem::Message(msg));
         }
         let mut presentation = Presentation::default();
         presentation.update_read(
@@ -828,8 +838,6 @@ mod tests {
 
     #[test]
     fn leaving_the_edge_rearms_a_continuous_upward_scroll_gesture() {
-        use std::time::{Duration, Instant};
-
         let start = Instant::now();
         let mut burst = UpwardBurst::default();
         burst.observe(start);

@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -29,21 +29,28 @@ pub(super) fn prepare_directory(
     directory: &Path,
     sync: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<(), ProfileError> {
+    #[cfg(target_os = "ios")]
+    let sandbox_root = octarium_paths::private::ios_sandbox_root(directory);
+    #[cfg(not(target_os = "ios"))]
+    let sandbox_root: Option<std::path::PathBuf> = None;
+    prepare_directory_with_sandbox(directory, sandbox_root.as_deref(), sync)
+}
+
+pub(super) fn prepare_directory_with_sandbox(
+    directory: &Path,
+    sandbox_root: Option<&Path>,
+    sync: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), ProfileError> {
     ensure_private_directory(directory)?;
     // Persist newly created ancestors as well as the leaf. Syncing the whole
     // chain also repairs a prior attempt that failed after mkdir but before
     // its parent sync; existence alone is not a durability receipt. On iOS,
-    // stop at the app container root (`HOME`) because Seatbelt forbids opening
-    // ancestors above it on physical devices.
-    #[cfg(target_os = "ios")]
-    let sandbox_root = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .filter(|home| directory.starts_with(home));
+    // stop at the writable sandbox root (`Library/Application Support`, or
+    // `HOME` for other container paths) because Seatbelt forbids opening
+    // OS-owned ancestors above it on physical devices.
     for ancestor in directory.ancestors() {
         sync(ancestor)?;
-        #[cfg(target_os = "ios")]
-        if sandbox_root.as_deref() == Some(ancestor) {
+        if sandbox_root == Some(ancestor) {
             break;
         }
     }
@@ -53,7 +60,7 @@ pub(super) fn prepare_directory(
 pub(super) fn read(directory: &Path) -> Result<ProfileCatalog, ProfileError> {
     match validate_private_directory(directory) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(ProfileCatalog::default());
         }
         Err(error) => return Err(error.into()),
@@ -64,7 +71,7 @@ pub(super) fn read(directory: &Path) -> Result<ProfileCatalog, ProfileError> {
         .open(directory.join(DOCUMENT))
     {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(ProfileCatalog::default());
         }
         Err(error) => return Err(error.into()),

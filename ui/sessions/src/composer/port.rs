@@ -13,8 +13,8 @@ use octarium_sync::PoisonExt;
 
 use super::edits::EditAck;
 use crate::controller::{
-    AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments, QueueIntent,
-    RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
+    AgentIntent, ClearIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments,
+    QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
 };
 
 /// Pollable result slot for one daemon-side workspace file search query.
@@ -98,6 +98,10 @@ pub trait SessionPort {
         Err("Queue item actions are unavailable on this port".into())
     }
 
+    fn clear_queue(&self, _request: u64, _intent: ClearIntent) -> Result<(), String> {
+        Err("Clear queue is unavailable on this port".into())
+    }
+
     fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String>;
 
     /// Default refusal keeps older/custom ports honest without fabricating import.
@@ -132,7 +136,7 @@ pub trait SessionPort {
     fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String>;
 }
 
-impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
+impl<T: SessionPort + ?Sized> SessionPort for Arc<T> {
     fn edit(
         &self,
         key: SessionKey,
@@ -177,6 +181,10 @@ impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
 
     fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
         (**self).change_queue_item(request, intent)
+    }
+
+    fn clear_queue(&self, request: u64, intent: ClearIntent) -> Result<(), String> {
+        (**self).clear_queue(request, intent)
     }
 
     fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {

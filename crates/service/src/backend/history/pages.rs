@@ -7,22 +7,25 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentCatalogError, HistoryContinuation, HistoryIndexLimits, HistoryOpenLimits,
-    HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
+    AgentCatalog, AgentCatalogError, HistoryContinuation, HistoryIndexLimits, HistoryOpenLimits,
+    HistoryPage, HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
     SavedHistoryWindow,
 };
 use octarium_api::{
-    BackendError, ErrorCode, SessionHistoryPage,
+    BackendError, ErrorCode, HISTORY_RETENTION, MAX_ENTRY_ID_UTF16, MessageKey, SessionHistoryPage,
     backend::HistoryPageOwner,
     identity::{ServiceId, SessionKey},
 };
+use octarium_domain::session::history::HistoryBatch;
+use octarium_logging::{LogContext, Logger};
+use octarium_telemetry::HISTORY_PAGE_READ;
 
 // Shared observation policy; cursor and payload limits stay service-local
 // because they measure reader handles, not encoded client pages.
-const VIEWS: usize = octarium_api::HISTORY_RETENTION.sessions;
+const VIEWS: usize = HISTORY_RETENTION.sessions;
 const CURSORS: usize = 64;
-const JOBS: usize = octarium_api::HISTORY_RETENTION.concurrent_reads;
-const TTL: Duration = octarium_api::HISTORY_RETENTION.ttl;
+const JOBS: usize = HISTORY_RETENTION.concurrent_reads;
+const TTL: Duration = HISTORY_RETENTION.ttl;
 // Indexed views retain more than ordinary open descriptors. Share their TTL
 // and retirement, but give construction and residency their own workspace cap.
 const INDEX_VIEWS: usize = 2;
@@ -67,10 +70,7 @@ impl PinnedIndex {
         source.validate_view().map_err(map_error)
     }
 
-    pub fn read_exact(
-        &self,
-        since: Option<&str>,
-    ) -> Result<octarium_domain::session::history::HistoryBatch, BackendError> {
+    pub fn read_exact(&self, since: Option<&str>) -> Result<HistoryBatch, BackendError> {
         let mut source = self.0.native.try_lock().map_err(|_| index_busy())?;
         self.0.fence.validate()?;
         let batch = source
@@ -90,10 +90,10 @@ impl PinnedIndex {
 #[derive(Clone)]
 pub(in crate::backend) struct Fence {
     pub key: SessionKey,
-    pub bookmark: Option<octarium_api::MessageKey>,
+    pub bookmark: Option<MessageKey>,
     pub incarnation: u64,
     pub native: NativeSessionIdentity,
-    pub authority: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
+    pub authority: Option<Arc<dyn AgentCatalog>>,
     pub connection: Option<HistoryPageOwner>,
 }
 impl PartialEq for Fence {
@@ -179,7 +179,7 @@ pub(in crate::backend) struct ReadJob {
     service: ServiceId,
 }
 /// Longest anchor accepted; oversized legacy hints are ignored.
-const ANCHOR_LIMIT: usize = octarium_api::MAX_ENTRY_ID_UTF16;
+const ANCHOR_LIMIT: usize = MAX_ENTRY_ID_UTF16;
 fn refusal(code: ErrorCode, message: &'static str) -> BackendError {
     BackendError::new(code, message)
 }
@@ -485,7 +485,7 @@ impl ReadJob {
             match self.fence.validate() {
                 Err(error) if error.code == ErrorCode::Busy && attempt < 5 => {
                     attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(5));
                 }
                 other => return other,
             }
@@ -498,7 +498,7 @@ impl ReadJob {
             match self.begin_index_build(true) {
                 Err(error) if error.code == ErrorCode::Busy && attempt < 5 => {
                     attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(5));
                 }
                 other => return other,
             }
@@ -567,12 +567,12 @@ impl ReadJob {
     fn open_view(
         &self,
         source: Arc<Source>,
-        reuse_legacy: bool,
+        reuse_local_view: bool,
     ) -> Result<(u64, Reader), BackendError> {
         self.fence.validate()?;
         let mut state = self.owner.0.lock().map_err(|_| reset())?;
         let now = Instant::now();
-        if reuse_legacy
+        if reuse_local_view
             && self.fence.connection.is_none()
             && let Some((&id, slot)) = state.views.iter().find(|(_, slot)| {
                 Arc::ptr_eq(&slot.source, &source)
@@ -786,32 +786,28 @@ impl ReadJob {
         open_index: Option<
             impl FnOnce(HistoryIndexLimits) -> Result<Box<dyn HistoryPageSource>, HistoryPageError>,
         >,
-        logger: Option<&octarium_logging::Logger>,
+        logger: Option<&Logger>,
         sequence: u64,
     ) -> Result<SessionHistoryPage, BackendError> {
         let older = self.before.is_some();
         let anchored = self.anchor.is_some();
-        let log = |stage, cause, stats: Option<(&octarium_agent_protocol::HistoryPage, bool)>| {
+        let log = |stage, cause, stats: Option<(&HistoryPage, bool)>| {
             if let Some(logger) = logger {
-                logger.emit(
-                    &octarium_telemetry::HISTORY_PAGE_READ,
-                    &octarium_logging::LogContext::new(),
-                    |fields| {
+                logger.emit(&HISTORY_PAGE_READ, &LogContext::new(), |fields| {
+                    fields
+                        .label("stage", stage)
+                        .label("cause", cause)
+                        .unsigned("backend_sequence", sequence)
+                        .boolean("older", older)
+                        .boolean("anchored", anchored);
+                    if let Some((page, has_older)) = stats {
                         fields
-                            .label("stage", stage)
-                            .label("cause", cause)
-                            .unsigned("backend_sequence", sequence)
-                            .boolean("older", older)
-                            .boolean("anchored", anchored);
-                        if let Some((page, has_older)) = stats {
-                            fields
-                                .unsigned("entries", page.entries.len() as u64)
-                                .unsigned("source_bytes", page.source_bytes as u64)
-                                .unsigned("scanned_bytes", page.scanned_bytes as u64)
-                                .boolean("has_older", has_older);
-                        }
-                    },
-                );
+                            .unsigned("entries", page.entries.len() as u64)
+                            .unsigned("source_bytes", page.source_bytes as u64)
+                            .unsigned("scanned_bytes", page.scanned_bytes as u64)
+                            .boolean("has_older", has_older);
+                    }
+                });
             }
         };
         let read_error = |cause, error| {
@@ -836,7 +832,7 @@ impl ReadJob {
             log(stage, native_cause(&error), None);
             map_error(error)
         };
-        let (id, cursor, existing, source, reuse_legacy) =
+        let (id, cursor, existing, source, reuse_local_view) =
             if let Some((id, cursor, reader, source)) = self.before.as_ref() {
                 (
                     *id,
@@ -975,11 +971,11 @@ impl ReadJob {
             .validate()
             .and_then(|()| validate_connection(self.fence.connection.as_ref()))
             .map_err(|error| read_error(history_authority_cause(&error), error))?;
-        // Keep the native read serialized through token publication (legacy
+        // Keep the native read serialized through token publication (local
         // indexed calls can share a view). No registry lock was held during IO.
         let (id, reader) = match existing {
             Some(reader) => (id, reader),
-            None => self.open_view(source.clone(), reuse_legacy)?,
+            None => self.open_view(source.clone(), reuse_local_view)?,
         };
         let mut view = reader.lock().map_err(|_| reset())?;
         let mut page = page;
@@ -1037,9 +1033,25 @@ impl ReadJob {
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::{HistoryCursorScope, HistoryPage, NativeSessionRef};
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc::Sender,
+        },
+        thread::ThreadId,
+    };
+
+    use octarium_agent_protocol::{
+        HistoryCursorScope, HistoryPage, NativeSessionRef, SavedHistoryWindow,
+    };
     use octarium_api::identity::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{
+        SessionId,
+        session::history::{EntryMeta, SessionEntry, SessionEntryKind},
+        workspace::WorkspaceId,
+    };
+    use octarium_logging::LoggingOptions;
+    use serde_json::Value;
 
     use super::*;
 
@@ -1378,7 +1390,7 @@ mod tests {
 
     #[test]
     fn cleanup_detaches_without_running_adapter_drop_under_registry_or_worker() {
-        struct CheckDrop(PageReaders, std::sync::mpsc::Sender<std::thread::ThreadId>);
+        struct CheckDrop(PageReaders, Sender<ThreadId>);
         impl HistoryPageSource for CheckDrop {
             fn read(
                 &mut self,
@@ -1546,7 +1558,7 @@ mod tests {
         let (service, fence) = setup();
         let directory = tempfile::tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(directory.path())
                 .unwrap()
                 .with_stderr(false)
@@ -1590,7 +1602,7 @@ mod tests {
             .flat_map(|text| {
                 assert!(!text.contains(private_anchor));
                 text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
                     .filter(|record| record["event"] == "history.page.read")
                     .map(|record| record["fields"].clone())
                     .collect::<Vec<_>>()
@@ -1614,12 +1626,12 @@ mod tests {
     }
 
     struct IndexedFixture {
-        stale: Arc<std::sync::atomic::AtomicBool>,
+        stale: Arc<AtomicBool>,
         cursors: HistoryCursorScope,
     }
     impl HistoryPageSource for IndexedFixture {
         fn validate_view(&self) -> Result<(), HistoryPageError> {
-            if self.stale.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.stale.load(Ordering::Relaxed) {
                 Err(HistoryPageError::ResetRequired)
             } else {
                 Ok(())
@@ -1635,13 +1647,9 @@ mod tests {
             if let Some(cursor) = before {
                 self.cursors.resolve(cursor)?;
             }
-            let entry = octarium_domain::session::history::SessionEntry {
-                meta: octarium_domain::session::history::EntryMeta::without_raw(
-                    Some("target".into()),
-                    None,
-                    None,
-                ),
-                kind: octarium_domain::session::history::SessionEntryKind::Label,
+            let entry = SessionEntry {
+                meta: EntryMeta::without_raw(Some("target".into()), None, None),
+                kind: SessionEntryKind::Label,
             };
             Ok(HistoryPage::new(
                 vec![entry],
@@ -1668,8 +1676,6 @@ mod tests {
 
     #[test]
     fn fresh_bookmarks_reuse_an_index_but_old_continuations_never_rebuild_it() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
         let (service, fence) = setup();
         let readers = PageReaders::default();
         let stale = Arc::new(AtomicBool::new(false));
@@ -1863,9 +1869,8 @@ mod tests {
             fn saved_window(
                 &mut self,
                 _: HistoryPageLimits,
-            ) -> Result<Option<octarium_agent_protocol::SavedHistoryWindow>, HistoryPageError>
-            {
-                Ok(Some(octarium_agent_protocol::SavedHistoryWindow {
+            ) -> Result<Option<SavedHistoryWindow>, HistoryPageError> {
+                Ok(Some(SavedHistoryWindow {
                     entries: vec![],
                     leaf_id: "leaf".into(),
                     canonical_messages: vec![],

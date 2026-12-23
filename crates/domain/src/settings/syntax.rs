@@ -1,5 +1,5 @@
 //! Client view preferences. IDs are opaque resource IDs, not parser objects.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ffi::OsStr, fmt::Formatter};
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 
@@ -85,7 +85,7 @@ impl<'de> Deserialize<'de> for FileLanguageOverrides {
         struct Visitor;
         impl<'de> de::Visitor<'de> for Visitor {
             type Value = FileLanguageOverrides;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str("unique canonical editor file keys and language IDs")
             }
             fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
@@ -94,7 +94,7 @@ impl<'de> Deserialize<'de> for FileLanguageOverrides {
                     let file: WorkspaceFileId =
                         serde_json::from_value(serde_json::Value::String(path.clone()))
                             .map_err(de::Error::custom)?;
-                    if file.as_path().as_os_str() != std::ffi::OsStr::new(&path)
+                    if file.as_path().as_os_str() != OsStr::new(&path)
                         || result.0.contains_key(&file)
                     {
                         return Err(de::Error::custom("duplicate or noncanonical file key"));

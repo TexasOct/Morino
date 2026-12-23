@@ -10,6 +10,7 @@ use octarium_agent_protocol::{
 };
 
 use super::*;
+use crate::runtime::AgentEnvelope;
 
 type Key = (SessionId, u64);
 
@@ -24,7 +25,7 @@ struct Generation {
 pub(super) struct Source(Arc<Mutex<HashMap<Key, Generation>>>);
 
 impl Source {
-    pub(super) fn publish(&self, trace: &Mutex<Trace>, event: crate::pi::process::RuntimeEvent) {
+    pub(super) fn publish(&self, trace: &Mutex<Trace>, event: octarium_pi::process::RuntimeEvent) {
         let state = self.0.lock().unwrap();
         let key = (event.session_id.clone(), event.generation);
         assert!(
@@ -69,12 +70,12 @@ impl QueueCustody for RuntimeSource {
     }
 }
 
-impl RuntimeAdapter for RuntimeSource {
+impl AgentRuntimeHost for RuntimeSource {
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
 
-    fn status(&self, id: &SessionId) -> RuntimeStatus {
+    fn status(&self, id: &SessionId) -> AgentStatus {
         self.runtime.status(id)
     }
 
@@ -82,7 +83,7 @@ impl RuntimeAdapter for RuntimeSource {
         let id = request.session.clone();
         let mut state = self.source.0.lock().unwrap();
         let result = self.runtime.start(request)?;
-        let RuntimeStatus::Running { generation } = self.runtime.status(&id) else {
+        let AgentStatus::Running { generation } = self.runtime.status(&id) else {
             panic!("fixture start must attach its exact source");
         };
         assert!(
@@ -97,9 +98,9 @@ impl RuntimeAdapter for RuntimeSource {
         &mut self,
         id: &SessionId,
         command: SessionIntent,
-    ) -> Result<Receipt, RuntimeCommandError> {
+    ) -> Result<Receipt, AgentCommandError> {
         let state = self.source.0.lock().unwrap();
-        let RuntimeStatus::Running { generation } = self.runtime.status(id) else {
+        let AgentStatus::Running { generation } = self.runtime.status(id) else {
             panic!("fixture send requires its live source");
         };
         assert!(!state[&(id.clone(), generation)].closed);
@@ -112,14 +113,14 @@ impl RuntimeAdapter for RuntimeSource {
         &mut self,
         id: &SessionId,
         reply: ExtensionReply,
-    ) -> Result<(), RuntimeCommandError> {
+    ) -> Result<(), AgentCommandError> {
         self.runtime.extension_response_typed(id, reply)
     }
 
-    fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
+    fn stop(&mut self, id: &SessionId, timeout: Duration) -> AgentStopOutcome {
         let mut state = self.source.0.lock().unwrap();
         let outcome = self.runtime.stop(id, timeout);
-        if let RuntimeStopOutcome::Stopped {
+        if let AgentStopOutcome::Stopped {
             session_id,
             generation,
             ..
@@ -133,7 +134,7 @@ impl RuntimeAdapter for RuntimeSource {
         outcome
     }
 
-    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
         let mut state = self.source.0.lock().unwrap();
         let events = self.runtime.poll();
         let trace = self.runtime.trace.lock().unwrap();

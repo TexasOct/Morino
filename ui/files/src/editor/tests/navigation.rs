@@ -1,3 +1,5 @@
+use std::sync::Condvar;
+
 use super::*;
 
 fn receipt(ticket: &OpenTicket) -> OpenReceipt {
@@ -56,7 +58,7 @@ fn tracked_prepare_is_correlated_alias_safe_and_does_not_activate() {
 #[test]
 fn tracked_failure_drop_out_of_order_and_overflow_are_honest() {
     let scope = scope();
-    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let entered = Arc::new(AtomicU64::new(0));
     let gate_io = gate.clone();
     let entered_io = entered.clone();

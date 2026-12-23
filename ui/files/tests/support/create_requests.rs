@@ -18,7 +18,7 @@ use octarium_api::{
 };
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{
-    ChannelId, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
+    ChannelId, Epoch, ErrorBody, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
     ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{DuplexTransport, Transport, UnixTransport, accept_with};
@@ -29,16 +29,16 @@ use octarium_ui_core::ipc::{
     request::Requests,
 };
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
     files::create::{
         FEATURE_FILE_CREATE, WireFileCreateReply, WireFileCreateScope, WireFileCreateValue,
     },
     ids::{WireBackendId, WireServiceId},
 };
+use serde::Serialize;
 
-use super::coordinator::AcquiredDirectory;
-use super::exchange::FileCreateTarget;
+use super::{coordinator::AcquiredDirectory, exchange::FileCreateTarget};
 
 pub(crate) struct LeaseGuard {
     releases: Arc<AtomicUsize>,
@@ -82,7 +82,7 @@ impl ScriptedRequests {
                 UnixTransport::from_stream(server_stream),
                 server_identity,
                 Limits::default(),
-                WireSchemaRange::new(octarium_wire::MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
+                WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
                 |_| Ok(()),
             )
             .unwrap();
@@ -94,7 +94,7 @@ impl ScriptedRequests {
                     completed(boot.clone())
                 } else {
                     operations(&request).unwrap_or_else(|| Outcome::Failed {
-                        error: octarium_protocol::ErrorBody::new(
+                        error: ErrorBody::new(
                             "unsupported",
                             format!("unexpected operation {}", request.name.as_str()),
                         ),
@@ -173,7 +173,7 @@ impl Drop for ScriptedRequests {
     }
 }
 
-pub(crate) fn completed(value: impl serde::Serialize) -> Outcome {
+pub(crate) fn completed(value: impl Serialize) -> Outcome {
     Outcome::Completed {
         body: serde_json::to_value(value).unwrap(),
     }
@@ -209,6 +209,8 @@ pub(crate) fn bootstrap_for(service: &ServiceId) -> WireBootstrap {
             epoch: service.epoch,
         },
         capabilities,
+        can_manage_host: true,
+        can_manage_pairing: true,
     }
 }
 

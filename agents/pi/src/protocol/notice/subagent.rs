@@ -1,8 +1,7 @@
 //! Native pi-subagents 0.88.1 detail shapes. Prose and command hints are never
 //! classifiers or controls; unsupported payloads retain the generic source path.
 use octarium_domain::session::message::{
-    MessageNotice, MessageNoticeFact as Fact, MessageNoticeKind as Kind, MessageNoticeOutcome,
-    MessageRole,
+    MessageNotice, MessageNoticeFact, MessageNoticeKind, MessageNoticeOutcome, MessageRole,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,17 +24,19 @@ pub(super) fn decode(role: &MessageRole, raw: &Value) -> Option<MessageNotice> {
             if event.kind != event.to || !nonempty(&event.agent) || !nonempty(&event.run_id) {
                 return None;
             }
-            let mut summary = vec![Fact::Text(event.agent)];
+            let mut summary = vec![MessageNoticeFact::Text(event.agent)];
             if let Some(elapsed) = event.elapsed_ms {
-                summary.push(Fact::Duration(std::time::Duration::from_millis(elapsed)));
+                summary.push(MessageNoticeFact::Duration(
+                    std::time::Duration::from_millis(elapsed),
+                ));
             }
             if !event.message.trim().is_empty() {
-                summary.push(Fact::Text(event.message));
+                summary.push(MessageNoticeFact::Text(event.message));
             }
             Some(MessageNotice {
                 kind: match event.kind {
-                    ControlKind::NeedsAttention => Kind::Attention,
-                    ControlKind::LongRunning => Kind::LongRunning,
+                    ControlKind::NeedsAttention => MessageNoticeKind::Attention,
+                    ControlKind::LongRunning => MessageNoticeKind::LongRunning,
                 },
                 summary,
             })
@@ -46,11 +47,11 @@ pub(super) fn decode(role: &MessageRole, raw: &Value) -> Option<MessageNotice> {
                 return None;
             }
             Some(MessageNotice {
-                kind: Kind::Result,
+                kind: MessageNoticeKind::Result,
                 summary: notice
                     .runs
                     .into_iter()
-                    .map(|run| Fact::Outcome {
+                    .map(|run| MessageNoticeFact::Outcome {
                         subject: run.agent,
                         outcome: run.status.into(),
                     })
@@ -67,11 +68,11 @@ pub(super) fn decode(role: &MessageRole, raw: &Value) -> Option<MessageNotice> {
             }
             Some(MessageNotice {
                 kind: match notice.state {
-                    SteeringState::Failed => Kind::DeliveryFailed,
-                    SteeringState::Partial => Kind::DeliveryPartial,
-                    SteeringState::Recovered => Kind::DeliveryRecovered,
+                    SteeringState::Failed => MessageNoticeKind::DeliveryFailed,
+                    SteeringState::Partial => MessageNoticeKind::DeliveryPartial,
+                    SteeringState::Recovered => MessageNoticeKind::DeliveryRecovered,
                 },
-                summary: vec![Fact::Text(notice.message)],
+                summary: vec![MessageNoticeFact::Text(notice.message)],
             })
         }
         "subagent-incremental-child-notify" => {
@@ -80,8 +81,8 @@ pub(super) fn decode(role: &MessageRole, raw: &Value) -> Option<MessageNotice> {
                 return None;
             }
             Some(MessageNotice {
-                kind: Kind::Result,
-                summary: vec![Fact::Outcome {
+                kind: MessageNoticeKind::Result,
+                summary: vec![MessageNoticeFact::Outcome {
                     subject: notice.child_key,
                     outcome: notice.outcome.into(),
                 }],
@@ -230,22 +231,22 @@ mod tests {
                 raw
             }),
             Some(MessageNotice {
-                kind: Kind::Attention,
+                kind: MessageNoticeKind::Attention,
                 summary,
-            }) if summary.contains(&Fact::Duration(std::time::Duration::from_secs(60)))
+            }) if summary.contains(&MessageNoticeFact::Duration(std::time::Duration::from_secs(60)))
         ));
         let mut result = entries[1].clone();
         result["role"] = "custom".into();
         let notice = normalize_message(result).notice.clone().unwrap();
-        assert_eq!(notice.kind, Kind::Result);
+        assert_eq!(notice.kind, MessageNoticeKind::Result);
         assert_eq!(
             notice.summary,
             vec![
-                Fact::Outcome {
+                MessageNoticeFact::Outcome {
                     subject: "scout".into(),
                     outcome: MessageNoticeOutcome::Completed
                 },
-                Fact::Outcome {
+                MessageNoticeFact::Outcome {
                     subject: "developer".into(),
                     outcome: MessageNoticeOutcome::Failed
                 },
@@ -366,7 +367,7 @@ mod tests {
         assert!(matches!(
             normalize_message(control).notice,
             Some(MessageNotice {
-                kind: Kind::LongRunning,
+                kind: MessageNoticeKind::LongRunning,
                 ..
             })
         ));

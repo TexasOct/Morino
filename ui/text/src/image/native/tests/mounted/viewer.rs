@@ -1,5 +1,7 @@
 //! Mounted full-overlay viewer geometry, portal, and input integration.
-use super::*;
+use tokio::runtime::{Builder, Runtime};
+
+use super::{super::super::super::tests::TEST_LOCK, *};
 
 #[component]
 fn CompactInPortal() -> impl IntoElement {
@@ -14,8 +16,8 @@ fn CompactInPortal() -> impl IntoElement {
 
 #[test]
 fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
-    let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -251,8 +253,8 @@ fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
 
 #[test]
 fn clicking_backdrop_closes_fallback_modal_viewer() {
-    let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -330,8 +332,8 @@ fn preview(width: u32, height: u32) -> AnyElement {
 
 #[test]
 fn screenshot_portrait_tiny_and_small_viewport_start_moderate_and_stay_unclipped() {
-    let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -343,7 +345,7 @@ fn screenshot_portrait_tiny_and_small_viewport_start_moderate_and_stay_unclipped
 }
 
 fn check_source<C: nsh_core::element::Component<Props = ()>>(
-    runtime: &tokio::runtime::Runtime,
+    runtime: &Runtime,
     source: (f32, f32),
 ) {
     let (mut core, mut m) = core::<C>(runtime);

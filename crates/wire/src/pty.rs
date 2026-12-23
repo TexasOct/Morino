@@ -1,9 +1,15 @@
 //! Daemon-owned PTY byte streams. Cursors are byte offsets, never VT snapshots.
 //! A reader behind `first` must reset its parser explicitly; lost bytes are not
 //! silently presented as a contiguous terminal stream.
+use std::fmt::{Debug, Formatter};
+
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::WireWorkspaceKey;
+use crate::{
+    error::WireBackendError,
+    ids::{WirePath, WireServiceId, WireTerminalAgentSnapshot, WireWorkspaceKey},
+};
 
 pub const OPERATION_PTY_OPEN: &str = "pty.open";
 pub const OPERATION_PTY_RESUME: &str = "pty.resume";
@@ -14,16 +20,60 @@ pub const OPERATION_PTY_READ: &str = "pty.read";
 pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
 pub const OPERATION_PTY_CLOSE: &str = "pty.close";
+pub const OPERATION_PTY_LIST: &str = "pty.list.v1";
+pub const OPERATION_PTY_STAGE_IMAGE: &str = "pty.stage_image.v1";
+pub const MAX_PTY_STAGED_IMAGE_BYTES: usize = 8 << 20;
 pub const OPERATION_PTY_OUTPUT_ATTACH: &str = "pty.output.attach";
 pub const OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS: &str = "pty.output.attach_with_status";
 pub const FEATURE_PTY_BINARY_OUTPUT: &str = "pty.binary_output.v1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyListRequest {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtySummary {
+    pub terminal: u64,
+    pub identity: Option<String>,
+    pub agent: Option<WirePtyAgentKind>,
+    pub first: u64,
+    pub next: u64,
+    pub status: WirePtyStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyListReply {
+    pub schema: u32,
+    pub terminals: Vec<WirePtySummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyStageImage {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+    pub mime_type: String,
+    pub bytes_base64: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyStagedImage {
+    pub schema: u32,
+    pub path: WirePath,
+}
 
 /// Serialized by each control origin; failed/lost results require a new sequence.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WirePtyOutputAttach {
     pub target: WirePtyTarget,
-    pub service: crate::ids::WireServiceId,
+    pub service: WireServiceId,
     pub cursor: u64,
     pub attach_seq: u64,
 }
@@ -37,8 +87,8 @@ pub struct WirePtyOutputGrant {
     #[serde(default)]
     pub binary_input: bool,
 }
-impl std::fmt::Debug for WirePtyOutputGrant {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for WirePtyOutputGrant {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str("WirePtyOutputGrant([REDACTED])")
     }
 }
@@ -50,7 +100,7 @@ pub struct WirePtyOutputMetadata {
     pub status: WirePtyStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_status: Option<WireProgramStatus>,
-    pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,
+    pub agent: Option<WireTerminalAgentSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -97,23 +147,22 @@ pub enum WirePtyAgentKind {
     Copilot,
     Droid,
 }
-impl From<octarium_domain::workspace::TerminalAgentKind> for WirePtyAgentKind {
-    fn from(value: octarium_domain::workspace::TerminalAgentKind) -> Self {
-        use octarium_domain::workspace::TerminalAgentKind as K;
+impl From<TerminalAgentKind> for WirePtyAgentKind {
+    fn from(value: TerminalAgentKind) -> Self {
         match value {
-            K::ClaudeCode => Self::ClaudeCode,
-            K::OpenCode => Self::OpenCode,
-            K::Codex => Self::Codex,
-            K::Pi => Self::Pi,
-            K::Antigravity => Self::Antigravity,
-            K::Kilo => Self::Kilo,
-            K::Cursor => Self::Cursor,
-            K::Copilot => Self::Copilot,
-            K::Droid => Self::Droid,
+            TerminalAgentKind::ClaudeCode => Self::ClaudeCode,
+            TerminalAgentKind::OpenCode => Self::OpenCode,
+            TerminalAgentKind::Codex => Self::Codex,
+            TerminalAgentKind::Pi => Self::Pi,
+            TerminalAgentKind::Antigravity => Self::Antigravity,
+            TerminalAgentKind::Kilo => Self::Kilo,
+            TerminalAgentKind::Cursor => Self::Cursor,
+            TerminalAgentKind::Copilot => Self::Copilot,
+            TerminalAgentKind::Droid => Self::Droid,
         }
     }
 }
-impl From<WirePtyAgentKind> for octarium_domain::workspace::TerminalAgentKind {
+impl From<WirePtyAgentKind> for TerminalAgentKind {
     fn from(value: WirePtyAgentKind) -> Self {
         match value {
             WirePtyAgentKind::ClaudeCode => Self::ClaudeCode,
@@ -137,17 +186,15 @@ pub struct WirePtyAgent {
     pub restore: Option<String>,
 }
 impl WirePtyAgent {
-    pub fn validate(&self) -> Result<(), crate::error::WireBackendError> {
-        octarium_domain::workspace::WorkspaceTerminalId::parse(&self.terminal)
-            .map_err(|e| crate::error::WireBackendError::invalid(e.to_string()))?;
+    pub fn validate(&self) -> Result<(), WireBackendError> {
+        WorkspaceTerminalId::parse(&self.terminal)
+            .map_err(|e| WireBackendError::invalid(e.to_string()))?;
         if self
             .restore
             .as_ref()
             .is_some_and(|s| s.is_empty() || s.len() > 8192 || s.chars().any(char::is_control))
         {
-            return Err(crate::error::WireBackendError::invalid(
-                "invalid terminal resume locator",
-            ));
+            return Err(WireBackendError::invalid("invalid terminal resume locator"));
         }
         Ok(())
     }
@@ -178,9 +225,9 @@ impl WirePtyMapping {
             terminal: self.terminal,
         }
     }
-    pub fn validate(&self) -> Result<(), crate::error::WireBackendError> {
+    pub fn validate(&self) -> Result<(), WireBackendError> {
         if self.first > self.next {
-            return Err(crate::error::WireBackendError::invalid(
+            return Err(WireBackendError::invalid(
                 "PTY mapping cursor range is reversed",
             ));
         }
@@ -189,12 +236,20 @@ impl WirePtyMapping {
 }
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
+
     use super::*;
+    use crate::{
+        error::{WireBackendError, WireErrorCode},
+        ids::WirePath,
+    };
 
     #[test]
     fn terminal_profiles_roundtrip_with_the_same_keys_across_wire_and_restore() {
-        use octarium_domain::workspace::TerminalAgentKind;
-        use octarium_domain::workspace::TerminalAgentRestore;
+        use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 
         use crate::{ids, workspace::provisioning::WireTerminalAgentKind};
 
@@ -262,8 +317,8 @@ mod tests {
             decoded.to_api().unwrap(),
             octarium_api::requests::RetainedOutcome::TransientCompleted
         ));
-        let error = crate::error::WireBackendError::new(
-            crate::error::WireErrorCode::ResultNotRetained,
+        let error = WireBackendError::new(
+            WireErrorCode::ResultNotRetained,
             "no retained secret result",
         );
         assert_eq!(
@@ -275,9 +330,9 @@ mod tests {
 
     #[test]
     fn mapping_roundtrips_with_its_retained_cursor_range() {
-        let workspace = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("mapping-backend").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("mapping-workspace").unwrap(),
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("mapping-backend").unwrap(),
+            workspace: WorkspaceId::parse("mapping-workspace").unwrap(),
         };
         let mapping = WirePtyMapping {
             schema: crate::WIRE_SCHEMA_VERSION,
@@ -290,6 +345,61 @@ mod tests {
         let decoded: WirePtyMapping = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, mapping);
         assert_eq!(decoded.target().terminal, 7);
+    }
+
+    #[test]
+    fn stage_image_request_and_reply_round_trip() {
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("img-backend").unwrap(),
+            workspace: WorkspaceId::parse("img-workspace").unwrap(),
+        };
+        let request = WirePtyStageImage {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&workspace),
+            mime_type: "image/png".into(),
+            bytes_base64: "cG5n".into(),
+        };
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: WirePtyStageImage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let reply = WirePtyStagedImage {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            path: WirePath::from_path(Path::new("/tmp/paste.png")).unwrap(),
+        };
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: WirePtyStagedImage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, reply);
+    }
+
+    #[test]
+    fn list_request_and_reply_round_trip() {
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("list-backend").unwrap(),
+            workspace: WorkspaceId::parse("list-workspace").unwrap(),
+        };
+        let request = WirePtyListRequest {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&workspace),
+        };
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: WirePtyListRequest = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let reply = WirePtyListReply {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            terminals: vec![WirePtySummary {
+                terminal: 3,
+                identity: Some("term-3".into()),
+                agent: Some(WirePtyAgentKind::Codex),
+                first: 10,
+                next: 42,
+                status: WirePtyStatus::Running,
+            }],
+        };
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: WirePtyListReply = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, reply);
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -307,7 +417,7 @@ pub struct WirePtyResize {
     pub target: WirePtyTarget,
     pub size: WirePtySize,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WirePtyStatus {
     Starting,
@@ -366,5 +476,5 @@ pub struct WirePtyOutput {
     pub program_status: Option<WireProgramStatus>,
     /// Semantic adapter evidence; ANSI output never supplies these states.
     #[serde(default)]
-    pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,
+    pub agent: Option<WireTerminalAgentSnapshot>,
 }

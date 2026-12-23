@@ -14,8 +14,7 @@ pub mod model;
 pub mod runtime;
 
 pub use model::{
-    ControlError, EnvMode, ErrorKind, SupervisorConfig, SupervisorSnapshot, WorkerSpec,
-    WorkerState,
+    ControlError, EnvMode, ErrorKind, SupervisorConfig, SupervisorSnapshot, WorkerSpec, WorkerState,
 };
 #[cfg(feature = "host")]
 pub use runtime::serve;

@@ -1,15 +1,12 @@
 //! Typed exchanges and receipt correlation for durable provisioning.
+use serde_json::Value;
 mod receipts;
-
-pub use receipts::{
-    ExecutionOriginal, ReceiptError, ReservationOriginal, WorkspaceExecutionOutcome,
-    WorkspaceNativeAcceptance, WorkspaceProvisioningOutcome, WorkspaceReservation, draft_execution,
-};
 
 use std::{marker::PhantomData, sync::Arc};
 
 use octarium_api::ServiceId;
 use octarium_protocol::RequestId;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
@@ -23,8 +20,10 @@ use octarium_wire::{
         WireWorkspaceReservationRecord,
     },
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+pub use receipts::{
+    ExecutionOriginal, ReceiptError, ReservationOriginal, WorkspaceExecutionOutcome,
+    WorkspaceNativeAcceptance, WorkspaceProvisioningOutcome, WorkspaceReservation, draft_execution,
+};
 
 pub struct Reserve(WireWorkspaceProvisioningRequest);
 
@@ -148,7 +147,7 @@ pub struct Prepared<R> {
     lane: Arc<Requests>,
     id: RequestId,
     operation: &'static str,
-    arguments: serde_json::Value,
+    arguments: Value,
     reply: PhantomData<fn() -> R>,
 }
 
@@ -156,7 +155,7 @@ impl<R: serde::de::DeserializeOwned> Prepared<R> {
     fn new(
         lane: Arc<Requests>,
         operation: &'static str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<Self, RequestError> {
         let id = lane.reserve_request()?;
         Ok(Self {

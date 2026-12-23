@@ -8,7 +8,7 @@ const mode = startupWarning ? "rich" : requestedMode;
 const readOnly = mode.includes("read-only");
 const send = value => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (request, result) => send({ id: request.id, result });
-let initialized = false, thread = false, turn, turnCount = 0, selectedModel="fixture-model",effort="medium",name=null;
+let initialized = false, thread = false, turn, turnCount = 0, steerCount = 0, selectedModel="fixture-model",effort="medium",name=null;
 let history = [], stateFile, effectiveSandbox, selectedStartPolicy = null;
 const remember = (turnId, item) => { history.push({ turnId, item, completedAtMs: Date.now() }); fs.writeFileSync(stateFile, JSON.stringify({history,turnCount})); };
 const loadHistory = () => {
@@ -27,6 +27,10 @@ for await (const line of read) {
     assert.equal(typeof request.params.clientInfo.version, "string");
     assert.ok(request.params.clientInfo.version.length > 0);
     if (mode === "silent") continue;
+    if (mode === "stderr-startup-exit") {
+      fs.writeSync(2, "fixture initialization failure");
+      process.exit(17);
+    }
     reply(request, { userAgent: "fixture/0.165.0", codexHome: process.cwd(), platformFamily: "unix", platformOs: "fixture" });
   } else if (request.method === "initialized") {
     initialized = true;
@@ -166,6 +170,14 @@ for await (const line of read) {
     reply(request, {
       data: [{ cwd: request.params?.cwds?.[0] ?? process.cwd(), skills, errors: [] }],
     });
+  } else if (request.method === "turn/steer") {
+    assert.ok(thread); assert.equal(request.params.threadId, "native-thread");
+    assert.ok(turn); assert.equal(request.params.expectedTurnId, turn);
+    const notify = (method, params) => send({ method, params: { threadId: "native-thread", ...params } });
+    const user = { id: `steer-${++steerCount}`, type: "userMessage", content: request.params.input };
+    remember(turn, user);
+    notify("item/completed", { turnId: turn, item: user, completedAtMs: 2 });
+    reply(request, { turnId: turn });
   } else if (request.method === "turn/start") {
     assert.ok(thread); assert.equal(request.params.threadId, "native-thread");
     if (mode === "malformed") { process.stdout.write("not-json\n"); continue; }
@@ -193,6 +205,21 @@ for await (const line of read) {
       }
     }
     reply(request, { turn: { id: turn, status: "inProgress", items: [] } });
+    if (mode === "stderr-exit") {
+      await new Promise(resolve => process.stderr.write("old marker" + "界".repeat(4096) + "final marker", resolve));
+      process.exit(23);
+    }
+    if (mode === "stderr-flood" && turnCount === 1) {
+      const command = { id: "noisy", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "inProgress" };
+      notify("item/started", { turnId: turn, item: command });
+      const chunk = Buffer.alloc(1024 * 1024, "x");
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => process.stderr.write(chunk, resolve));
+        notify("item/commandExecution/outputDelta", { turnId: turn, itemId: command.id, delta: "progress\n" });
+      }
+      process.stderr.write("ERROR codex_core::shell_snapshot: Shell snapshot validation failed\n");
+      notify("item/completed", { turnId: turn, item: { ...command, status: "failed", aggregatedOutput: "command failed", exitCode: 1 } });
+    }
     if (mode === "skills") {
       fs.writeFileSync("turn-input.json", JSON.stringify(request.params.input));
       if (fs.existsSync("emit-skills-changed")) {

@@ -1,17 +1,37 @@
 //! ACP's typed updates enter the same domain stream as Pi and native Codex.
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    error::Error,
+    fmt::{Display, Formatter},
+    time::Duration,
+};
 
-use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
+use agent_client_protocol::{
+    AcpAgentConfig,
+    v1::schema::{
+        self, ContentChunk, PlanEntryStatus, PromptResponse, SessionConfigId,
+        SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, StopReason,
+    },
+};
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
-    history::{EntryMeta, SessionEntry, SessionEntryKind},
+    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    permission::PermissionDecision,
     plan::{PlanStep, PlanStepStatus, SessionPlan},
+    prompt::PromptInputPolicy,
+    usage::{UsageObservation, UsageSnapshot},
 };
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 
-use crate::{AcpConnection, ConnectionError, Event, EventWake, SessionOptions};
+use crate::{
+    AcpConnection, ConnectionError, Event, EventWake, SessionOptions,
+    connection::{EVENT_BYTES, MAX_PROMPT_BYTES, MAX_UPDATE_BYTES},
+    driver::StartupFailureKind,
+    storage::Store,
+};
 
 mod content;
 mod replay;
@@ -33,12 +53,12 @@ pub enum StreamError {
     Connection(ConnectionError),
 }
 
-impl std::fmt::Display for StreamError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for StreamError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
-impl std::error::Error for StreamError {}
+impl Error for StreamError {}
 impl From<ConnectionError> for StreamError {
     fn from(error: ConnectionError) -> Self {
         Self::Connection(error)
@@ -94,13 +114,13 @@ struct Turn {
 /// Source-owned, bounded live projection. `scope` must identify this runtime
 /// attachment, so locally allocated prompt IDs cannot alias a prior attachment.
 pub struct StreamProjection {
-    session: acp::SessionId,
+    session: SessionId,
     scope: String,
     turn: Option<Turn>,
     /// Loaded source messages can receive detached continuation; they never own
     /// an accepted prompt receipt or synthesize a live turn lifecycle.
     imported_turn: Option<Turn>,
-    tools: crate::storage::Store,
+    tools: Store,
     tool_cache: BTreeMap<String, (tools::Tool, bool)>,
     tool_cache_order: VecDeque<String>,
     imported_tools: HashSet<String>,
@@ -125,13 +145,13 @@ pub struct StreamProjection {
 }
 
 impl StreamProjection {
-    pub fn new(session: acp::SessionId, scope: String) -> Self {
+    pub fn new(session: SessionId, scope: String) -> Self {
         Self {
             session,
             scope,
             turn: None,
             imported_turn: None,
-            tools: crate::storage::Store::default(),
+            tools: Store::default(),
             tool_cache: BTreeMap::new(),
             tool_cache_order: VecDeque::new(),
             imported_tools: HashSet::new(),
@@ -204,9 +224,9 @@ impl StreamProjection {
         // Bound each source record. Lifetime tool/history bytes live in the
         // private spill store and are not in-flight transport pressure.
         let limit = if self.replaying {
-            crate::connection::EVENT_BYTES
+            EVENT_BYTES
         } else {
-            crate::connection::MAX_UPDATE_BYTES
+            MAX_UPDATE_BYTES
         };
         if bytes > limit {
             return Err(StreamError::Capacity);
@@ -234,7 +254,7 @@ impl StreamProjection {
     pub fn begin_prompt(
         &mut self,
         receipt: u64,
-        prompt: &[acp::ContentBlock],
+        prompt: &[schema::ContentBlock],
     ) -> Result<Vec<SessionEvent>, StreamError> {
         if receipt == 0 || receipt <= self.last_receipt {
             return Err(StreamError::ReceiptMismatch);
@@ -243,13 +263,16 @@ impl StreamProjection {
         Ok(self.commit_prompt(receipt, prepared))
     }
 
-    fn prepare_prompt(&self, prompt: &[acp::ContentBlock]) -> Result<PreparedPrompt, StreamError> {
+    fn prepare_prompt(
+        &self,
+        prompt: &[schema::ContentBlock],
+    ) -> Result<PreparedPrompt, StreamError> {
         if self.turn.is_some() {
             return Err(StreamError::Busy);
         }
         let raw = serde_json::to_value(prompt).map_err(|_| StreamError::InvalidContent)?;
         let bytes = raw.to_string().len();
-        if bytes > crate::connection::MAX_PROMPT_BYTES {
+        if bytes > MAX_PROMPT_BYTES {
             return Err(StreamError::Capacity);
         }
         let blocks = prompt
@@ -285,15 +308,15 @@ impl StreamProjection {
 
     pub fn notification(
         &mut self,
-        notification: &acp::SessionNotification,
+        notification: &SessionNotification,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let mapped = matches!(
             &notification.update,
-            acp::SessionUpdate::AgentMessageChunk(_)
-                | acp::SessionUpdate::AgentThoughtChunk(_)
-                | acp::SessionUpdate::ToolCall(_)
-                | acp::SessionUpdate::ToolCallUpdate(_)
-                | acp::SessionUpdate::Plan(_)
+            schema::SessionUpdate::AgentMessageChunk(_)
+                | schema::SessionUpdate::AgentThoughtChunk(_)
+                | schema::SessionUpdate::ToolCall(_)
+                | schema::SessionUpdate::ToolCallUpdate(_)
+                | schema::SessionUpdate::Plan(_)
         );
         let raw_bytes = if mapped {
             serde_json::to_vec(notification)
@@ -307,7 +330,7 @@ impl StreamProjection {
 
     pub(crate) fn notification_with_bytes(
         &mut self,
-        notification: &acp::SessionNotification,
+        notification: &SessionNotification,
         raw_bytes: usize,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         if notification.session_id != self.session {
@@ -318,10 +341,10 @@ impl StreamProjection {
         }
         // Usage is an absolute session observation, including between turns.
         // It replaces prior evidence and spends no retained transcript budget.
-        if let acp::SessionUpdate::UsageUpdate(update) = &notification.update {
+        if let schema::SessionUpdate::UsageUpdate(update) = &notification.update {
             self.usage_sequence = self.usage_sequence.saturating_add(1);
-            let mut usage = octarium_domain::session::usage::UsageSnapshot::default();
-            usage.observation = Some(octarium_domain::session::usage::UsageObservation::new(
+            let mut usage = UsageSnapshot::default();
+            usage.observation = Some(UsageObservation::new(
                 self.key(&["usage"]),
                 self.usage_sequence,
             ));
@@ -333,11 +356,11 @@ impl StreamProjection {
         }
         let mapped = matches!(
             &notification.update,
-            acp::SessionUpdate::AgentMessageChunk(_)
-                | acp::SessionUpdate::AgentThoughtChunk(_)
-                | acp::SessionUpdate::ToolCall(_)
-                | acp::SessionUpdate::ToolCallUpdate(_)
-                | acp::SessionUpdate::Plan(_)
+            schema::SessionUpdate::AgentMessageChunk(_)
+                | schema::SessionUpdate::AgentThoughtChunk(_)
+                | schema::SessionUpdate::ToolCall(_)
+                | schema::SessionUpdate::ToolCallUpdate(_)
+                | schema::SessionUpdate::Plan(_)
         );
         if !mapped {
             return Ok(Vec::new());
@@ -346,7 +369,7 @@ impl StreamProjection {
         if !self.replaying
             && matches!(
                 &notification.update,
-                acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
+                schema::SessionUpdate::ToolCall(_) | schema::SessionUpdate::ToolCallUpdate(_)
             )
             && let Some(turn) = &mut self.turn
         {
@@ -356,20 +379,20 @@ impl StreamProjection {
             turn.focus = None;
         }
         match &notification.update {
-            acp::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
-            acp::SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
-            acp::SessionUpdate::ToolCall(call) => self.tool_call(call.clone()),
-            acp::SessionUpdate::ToolCallUpdate(update) => self.tool_update(update),
-            acp::SessionUpdate::Plan(plan) => {
+            schema::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
+            schema::SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
+            schema::SessionUpdate::ToolCall(call) => self.tool_call(call.clone()),
+            schema::SessionUpdate::ToolCallUpdate(update) => self.tool_update(update),
+            schema::SessionUpdate::Plan(plan) => {
                 let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
                 let steps = plan
                     .entries
                     .iter()
                     .map(|entry| {
                         let status = match entry.status {
-                            acp::PlanEntryStatus::Pending => PlanStepStatus::Pending,
-                            acp::PlanEntryStatus::InProgress => PlanStepStatus::Running,
-                            acp::PlanEntryStatus::Completed => PlanStepStatus::Completed,
+                            PlanEntryStatus::Pending => PlanStepStatus::Pending,
+                            PlanEntryStatus::InProgress => PlanStepStatus::Running,
+                            PlanEntryStatus::Completed => PlanStepStatus::Completed,
                             _ => PlanStepStatus::Pending,
                         };
                         PlanStep::new(entry.content.clone(), status)
@@ -388,7 +411,7 @@ impl StreamProjection {
 
     fn chunk(
         &mut self,
-        chunk: &acp::ContentChunk,
+        chunk: &ContentChunk,
         thinking: bool,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let turn_id = self
@@ -541,12 +564,12 @@ impl StreamProjection {
         // Only run exact full-message JSON encoding when approaching the byte cap.
         let approx = turn.approx_bytes.entry(key).or_insert(256);
         *approx = approx.saturating_add(approx_delta);
-        if *approx > crate::connection::EVENT_BYTES * 3 / 4 {
+        if *approx > EVENT_BYTES * 3 / 4 {
             let exact = serde_json::to_vec(&crate::history::encode(message))
                 .map_err(|_| StreamError::InvalidContent)?
                 .len();
             *approx = exact;
-            if exact > crate::connection::EVENT_BYTES {
+            if exact > EVENT_BYTES {
                 return Err(StreamError::Capacity);
             }
         }
@@ -556,7 +579,7 @@ impl StreamProjection {
     pub fn finish_prompt(
         &mut self,
         receipt: u64,
-        result: &Result<acp::PromptResponse, String>,
+        result: &Result<PromptResponse, String>,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
         if turn.receipt != receipt {
@@ -578,12 +601,12 @@ impl StreamProjection {
         }
         let (state, stop, error) = match result {
             Ok(response) => (
-                if response.stop_reason == acp::StopReason::Cancelled {
+                if response.stop_reason == StopReason::Cancelled {
                     ActivityState::Cancelled
                 } else {
                     ActivityState::Succeeded
                 },
-                if response.stop_reason == acp::StopReason::Cancelled {
+                if response.stop_reason == StopReason::Cancelled {
                     Some("aborted".into())
                 } else {
                     serde_json::to_value(response.stop_reason)
@@ -630,7 +653,7 @@ impl StreamProjection {
             return Err(StreamError::ReceiptMismatch);
         }
         let (state, stop, error) = match &result {
-            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
+            Ok(response) if response.stop_reason == StopReason::Cancelled => {
                 (ActivityState::Cancelled, Some("aborted".into()), None)
             }
             Ok(response) => (
@@ -772,7 +795,7 @@ impl StreamProjection {
         state: ActivityState,
         stop: Option<String>,
         error: Option<String>,
-        source_result: Option<&acp::PromptResponse>,
+        source_result: Option<&PromptResponse>,
     ) -> Vec<SessionEvent> {
         let mut events = Vec::new();
         for (key, mut message) in messages {
@@ -810,7 +833,7 @@ pub struct AcpStream {
     wake: Option<EventWake>,
     poisoned: bool,
     completion: Option<PromptCompletion>,
-    history: octarium_domain::session::history::HistoryBatch,
+    history: HistoryBatch,
 }
 
 impl AcpStream {
@@ -826,7 +849,7 @@ impl AcpStream {
         config: AcpAgentConfig,
         options: SessionOptions,
         scope: String,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Result<Self, StreamError> {
         Self::connect_with(config, options, scope, |config, options| {
             AcpConnection::connect_on(config, options, runtime)
@@ -837,7 +860,7 @@ impl AcpStream {
         config: AcpAgentConfig,
         options: SessionOptions,
         scope: String,
-    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
+    ) -> Result<Self, (StreamError, StartupFailureKind)> {
         Self::connect_with_classified(config, options, scope, |config, options| {
             AcpConnection::connect_on_classified(
                 config,
@@ -851,8 +874,8 @@ impl AcpStream {
         config: AcpAgentConfig,
         options: SessionOptions,
         scope: String,
-        runtime: &tokio::runtime::Handle,
-    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
+        runtime: &Handle,
+    ) -> Result<Self, (StreamError, StartupFailureKind)> {
         Self::connect_with_classified(config, options, scope, |config, options| {
             AcpConnection::connect_on_classified(config, options, runtime)
         })
@@ -865,8 +888,7 @@ impl AcpStream {
         open: impl FnOnce(AcpAgentConfig, SessionOptions) -> Result<AcpConnection, ConnectionError>,
     ) -> Result<Self, StreamError> {
         Self::connect_with_classified(config, options, scope, |config, options| {
-            open(config, options)
-                .map_err(|error| (error, crate::driver::StartupFailureKind::Transport))
+            open(config, options).map_err(|error| (error, StartupFailureKind::Transport))
         })
         .map_err(|(error, _)| error)
     }
@@ -878,9 +900,8 @@ impl AcpStream {
         open: impl FnOnce(
             AcpAgentConfig,
             SessionOptions,
-        )
-            -> Result<AcpConnection, (ConnectionError, crate::driver::StartupFailureKind)>,
-    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
+        ) -> Result<AcpConnection, (ConnectionError, StartupFailureKind)>,
+    ) -> Result<Self, (StreamError, StartupFailureKind)> {
         use sha2::{Digest, Sha256};
         let history_scope = options.history_scope.clone().unwrap_or_else(|| {
             format!(
@@ -899,7 +920,7 @@ impl AcpStream {
         let mut projection = StreamProjection::new(connection.session_id().clone(), scope);
         let (history, replay_events) = projection
             .replay(connection.take_startup_history(), history_scope)
-            .map_err(|error| (error, crate::driver::StartupFailureKind::ResumeFailed))?;
+            .map_err(|error| (error, StartupFailureKind::ResumeFailed))?;
         Ok(Self {
             connection,
             projection,
@@ -938,11 +959,11 @@ impl AcpStream {
         self.connection.adopted_live_process()
     }
 
-    pub fn session_id(&self) -> &acp::SessionId {
+    pub fn session_id(&self) -> &SessionId {
         self.connection.session_id()
     }
 
-    pub(crate) fn take_history(&mut self) -> octarium_domain::session::history::HistoryBatch {
+    pub(crate) fn take_history(&mut self) -> HistoryBatch {
         std::mem::replace(&mut self.history, replay::empty_history())
     }
 
@@ -959,8 +980,8 @@ impl AcpStream {
     /// restore the retired context before a fresh usage observation arrives.
     pub(crate) fn invalidate_usage(&mut self) -> SessionEvent {
         self.projection.usage_sequence = self.projection.usage_sequence.saturating_add(1);
-        let mut usage = octarium_domain::session::usage::UsageSnapshot::default();
-        usage.observation = Some(octarium_domain::session::usage::UsageObservation::new(
+        let mut usage = UsageSnapshot::default();
+        usage.observation = Some(UsageObservation::new(
             self.projection.key(&["usage"]),
             self.projection.usage_sequence,
         ));
@@ -968,18 +989,18 @@ impl AcpStream {
         SessionEvent::UsageUpdated(usage)
     }
 
-    pub(crate) fn input_policy(&self) -> octarium_domain::session::prompt::PromptInputPolicy {
+    pub(crate) fn input_policy(&self) -> PromptInputPolicy {
         self.connection.input_policy()
     }
 
-    pub fn prompt(&mut self, content: Vec<acp::ContentBlock>) -> Result<u64, StreamError> {
+    pub fn prompt(&mut self, content: Vec<schema::ContentBlock>) -> Result<u64, StreamError> {
         self.prompt_with_original(content.clone(), content)
     }
 
     pub(crate) fn prompt_with_original(
         &mut self,
-        wire: Vec<acp::ContentBlock>,
-        original: Vec<acp::ContentBlock>,
+        wire: Vec<schema::ContentBlock>,
+        original: Vec<schema::ContentBlock>,
     ) -> Result<u64, StreamError> {
         let id = self.prompt_without_wake(wire, original)?;
         if let Some(wake) = &self.wake {
@@ -992,8 +1013,8 @@ impl AcpStream {
     /// commitment. Wake only after that mutex is released, never reentrantly.
     pub(crate) fn prompt_without_wake(
         &mut self,
-        wire: Vec<acp::ContentBlock>,
-        original: Vec<acp::ContentBlock>,
+        wire: Vec<schema::ContentBlock>,
+        original: Vec<schema::ContentBlock>,
     ) -> Result<u64, StreamError> {
         if self.poisoned {
             return Err(StreamError::Connection(ConnectionError::Closed));
@@ -1024,12 +1045,12 @@ impl AcpStream {
     }
     pub(crate) fn set_config_option(
         &self,
-        config_id: acp::SessionConfigId,
-        value: acp::SessionConfigOptionValue,
+        config_id: SessionConfigId,
+        value: SessionConfigOptionValue,
     ) -> Result<u64, ConnectionError> {
         self.connection.set_config_option(config_id, value)
     }
-    pub(crate) fn set_mode(&self, mode: acp::SessionModeId) -> Result<u64, ConnectionError> {
+    pub(crate) fn set_mode(&self, mode: SessionModeId) -> Result<u64, ConnectionError> {
         self.connection.set_mode(mode)
     }
     pub(crate) fn set_auto_approve(&self, enabled: bool) -> Result<(), ConnectionError> {
@@ -1038,14 +1059,14 @@ impl AcpStream {
     pub(crate) fn decide_permission(
         &self,
         request: String,
-        decision: octarium_domain::session::permission::PermissionDecision,
+        decision: PermissionDecision,
     ) -> Result<u64, ConnectionError> {
         self.connection.decide_permission(request, decision)
     }
     pub fn cancel(&self) -> Result<(), ConnectionError> {
         self.connection.cancel()
     }
-    pub fn shutdown(&mut self, timeout: std::time::Duration) -> Result<(), ConnectionError> {
+    pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ConnectionError> {
         self.connection.shutdown(timeout)
     }
 
@@ -1086,7 +1107,7 @@ impl AcpStream {
                             Err(error) => {
                                 self.pending.push_back(StreamEvent::Refused(error));
                                 self.poisoned = true;
-                                let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                                let _ = self.connection.shutdown(Duration::ZERO);
                                 if let Some(source) = completion.source {
                                     self.pending.push_back(StreamEvent::Source(source));
                                 }
@@ -1101,7 +1122,7 @@ impl AcpStream {
                     if let Some(error) = completion.refusal {
                         self.pending.push_back(StreamEvent::Refused(error));
                         self.poisoned = true;
-                        let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                        let _ = self.connection.shutdown(Duration::ZERO);
                     }
                     if let Some(source) = completion.source {
                         self.pending.push_back(StreamEvent::Source(source));
@@ -1128,7 +1149,7 @@ impl AcpStream {
                     Err(error) => {
                         self.pending.push_back(StreamEvent::Refused(error));
                         self.poisoned = true;
-                        let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                        let _ = self.connection.shutdown(Duration::ZERO);
                         self.pending.push_back(StreamEvent::Source(event));
                         return self.pending.pop_front();
                     }
@@ -1180,7 +1201,7 @@ impl AcpStream {
                     }
                     self.pending.push_back(StreamEvent::Refused(error));
                     self.poisoned = true;
-                    let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                    let _ = self.connection.shutdown(Duration::ZERO);
                 }
             }
             self.pending.push_back(StreamEvent::Source(event));

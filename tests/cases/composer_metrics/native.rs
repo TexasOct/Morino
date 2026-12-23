@@ -7,18 +7,18 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
-use octarium_client::nsh::native::NativeView;
-use octarium_client::nsh::native::composer as macos;
+use octarium_client::nsh::native::{NativeView, composer};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
     protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
 };
+use serde_json::Value;
 
 #[path = "keyboard.rs"]
 mod keyboard;
 
-type Events = Rc<RefCell<Vec<(String, serde_json::Value)>>>;
+type Events = Rc<RefCell<Vec<(String, Value)>>>;
 
 #[derive(PartialEq, Eq)]
 struct Paint {
@@ -65,7 +65,7 @@ impl Fixture {
     fn new(mtm: MainThreadMarker) -> Self {
         let events: Events = Rc::default();
         let sink = events.clone();
-        let host = macos::native_host(move |name, value| {
+        let host = composer::native_host(move |name, value| {
             sink.borrow_mut().push((name.to_owned(), value));
         });
         let root = host.view();
@@ -93,7 +93,7 @@ impl Fixture {
 
     fn family(&mut self, family: Option<&str>) {
         self.host
-            .set_prop("fontFamily", family.map(serde_json::Value::from).as_ref());
+            .set_prop("fontFamily", family.map(Value::from).as_ref());
     }
 
     fn width(&self, width: f64) {

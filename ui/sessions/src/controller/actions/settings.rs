@@ -184,7 +184,6 @@ impl SessionSettings {
             })
         });
         let enabled = target.is_some()
-            && !snapshot.transition_prepared
             && !agent_switch_pending
             && original.is_none_or(|original| {
                 original.applied || original.refused || original.switch_refused

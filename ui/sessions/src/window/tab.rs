@@ -4,20 +4,20 @@
 //! The merge rules live here so the window persists exactly what this tab
 //! shows: an observed row wins once it is not loading history, a saved label
 //! carries a cold or still-loading session.
+use octarium_api::{Command, ServiceId, SessionKey, WorkspaceKey};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
 mod activity;
 mod drag;
 
-pub use activity::{SessionActivityTracker, SessionTabSnapshot};
-pub mod saved;
-
-pub use drag::source_selection_after_drag;
-
 use std::{cell::RefCell, rc::Rc};
 
+pub use activity::{SessionActivityTracker, SessionTabSnapshot};
+pub use drag::source_selection_after_drag;
 use nsh_core::prelude::*;
-use octarium_domain::RuntimeState;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_domain::{RuntimeState, workspace::TerminalAgentKind};
 use octarium_ui_kit::{
     brand::{self, AgentMark},
     style,
@@ -30,7 +30,7 @@ pub enum RenameError {
     Invalid,
 }
 
-pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+pub type Copy = ReadSignal<Rc<RefCell<I18n>>>;
 /// The session's observed settings entry, when the window has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsFacts {
@@ -209,19 +209,19 @@ pub fn close_summary(count: usize) -> Option<ClosePromptItem> {
 #[derive(Clone)]
 pub struct RenameCapture {
     pub request: u64,
-    pub service: octarium_api::ServiceId,
-    pub session: octarium_api::SessionKey,
+    pub service: ServiceId,
+    pub session: SessionKey,
     pub opening_incarnation: u64,
     pub agent: String,
 }
 
 impl RenameCapture {
     /// The rename command this capture may still submit.
-    pub fn command(&self, name: String) -> Result<octarium_api::Command, String> {
+    pub fn command(&self, name: String) -> Result<Command, String> {
         if validate_session_title(&name).is_err() {
             return Err("Use a nonempty session name".into());
         }
-        Ok(octarium_api::Command::RenameSession {
+        Ok(Command::RenameSession {
             session: self.session.clone(),
             name,
             expected_service: self.service.clone(),
@@ -233,8 +233,8 @@ impl RenameCapture {
     pub fn is_current(
         &self,
         request: u64,
-        scope: Option<(&octarium_api::ServiceId, &octarium_api::WorkspaceKey)>,
-        rows: &[(&octarium_api::SessionKey, Option<u64>)],
+        scope: Option<(&ServiceId, &WorkspaceKey)>,
+        rows: &[(&SessionKey, Option<u64>)],
         settings_agent: Option<&str>,
     ) -> bool {
         request == self.request

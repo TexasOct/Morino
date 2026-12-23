@@ -1,6 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
-use octarium_domain::{ActivityState, settings::locale::SupportedLocale};
+use octarium_domain::{
+    ActivityState, DiagnosticOrigin,
+    session::{hook::HookState, message::ExtensionNotificationLevel},
+    settings::locale::SupportedLocale,
+};
 use serde_json::json;
 
 use super::*;
@@ -211,7 +215,7 @@ fn appending_raw_evidence_does_not_hide_the_tool_group() {
 
 #[test]
 fn tool_duration_preserves_explicit_timing_provenance_without_inventing_a_clock() {
-    use crate::domain::session::activity::ActivityTiming;
+    use octarium_domain::session::activity::ActivityTiming;
     for (timing, expected) in [
         (None, None),
         (
@@ -373,10 +377,6 @@ fn localized_work_rows_keep_elapsed_precision_real_start_and_row_identity() {
 
 #[test]
 fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups() {
-    use crate::domain::{
-        DiagnosticOrigin,
-        session::{hook::HookState, message::ExtensionNotificationLevel},
-    };
     for (kind, compact) in [
         (
             InformationKind::Notice(ExtensionNotificationLevel::Info),
@@ -439,12 +439,14 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
             ActivityVisual::Other,
             "not an execution kind"
         );
-        let grouped = compact
-            && !matches!(
-                kind,
-                InformationKind::Compaction
-                    | InformationKind::Message(MessageRole::CompactionSummary)
-            )
+        let boundary = matches!(
+            kind,
+            InformationKind::Compaction
+                | InformationKind::MessageError
+                | InformationKind::Notice(ExtensionNotificationLevel::Error)
+                | InformationKind::Message(MessageRole::CompactionSummary)
+        );
+        let grouped = compact && !boundary
             || matches!(
                 kind,
                 InformationKind::Message(MessageRole::System | MessageRole::Custom(_))
@@ -474,19 +476,23 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
 #[test]
 fn informational_tone_follows_severity_and_stays_out_of_activity_visual() {
     use octarium_ui_kit::design::FeedbackLevel;
-
-    use crate::domain::{DiagnosticOrigin, session::message::ExtensionNotificationLevel as Level};
     for (kind, tone) in [
-        (InformationKind::Notice(Level::Info), FeedbackLevel::Info),
         (
-            InformationKind::Notice(Level::Warning),
+            InformationKind::Notice(ExtensionNotificationLevel::Info),
+            FeedbackLevel::Info,
+        ),
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Warning),
             FeedbackLevel::Warning,
         ),
         (
-            InformationKind::Notice(Level::Unknown("custom".into())),
+            InformationKind::Notice(ExtensionNotificationLevel::Unknown("custom".into())),
             FeedbackLevel::Warning,
         ),
-        (InformationKind::Notice(Level::Error), FeedbackLevel::Error),
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Error),
+            FeedbackLevel::Error,
+        ),
         (
             InformationKind::Diagnostic(DiagnosticOrigin::Unspecified),
             FeedbackLevel::Error,
@@ -577,4 +583,67 @@ fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
         assert_eq!(rows[0].error, state == ActivityState::Failed);
         assert_eq!(rows[0].status, "1 operation");
     }
+}
+
+#[test]
+fn consecutive_identical_alerts_fold_and_failed_tools_stay_inside_group() {
+    let locale = SessionLocale::new(SupportedLocale::EnUs);
+    let alert_row = |key: u64, message: &str| DisplayRow {
+        sent_at: None,
+        key: DisplayKey(key),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Notice(ExtensionNotificationLevel::Error),
+            label: None,
+            summary: Default::default(),
+            sections: vec![DetailSection {
+                kind: SectionKind::Detail,
+                sources: Vec::new(),
+                contents: vec![Content::text(message.to_string())],
+            }],
+            expandable: true,
+            error: true,
+            state: None,
+            timing: None,
+            execution_duration: None,
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rows = vec![
+        alert_row(1, "same failure"),
+        alert_row(2, "same failure"),
+        alert_row(3, "other failure"),
+    ];
+    let rows = project(7, &groups, &locale, None);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].repeat_count, 2);
+    assert_eq!(rows[1].repeat_count, 1);
+
+    let failed_tool = DisplayRow {
+        sent_at: None,
+        key: DisplayKey(10),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Tool,
+            label: None,
+            summary: Default::default(),
+            sections: Vec::new(),
+            expandable: false,
+            error: true,
+            state: Some(ActivityState::Failed),
+            timing: None,
+            execution_duration: None,
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&[failed_tool], |_| false);
+    let rows = project(7, &groups, &locale, None);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].group);
+    assert_eq!(rows[0].children.len(), 1);
+    assert!(rows[0].children[0].error);
+    assert_eq!(
+        rows[0].children[0].activity_state,
+        Some(ActivityState::Failed)
+    );
 }

@@ -1,10 +1,15 @@
 //! Trailing factual metadata: diagnostics/count, elapsed duration, then outcome.
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_domain::ActivityState;
+use octarium_i18n::format::SystemTimeZone;
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use crate::{
-    domain::ActivityState,
     rows::{ActivityVisual, TranscriptRow},
+    style::{
+        dimension::{ACTIVITY_ICON, TOOL_DURATION_MIN, TOOL_ICON},
+        typography::TOOL_META,
+    },
 };
 
 pub(in crate::view) fn outcome(row: &TranscriptRow) -> Option<(&'static str, ColorRole)> {
@@ -83,7 +88,7 @@ pub(super) fn metadata(
         .items_center()
         .flex_none()
         .gap(px(space::XS))
-        .modern_type(typography::TOOL_META)
+        .modern_type(TOOL_META)
         .text_color(move || {
             style::color(
                 if row.with(|row| row.error && row.activity_visual != ActivityVisual::Group) {
@@ -101,9 +106,7 @@ pub(super) fn metadata(
                 text(move || {
                     row.with(|row| {
                         row.sent_at
-                            .and_then(|sent_at| {
-                                sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone)
-                            })
+                            .and_then(|sent_at| sent_at.local_hhmm(&SystemTimeZone))
                             .unwrap_or_default()
                     })
                 })
@@ -143,7 +146,7 @@ pub(super) fn metadata(
                             .unwrap_or_default()
                     })
                 })
-                .min_w(px(dimension::TOOL_DURATION_MIN))
+                .min_w(px(TOOL_DURATION_MIN))
                 .text_right()
                 .tabular_nums()
             },
@@ -152,8 +155,8 @@ pub(super) fn metadata(
             // This fixed slot survives Running -> terminal updates. Native
             // animation is removed on settlement and on live reduced-motion changes.
             view()
-                .w(px(dimension::ACTIVITY_ICON))
-                .h(px(dimension::ACTIVITY_ICON))
+                .w(px(ACTIVITY_ICON))
+                .h(px(ACTIVITY_ICON))
                 .flex_none()
                 .items_center()
                 .justify_center()
@@ -183,15 +186,17 @@ pub(super) fn metadata(
                     },
                     |name| *name,
                     move |name, _| {
-                        style::icon(name.get_untracked())
-                            .w(px(dimension::TOOL_ICON))
-                            .h(px(dimension::TOOL_ICON))
-                            .text_color(move || {
-                                style::color(row.with(|row| {
-                                    outcome(row).map_or(ColorRole::Quiet, |(_, color)| color)
-                                }))
-                            })
-                            .accessibility_elements_hidden(true)
+                        style::adaptive_icon(
+                            name.get_untracked(),
+                            TOOL_ICON,
+                            dimension::MOBILE_ICON_SM,
+                        )
+                        .text_color(move || {
+                            style::color(row.with(|row| {
+                                outcome(row).map_or(ColorRole::Quiet, |(_, color)| color)
+                            }))
+                        })
+                        .accessibility_elements_hidden(true)
                     },
                 ))
                 .style_when(

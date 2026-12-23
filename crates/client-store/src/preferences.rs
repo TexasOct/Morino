@@ -16,20 +16,36 @@
 //!   document is validated against it before any write, so a stale generation or an invalid
 //!   document cannot be partially adopted.
 
-use std::{collections::HashMap, fs, io::Read, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::{Display, Formatter},
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+use octarium_api::{BackendId, DraftScope, WorkspaceKey, commands::CapturedRegistryAuthority};
 use octarium_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},
+        file_tree::FileTreePreferences,
+        fonts::FontPreferences,
+        material::MaterialPreferences,
+        shortcuts::{ShortcutPatch, ShortcutPreferences},
         syntax::{FileLanguageOverrides, SyntaxThemePatch, SyntaxThemePreferences},
     },
     workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
 
 use crate::{
+    SPLIT_STORE_WRITE_LOCK,
     base::atomic::write_atomic,
+    coordinator::WriteFence,
     dock::WorkspaceSnapshot,
+    drafts::GenerationDraftStore,
     paths::{MAX_METADATA_BYTES, SplitStorePaths},
     state::{ClientStateError, ClientStateV4, RegistryProjection},
 };
@@ -53,35 +69,12 @@ pub fn write_client_state_atomic(
     write_atomic(path, &bytes).map_err(|error| ClientPreferenceError::Io(error.to_string()))
 }
 
-/// Extension seam allowing backend-side split-store callers in `octarium-store`
-/// to validate against and update a local paired backend generation without
-/// pulling backend store types into `octarium-client-store`.
-pub trait PairedBackendAccess: Send + Sync + std::fmt::Debug {
-    fn read_backend(&self) -> Result<RegistryProjection, ClientPreferenceError>;
-    fn read_for_removal(
-        &self,
-        expected: &octarium_api::commands::CapturedRegistryAuthority,
-    ) -> Result<RegistryProjection, String>;
-    fn resolve_file_identity(
-        &self,
-        workspace: &WorkspaceId,
-        root: &Path,
-        file_id: &WorkspaceFileId,
-    ) -> Result<WorkspaceFileId, ClientPreferenceError>;
-    fn publish_session_assignments(
-        &self,
-        assignments: &[(WorkspaceId, SessionId)],
-        previous_client: &ClientStateV4,
-    ) -> Result<(), ClientPreferenceError>;
-}
-
 /// The client-owned preferences this module persists.
 ///
-/// These three fields retain the legacy preference surface: they are client-global (not
-/// backend-scoped) and were historically stored in the legacy `UiStateV3`
-/// document. Syntax choices use separate explicit patches, so an existing
-/// three-argument caller cannot erase them. Layout, selection, ordering and
-/// drafts stay with their own owners.
+/// These three fields are client-global (not backend-scoped). Syntax choices
+/// use separate explicit patches, so an existing three-argument caller cannot
+/// erase them. Layout, selection, ordering and drafts stay with their own
+/// owners.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClientPreferences {
     pub appearance: AppearancePreference,
@@ -108,85 +101,47 @@ impl ClientPreferences {
 /// dock change within the same debounce interval.
 #[derive(Clone, Debug)]
 pub struct ClientNavigation {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub project_order: Vec<ProjectId>,
     pub workspace_order: Vec<WorkspaceId>,
-    pub active_workspace: Option<octarium_api::WorkspaceKey>,
+    pub active_workspace: Option<WorkspaceKey>,
 }
 
 /// Explicit client-reference retirement, applied while backend definitions exist.
 /// This patch never removes definitions or unrelated client preferences.
 #[derive(Clone, Debug)]
 pub struct ClientWorkspaceRemoval {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub workspaces: Vec<WorkspaceId>,
     pub projects: Vec<ProjectId>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub type ClientRemovalWriteBarrier =
-    std::sync::Arc<std::sync::Mutex<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>;
-
-/// Required authority for managed removal. Legacy ID patches retain their
-/// explicitly unmanaged semantics; the managed UI never schedules those.
-#[derive(Clone, Debug)]
-pub struct CapturedClientWorkspaceRemoval {
-    pub removal: ClientWorkspaceRemoval,
-    pub authority: octarium_api::commands::CapturedRegistryAuthority,
-    pub deadline: std::time::Instant,
-    #[cfg(any(test, feature = "test-support"))]
-    pub before_write: Option<ClientRemovalWriteBarrier>,
-}
-
-impl CapturedClientWorkspaceRemoval {
-    pub fn new(
-        removal: ClientWorkspaceRemoval,
-        authority: octarium_api::commands::CapturedRegistryAuthority,
-        deadline: std::time::Instant,
-    ) -> Self {
-        Self {
-            removal,
-            authority,
-            deadline,
-            #[cfg(any(test, feature = "test-support"))]
-            before_write: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct ClientRemovalFailure {
-    pub error: String,
-    pub effect_uncertain: bool,
-}
-
 #[derive(Default)]
 pub struct ClientStateUpdate {
-    pub snapshot_fence: Option<Arc<dyn crate::coordinator::WriteFence>>,
+    pub snapshot_fence: Option<Arc<dyn WriteFence>>,
     pub preferences: Option<ClientPreferences>,
     pub navigation: Option<ClientNavigation>,
-    pub active_workspace: Option<octarium_api::WorkspaceKey>,
+    pub active_workspace: Option<WorkspaceKey>,
     pub snapshots: HashMap<
         WorkspaceId,
         (
             WorkspaceSnapshot,
             Vec<SessionId>,
-            Option<octarium_api::commands::CapturedRegistryAuthority>,
+            Option<CapturedRegistryAuthority>,
         ),
     >,
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
-    pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
-    pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
-    pub materials: Option<octarium_domain::settings::material::MaterialPreferences>,
-    pub file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
+    pub fonts: Option<FontPreferences>,
+    pub shortcuts: ShortcutPatch,
+    pub materials: Option<MaterialPreferences>,
+    pub file_tree: Option<FileTreePreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
 
-/// Construct with `ClientPreferenceStore::remote_file_language_patch` (or the
-/// paired-store helper in `octarium-store`), which resolves aliases and
-/// verifies the service root against the addressed registry.
+/// Construct with `ClientPreferenceStore::remote_file_language_patch`, which
+/// resolves aliases and verifies the service root against the addressed registry.
 #[derive(Clone, Debug)]
 pub struct FileLanguagePatch {
     pub workspace_id: WorkspaceId,
@@ -235,8 +190,8 @@ pub enum ClientPreferenceError {
     Encoding(String),
 }
 
-impl std::fmt::Display for ClientPreferenceError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ClientPreferenceError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotActivated => formatter.write_str("no activated client-state document"),
             Self::Client(error) => write!(formatter, "client-state validation failed: {error}"),
@@ -248,7 +203,7 @@ impl std::fmt::Display for ClientPreferenceError {
     }
 }
 
-impl std::error::Error for ClientPreferenceError {}
+impl Error for ClientPreferenceError {}
 
 impl From<ClientStateError> for ClientPreferenceError {
     fn from(error: ClientStateError) -> Self {
@@ -272,130 +227,20 @@ pub struct ClientPreferenceStore {
     /// A detached client document uses daemon readback for validation only.
     /// It never opens the backend generation or its activation manifest.
     remote: Option<remote::RemoteClientStore>,
-    /// Backend-side paired split-store hook injected by `octarium-store`.
-    paired: Option<Arc<dyn PairedBackendAccess>>,
+    /// Device-local preference document for clients without a local daemon.
+    local: Option<remote::LocalClientStore>,
 }
 
 impl ClientPreferenceStore {
-    pub fn with_paired(
-        paths: SplitStorePaths,
-        generation: impl Into<String>,
-        paired: Arc<dyn PairedBackendAccess>,
-    ) -> Self {
-        Self {
-            paths,
-            generation: generation.into(),
-            remote: None,
-            paired: Some(paired),
-        }
-    }
-
     pub fn is_remote(&self) -> bool {
         self.remote.is_some()
     }
 
-    pub fn apply_captured_removal(
-        &self,
-        captured: &CapturedClientWorkspaceRemoval,
-    ) -> Result<(), ClientRemovalFailure> {
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(gate) = &captured.before_write {
-            let gate = gate.lock().unwrap();
-            gate.0.send(()).unwrap();
-            let _ = gate.1.recv_timeout(std::time::Duration::from_secs(2));
-        }
-        let refuse = |error: String| ClientRemovalFailure {
-            error,
-            effect_uncertain: false,
-        };
-        let _write = crate::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| refuse("split-state write lock poisoned".into()))?;
-        if std::time::Instant::now() >= captured.deadline {
-            return Err(refuse("Original client removal deadline exceeded".into()));
-        }
-        let expected = &captured.authority;
-        // A detached client compares the daemon's captured authority, never a
-        // local activation manifest or a synthesized revision-zero projection.
-        let backend = if let Some(remote) = &self.remote {
-            let read = remote.removal_authority.as_ref().ok_or_else(|| {
-                refuse("remote removal requires daemon-captured registry authority".into())
-            })?;
-            let current = read().map_err(refuse)?;
-            if &current != expected {
-                return Err(refuse(
-                    "Original client removal registry authority changed".into(),
-                ));
-            }
-            let mut projection =
-                RegistryProjection::new(self.generation.clone(), current.backend_id);
-            projection.revision = current.revision;
-            projection.projects = current.projects;
-            projection.workspaces = current.workspaces;
-            projection
-        } else if let Some(paired) = &self.paired {
-            paired.read_for_removal(expected).map_err(refuse)?
-        } else {
-            return Err(refuse("paired backend store is unavailable".into()));
-        };
-        let removal = &captured.removal;
-        let ids: std::collections::HashSet<_> = removal.workspaces.iter().collect();
-        if removal.backend_id != backend.backend_id
-            || ids.len() != removal.workspaces.len()
-            || removal
-                .workspaces
-                .iter()
-                .any(|id| !backend.workspaces.contains_key(id))
-            || removal.projects.iter().any(|id| {
-                !backend.projects.contains_key(id)
-                    || backend
-                        .workspaces
-                        .values()
-                        .any(|row| &row.project_id == id && !ids.contains(&row.id))
-            })
-        {
-            return Err(refuse("Captured client removal target differs".into()));
-        }
-        let mut client = self
-            .read_validated_client()
-            .map_err(|e| refuse(e.to_string()))?;
-        let entry = client
-            .backends
-            .iter_mut()
-            .find(|entry| entry.backend_id == removal.backend_id)
-            .ok_or_else(|| refuse("Original client backend absent".into()))?;
-        entry
-            .project_order
-            .retain(|id| !removal.projects.contains(id));
-        entry.workspace_order.retain(|id| !ids.contains(id));
-        entry.snapshots.retain(|id, _| !ids.contains(id));
-        entry.file_languages.retain(|id, _| !ids.contains(id));
-        if client
-            .active_workspace
-            .as_ref()
-            .is_some_and(|key| key.backend == removal.backend_id && ids.contains(&key.workspace))
-        {
-            client.active_workspace = None;
-        }
-        client
-            .validate_against_registry(&backend)
-            .map_err(|e| refuse(e.to_string()))?;
-        if std::time::Instant::now() >= captured.deadline {
-            return Err(refuse(
-                "Original client removal deadline exceeded before write".into(),
-            ));
-        }
-        write_client_state_atomic(&self.client_state_path(), &client).map_err(|e| {
-            ClientRemovalFailure {
-                error: e.to_string(),
-                effect_uncertain: true,
-            }
-        })?;
-        Ok(())
-    }
-
     /// Backend namespace validated by this writer's bootstrap.
-    pub fn backend_id(&self) -> Result<octarium_api::BackendId, ClientPreferenceError> {
+    pub fn backend_id(&self) -> Result<BackendId, ClientPreferenceError> {
+        if let Some(local) = &self.local {
+            return Ok(local.backend.clone());
+        }
         Ok(self.read_backend()?.backend_id)
     }
 
@@ -403,21 +248,23 @@ impl ClientPreferenceStore {
         &self.generation
     }
 
-    pub fn client_state_path(&self) -> std::path::PathBuf {
-        self.remote.as_ref().map_or_else(
-            || self.paths.client_state_path(&self.generation),
-            |remote| remote.path.clone(),
-        )
+    pub fn client_state_path(&self) -> PathBuf {
+        if let Some(remote) = &self.remote {
+            remote.path.clone()
+        } else {
+            self.local
+                .as_ref()
+                .expect("client preference store is always remote or device-local")
+                .path
+                .clone()
+        }
     }
 
     /// File drafts in this client's existing generation and namespace. The
     /// caller supplies its captured backend/workspace scope; no source-file IO
     /// or store activation occurs while constructing this adapter.
-    pub fn file_drafts(
-        &self,
-        scope: octarium_api::DraftScope,
-    ) -> crate::drafts::GenerationDraftStore {
-        crate::drafts::GenerationDraftStore::new(self.paths.clone(), self.generation.clone(), scope)
+    pub fn file_drafts(&self, scope: DraftScope) -> GenerationDraftStore {
+        GenerationDraftStore::new(self.paths.clone(), self.generation.clone(), scope)
     }
 
     /// Load and validate the activated client preferences.
@@ -440,16 +287,13 @@ impl ClientPreferenceStore {
         Ok(self.read_validated_client()?.syntax_themes)
     }
 
-    pub fn load_shortcuts(
-        &self,
-    ) -> Result<octarium_domain::settings::shortcuts::ShortcutPreferences, ClientPreferenceError>
-    {
+    pub fn load_shortcuts(&self) -> Result<ShortcutPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.shortcuts)
     }
 
     pub fn apply_shortcut_patch(
         &self,
-        shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
+        shortcuts: ShortcutPatch,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             shortcuts,
@@ -457,22 +301,17 @@ impl ClientPreferenceStore {
         })
     }
 
-    pub fn load_fonts(
-        &self,
-    ) -> Result<octarium_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
+    pub fn load_fonts(&self) -> Result<FontPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.fonts)
     }
 
-    pub fn load_file_tree(
-        &self,
-    ) -> Result<octarium_domain::settings::file_tree::FileTreePreferences, ClientPreferenceError>
-    {
+    pub fn load_file_tree(&self) -> Result<FileTreePreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.file_tree)
     }
 
     pub fn apply_file_tree(
         &self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+        preferences: FileTreePreferences,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             file_tree: Some(preferences),
@@ -480,26 +319,20 @@ impl ClientPreferenceStore {
         })
     }
 
-    pub fn apply_fonts(
-        &self,
-        fonts: octarium_domain::settings::fonts::FontPreferences,
-    ) -> Result<(), ClientPreferenceError> {
+    pub fn apply_fonts(&self, fonts: FontPreferences) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             fonts: Some(fonts),
             ..Default::default()
         })
     }
 
-    pub fn load_materials(
-        &self,
-    ) -> Result<octarium_domain::settings::material::MaterialPreferences, ClientPreferenceError>
-    {
+    pub fn load_materials(&self) -> Result<MaterialPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.materials)
     }
 
     pub fn apply_materials(
         &self,
-        materials: octarium_domain::settings::material::MaterialPreferences,
+        materials: MaterialPreferences,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             materials: Some(materials),
@@ -611,10 +444,58 @@ impl ClientPreferenceStore {
     }
 
     pub fn apply_update(&self, update: &ClientStateUpdate) -> Result<(), ClientPreferenceError> {
-        let _write_guard = crate::SPLIT_STORE_WRITE_LOCK
+        if let Some(local) = &self.local {
+            if !update.file_languages.is_empty()
+                || update.navigation.is_some()
+                || update.active_workspace.is_some()
+                || !update.snapshots.is_empty()
+                || !update.workspace_removals.is_empty()
+            {
+                return Err(ClientPreferenceError::Encoding(
+                    "backend-scoped preference updates require a daemon registry".into(),
+                ));
+            }
+            let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+                ClientPreferenceError::Io("split-state write lock is poisoned".into())
+            })?;
+            let mut client = self.read_device_local(local)?;
+            if let Some(preferences) = &update.preferences {
+                client.appearance = preferences.appearance;
+                client.theme_preset = preferences.theme_preset;
+                client.locale_override = preferences.locale_override.clone();
+            }
+            if let Some(id) = &update.syntax_light {
+                client.syntax_themes.light = id.clone();
+            }
+            if let Some(id) = &update.syntax_dark {
+                client.syntax_themes.dark = id.clone();
+            }
+            client.shortcuts.apply(&update.shortcuts);
+            if let Some(fonts) = &update.fonts {
+                client.fonts = fonts.clone();
+            }
+            if let Some(materials) = update.materials {
+                client.materials = materials;
+            }
+            if let Some(preferences) = update.file_tree {
+                client.file_tree = preferences;
+            }
+            client.validate_local()?;
+            write_client_state_atomic(&local.path, &client)?;
+            return Ok(());
+        }
+        let remote_backend = self
+            .remote
+            .as_ref()
+            .map(|remote| remote.registry_projection(&self.generation))
+            .transpose()?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
-        let (mut client, backend) = self.read_validated_pair()?;
+        let (mut client, backend) = match remote_backend {
+            Some(projection) => self.read_validated_pair_with_backend(projection)?,
+            None => self.read_validated_pair()?,
+        };
         if let Some(preferences) = &update.preferences {
             client.appearance = preferences.appearance;
             client.theme_preset = preferences.theme_preset;
@@ -670,16 +551,7 @@ impl ClientPreferenceStore {
             if definition.project_id != patch.project_id {
                 return Err(ClientStateError::WorkspaceKeyMismatch.into());
             }
-            if let Some(paired) = &self.paired {
-                let resolved = paired.resolve_file_identity(
-                    &patch.workspace_id,
-                    definition.root(),
-                    &patch.file_id,
-                )?;
-                if resolved != patch.file_id {
-                    return Err(ClientStateError::WorkspaceKeyMismatch.into());
-                }
-            } else if let Some(remote) = &self.remote {
+            if let Some(remote) = &self.remote {
                 let resolve = remote.file_identity.as_ref().ok_or_else(|| {
                     ClientPreferenceError::Encoding(
                         "daemon file identity resolver is unavailable".into(),
@@ -692,7 +564,7 @@ impl ClientPreferenceStore {
                 }
             } else {
                 return Err(ClientPreferenceError::Encoding(
-                    "paired backend store is unavailable".into(),
+                    "remote backend store is unavailable".into(),
                 ));
             }
             let entry = client
@@ -829,19 +701,18 @@ impl ClientPreferenceStore {
         }
         client.validate_against_registry(&backend)?;
         if !pending_assignments.is_empty() {
-            debug_assert!(self.remote.is_none());
-            let paired = self.paired.as_ref().ok_or_else(|| {
-                ClientPreferenceError::Encoding("paired backend store is unavailable".into())
-            })?;
-            let previous = self.read_validated_client()?;
-            previous.validate_against_registry(&backend)?;
-            paired.publish_session_assignments(&pending_assignments, &previous)?;
+            return Err(ClientPreferenceError::Encoding(
+                "client preference store cannot assign backend session membership".into(),
+            ));
         }
         write_client_state_atomic(&self.client_state_path(), &client)?;
         Ok(())
     }
 
     pub fn read_validated_client(&self) -> Result<ClientStateV4, ClientPreferenceError> {
+        if let Some(local) = &self.local {
+            return self.read_device_local(local);
+        }
         self.read_validated_pair().map(|(client, _)| client)
     }
 
@@ -849,6 +720,13 @@ impl ClientPreferenceStore {
         &self,
     ) -> Result<(ClientStateV4, RegistryProjection), ClientPreferenceError> {
         let backend = self.read_backend()?;
+        self.read_validated_pair_with_backend(backend)
+    }
+
+    fn read_validated_pair_with_backend(
+        &self,
+        backend: RegistryProjection,
+    ) -> Result<(ClientStateV4, RegistryProjection), ClientPreferenceError> {
         let mut client: ClientStateV4 = read_document(&self.client_state_path())?;
         if client.generation != self.generation || backend.generation != self.generation {
             return Err(ClientPreferenceError::Encoding(
@@ -870,9 +748,6 @@ impl ClientPreferenceStore {
         if let Some(remote) = &self.remote {
             return remote.registry_projection(&self.generation);
         }
-        if let Some(paired) = &self.paired {
-            return paired.read_backend();
-        }
         Err(ClientPreferenceError::NotActivated)
     }
 }
@@ -892,7 +767,7 @@ fn read_document_bytes_bounded(
 ) -> Result<Vec<u8>, ClientPreferenceError> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Err(ClientPreferenceError::NotActivated);
         }
         Err(error) => return Err(ClientPreferenceError::Io(error.to_string())),

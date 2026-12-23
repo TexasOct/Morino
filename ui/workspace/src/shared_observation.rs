@@ -12,7 +12,7 @@ use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use tokio::{
     runtime::Handle,
-    sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot},
+    sync::{OwnedMutexGuard, oneshot},
 };
 
 pub struct SharedObservations<W> {
@@ -28,9 +28,9 @@ impl<W> Default for SharedObservations<W> {
 }
 
 struct Slot<W> {
-    opening: AsyncMutex<Weak<W>>,
+    opening: tokio::sync::Mutex<Weak<W>>,
     archived: AtomicBool,
-    lifetime: Arc<AsyncMutex<()>>,
+    lifetime: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct Lease<W> {
@@ -89,7 +89,7 @@ impl<W: Send + Sync + 'static> SharedObservations<W> {
                 .filter(|slot| !slot.archived.load(Ordering::Acquire))
                 .unwrap_or_else(|| {
                     let slot = Arc::new(Slot {
-                        opening: AsyncMutex::default(),
+                        opening: tokio::sync::Mutex::default(),
                         archived: AtomicBool::default(),
                         lifetime: Arc::default(),
                     });

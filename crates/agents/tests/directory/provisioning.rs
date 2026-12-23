@@ -6,14 +6,6 @@ use std::{
     },
 };
 
-use octarium_api::{
-    ErrorCode,
-    workspace::drafts::{
-        WorkspaceDraftAttachment, WorkspaceDraftModel, WorkspaceDraftPayload,
-        WorkspaceDraftSettings,
-    },
-};
-
 use octarium_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentCatalog, AgentCatalogError, AgentFactory,
     AgentIdentity, AgentKey, AgentProfile, AgentRegistration, AgentRegistry, AgentRuntimeHost,
@@ -21,9 +13,15 @@ use octarium_agent_protocol::{
     ModelDefaults, ModelIdentity, NativeSessionRef, SavedOpening, SavedSession, ThinkingLevel,
     UnavailableReason, WorkspaceReservationInputPolicy,
 };
-use octarium_domain::SessionId;
-
 use octarium_agents::AgentDirectory;
+use octarium_api::{
+    ErrorCode,
+    workspace::drafts::{
+        WorkspaceDraftAttachment, WorkspaceDraftModel, WorkspaceDraftPayload,
+        WorkspaceDraftSettings,
+    },
+};
+use octarium_domain::{SessionId, workspace::ProjectId};
 
 use crate::test_support::{Trace, fixture, registry};
 
@@ -198,8 +196,7 @@ fn cached_preflight_is_no_spawn_project_scoped_and_shared_across_directory_scope
     preflight
         .validate_session("test", &WorkspaceDraftSettings::default(), &payload())
         .unwrap();
-    let other =
-        octarium_domain::workspace::ProjectId::from_persisted_path(&f.root.join("other")).unwrap();
+    let other = ProjectId::from_persisted_path(&f.root.join("other")).unwrap();
     assert!(
         directory
             .workspace_reservation_preflight(&other)

@@ -2,9 +2,9 @@
 use std::collections::HashMap;
 
 use nsh_core::prelude::*;
+use octarium_ui_surface::frame::close::ClosePrompt;
 
 use super::{TabProjection, terminal_close_prompt};
-use octarium_ui_surface::frame::close::ClosePrompt;
 
 #[derive(Clone, Copy)]
 pub struct WindowMounts {

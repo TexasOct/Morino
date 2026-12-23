@@ -6,12 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{Command, ErrorCode, MessageKey, Query, QueryResult, RequestPoll, UnreadCount};
+use octarium_api::{
+    Command, ErrorCode, MessageKey, Query, QueryResult, RequestHandle, RequestPoll, SessionKey,
+    UnreadCount, backend::HistoryPageOwner,
+};
 use octarium_store::workspaces::SessionReadSource;
 
 use super::{history_pages::bind_pi_file_backend, *};
 
-fn cold_fixture(h: &Harness, key: &octarium_api::SessionKey, count: usize) -> PathBuf {
+fn cold_fixture(h: &Harness, key: &SessionKey, count: usize) -> PathBuf {
     let (path, _) = h.saved_fixture(&key.session.0);
     let mut records = vec![serde_json::json!({
         "type": "session", "version": 3, "id": key.session.0, "cwd": h.project_root
@@ -35,7 +38,7 @@ fn cold_fixture(h: &Harness, key: &octarium_api::SessionKey, count: usize) -> Pa
     path
 }
 
-fn open_cold(h: &mut Harness, key: &octarium_api::SessionKey, path: &Path) {
+fn open_cold(h: &mut Harness, key: &SessionKey, path: &Path) {
     bind_pi_file_backend(h, key, path);
     let open = h
         .backend
@@ -51,7 +54,7 @@ fn open_cold(h: &mut Harness, key: &octarium_api::SessionKey, path: &Path) {
 }
 
 /// Seed the durable read index the same way a previous `MarkRead` would have.
-fn seed_read_source(h: &mut Harness, key: &octarium_api::SessionKey) -> u64 {
+fn seed_read_source(h: &mut Harness, key: &SessionKey) -> u64 {
     let epoch = h
         .worker
         .state
@@ -78,10 +81,7 @@ fn seed_read_source(h: &mut Harness, key: &octarium_api::SessionKey) -> u64 {
 
 /// Cold history results are produced by an accounted opening worker and then
 /// settled by the pump, so drive both phases like the daemon does.
-fn settle(
-    h: &mut Harness,
-    query: &octarium_api::RequestHandle<QueryResult>,
-) -> RequestPoll<QueryResult> {
+fn settle(h: &mut Harness, query: &RequestHandle<QueryResult>) -> RequestPoll<QueryResult> {
     for _ in 0..8 {
         for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
             job();
@@ -95,7 +95,7 @@ fn settle(
     panic!("cold query did not settle");
 }
 
-fn message_key(h: &Harness, key: &octarium_api::SessionKey, entry_id: &str) -> MessageKey {
+fn message_key(h: &Harness, key: &SessionKey, entry_id: &str) -> MessageKey {
     let source = h.worker.state.services.reading.registry.sessions[&key.session].clone();
     MessageKey {
         session: key.clone(),
@@ -287,7 +287,7 @@ fn retry_after_an_append_reads_the_new_revision_instead_of_serving_the_old_windo
     let key = h.session_key("pi-cold-retry");
     let path = cold_fixture(&h, &key, 600);
     open_cold(&mut h, &key, &path);
-    let owner = octarium_api::backend::HistoryPageOwner::default();
+    let owner = HistoryPageOwner::default();
     let browse = |h: &mut Harness, before, anchor| {
         let request = h
             .backend
@@ -625,8 +625,6 @@ fn busy_registry_does_not_mask_an_actual_disk_append_during_cold_refresh() {
 
 #[test]
 fn connection_history_pages_isolate_cold_views_under_churn_and_revoke_pending_reads() {
-    use octarium_api::backend::HistoryPageOwner;
-
     let mut h = harness();
     let key = h.session_key("pi-cold-owned-pages");
     let path = cold_fixture(&h, &key, 1600);

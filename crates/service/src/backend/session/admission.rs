@@ -3,30 +3,27 @@
 //! Retaining a session validates its identity, admits its saved source through the agent catalog
 //! and inserts the resource and opening state that every later command observes.
 
-use std::path::PathBuf;
+use std::{num::NonZeroU64, path::PathBuf, sync::Arc};
 
-use octarium_agent_protocol::RecordedSelection;
+use octarium_agent_protocol::{
+    AgentRuntimeHost, AvailableModel, RecordedSelection, SessionSelection, SettingsDiscovery,
+};
 use octarium_api::{
     BackendError, ErrorCode,
-    commands::CommandResult,
+    commands::{CommandResult, SessionInitialState, SessionOpenSource},
     events::BackendEvent,
     identity::{SessionKey, WorkspaceKey},
+    snapshots::SessionSnapshot,
 };
+use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+use octarium_sessions::resource::SessionResource;
 
-use super::AgentAdmission;
-use crate::backend::LocalBackendWorker;
-use crate::domain::RuntimeState;
-use crate::domain::SessionId;
-use crate::domain::SessionSummary;
-use crate::sessions::resource::SessionResource;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use super::{AgentAdmission, reading::ResidentReadSource};
+use crate::backend::{LocalBackendWorker, handle::DetailSource};
 
 // Preserve the proof across read-index refreshes and unrelated control
 // publications, but never across a replay or a change to canonical evidence.
-fn same_viewport_publication(
-    before: &octarium_api::snapshots::SessionSnapshot,
-    next: &octarium_api::snapshots::SessionSnapshot,
-) -> bool {
+fn same_viewport_publication(before: &SessionSnapshot, next: &SessionSnapshot) -> bool {
     let a = &before.conversation;
     let b = &next.conversation;
     before.summary == next.summary
@@ -48,7 +45,29 @@ fn same_viewport_publication(
         && b.pending_history_updates.is_empty()
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
+    /// Hydrates persisted open sessions for this workspace as dormant
+    /// resources so initial snapshots reflect daemon authority without
+    /// spawning agent subprocesses or relying on clients to push local tabs.
+    pub fn hydrate_persisted_open_sessions(&mut self) {
+        let workspace = self.state.services.workspace.clone();
+        let Ok(ids) = self
+            .state
+            .services
+            .registry
+            .open_workspace_sessions(&workspace.workspace)
+        else {
+            return;
+        };
+        for id in ids {
+            let key = SessionKey {
+                workspace: workspace.clone(),
+                session: id,
+            };
+            let _ = self.retain_session(&key);
+        }
+    }
+
     /// True when the session is retained by this backend.
     pub(in crate::backend) fn is_open(&self, id: &SessionId) -> bool {
         self.state.sessions.contains(id)
@@ -105,7 +124,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: &SessionKey,
         mut summary: SessionSummary,
-        initial: octarium_api::commands::SessionInitialState,
+        initial: SessionInitialState,
         use_discovered: bool,
         admission: AgentAdmission,
         draft_agent_editable: bool,
@@ -120,7 +139,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             summary = resource.summary().clone();
         }
         if let Some(logger) = self.state.services.runtime.logger() {
-            resource = resource.with_session_identity(&crate::instrumentation::service_context(
+            resource = resource.with_session_identity(&octarium_telemetry::service_context(
                 logger,
                 &self.inner.identity.service,
                 Some(&key.workspace),
@@ -264,35 +283,31 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let initialize = saved.is_none();
         let (model, thinking_level, options) = match saved {
             Some(saved) => (
-                saved
-                    .model
-                    .map(|model| octarium_agent_protocol::AvailableModel {
-                        provider: model.provider,
-                        name: model.id.clone(),
-                        id: model.id,
-                        reasoning: false,
-                        metadata: Default::default(),
-                    }),
+                saved.model.map(|model| AvailableModel {
+                    provider: model.provider,
+                    name: model.id.clone(),
+                    id: model.id,
+                    reasoning: false,
+                    metadata: Default::default(),
+                }),
                 saved.thinking,
                 saved.options,
             ),
             None => (
-                initial
-                    .model
-                    .map(|model| octarium_agent_protocol::AvailableModel {
-                        provider: model.identity.provider,
-                        id: model.identity.id,
-                        name: model.name,
-                        reasoning: model.reasoning,
-                        metadata: Default::default(),
-                    }),
+                initial.model.map(|model| AvailableModel {
+                    provider: model.identity.provider,
+                    id: model.identity.id,
+                    name: model.name,
+                    reasoning: model.reasoning,
+                    metadata: Default::default(),
+                }),
                 initial.thinking.map(|level| level.0.into()),
                 initial.options,
             ),
         };
         resource.settings.local_options = options;
         if model.is_some() || thinking_level.is_some() {
-            resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
+            resource.settings.local = Some(SessionSelection {
                 session_id: key.session.0.clone(),
                 model,
                 thinking_level,
@@ -319,6 +334,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         } else {
             self.state.sessions.opening.native.remove(&key.session);
         }
+        self.state
+            .services
+            .registry
+            .mark_session_open(&key.workspace.workspace, &key.session)?;
         if let AgentAdmission::Fresh(epoch) = admission {
             self.state.services.runtime.open_fresh(
                 key.workspace.clone(),
@@ -335,7 +354,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         // Capture the admission source once, before this owner can accumulate
         // canonical history. A later registry rebind must not upgrade this fence.
-        let read_source = super::reading::ResidentReadSource {
+        let read_source = ResidentReadSource {
             owner: resource.retained_owner(),
             membership_epoch,
         };
@@ -395,8 +414,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         snapshot.input_capabilities = self.input_capabilities(id);
         self.decorate_cold_reading(id, &mut snapshot);
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
+        if matches!(
+            snapshot.read_state.unread,
+            octarium_api::UnreadCount::Count(0)
+        ) {
+            snapshot.summary.unread_activity = false;
+        }
         self.decorate_agent_settings(id, &mut snapshot.settings);
-        let snapshot = std::sync::Arc::new(snapshot);
+        let snapshot = Arc::new(snapshot);
         self.inner.hub.publish_with_viewport(|state, revision| {
             let index = state
                 .sessions
@@ -421,12 +446,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             })
                     })
                     .map_or_else(
-                        || std::num::NonZeroU64::new(revision).expect("committed revision"),
+                        || NonZeroU64::new(revision).expect("committed revision"),
                         |before| before.publication,
                     );
                 state.detail_sources.insert(
                     key.clone(),
-                    crate::backend::handle::DetailSource {
+                    DetailSource {
                         membership,
                         custody,
                         publication,
@@ -459,7 +484,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn create_session_initialized(
         &mut self,
         workspace: WorkspaceKey,
-        initial: octarium_api::commands::SessionInitialState,
+        initial: SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
         self.create_session_with_admission(workspace, initial, AgentAdmission::Bind)
     }
@@ -471,7 +496,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<CommandResult, BackendError> {
         self.create_session_with_admission(
             workspace,
-            octarium_api::commands::SessionInitialState {
+            SessionInitialState {
                 agent: Some(agent),
                 ..Default::default()
             },
@@ -482,7 +507,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn create_session_with_admission(
         &mut self,
         workspace: WorkspaceKey,
-        initial: octarium_api::commands::SessionInitialState,
+        initial: SessionInitialState,
         admission: AgentAdmission,
     ) -> Result<CommandResult, BackendError> {
         let key = SessionKey {
@@ -517,7 +542,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn open_session_at(
         &mut self,
         key: SessionKey,
-        source: octarium_api::commands::SessionOpenSource,
+        source: SessionOpenSource,
         workspace_root: PathBuf,
     ) -> Result<CommandResult, BackendError> {
         self.open_session_initialized(key, source, workspace_root, Default::default())
@@ -528,7 +553,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn open_reserved_session(
         &mut self,
         key: SessionKey,
-        initial: octarium_api::commands::SessionInitialState,
+        initial: SessionInitialState,
         epoch: u64,
     ) -> Result<(), BackendError> {
         self.validate_session(&key)?;
@@ -589,9 +614,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn open_session_initialized(
         &mut self,
         key: SessionKey,
-        source: octarium_api::commands::SessionOpenSource,
+        source: SessionOpenSource,
         workspace_root: PathBuf,
-        initial: octarium_api::commands::SessionInitialState,
+        initial: SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&key)?;
         if self.is_open(&key.session) {
@@ -606,7 +631,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let discovered_summary = match &source {
-            octarium_api::commands::SessionOpenSource::Discovered(expected) => {
+            SessionOpenSource::Discovered(expected) => {
                 let saved = self
                     .state
                     .sessions
@@ -630,14 +655,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => None,
         };
         let session_file = match source {
-            octarium_api::commands::SessionOpenSource::Discovered(ref summary) => {
-                summary.session_file.clone()
-            }
-            octarium_api::commands::SessionOpenSource::Pathless => None,
-            octarium_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
-                Some(path)
-            }
-            octarium_api::commands::SessionOpenSource::SavedFile(_) => {
+            SessionOpenSource::Discovered(ref summary) => summary.session_file.clone(),
+            SessionOpenSource::Pathless => None,
+            SessionOpenSource::SavedFile(path) if path.is_absolute() => Some(path),
+            SessionOpenSource::SavedFile(_) => {
                 return Err(crate::backend::lifecycle::session_error(
                     &key,
                     ErrorCode::InvalidInput,
@@ -669,7 +690,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             first_message: None,
             name_display: None,
             last_activity: 0,
-            runtime_state: crate::domain::RuntimeState::Dormant,
+            runtime_state: RuntimeState::Dormant,
             unread_activity: false,
         };
         let use_discovered = discovered_summary.is_some();
@@ -693,9 +714,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(id)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            })
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session)
         {
             return self
                 .state

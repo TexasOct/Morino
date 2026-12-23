@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use octarium_domain::workspace::ProjectId;
 
 use super::*;
@@ -22,8 +24,7 @@ fn request() -> WorkspaceReservationRequest {
             target: WorkspaceDraftTarget {
                 worktree_base: None,
                 backend: BackendId::parse("backend").unwrap(),
-                project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project"))
-                    .unwrap(),
+                project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
                 agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
                 settings: WorkspaceDraftSettings::default(),
             },

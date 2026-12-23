@@ -11,15 +11,18 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceTabKey};
+use octarium_domain::files::FileOperationError;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{
-    prewarm::{PrewarmEntry, Prewarms},
-    scope::{ScopeAttachment, ScopeStamp},
-    tasks::TaskKey,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        prewarm::{PrewarmEntry, Prewarms},
+        scope::{PrewarmTarget, ScopeAttachment, ScopeStamp},
+        tasks::TaskKey,
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
+    store::{ClientStore, Selector},
 };
-use octarium_ui_core::store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestCreateState;
@@ -31,15 +34,14 @@ use super::{
 use crate::{
     browser::{
         DirectoryLane, FilesScope, FilesView,
-        workspace::{
-            Foreground, Prewarm as FilesPrewarm, Projection, Runtime as FilesRuntime, TreeCacheKey,
-        },
+        workspace::{Foreground, Prewarm, Projection, Runtime, TreeCacheKey},
     },
     create::coordinator::{AcquiredDirectory, Coordinator},
     editor::{
         DraftReaders, Editor, WorkspaceRegistration,
         source::{CapturedSource, SourceFiles},
     },
+    mutate::MutationLease,
     runtime::{
         DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
     },
@@ -66,11 +68,10 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pub(super) env: RuntimeEnv,
     pub(super) host: H,
     pub(super) commands: Receiver<FilesCommand<O>>,
-    pub(super) files: FilesRuntime,
+    pub(super) files: Runtime,
     pub(super) file_creates: Coordinator,
     pub(super) editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-    pub(super) requests:
-        Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
+    pub(super) requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<Requests>>>>,
     pub(super) preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
     pub(super) view: FilesView,
@@ -83,16 +84,16 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pending_editor: Option<PendingEditor<O, H::Control>>,
     pending_seed: Option<SeedOutcome<H::Seed>>,
     seed_outcomes: Arc<Mutex<VecDeque<SeedOutcome<H::Seed>>>>,
-    prewarms: Prewarms<FilesPrewarm>,
+    prewarms: Prewarms<Prewarm>,
 }
 
-impl PrewarmEntry for FilesPrewarm {
+impl PrewarmEntry for Prewarm {
     fn is_settled(&self) -> bool {
-        FilesPrewarm::is_settled(self)
+        Prewarm::is_settled(self)
     }
 
     fn cancel(&mut self) {
-        FilesPrewarm::cancel(self);
+        Prewarm::cancel(self);
     }
 }
 
@@ -104,7 +105,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         commands: Receiver<FilesCommand<O>>,
         file_creates: Coordinator,
         editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
+        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<Requests>>>>,
         preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
         publisher: Publisher,
     ) -> Self {
@@ -112,7 +113,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             env,
             host,
             commands,
-            files: FilesRuntime::default(),
+            files: Runtime::default(),
             file_creates,
             editors,
             requests,
@@ -160,22 +161,19 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         seed_result: Result<Option<H::Seed>, String>,
     ) {
         let sessions = workspace.cached_session_keys();
-        let layout = store.map(|store| store.read(&Selector::layout(workspace.key().clone())));
-        let first_in_empty_dock = layout.as_ref().and_then(|record| {
-            first_session_in_empty_dock(workspace.key(), &record.value, sessions.iter())
+        let layout_cleared = store.is_some_and(|store| {
+            store
+                .read(&Selector::layout(workspace.key().clone()))
+                .value
+                .cleared
         });
-        let saved_open = layout
-            .as_ref()
-            .map(|record| saved_layout_sessions(workspace.key(), &record.value, false))
-            .unwrap_or_default();
         let client_directory = self.env.client_directory.clone();
         let host = &self.host;
         let editor_result = WorkspaceRegistration::new(&self.editors, &self.env.request).start(
             &scope,
             DraftReaders {
                 sessions: &sessions,
-                first_in_empty_dock,
-                saved_open,
+                layout_cleared,
             },
             |draft_scope| {
                 host.open_drafts(
@@ -247,7 +245,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             root: attached.owner.workspace_root().to_path_buf(),
         });
         if retain_view {
-            self.files.detach_retaining_view(cache_key, &self.view);
+            self.files.detach_retaining_view(cache_key, &mut self.view);
         } else {
             self.files.withdraw(cache_key, &mut self.view);
         }
@@ -343,7 +341,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                         target.register(
                             mutation,
                             &service,
-                            crate::mutate::MutationLease {
+                            MutationLease {
                                 workspace: workspace_key,
                                 service: service.clone(),
                                 requests: attached.owner.requests().clone(),
@@ -436,7 +434,9 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> WorkerPlugin for FilesF
             WorkerEvent::PrewarmCancel { workspace, service } => {
                 self.prewarms.cancel(workspace, service);
             }
-            WorkerEvent::CatalogUpdated { .. } => {}
+            WorkerEvent::CatalogUpdated { .. } | WorkerEvent::ActivityChanged(_) => {}
+            WorkerEvent::Revalidate { .. } => self.on_revalidate(host),
+            WorkerEvent::MemoryWarning => self.files.clear_cache(),
             WorkerEvent::Archived { key } => self.on_workspace_archived(key, host),
             WorkerEvent::LocaleChanged(_) => {}
             WorkerEvent::Shutdown => self.on_shutdown(host),
@@ -634,24 +634,29 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         self.publish_state(scope.request);
     }
 
-    fn on_scope_detached(
-        &mut self,
-        reason: octarium_ui_core::runtime::worker::DetachReason,
-        host: &mut dyn WorkerHost,
-    ) {
+    fn on_revalidate(&mut self, host: &dyn WorkerHost) {
+        self.files.revalidate();
+        if let Some(scope) = self.view.scope.as_ref()
+            && scope.request == host.request()
+            && let Some(editor) = self
+                .editors
+                .lock()
+                .ok()
+                .and_then(|editors| editors.get(&scope.workspace).cloned())
+        {
+            editor.check_open_documents_on_disk(scope);
+        }
+    }
+
+    fn on_scope_detached(&mut self, reason: DetachReason, host: &mut dyn WorkerHost) {
         let retain_view = matches!(
             reason,
-            octarium_ui_core::runtime::worker::DetachReason::LinkLost
-                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+            DetachReason::LinkLost | DetachReason::Reconnect | DetachReason::Parked
         );
         self.withdraw_foreground(host.request(), host, retain_view);
     }
 
-    fn on_prewarm_start(
-        &mut self,
-        target: &octarium_ui_core::runtime::scope::PrewarmTarget<'_>,
-        host: &mut dyn WorkerHost,
-    ) {
+    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, host: &mut dyn WorkerHost) {
         let Some(preferences) = self
             .preferences
             .lock_or_recover()
@@ -670,11 +675,9 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             workspace: target.workspace.clone(),
             root: target.root.to_path_buf(),
         };
-        if let Some(prewarm) =
-            FilesPrewarm::register(cache_key, directory, preferences, move || {
-                wake.wake_by_ref()
-            })
-        {
+        if let Some(prewarm) = Prewarm::register(cache_key, directory, preferences, move || {
+            wake.wake_by_ref()
+        }) {
             self.prewarms
                 .insert(target.workspace.clone(), target.service.clone(), prewarm);
         }
@@ -740,69 +743,4 @@ fn registered_editor_source<O: FilesWorkspaceOwner>(owner: Arc<O>) -> Arc<dyn So
     Arc::new(
         CapturedSource::new(owner.requests().clone(), owner.key().clone()).retain_workspace(owner),
     )
-}
-
-fn saved_layout_sessions(
-    workspace: &WorkspaceKey,
-    record: &LayoutRecord,
-    selected_only: bool,
-) -> Vec<octarium_api::SessionKey> {
-    let mut sessions = Vec::new();
-    if !record.cleared {
-        collect_layout_sessions(
-            workspace,
-            &record.layout.panes,
-            selected_only,
-            &mut sessions,
-        );
-        sessions.retain(|key| !record.layout.closed_sessions.contains(&key.session));
-    }
-    sessions
-}
-
-fn collect_layout_sessions(
-    workspace: &WorkspaceKey,
-    tree: &PaneTree,
-    selected_only: bool,
-    out: &mut Vec<octarium_api::SessionKey>,
-) {
-    match tree {
-        PaneTree::Split { first, second, .. } => {
-            collect_layout_sessions(workspace, first, selected_only, out);
-            collect_layout_sessions(workspace, second, selected_only, out);
-        }
-        PaneTree::Pane { tabs, selected, .. } => {
-            for tab in tabs {
-                if selected_only && selected.is_none_or(|id| id != tab.id) {
-                    continue;
-                }
-                let TabContent::Workspace {
-                    target: WorkspaceTabKey::Session { session_id },
-                } = &tab.content
-                else {
-                    continue;
-                };
-                let key = octarium_api::SessionKey {
-                    workspace: workspace.clone(),
-                    session: session_id.clone(),
-                };
-                if !out.contains(&key) {
-                    out.push(key);
-                }
-            }
-        }
-    }
-}
-
-fn first_session_in_empty_dock<'a>(
-    workspace: &WorkspaceKey,
-    record: &LayoutRecord,
-    mut sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
-) -> Option<&'a octarium_api::SessionKey> {
-    let layout = &record.layout;
-    if record.cleared || !matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty()) {
-        return None;
-    }
-    sessions
-        .find(|key| &key.workspace == workspace && !layout.closed_sessions.contains(&key.session))
 }

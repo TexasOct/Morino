@@ -1,11 +1,18 @@
 //! Git jobs retain the acquired lane through reservation, execution and cancel.
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    git::{GitOperation, GitOperationResult},
+};
 use octarium_sync::PoisonExt;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
@@ -15,8 +22,6 @@ use octarium_wire::{
     },
     ids::WireWorkspaceKey,
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub(super) enum GitError {
     Request(RequestError),
@@ -38,9 +43,9 @@ impl From<RequestError> for GitError {
 pub(super) fn execute(
     lane: Arc<Requests>,
     workspace: &WorkspaceKey,
-    operation: RemoteGitOperation,
+    operation: GitOperation,
     cancel: &GitCancellation,
-) -> Result<RemoteGitResult, GitError> {
+) -> Result<GitOperationResult, GitError> {
     if cancel.0.used.swap(true, Ordering::AcqRel) {
         return Err(BackendError::new(
             ErrorCode::InvalidInput,
@@ -52,87 +57,109 @@ pub(super) fn execute(
         return Err(cancelled().into());
     }
     let operation = match operation {
-        RemoteGitOperation::Observe { skip, log } => WireGitOperation::Observe {
+        GitOperation::Observe { skip, log } => WireGitOperation::Observe {
             log: log.map(|log| log.min(u32::MAX as usize) as u32),
             skip: (skip > 0).then(|| skip.min(u32::MAX as usize) as u32),
         },
-        RemoteGitOperation::Graph(query) => WireGitOperation::Graph {
+        GitOperation::Graph(query) => WireGitOperation::Graph {
             query: (&query)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::Probe => WireGitOperation::Probe,
-        RemoteGitOperation::Init(request) => WireGitOperation::Init {
+        GitOperation::Probe => WireGitOperation::Probe,
+        GitOperation::Init(request) => WireGitOperation::Init {
             request: (&request)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::Mutate(v) => WireGitOperation::Mutate {
+        GitOperation::Mutate(v) => WireGitOperation::Mutate {
             mutation: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::CommitChanges(v) => WireGitOperation::CommitChanges {
+        GitOperation::CommitChanges(v) => WireGitOperation::CommitChanges {
             target: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::CommitDiff(target, file, ignore_whitespace) => {
-            WireGitOperation::CommitDiff {
-                ignore_whitespace,
-                target: (&target)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-                file: (&file)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-            }
-        }
-        RemoteGitOperation::WorktreeDiff(request) => WireGitOperation::WorktreeDiff {
+        GitOperation::CommitDiff(target, file, ignore_whitespace) => WireGitOperation::CommitDiff {
+            ignore_whitespace,
+            target: (&target)
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+            file: (&file)
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+        },
+        GitOperation::WorktreeDiff(request) => WireGitOperation::WorktreeDiff {
             request: (&request)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
     };
-    let reservation: WireGitJob = lane.call(
-        OPERATION_GIT_BEGIN,
-        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
-    )?;
-    if !octarium_wire::schema_is_supported(reservation.schema) {
-        return Err(
-            BackendError::new(ErrorCode::Unsupported, "Git reservation schema mismatch").into(),
-        );
-    }
-    cancel.arm(lane.clone(), reservation.job);
-    let _completion = Completion(cancel);
-    if matches!(
-        &operation,
-        WireGitOperation::CommitDiff {
-            ignore_whitespace: true,
-            ..
+    const BUSY_BACKOFF_MS: [u64; 5] = [40, 80, 150, 250, 400];
+    let mut attempt = 0usize;
+    let result: WireGitResult = loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled().into());
         }
-    ) && !reservation.diff_whitespace
-        || matches!(operation, WireGitOperation::WorktreeDiff { .. }) && !reservation.worktree_diff
-        || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
-        || matches!(&operation, WireGitOperation::Graph { query } if query.filter.has_structured_filters())
-            && !reservation.graph_filters
-        || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
-            && !reservation.topology
-        || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
-            && !reservation.topology
-    {
-        cancel.cancel();
-        return Err(BackendError::new(
-            ErrorCode::Unsupported,
-            "Daemon does not support the requested Git inspection option",
-        )
-        .into());
-    }
-    let result: WireGitResult = lane.call(
-        OPERATION_GIT_RUN,
-        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
-    )?;
+        let step = (|| -> Result<WireGitResult, RequestError> {
+            let reservation: WireGitJob = lane.call(
+                OPERATION_GIT_BEGIN,
+                serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
+            )?;
+            if !octarium_wire::schema_is_supported(reservation.schema) {
+                return Err(RequestError::Operation(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "Git reservation schema mismatch",
+                )));
+            }
+            cancel.arm(lane.clone(), reservation.job);
+            let _completion = Completion(cancel);
+            if matches!(
+                &operation,
+                WireGitOperation::CommitDiff {
+                    ignore_whitespace: true,
+                    ..
+                }
+            ) && !reservation.diff_whitespace
+                || matches!(operation, WireGitOperation::WorktreeDiff { .. })
+                    && !reservation.worktree_diff
+                || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
+                || matches!(&operation, WireGitOperation::Graph { query } if query.filter.has_structured_filters())
+                    && !reservation.graph_filters
+                || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
+                    && !reservation.topology
+                || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
+                    && !reservation.topology
+            {
+                cancel.cancel();
+                return Err(RequestError::Operation(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "Daemon does not support the requested Git inspection option",
+                )));
+            }
+            lane.call(
+                OPERATION_GIT_RUN,
+                serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
+            )
+        })();
+        match step {
+            Err(RequestError::Operation(error))
+                if error.code == ErrorCode::Busy && attempt < BUSY_BACKOFF_MS.len() =>
+            {
+                let delay = BUSY_BACKOFF_MS[attempt];
+                attempt += 1;
+                if cancel.is_cancelled() {
+                    return Err(cancelled().into());
+                }
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            Ok(result) => break result,
+            Err(error) => return Err(error.into()),
+        }
+    };
     match result {
         WireGitResult::Snapshot {
             mutation,
             observation,
-        } => Ok(RemoteGitResult::Snapshot {
+        } => Ok(GitOperationResult::Snapshot {
             mutation: mutation.map(|r| {
                 r.map_err(|e| e.to_api())
                     .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api()))
@@ -141,30 +168,30 @@ pub(super) fn execute(
                 .map_err(|e| e.to_api())
                 .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api())),
         }),
-        WireGitResult::Graph { observation } => Ok(RemoteGitResult::Graph(
+        WireGitResult::Graph { observation } => Ok(GitOperationResult::Graph(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::Probe { probe } => Ok(RemoteGitResult::Probe(
+        WireGitResult::Probe { probe } => Ok(GitOperationResult::Probe(
             probe.try_into().map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::Initialized { observation } => Ok(RemoteGitResult::Initialized(
+        WireGitResult::Initialized { observation } => Ok(GitOperationResult::Initialized(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::CommitChanges { observation } => Ok(RemoteGitResult::CommitChanges(
+        WireGitResult::CommitChanges { observation } => Ok(GitOperationResult::CommitChanges(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::CommitDiff { observation } => Ok(RemoteGitResult::CommitDiff(
+        WireGitResult::CommitDiff { observation } => Ok(GitOperationResult::CommitDiff(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::WorktreeDiff { observation } => Ok(RemoteGitResult::WorktreeDiff(
+        WireGitResult::WorktreeDiff { observation } => Ok(GitOperationResult::WorktreeDiff(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
@@ -172,9 +199,6 @@ pub(super) fn execute(
     }
 }
 
-use octarium_api::git::{
-    GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
-};
 #[derive(Clone, Default)]
 pub struct GitCancellation(Arc<CancelState>);
 #[derive(Default)]

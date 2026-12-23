@@ -1,5 +1,8 @@
 //! Pi-owned tool vocabulary and invocation presentation. UI sees facts only.
 
+use std::{collections::BTreeMap, ops::Range};
+
+use octarium_agent_protocol::ToolDisplayProfile;
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
@@ -65,8 +68,8 @@ pub(crate) fn category(name: &str) -> ToolCategory {
 }
 
 /// Tool-name presentation supplied by the Pi protocol adapter.
-pub fn profile() -> octarium_agent_protocol::ToolDisplayProfile {
-    let mut profile = octarium_agent_protocol::ToolDisplayProfile::new();
+pub fn profile() -> ToolDisplayProfile {
+    let mut profile = ToolDisplayProfile::new();
     for (category, names) in CATEGORIES {
         for name in *names {
             profile = profile
@@ -284,7 +287,7 @@ pub(crate) fn output(raw: &Value) -> Vec<ContentBlock> {
 /// synthetic top-level id/toolName fixture. Retain the original delta too.
 pub(crate) fn delta(raw: &Value, mut delta: MessageDelta) -> MessageDelta {
     let partial = raw.get("partial");
-    let mut facts = std::collections::BTreeMap::new();
+    let mut facts = BTreeMap::new();
     if let Some(blocks) = partial.and_then(|partial| partial["content"].as_array()) {
         if let MessageDelta::ToolStart { index, .. } = &delta
             && let Some(block) = blocks.get(*index)
@@ -340,8 +343,8 @@ pub(crate) fn delta(raw: &Value, mut delta: MessageDelta) -> MessageDelta {
 /// unique-invocation rule as the range; syntax alone never supplies evidence.
 fn designate_workflow(
     blocks: &[ContentBlock],
-    facts: &mut std::collections::BTreeMap<String, ToolPresentation>,
-) -> Option<(usize, std::ops::Range<usize>)> {
+    facts: &mut BTreeMap<String, ToolPresentation>,
+) -> Option<(usize, Range<usize>)> {
     let (index, range) = workflow_range(blocks)?;
     let id = blocks.iter().find_map(|block| match block {
         ContentBlock::ToolCall {
@@ -376,7 +379,7 @@ fn is_workflow(arguments: &Value) -> bool {
 }
 
 /// Pi-subagents reply-level source designation, not execution or success.
-fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, std::ops::Range<usize>)> {
+fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, Range<usize>)> {
     let calls = blocks
         .iter()
         .filter_map(|block| {
@@ -487,10 +490,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::protocol::DecodedRecord;
 
     fn apply_wire(state: &mut ConversationState, raw: Value) {
-        let crate::protocol::DecodedRecord::Event(event) = crate::protocol::decode_record(raw)
-        else {
+        let DecodedRecord::Event(event) = crate::protocol::decode_record(raw) else {
             panic!("expected public wire event")
         };
         for event in events(SessionEvent::from(*event)) {

@@ -1,4 +1,13 @@
 #![cfg(unix)]
+use std::{
+    fs::Permissions,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use tokio::runtime::Builder;
 #[path = "app_server/history_pages.rs"]
 mod history_pages;
 #[path = "app_server/hooks.rs"]
@@ -20,12 +29,6 @@ mod settings;
 #[path = "app_server/terminal.rs"]
 mod terminal;
 
-use std::{
-    os::unix::fs::PermissionsExt as _,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-
 use octarium_agent_protocol::{
     AgentCatalog, AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent,
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
@@ -42,14 +45,13 @@ use octarium_domain::{
 fn host(mode: &str) -> (tempfile::TempDir, CodexHost, SessionId, mpsc::Receiver<()>) {
     let root = tempfile::tempdir().unwrap();
     let launcher = root.path().join("codex fixture");
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
     std::fs::write(
         &launcher,
         format!("#!/bin/sh\nexec node '{}' '{}'\n", script.display(), mode),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     // Keep the bounded-startup test on its own short deadline.
     let timeout = if matches!(mode, "silent" | "unsafe-read-only") {
         2
@@ -321,13 +323,17 @@ fn unresolved_turn_abort_is_refused_and_oversized_input_is_never_admitted() {
     );
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
     let events = host.poll();
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(&event.kind, AgentEvent::Response(response)
-        if response.id.as_deref()==Some(accepted.as_str()) && !response.success)),
-        "stop settles pending prompt uncertainty"
-    );
+    let response = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Response(response) if response.id.as_deref() == Some(accepted.as_str()) => {
+                Some(response)
+            }
+            _ => None,
+        })
+        .expect("stop settles pending prompt uncertainty");
+    assert!(!response.success);
+    assert_eq!(response.payload, ResponsePayload::UnknownOutcome);
 }
 
 #[test]
@@ -366,7 +372,7 @@ fn stop_forces_only_the_owned_process_when_stdin_close_does_not_exit() {
 
 #[test]
 fn injected_runtime_drives_codex_worker_task_and_stops_cleanly() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("codex-test-injected")
         .enable_all()
@@ -529,4 +535,76 @@ fn out_of_order_tool_progress_is_buffered_without_transport_failure() {
     );
     assert!(host.status(&session).is_running());
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}
+
+#[test]
+fn stderr_flood_keeps_failed_tool_and_next_turn_live() {
+    let (root, mut host, session, wake) = host("stderr-flood");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    for turn in 1..=2 {
+        let receipt = host.send(&session, prompt()).unwrap();
+        let events = wait(&mut host, &wake, settled);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(&e.kind, AgentEvent::Stderr(_) | AgentEvent::Exited { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && r.success)));
+        if turn == 1 {
+            assert!(events.iter().any(|e| matches!(&e.kind,
+                AgentEvent::Session(SessionEvent::ToolEnd { state: octarium_domain::ActivityState::Failed, result, .. })
+                if result["exitCode"] == 1 && result["content"][0]["text"] == "command failed")));
+        }
+    }
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}
+
+#[test]
+fn stderr_on_startup_exit_reaches_launch_error() {
+    let (root, mut host, session, _) = host("stderr-startup-exit");
+    let error = host
+        .start(AgentLaunchRequest::new(session, root.path()))
+        .unwrap_err();
+    assert!(
+        matches!(&error, AgentStartError::Transport { detail, .. }
+        if detail.contains("fixture initialization failure")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn stderr_on_abnormal_exit_is_bounded_and_precedes_exit() {
+    let (root, mut host, session, wake) = host("stderr-exit");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    assert!(matches!(
+        events.last().map(|e| &e.kind),
+        Some(AgentEvent::Exited { code: Some(23) })
+    ));
+    let details: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, detail })
+                if code == "codex_transport" =>
+            {
+                Some(detail)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(details.len(), 1);
+    assert_eq!(
+        details[0],
+        &format!(
+            "Codex exited with status 23\nCodex stderr: {}final marker",
+            "界".repeat(500)
+        )
+    );
 }

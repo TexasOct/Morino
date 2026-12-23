@@ -1,20 +1,23 @@
 //! Sidebar row context menu, action button menu, and availability guards.
 
+use std::rc::Rc;
+
+use nsh_base::MenuEvent;
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator};
 use octarium_ui_kit::{
-    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
+    occlusion::{Popup, context_menu, modal},
     style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
 
 use super::{
-    model::{Row, Target},
+    model::{NavigatorTarget, Row},
     tr,
 };
 use crate::nsh::{
     app::Locale,
-    projects::{actions as project_actions, archive, naming},
+    projects::{actions, archive, naming},
     shell::ShellState,
 };
 
@@ -36,7 +39,7 @@ pub(super) fn row_menu(
             fit_menu_popup_style(s, content_height, dimension::MENU_MIN_WIDTH, 360.0)
         })
         .trigger(button_el)
-        .child(when(|| true, occlusion_modal))
+        .child(when(|| true, modal))
         .child(row_menu_body(state, row, trigger, copy, content_height))
 }
 
@@ -56,8 +59,8 @@ pub(super) fn row_action_menu(
     popup
         .menu()
         .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 let allowed = row.with_untracked(|r| row_has_actions(&guarded, naming_state, r));
                 let next = *next && allowed;
                 popup_change.open_change(next);
@@ -87,10 +90,10 @@ fn row_menu_body(
     let remove_project = state.clone();
     let rename_state = state;
     let naming_state = use_context::<naming::NamingState>().expect("naming state");
-    let removal_state = use_context::<project_actions::Removal>().expect("removal state");
+    let removal_state = use_context::<actions::Removal>().expect("removal state");
     fit_menu_body(content_height)
         .child(when(
-            move || matches!(row.get().target, Target::Workspace(..)),
+            move || matches!(row.get().target, NavigatorTarget::Workspace(..)),
             move || {
                 view()
                     .flex_col()
@@ -164,7 +167,7 @@ fn row_menu_body(
             },
         ))
         .child(when(
-            move || matches!(row.get().target, Target::Workspace(..)),
+            move || matches!(row.get().target, NavigatorTarget::Workspace(..)),
             menu_separator,
         ))
         .child(dynamic(move || {
@@ -191,7 +194,7 @@ fn row_menu_body(
                     return;
                 }
                 match captured.target {
-                    Target::Project(project) => {
+                    NavigatorTarget::Project(project) => {
                         if let Some(capture) = naming::project_rename_capture(
                             &select,
                             naming_state,
@@ -203,7 +206,7 @@ fn row_menu_body(
                             naming::rename_project(&select, naming_state, capture, trigger);
                         }
                     }
-                    Target::Workspace(_, key) => naming::rename_workspace(
+                    NavigatorTarget::Workspace(_, key) => naming::rename_workspace(
                         &select,
                         naming_state,
                         captured.request,
@@ -219,10 +222,10 @@ fn row_menu_body(
                 let state = open_project.clone();
                 move || {
                     let r = row.get();
-                    matches!(&r.target, Target::Project(_))
+                    matches!(&r.target, NavigatorTarget::Project(_))
                         && r.diagnostic.is_none()
                         && r.occurrence == 0
-                        && project_actions::can_open(&state, r.service.as_ref())
+                        && actions::can_open(&state, r.service.as_ref())
                 }
             },
             move || {
@@ -234,14 +237,14 @@ fn row_menu_body(
                 )
                 .on_select(move || {
                     let captured = row.get_untracked();
-                    if let Target::Project(project) = &captured.target {
-                        project_actions::open_in_finder(&state, captured.service.as_ref(), project);
+                    if let NavigatorTarget::Project(project) = &captured.target {
+                        actions::open_in_finder(&state, captured.service.as_ref(), project);
                     }
                 })
             },
         ))
         .child(when(
-            move || matches!(row.get().target, Target::Project(_)),
+            move || matches!(row.get().target, NavigatorTarget::Project(_)),
             move || {
                 let state = remove_project.clone();
                 let enabled = state.clone();
@@ -262,8 +265,8 @@ fn row_menu_body(
                 })
                 .on_select(move || {
                     let captured = row.get_untracked();
-                    if let Target::Project(project) = &captured.target
-                        && let Some(target) = project_actions::capture(
+                    if let NavigatorTarget::Project(project) = &captured.target
+                        && let Some(target) = actions::capture(
                             &state,
                             captured.request,
                             captured.service.as_ref(),
@@ -277,7 +280,7 @@ fn row_menu_body(
             },
         ))
         .child(when(
-            move || matches!(row.get().target, Target::Workspace(..)),
+            move || matches!(row.get().target, NavigatorTarget::Workspace(..)),
             move || {
                 let enabled = archive_state.clone();
                 let archive_state = archive_state.clone();
@@ -301,7 +304,7 @@ fn row_menu_body(
                     })
                     .on_select(move || {
                         let captured = row.get_untracked();
-                        if let Target::Workspace(project, key) = captured.target {
+                        if let NavigatorTarget::Workspace(project, key) = captured.target {
                             archive::archive_workspace(
                                 &archive_state,
                                 captured.request,
@@ -323,7 +326,7 @@ fn context_meta_row(
     label: impl Fn() -> String + 'static,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    let value = std::rc::Rc::new(value);
+    let value = Rc::new(value);
     let spoken = value.clone();
     view()
         .flex_row()
@@ -357,12 +360,16 @@ pub(super) fn row_has_actions(
 ) -> bool {
     row_can_rename(state, naming_state, row)
         || match &row.target {
-            Target::Workspace(project, key) if row.diagnostic.is_none() && row.occurrence == 0 => {
+            NavigatorTarget::Workspace(project, key)
+                if row.diagnostic.is_none() && row.occurrence == 0 =>
+            {
                 archive::can_archive(state, row.request, &row.service, project, key)
             }
-            Target::Project(project) if row.diagnostic.is_none() && row.occurrence == 0 => {
-                project_actions::can_open(state, row.service.as_ref())
-                    || project_actions::can_remove(
+            NavigatorTarget::Project(project)
+                if row.diagnostic.is_none() && row.occurrence == 0 =>
+            {
+                actions::can_open(state, row.service.as_ref())
+                    || actions::can_remove(
                         state,
                         row.request,
                         row.service.as_ref(),
@@ -376,9 +383,9 @@ pub(super) fn row_has_actions(
 
 fn row_can_remove(state: &ShellState, row: &Row, include_ime: bool) -> bool {
     match &row.target {
-        Target::Project(project) if row.diagnostic.is_none() && row.occurrence == 0 => {
+        NavigatorTarget::Project(project) if row.diagnostic.is_none() && row.occurrence == 0 => {
             if include_ime {
-                project_actions::can_remove(
+                actions::can_remove(
                     state,
                     row.request,
                     row.service.as_ref(),
@@ -386,7 +393,7 @@ fn row_can_remove(state: &ShellState, row: &Row, include_ime: bool) -> bool {
                     &row.title,
                 )
             } else {
-                project_actions::can_remove_ignoring_ime(
+                actions::can_remove_ignoring_ime(
                     state,
                     row.request,
                     row.service.as_ref(),
@@ -401,7 +408,9 @@ fn row_can_remove(state: &ShellState, row: &Row, include_ime: bool) -> bool {
 
 fn row_can_archive(state: &ShellState, row: &Row, include_ime: bool) -> bool {
     match &row.target {
-        Target::Workspace(project, key) if row.diagnostic.is_none() && row.occurrence == 0 => {
+        NavigatorTarget::Workspace(project, key)
+            if row.diagnostic.is_none() && row.occurrence == 0 =>
+        {
             if include_ime {
                 archive::can_archive(state, row.request, &row.service, project, key)
             } else {
@@ -426,7 +435,7 @@ fn row_can_rename_with(
         return false;
     }
     match &row.target {
-        Target::Project(project) => {
+        NavigatorTarget::Project(project) => {
             let capture = if include_ime {
                 naming::project_rename_capture(
                     state,
@@ -448,7 +457,7 @@ fn row_can_rename_with(
             };
             capture.is_some()
         }
-        Target::Workspace(project, key) => {
+        NavigatorTarget::Workspace(project, key) => {
             let can = if include_ime {
                 naming::can_rename_workspace(state, naming_state, row.request, &row.service, key)
             } else {
@@ -462,7 +471,7 @@ fn row_can_rename_with(
             };
             can && state.link.model.with(|model| {
                 model
-                    .workspaces
+                    .workspaces_for_backend(&key.backend)
                     .iter()
                     .any(|current| &current.key == key && &current.project_id == project)
             })

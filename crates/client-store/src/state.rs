@@ -6,18 +6,26 @@
 //! backend-owned, and unsubmitted drafts live in their own client namespace.
 //! A client entry therefore only *references* backend identities by scope.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::{Display, Formatter},
+    hash::Hash,
+};
 
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},
+        file_tree::FileTreePreferences,
+        fonts::FontPreferences,
+        material::MaterialPreferences,
+        shortcuts::{Platform, ShortcutPreferences},
         syntax::{FileLanguageOverrides, SyntaxThemePreferences},
     },
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceTabKey},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     dock::{RestoredTabDescriptor, WorkspaceSnapshot, WorkspaceSnapshotAdapter},
@@ -31,7 +39,7 @@ pub trait RegistryView {
     fn workspaces(&self) -> &HashMap<WorkspaceId, WorkspaceDefinition>;
 }
 
-/// Detached registry projection constructed from daemon readback or paired store loading.
+/// Detached registry projection constructed from daemon readback or local store loading.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegistryProjection {
     pub generation: String,
@@ -149,13 +157,13 @@ pub struct ClientBackendState {
     pub file_languages: HashMap<WorkspaceId, FileLanguageOverrides>,
 }
 
-fn deserialize_file_languages<'de, D: serde::Deserializer<'de>>(
+fn deserialize_file_languages<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<HashMap<WorkspaceId, FileLanguageOverrides>, D::Error> {
     struct Visitor;
     impl<'de> serde::de::Visitor<'de> for Visitor {
         type Value = HashMap<WorkspaceId, FileLanguageOverrides>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
             formatter.write_str("unique workspace file-language preferences")
         }
         fn visit_map<M: serde::de::MapAccess<'de>>(
@@ -186,16 +194,11 @@ pub struct ClientStateV4 {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
     pub locale_override: Option<String>,
-    #[serde(default)]
     pub syntax_themes: SyntaxThemePreferences,
-    #[serde(default)]
-    pub fonts: octarium_domain::settings::fonts::FontPreferences,
-    #[serde(default)]
-    pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPreferences,
-    #[serde(default)]
-    pub materials: octarium_domain::settings::material::MaterialPreferences,
-    #[serde(default)]
-    pub file_tree: octarium_domain::settings::file_tree::FileTreePreferences,
+    pub fonts: FontPreferences,
+    pub shortcuts: ShortcutPreferences,
+    pub materials: MaterialPreferences,
+    pub file_tree: FileTreePreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
     pub backends: Vec<ClientBackendState>,
@@ -208,7 +211,7 @@ impl ClientStateV4 {
             version: CLIENT_STATE_VERSION,
             generation,
             appearance: AppearancePreference::System,
-            theme_preset: ThemePreset::Blue,
+            theme_preset: ThemePreset::default(),
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),
@@ -253,7 +256,7 @@ impl ClientStateV4 {
             return Err(ClientStateError::InvalidFont);
         }
         self.shortcuts
-            .validate(octarium_domain::settings::shortcuts::Platform::current())
+            .validate(Platform::current())
             .map_err(|_| ClientStateError::InvalidShortcuts)?;
         let mut seen = HashSet::new();
         for entry in &self.backends {
@@ -376,9 +379,8 @@ impl ClientStateV4 {
             let tabs = WorkspaceSnapshotAdapter::validate_structure(snapshot)
                 .map_err(|error| ClientStateError::InvalidSnapshot(error.to_string()))?;
             for tab in tabs {
-                if let RestoredTabDescriptor::Available(
-                    octarium_domain::workspace::WorkspaceTabKey::Session { session_id },
-                ) = tab
+                if let RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) =
+                    tab
                     && !definition.session_ids.contains(&session_id)
                 {
                     return Err(ClientStateError::ForeignSessionTab);
@@ -394,7 +396,7 @@ impl ClientStateV4 {
     }
 }
 
-fn validate_order_references<T: Eq + std::hash::Hash + Clone>(
+fn validate_order_references<T: Eq + Hash + Clone>(
     order: &[T],
     keys: impl Iterator<Item = T>,
 ) -> Result<(), ()> {
@@ -435,8 +437,8 @@ pub enum ClientStateError {
     ForeignSessionTab,
 }
 
-impl std::fmt::Display for ClientStateError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ClientStateError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }

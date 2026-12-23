@@ -1,20 +1,20 @@
 //! Sidebar footer controls and Projects / Activity mode switcher.
 
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
-};
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, button as ui_button, with_availability},
+    button::{ButtonSize, ButtonTone, with_availability},
     control::segmented_track,
     menu::tooltip,
+    style::{self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography},
 };
+use octarium_ui_settings::surface::SETTINGS_KIND;
 
-use super::{model::Mode, tr};
-use crate::nsh::{app::Locale, projects::archive, shell::ShellState};
+use super::{model::NavigatorMode, tr};
+use crate::nsh::{app::Locale, preferences::ShellTheme, projects::archive, shell::ShellState};
 
-fn footer_action(icon: &str) -> nsh_base::ButtonElement {
+fn footer_action(icon: &str) -> ButtonElement {
     style::sidebar_footer_button(icon).flex_none()
 }
 
@@ -29,11 +29,11 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     let settings_active = computed(move || {
         settings_active_state.read(|s| {
             s.main_page()
-                .is_some_and(|k| k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND)
+                .is_some_and(|k| k.resource.kind == SETTINGS_KIND)
         })
     });
     let settings_blocked = state.clone();
-    let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
+    let theme = use_context::<ShellTheme>().expect("shell preferences");
     let theme_blocked = state.clone();
     let theme_press = state.clone();
     let archive_unavailable = computed(move || model.with(|m| m.archive_scope().is_none()));
@@ -51,8 +51,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                     .style_when(
                         move || compact.get(),
                         |s| {
-                            s.w(px(dimension::MOBILE_TOUCH))
-                                .h(px(dimension::MOBILE_TOUCH))
+                            s.w(|| px(style::mobile_touch_target()))
+                                .h(|| px(style::mobile_touch_target()))
                         },
                     )
                     .disabled(move || archive_disabled.get()),
@@ -81,8 +81,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(dimension::MOBILE_TOUCH))
-                            .h(px(dimension::MOBILE_TOUCH))
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
                     },
                 )
                 .disabled_style(|s| s.opacity(1.0))
@@ -104,8 +104,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(dimension::MOBILE_TOUCH))
-                            .h(px(dimension::MOBILE_TOUCH))
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
                     },
                 )
                 .disabled_style(|s| s.opacity(1.0))
@@ -131,13 +131,24 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
             .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
             .style_when(
                 move || compact.get(),
-                |s| s.px(px(space::LG)).py(px(space::SM)),
+                |s| {
+                    s.px(px(space::MOBILE_PAGE_X))
+                        .pt(px(space::MOBILE_SECTION_GAP))
+                        .pb(move || {
+                            px(space::MOBILE_SECTION_GAP
+                                + if keyboard_height().0 > 0.0 {
+                                    0.0
+                                } else {
+                                    safe_area().bottom.0
+                                })
+                        })
+                },
             )
             .child(when(
                 move || model.with(|m| !m.connected && m.error.is_some() && !m.reconnect.active),
                 move || {
                     let reconnect = reconnect.clone();
-                    ui_button(ButtonTone::Ghost, ButtonSize::Medium)
+                    octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Medium)
                         .w_full()
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::ShellReconnect).into())
@@ -160,6 +171,10 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                     .items_center()
                     .justify_start()
                     .gap(px(space::XS))
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.gap(px(space::MOBILE_TOOLBAR_GAP)),
+                    )
                     .child(settings_button)
                     .child(archive_button)
                     .child(theme_button),
@@ -168,13 +183,16 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
 }
 
 pub(super) fn view_switcher(
-    mode: Signal<Mode>,
+    mode: Signal<NavigatorMode>,
     compact: Memo<bool>,
     copy: Locale,
 ) -> impl IntoElement {
     let option = move |value, icon, label| {
         view().tooltip(tooltip(move || tr(copy, label))).child(
-            style::ghost_icon(icon)
+            octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
+                .px(px(0.0))
+                .border(px(0.0))
+                .min_h(px(0.0))
                 .w(px(dimension::DIALOG_CLOSE))
                 .h(px(
                     dimension::TITLEBAR_ACTION - 2.0 * dimension::SEGMENTED_TRACK_INSET
@@ -187,22 +205,18 @@ pub(super) fn view_switcher(
                                 - 2.0 * dimension::SEGMENTED_TRACK_INSET))
                     },
                 )
-                .rounded(px(shape::CONTROL))
+                .adaptive_rounded(shape::CONTROL, shape::MOBILE_SEGMENTED)
                 .selected(move || mode.get() == value)
                 .selected_style(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))
                         .text_color(style::color(ColorRole::Text))
                 })
-                .style_when(
-                    move || mode.get() == value,
-                    |s| s.shadow(style::selected_row_shadows()),
-                )
-                .style_when(
-                    move || mode.get() == value && dark(),
-                    |s| s.shadow(style::selected_row_shadows_for(true)),
-                )
                 .accessibility_label(move || Some(tr(copy, label).into()))
-                .on_press(move || mode.set(value)),
+                .on_press(move || mode.set(value))
+                .child(
+                    style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+                        .accessibility_elements_hidden(true),
+                ),
         )
     };
     segmented_track()
@@ -217,14 +231,13 @@ pub(super) fn view_switcher(
             },
         )
         .gap(px(space::XXS))
-        .p(px(dimension::SEGMENTED_TRACK_INSET))
         .child(option(
-            Mode::Projects,
+            NavigatorMode::Projects,
             "folder",
             MessageId::NavigatorViewProjects,
         ))
         .child(option(
-            Mode::Activity,
+            NavigatorMode::Activity,
             "list",
             MessageId::NavigatorViewActivity,
         ))

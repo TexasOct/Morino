@@ -1,9 +1,14 @@
 //! Compact client-local receipt and may-have-sent facts. Neither is a permit.
-use serde::{Deserialize, Serialize};
+use octarium_domain::{
+    session::{identity::SessionId, settings::SessionOptionChange},
+    workspace::WorkspaceId,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
     ClientWindowId, WorkspaceDraft, WorkspaceDraftAgent, WorkspaceDraftId, WorkspaceDraftIntent,
-    WorkspaceDraftProposal, WorkspaceDraftSettings, WorkspaceProvisioningId, invalid,
+    WorkspaceDraftModel, WorkspaceDraftProposal, WorkspaceDraftSettings, WorkspaceProvisioningId,
+    invalid,
 };
 use crate::{
     error::BackendError,
@@ -34,8 +39,18 @@ impl WorkspaceDraftReservation {
         proposal: &WorkspaceDraftProposal,
     ) -> Result<(), BackendError> {
         crate::workspace::provisioning::validate_original(intent, &proposal.session)?;
-        if proposal.operation != intent.operation
-            || self.revision == 0
+        if proposal.operation != intent.operation {
+            return Err(invalid("invalid client reservation correlation"));
+        }
+        self.validate_destination(intent, proposal)
+    }
+
+    pub(super) fn validate_destination(
+        &self,
+        intent: &WorkspaceDraftIntent,
+        proposal: &WorkspaceDraftProposal,
+    ) -> Result<(), BackendError> {
+        if self.revision == 0
             || self.membership_epoch != self.revision
             || self.destination.workspace.backend != intent.target.backend
             || self.destination.workspace.workspace != proposal.workspace
@@ -191,20 +206,18 @@ impl WorkspaceDraftHandoff {
 
 // Keep the local receipt strict without changing shared key/settings decoders
 // used by older documents and other transports.
-fn strict_destination<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<SessionKey, D::Error> {
+fn strict_destination<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SessionKey, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Workspace {
         backend: BackendId,
-        workspace: octarium_domain::workspace::WorkspaceId,
+        workspace: WorkspaceId,
     }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Destination {
         workspace: Workspace,
-        session: octarium_domain::session::identity::SessionId,
+        session: SessionId,
     }
     let value = Destination::deserialize(deserializer)?;
     Ok(SessionKey {
@@ -215,18 +228,18 @@ fn strict_destination<'de, D: serde::Deserializer<'de>>(
         session: value.session,
     })
 }
-fn strict_settings<'de, D: serde::Deserializer<'de>>(
+fn strict_settings<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<WorkspaceDraftSettings, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Settings {
         #[serde(deserialize_with = "required")]
-        model: Option<super::WorkspaceDraftModel>,
+        model: Option<WorkspaceDraftModel>,
         #[serde(deserialize_with = "required")]
         thinking: Option<String>,
         #[serde(default)]
-        options: Vec<octarium_domain::session::settings::SessionOptionChange>,
+        options: Vec<SessionOptionChange>,
     }
     let value = Settings::deserialize(deserializer)?;
     Ok(WorkspaceDraftSettings {
@@ -235,7 +248,7 @@ fn strict_settings<'de, D: serde::Deserializer<'de>>(
         options: value.options,
     })
 }
-fn required<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+fn required<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     T::deserialize(deserializer)

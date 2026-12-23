@@ -1,5 +1,8 @@
 //! Exact command interactions are observations, never output or new calls.
-use octarium_domain::session::{event::SessionEvent, tool::ToolPresentation};
+use octarium_domain::{
+    ActivityState,
+    session::{event::SessionEvent, tool::ToolPresentation},
+};
 use serde_json::Value;
 
 use super::{MAX_HISTORY, OBSERVED_COMMAND_PROCESS, OBSERVED_TERMINAL, Projection, token};
@@ -128,9 +131,9 @@ impl Projection {
         }
         let mut presentation = crate::tools::presentation(item);
         presentation.state = Some(if self.returned_commands.contains(&key) {
-            octarium_domain::ActivityState::Succeeded
+            ActivityState::Succeeded
         } else {
-            octarium_domain::ActivityState::Running
+            ActivityState::Running
         });
         Self::enrich_terminal(&mut presentation, params);
         let tool_call_id = crate::tools::key(&self.thread, &key.0, &key.1);

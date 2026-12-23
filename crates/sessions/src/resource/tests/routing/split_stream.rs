@@ -1,15 +1,16 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
-use octarium_domain::session::{
-    message::{MessageDelta, MessageRole, NormalizedMessage},
-    projection::StreamingBlock,
+use octarium_domain::{
+    SessionId,
+    session::{
+        message::{MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingBlock,
+    },
 };
+use octarium_pi::process::{RuntimeEvent, RuntimeEventKind};
+use serde_json::Value;
 
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
-use crate::{
-    domain::SessionId,
-    pi::process::{RuntimeEvent, RuntimeEventKind},
-};
 
 #[test]
 fn original_split_stream_sequence_requires_each_canonical_applied_disposition() {
@@ -23,11 +24,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
         for event in [
             PiEvent::AgentStart,
             PiEvent::MessageStart {
-                message: NormalizedMessage::new(
-                    MessageRole::Assistant,
-                    vec![],
-                    serde_json::Value::Null,
-                ),
+                message: NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null),
             },
             PiEvent::MessageUpdate {
                 delta: MessageDelta::Text {

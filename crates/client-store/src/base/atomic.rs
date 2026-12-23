@@ -1,9 +1,9 @@
 //! Synced temporary-file and atomic-rename primitives. No business types.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Error, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -46,13 +46,13 @@ fn write_atomic_with_options(
             let path = next_name();
             match options.open(&path) {
                 Ok(file) => Some(Ok((path, file))),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => None,
                 Err(error) => Some(Err(error)),
             }
         })
         .unwrap_or_else(|| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
+            Err(Error::new(
+                ErrorKind::AlreadyExists,
                 "temporary name exhausted",
             ))
         })
@@ -81,10 +81,7 @@ fn write_atomic_with_options(
 fn temporary_path(path: &Path) -> PathBuf {
     static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
     let mut file_name = OsString::from(".");
-    file_name.push(
-        path.file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("atomic")),
-    );
+    file_name.push(path.file_name().unwrap_or_else(|| OsStr::new("atomic")));
     file_name.push(format!(
         ".{}.{}.tmp",
         std::process::id(),

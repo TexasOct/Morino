@@ -1,9 +1,11 @@
 //! Multi-daemon connection pool: primary/secondary coordination, dial admission, and health polling.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
+    path::Path,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll, Waker},
     time::Instant,
 };
@@ -12,8 +14,17 @@ use octarium_api::{
     BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
     snapshots::RegistrySnapshot,
 };
-use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::reconnect::ReconnectState};
+use octarium_ui_core::{
+    ipc::{outbound::LinkHealthSnapshot, request::Requests},
+    runtime::{
+        activity::{ClientActivityMode, PlatformSyncPolicy},
+        clock,
+        reconnect::{ReconnectSnapshot, ReconnectState},
+        scope::BackendRequests,
+    },
+};
 use octarium_ui_workspace::snapshot::{self, Snapshot};
+use octarium_wire::surface::WireSurfaceSnapshot;
 
 use super::{
     commands::{Command, DialReply, ProfileChange},
@@ -23,10 +34,11 @@ use super::{
 };
 use crate::{
     daemon::{
-        ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId, ProfileRecord,
-        ProfileStore,
+        DaemonTarget, ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId,
+        ProfileRecord, ProfileStore,
     },
     ipc::ClientControl,
+    management::LocalProfile,
     runtime::{DAEMON_DISCONNECTED, workspace::backend::BackendOwner},
 };
 
@@ -38,14 +50,17 @@ pub(in crate::runtime) struct DaemonPool {
     startup_profile: Option<ProfileId>,
     startup_label: Option<String>,
     primary_cached: CachedRegistry,
+    last_primary_backend: Option<BackendId>,
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
-    primary_reconnect: octarium_ui_core::runtime::reconnect::ReconnectSnapshot,
+    primary_reconnect: ReconnectSnapshot,
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
-    member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
-    populated_workspaces: std::sync::Arc<std::collections::HashSet<WorkspaceKey>>,
+    member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    populated_workspaces: Arc<HashSet<WorkspaceKey>>,
+    surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
+    surface_sync_backends: Arc<HashSet<BackendId>>,
     stopping: bool,
     dirty: bool,
 }
@@ -60,12 +75,12 @@ impl DaemonPool {
 
     pub(in crate::runtime) fn detach_startup_profile(&mut self, primary: &mut BackendOwner) {
         let id = self.startup_profile.take();
-        let socket = primary.local_socket().map(std::path::Path::to_path_buf);
+        let socket = primary.local_socket().map(Path::to_path_buf);
         let client_directory = primary.client_directory().to_path_buf();
         primary.disconnect();
         // An explicit launch remains attach-only, including its local fallback.
         *primary = BackendOwner::new(
-            crate::management::LocalProfile::attach(crate::default_socket_path()),
+            LocalProfile::attach(crate::default_socket_path()),
             client_directory.clone(),
         );
         let cached = std::mem::take(&mut self.primary_cached);
@@ -74,6 +89,7 @@ impl DaemonPool {
         self.primary_error = None;
         self.primary_link_health = None;
         self.primary_reconnect = Default::default();
+        self.last_primary_backend = None;
         // On Disconnect the profile remains saved. Retain its read-only snapshot,
         // but never hand it to a registration whose endpoint or pin was changed.
         if let Ok(catalog) = ProfileStore::new(client_directory).and_then(|store| store.load()) {
@@ -103,6 +119,7 @@ impl DaemonPool {
         registry: &RegistrySnapshot,
         hostname: Option<String>,
     ) {
+        self.last_primary_backend = Some(service.backend.clone());
         self.primary_cached.set(service, registry);
         self.primary_hostname = hostname;
         self.primary_error = None;
@@ -127,6 +144,10 @@ impl DaemonPool {
             .service
             .as_ref()
             .map(|service| &service.backend)
+    }
+
+    pub(in crate::runtime) fn last_primary_backend(&self) -> Option<&BackendId> {
+        self.last_primary_backend.as_ref()
     }
 
     pub(in crate::runtime) fn profile_backend(&self, id: &ProfileId) -> Option<&BackendId> {
@@ -455,6 +476,7 @@ impl DaemonPool {
                     }
                 }
             }
+            Command::PlatformSignal(_) => {}
         }
         false
     }
@@ -472,12 +494,12 @@ impl DaemonPool {
             .map_err(|e| e.to_string())?;
         let catalog = store.load().map_err(|e| e.to_string())?;
         let edit = if catalog.get(id).is_some() {
-            crate::daemon::ProfileEdit::Update {
+            ProfileEdit::Update {
                 id: id.clone(),
                 configuration: draft,
             }
         } else {
-            crate::daemon::ProfileEdit::Add {
+            ProfileEdit::Add {
                 id: id.clone(),
                 configuration: draft,
             }
@@ -597,18 +619,16 @@ impl DaemonPool {
                     .into(),
             );
         }
-        let target = match crate::daemon::DaemonTarget::from_profile_record_in(
-            &attempted,
-            primary.client_directory(),
-        ) {
-            Ok(target) => target,
-            Err(error) => {
-                let message = error.to_string();
-                self.secondary[index].error = Some(message.clone());
-                self.dirty = true;
-                return Err(message);
-            }
-        };
+        let target =
+            match DaemonTarget::from_profile_record_in(&attempted, primary.client_directory()) {
+                Ok(target) => target,
+                Err(error) => {
+                    let message = error.to_string();
+                    self.secondary[index].error = Some(message.clone());
+                    self.dirty = true;
+                    return Err(message);
+                }
+            };
         if let Some(socket) = target.local_socket()
             && primary.local_socket().is_some_and(|p| p == socket)
         {
@@ -624,6 +644,7 @@ impl DaemonPool {
         self.dirty = true;
         self.dials.push(SecondaryDial {
             attempted,
+            started_clock: clock::sample(),
             admission: Some(DialAdmission {
                 reconnect,
                 replies: reply.cloned().into_iter().collect(),
@@ -668,6 +689,7 @@ impl DaemonPool {
         sec.hostname = hostname;
         sec.connected = true;
         sec.link_health = link_health;
+        sec.wake_verified_seq = link_health.map_or(0, |h| h.wake_verified_seq);
         sec.reconnect.clear();
         sec.error = None;
         self.dirty = true;
@@ -736,12 +758,98 @@ impl DaemonPool {
         self.dirty = true;
     }
 
+    pub(in crate::runtime) fn set_suspended(&mut self, suspended: bool) {
+        if suspended {
+            for dial in &mut self.dials {
+                dial.cancel("System suspended before connection completed");
+            }
+        }
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(suspended);
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn park_all_secondary(&mut self) {
+        for dial in &mut self.dials {
+            dial.cancel("Connection parked while backgrounded");
+        }
+        for sec in &mut self.secondary {
+            if !sec.explicitly_disconnected {
+                sec.park();
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn unpark_all_secondary(&mut self, primary: &BackendOwner) {
+        let now = Instant::now();
+        let mut ids = Vec::new();
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(false);
+            if !sec.connected
+                && !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+            {
+                sec.reconnect.reset_and_retry_now(now);
+                ids.push(sec.record.id.clone());
+            }
+        }
+        for id in ids {
+            let _ = self.start_secondary(&id, primary, None, true);
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn on_wake_or_network_change(
+        &mut self,
+        _primary: &BackendOwner,
+        cancel_stale_dials: bool,
+    ) {
+        let now = Instant::now();
+        let wake_clock = clock::sample();
+        if cancel_stale_dials {
+            for dial in &mut self.dials {
+                if dial.started_clock.continuous <= wake_clock.continuous {
+                    dial.cancel("Connection attempt superseded by wake or network change");
+                }
+            }
+        }
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(false);
+            if sec.connected {
+                if let Some(owner) = &sec.owner {
+                    owner.probe_wake_now();
+                }
+            } else if !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+            {
+                sec.reconnect.reset_and_retry_now(now);
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn schedule_all_registry_refresh_now(&mut self) {
+        self.primary_cached.schedule_registry_refresh_now();
+        for sec in &mut self.secondary {
+            if sec.connected {
+                sec.cached.schedule_registry_refresh_now();
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::runtime) fn poll(
         &mut self,
         primary: &mut BackendOwner,
         primary_health: Option<LinkHealthSnapshot>,
         primary_reconnect: &ReconnectState,
         active_backend: Option<&BackendId>,
+        activity: ClientActivityMode,
+        policy: &PlatformSyncPolicy,
         model: &mut Snapshot,
         waker: &Waker,
     ) -> PollReport {
@@ -818,6 +926,14 @@ impl DaemonPool {
                     sec.link_health = health;
                     self.dirty = true;
                 }
+                if let Some(snap) = health
+                    && snap.wake_verified_seq > sec.wake_verified_seq
+                {
+                    sec.wake_verified_seq = snap.wake_verified_seq;
+                    if let Some(backend) = sec.backend_id().cloned() {
+                        report.wake_verified_backends.push(backend);
+                    }
+                }
                 if let Some(owner) = &sec.owner
                     && let Some(hostname) = owner.server_hostname()
                     && sec.hostname != hostname
@@ -841,15 +957,20 @@ impl DaemonPool {
         self.settle_dials(primary, waker, &mut report);
         if !self.stopping {
             self.dirty |= self.primary_cached.poll_members(primary, primary_connected);
+            self.dirty |= self.primary_cached.poll_surface(primary, primary_connected);
             for sec in &mut self.secondary {
                 if let Some(owner) = &mut sec.owner {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
+                    self.dirty |= sec.cached.poll_surface(owner, sec.connected);
                 }
             }
-            if self
-                .primary_cached
-                .poll_registry(primary, primary_connected, waker)
-            {
+            if self.primary_cached.poll_registry(
+                primary,
+                primary_connected,
+                activity,
+                policy,
+                waker,
+            ) {
                 self.dirty = true;
                 if let Some(service) = &self.primary_cached.service
                     && model.registry_service.as_ref() == Some(service)
@@ -865,7 +986,9 @@ impl DaemonPool {
             }
             for sec in &mut self.secondary {
                 if let Some(owner) = &sec.owner
-                    && sec.cached.poll_registry(owner, sec.connected, waker)
+                    && sec
+                        .cached
+                        .poll_registry(owner, sec.connected, activity, policy, waker)
                 {
                     self.dirty = true;
                     if let Some(service) = &sec.cached.service
@@ -897,7 +1020,6 @@ impl DaemonPool {
                     .iter()
                     .find(|sec| sec.backend_id() == Some(backend))
                     .and_then(|sec| sec.link_health)
-                    .or(self.primary_link_health)
             }
         } else {
             self.primary_link_health
@@ -918,31 +1040,67 @@ impl DaemonPool {
                 })
                 .collect();
             if *self.member_activity != activity {
-                self.member_activity = std::sync::Arc::new(activity);
+                self.member_activity = Arc::new(activity);
             }
-            let populated: std::collections::HashSet<WorkspaceKey> =
-                std::iter::once(&self.primary_cached)
-                    .chain(
-                        self.secondary
-                            .iter()
-                            .filter(|sec| sec.connected)
-                            .map(|sec| &sec.cached),
-                    )
-                    .flat_map(|cached| cached.populated_workspaces.iter().cloned())
-                    .collect();
+            let populated: HashSet<WorkspaceKey> = primary_connected
+                .then_some(&self.primary_cached)
+                .into_iter()
+                .chain(
+                    self.secondary
+                        .iter()
+                        .filter(|sec| sec.connected)
+                        .map(|sec| &sec.cached),
+                )
+                .flat_map(|cached| cached.populated_workspaces.iter().cloned())
+                .collect();
             if *self.populated_workspaces != populated {
-                self.populated_workspaces = std::sync::Arc::new(populated);
+                self.populated_workspaces = Arc::new(populated);
+            }
+            let mut next_surface_snapshots = HashMap::new();
+            let mut next_surface_backends = HashSet::new();
+            if primary_connected
+                && self.primary_cached.surface_supported
+                && let Some(service) = &self.primary_cached.service
+            {
+                next_surface_backends.insert(service.backend.clone());
+                if let Some(snapshot) = &self.primary_cached.surface_snapshot {
+                    next_surface_snapshots.insert(service.backend.clone(), snapshot.clone());
+                }
+            }
+            for sec in self.secondary.iter().filter(|sec| sec.connected) {
+                if sec.cached.surface_supported
+                    && let Some(service) = &sec.cached.service
+                {
+                    next_surface_backends.insert(service.backend.clone());
+                    if let Some(snapshot) = &sec.cached.surface_snapshot {
+                        next_surface_snapshots.insert(service.backend.clone(), snapshot.clone());
+                    }
+                }
+            }
+            if *self.surface_snapshots != next_surface_snapshots {
+                self.surface_snapshots = Arc::new(next_surface_snapshots);
+            }
+            if *self.surface_sync_backends != next_surface_backends {
+                self.surface_sync_backends = Arc::new(next_surface_backends);
             }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.member_activity, &model.member_activity) {
+        if !Arc::ptr_eq(&self.member_activity, &model.member_activity) {
             model.member_activity = self.member_activity.clone();
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
+        if !Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
             model.populated_workspaces = self.populated_workspaces.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(&self.surface_snapshots, &model.surface_snapshots) {
+            model.surface_snapshots = self.surface_snapshots.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(&self.surface_sync_backends, &model.surface_sync_backends) {
+            model.surface_sync_backends = self.surface_sync_backends.clone();
             report.changed = true;
         }
         report
@@ -957,7 +1115,7 @@ impl DaemonPool {
         primary: &BackendOwner,
         primary_connected: bool,
     ) -> Vec<snapshot::DaemonRow> {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let _ = (primary, primary_connected);
             let mut rows = Vec::with_capacity(self.secondary.len());
@@ -972,7 +1130,7 @@ impl DaemonPool {
             }
             return rows;
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             use snapshot::{ATTACHED_DAEMON_ROW, LOCAL_DAEMON_ROW};
             let local = self.primary_is_local(primary);
@@ -981,6 +1139,18 @@ impl DaemonPool {
                 LOCAL_DAEMON_ROW
             } else {
                 id.as_ref().map_or(ATTACHED_DAEMON_ROW, ProfileId::as_str)
+            };
+            let (can_manage_host, can_manage_pairing) = if primary_connected {
+                primary
+                    .control()
+                    .ok()
+                    .map(|control| {
+                        let bootstrap = control.bootstrap();
+                        (bootstrap.can_manage_host, bootstrap.can_manage_pairing)
+                    })
+                    .unwrap_or((false, false))
+            } else {
+                (false, false)
             };
             let primary_row = snapshot::DaemonRow {
                 id: id.clone(),
@@ -1007,6 +1177,8 @@ impl DaemonPool {
                 connecting: self.primary_reconnect.active,
                 connected: primary_connected,
                 connect_supported: false,
+                can_manage_host,
+                can_manage_pairing,
                 member_feed: self.primary_cached.member_feed,
                 link_health: self.primary_link_health,
                 reconnect: self.primary_reconnect,
@@ -1032,6 +1204,8 @@ impl DaemonPool {
                     connecting: false,
                     connected: false,
                     connect_supported: false,
+                    can_manage_host: false,
+                    can_manage_pairing: false,
                     member_feed: Default::default(),
                     link_health: None,
                     reconnect: Default::default(),
@@ -1074,7 +1248,11 @@ impl DaemonPool {
                 .ok_or("Daemon connection unavailable")?
                 .control();
         }
-        primary.control()
+        if self.primary_backend() == Some(backend) {
+            primary.control()
+        } else {
+            Err("Daemon connection unavailable")
+        }
     }
 
     pub(in crate::runtime) fn local_control_at<'a>(
@@ -1172,6 +1350,66 @@ impl DaemonPool {
         services
     }
 
+    pub(in crate::runtime) fn connected_requests(
+        &self,
+        primary: &BackendOwner,
+    ) -> Vec<BackendRequests> {
+        let mut entries = Vec::new();
+        if let Some(service) = &self.primary_cached.service
+            && let Ok(control) = primary.control()
+            && control.client().closed_reason().is_none()
+        {
+            entries.push(BackendRequests {
+                backend: service.backend.clone(),
+                requests: control.client().requests().clone(),
+            });
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && let Some(owner) = &sec.owner
+                && let Ok(control) = owner.control()
+                && control.client().closed_reason().is_none()
+                && !entries.iter().any(|entry| entry.backend == service.backend)
+            {
+                entries.push(BackendRequests {
+                    backend: service.backend.clone(),
+                    requests: control.client().requests().clone(),
+                });
+            }
+        }
+        entries
+    }
+
+    pub(in crate::runtime) fn surface_capable_requests(
+        &self,
+        primary: &BackendOwner,
+    ) -> Vec<(BackendId, Arc<Requests>)> {
+        let mut entries = Vec::new();
+        if primary.supports_surface_sync()
+            && let Some(service) = &self.primary_cached.service
+            && let Ok(control) = primary.control()
+            && control.client().closed_reason().is_none()
+        {
+            entries.push((service.backend.clone(), control.client().requests().clone()));
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && let Some(owner) = &sec.owner
+                && owner.supports_surface_sync()
+                && let Ok(control) = owner.control()
+                && control.client().closed_reason().is_none()
+                && !entries
+                    .iter()
+                    .any(|(backend, _)| backend == &service.backend)
+            {
+                entries.push((service.backend.clone(), control.client().requests().clone()));
+            }
+        }
+        entries
+    }
+
     pub(in crate::runtime) fn projects_for_backend<'a>(
         &'a self,
         backend: &BackendId,
@@ -1225,10 +1463,7 @@ impl DaemonPool {
         }) else {
             return false;
         };
-        let Some(service) = &sec.cached.service else {
-            return false;
-        };
-        model.registry_service = Some(service.clone());
+        model.registry_service = sec.cached.service.clone();
         model.registry_version = sec.cached.version.clone();
         model.projects = sec.cached.projects.clone();
         model.workspaces = sec.cached.workspaces.clone();

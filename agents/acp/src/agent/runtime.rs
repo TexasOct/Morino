@@ -1,31 +1,48 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
+use agent_client_protocol::{
+    AcpAgentConfig,
+    v1::schema::{self, ImageContent, SessionConfigOption, StopReason},
+};
 use octarium_agent_protocol::{
-    AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentLaunchRequest,
-    AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
-    AgentStopOutcome, AgentWake, Capability, ClearedQueue, ExtensionReply, HistoryAnchor,
-    ModelIdentity, NativeSessionIdentity, PromptDelivery, QueueCustody, QueueDispatchGate,
-    QueueDispatchHold, QueueDispatchPolicy, Receipt, ResponsePayload, Selection, SessionIntent,
-    SessionOperation, SessionRecoverySupport, SessionSelection, ThinkingLevel,
+    AgentCapabilities, AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent,
+    AgentLaunchRequest, AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult,
+    AgentStatus, AgentStopOutcome, AgentWake, Capability, ClearedQueue, ExtensionReply,
+    HistoryAnchor, ModelIdentity, NativeSessionIdentity, PromptDelivery, QueueCustody,
+    QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt, ResponsePayload, Selection,
+    SessionIntent, SessionOperation, SessionRecoverySupport, SessionSelection, ThinkingLevel,
     observation::{ObservationOrigin, ObservationProducer},
+    process_host::ProcessHost,
 };
 use octarium_domain::{
     SessionId,
     session::{
+        PromptImage,
         event::SessionEvent,
         history::{HistoryBatch, SessionEntry},
+        permission::{PermissionConsumer, PermissionRequest},
+        prompt::CommandTarget,
         queue::{QueuePauseReason, QueueState},
         settings::SessionOptionChange,
+        usage::UsageSnapshot,
     },
 };
 use octarium_logging::LogContext;
+use tokio::runtime::Handle;
 
-use crate::{AcpStream, ConfigurationError, ConnectionError, Event, SessionOptions, StreamEvent};
-use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
+use super::{
+    catalog::Catalog,
+    controls::Controls,
+    inputs::{INPUTS, Inputs, Pending},
+};
+use crate::{
+    AcpStream, ConfigurationError, ConnectionError, Event, SessionOptions, StreamError,
+    StreamEvent, storage::Store,
+};
 
 const CAPACITY: usize = 4096;
 const LAUNCH_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -36,16 +53,16 @@ const DRAIN_HEADROOM: usize = 64;
 
 /// One conversation owns its ACP process, source and terminal drain.
 pub(super) struct SessionHost {
-    catalog: super::catalog::Catalog,
-    runtime: Option<tokio::runtime::Handle>,
-    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    catalog: Catalog,
+    runtime: Option<Handle>,
+    process_host: Option<Arc<dyn ProcessHost>>,
     run: Option<Run>,
     retired: Option<AgentStopOutcome>,
     retained_native: Option<(SessionId, NativeSessionIdentity)>,
     next_generation: u64,
     wake: Option<AgentWake>,
     identity: Option<(SessionId, LogContext)>,
-    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    permission_consumer: PermissionConsumer,
 }
 struct Run {
     local: SessionId,
@@ -54,18 +71,18 @@ struct Run {
     stream: AcpStream,
     producer: ObservationProducer,
     queue: VecDeque<AgentEnvelope>,
-    history: crate::storage::Store,
+    history: Store,
     history_failed: bool,
     history_leaf: Option<String>,
-    history_usage: Option<octarium_domain::session::usage::UsageSnapshot>,
+    history_usage: Option<UsageSnapshot>,
     /// Immutable Load-seeded IDs. The first accepted snapshot/input closes this
     /// one-way window; later imported continuations are ordinary replacements.
-    bootstrap_history: Option<std::collections::HashSet<String>>,
+    bootstrap_history: Option<HashSet<String>>,
     streaming: bool,
     stopping: bool,
     exited: bool,
     receipt: u64,
-    controls: super::controls::Controls,
+    controls: Controls,
     configuration: Option<(u64, Receipt, SessionOperation)>,
     pending_auto_approve: Option<u64>,
     /// Model/thinking and explicit options the launch asked for, applied after
@@ -83,10 +100,10 @@ struct Run {
     launch_auto_approve: Option<bool>,
     launch_failure: Option<String>,
     mode_confirmation: Option<(u64, u64)>,
-    permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
-    decisions: std::collections::HashMap<u64, Receipt>,
+    permissions: Vec<PermissionRequest>,
+    decisions: HashMap<u64, Receipt>,
     abort_response: Option<(usize, AgentEnvelope)>,
-    inputs: super::queue::Inputs,
+    inputs: Inputs,
     active: Option<u64>,
     cancel_state: Option<TurnCancelState>,
     custody: usize,
@@ -409,7 +426,7 @@ impl Run {
     /// Adopt one authoritative configuration snapshot and publish its selection.
     fn adopt_configuration(
         &mut self,
-        options: Vec<acp::SessionConfigOption>,
+        options: Vec<SessionConfigOption>,
         enable_auto_approve: bool,
     ) {
         let revision = self.controls.facts().revision;
@@ -544,7 +561,7 @@ impl Run {
                         self.emit(AgentEvent::Session(retired));
                         self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
                     }
-                    if matches!(update.update, acp::SessionUpdate::ConfigOptionUpdate(_))
+                    if matches!(update.update, schema::SessionUpdate::ConfigOptionUpdate(_))
                         && self
                             .launch_update
                             .as_ref()
@@ -700,13 +717,13 @@ impl Run {
                         );
                         self.active = None;
                         match result {
-                            Ok(response) if response.stop_reason == acp::StopReason::EndTurn => {
+                            Ok(response) if response.stop_reason == StopReason::EndTurn => {
                                 if was_cancelling {
                                     self.cancel_state =
                                         Some(TurnCancelState::TurnCompleted { receipt: id });
                                 }
                             }
-                            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
+                            Ok(response) if response.stop_reason == StopReason::Cancelled => {
                                 self.cancel_state =
                                     Some(TurnCancelState::TurnCancelled { receipt: id });
                                 self.pause_inputs(QueuePauseReason::Cancelled);
@@ -852,8 +869,8 @@ impl Run {
     fn prompt_content(
         &self,
         text: &str,
-        images: &[octarium_domain::session::PromptImage],
-    ) -> Result<(Vec<acp::ContentBlock>, Vec<acp::ContentBlock>), AgentCommandError> {
+        images: &[PromptImage],
+    ) -> Result<(Vec<schema::ContentBlock>, Vec<schema::ContentBlock>), AgentCommandError> {
         use octarium_domain::session::prompt::targeted_command;
         if text.trim().is_empty() && images.is_empty() {
             return Err(AgentCommandError::InvalidCommand);
@@ -868,7 +885,7 @@ impl Run {
         let wire_text = if let Some(target) =
             targeted_command(text).map_err(|_| AgentCommandError::InvalidCommand)?
         {
-            if target.target() != octarium_domain::session::prompt::CommandTarget::Agent {
+            if target.target() != CommandTarget::Agent {
                 return Err(AgentCommandError::InvalidCommand);
             }
             let inventory = self.controls.commands();
@@ -887,22 +904,22 @@ impl Run {
         } else {
             text.to_owned()
         };
-        let mut original = vec![acp::ContentBlock::Text(acp::TextContent::new(text))];
+        let mut original = vec![schema::ContentBlock::Text(schema::TextContent::new(text))];
         original.extend(images.iter().map(|image| {
-            acp::ContentBlock::Image(acp::ImageContent::new(
+            schema::ContentBlock::Image(ImageContent::new(
                 image.data.to_string(),
                 image.mime_type.clone(),
             ))
         }));
         let mut wire = original.clone();
-        wire[0] = acp::ContentBlock::Text(acp::TextContent::new(wire_text));
+        wire[0] = schema::ContentBlock::Text(schema::TextContent::new(wire_text));
         Ok((wire, original))
     }
 
     fn enqueue(
         &mut self,
         text: String,
-        images: Vec<octarium_domain::session::PromptImage>,
+        images: Vec<PromptImage>,
         revision: u64,
         original: Option<&Receipt>,
     ) -> Result<Receipt, AgentCommandError> {
@@ -917,7 +934,7 @@ impl Run {
         self.receipt += 1;
         let receipt = Receipt::new(format!("acp-{}-{}", self.generation, self.receipt));
         self.inputs.push(
-            super::queue::Pending::new(receipt.clone(), text, images, revision),
+            Pending::new(receipt.clone(), text, images, revision),
             original,
             &self.local,
         )?;
@@ -1063,10 +1080,10 @@ impl Run {
 impl SessionHost {
     #[cfg(test)]
     pub(super) fn new(product: super::Product, config: AcpAgentConfig) -> Self {
-        let catalog = super::catalog::Catalog::new(product, config.clone());
+        let catalog = Catalog::new(product, config.clone());
         Self::with_catalog(config, catalog)
     }
-    pub(super) fn with_catalog(_config: AcpAgentConfig, catalog: super::catalog::Catalog) -> Self {
+    pub(super) fn with_catalog(_config: AcpAgentConfig, catalog: Catalog) -> Self {
         Self {
             catalog,
             runtime: None,
@@ -1081,15 +1098,12 @@ impl SessionHost {
         }
     }
 
-    pub(super) fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+    pub(super) fn with_runtime(mut self, runtime: Handle) -> Self {
         self.runtime = Some(runtime);
         self
     }
 
-    pub(super) fn with_process_host(
-        mut self,
-        process_host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
-    ) -> Self {
+    pub(super) fn with_process_host(mut self, process_host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(process_host);
         self
     }
@@ -1143,7 +1157,7 @@ impl SessionHost {
                         detail: "ACP resume workspace changed".into(),
                     });
                 }
-                Ok((workspace, acp::SessionId::new(remote)))
+                Ok((workspace, schema::SessionId::new(remote)))
             })
             .transpose()?;
         if let Some((local, native)) = &self.retained_native
@@ -1222,32 +1236,30 @@ impl SessionHost {
                 _ => {}
             }
             match error {
-                crate::StreamError::Connection(ConnectionError::InvalidWorkspace) => {
+                StreamError::Connection(ConnectionError::InvalidWorkspace) => {
                     AgentStartError::InvalidResume {
                         detail: ConnectionError::InvalidWorkspace.to_string(),
                     }
                 }
-                crate::StreamError::Connection(ConnectionError::StartupTimeout) => {
+                StreamError::Connection(ConnectionError::StartupTimeout) => {
                     AgentStartError::Transport {
                         detail: ConnectionError::StartupTimeout.to_string(),
                         phase: "acp_initialize",
                         reason: "timeout",
                     }
                 }
-                crate::StreamError::Connection(ConnectionError::Backpressure) => {
+                StreamError::Connection(ConnectionError::Backpressure) => {
                     AgentStartError::Transport {
                         detail: ConnectionError::Backpressure.to_string(),
                         phase: "acp_initialize",
                         reason: "backpressure",
                     }
                 }
-                crate::StreamError::Connection(ConnectionError::Closed) => {
-                    AgentStartError::Transport {
-                        detail: ConnectionError::Closed.to_string(),
-                        phase: "acp_initialize",
-                        reason: "transport_closed",
-                    }
-                }
+                StreamError::Connection(ConnectionError::Closed) => AgentStartError::Transport {
+                    detail: ConnectionError::Closed.to_string(),
+                    phase: "acp_initialize",
+                    reason: "transport_closed",
+                },
                 other => AgentStartError::Transport {
                     detail: other.to_string(),
                     phase: "acp_initialize",
@@ -1272,7 +1284,7 @@ impl SessionHost {
             });
         }
         let history = stream.take_history();
-        let retained_history = crate::storage::Store::default();
+        let retained_history = Store::default();
         retained_history
             .put_entries(&history.entries)
             .map_err(|detail| AgentStartError::Transport {
@@ -1302,7 +1314,7 @@ impl SessionHost {
             stopping: false,
             exited: false,
             receipt: 0,
-            controls: super::controls::Controls::new(self.catalog.product_key())
+            controls: Controls::new(self.catalog.product_key())
                 .with_auto_approve(self.catalog.auto_approve_mode()),
             configuration: None,
             pending_auto_approve: None,
@@ -1314,10 +1326,10 @@ impl SessionHost {
             launch_failure: None,
             mode_confirmation: None,
             permissions: Vec::new(),
-            decisions: std::collections::HashMap::new(),
+            decisions: HashMap::new(),
             abort_response: None,
             inputs: {
-                let mut inputs = super::queue::Inputs::default();
+                let mut inputs = Inputs::default();
                 inputs.set_wake(self.wake.clone());
                 inputs
             },
@@ -1405,10 +1417,7 @@ impl SessionHost {
 }
 
 impl AgentRuntimeHost for SessionHost {
-    fn set_permission_consumer(
-        &mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
+    fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
         self.permission_consumer = consumer;
     }
     fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
@@ -1546,7 +1555,7 @@ impl AgentRuntimeHost for SessionHost {
                 capacity: CAPACITY,
             });
         }
-        intent.validate_command_target(octarium_agent_protocol::AgentCapabilities::full())?;
+        intent.validate_command_target(AgentCapabilities::full())?;
         let operation = intent.operation();
         run.receipt += 1;
         let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
@@ -1897,7 +1906,7 @@ impl AgentRuntimeHost for SessionHost {
                 // commitment, even if the final source used all headroom.
                 events.extend(run.queue.drain(..));
                 if drained {
-                    for _ in 0..super::queue::INPUTS {
+                    for _ in 0..INPUTS {
                         if !run.dispatch_next() {
                             break;
                         }
@@ -2062,18 +2071,18 @@ fn command_error(error: ConnectionError, session: &SessionId) -> AgentCommandErr
     }
 }
 
-fn stream_prompt_error(error: crate::StreamError, session: &SessionId) -> AgentCommandError {
+fn stream_prompt_error(error: StreamError, session: &SessionId) -> AgentCommandError {
     match error {
-        crate::StreamError::Connection(conn) => command_error(conn, session),
-        crate::StreamError::Busy => AgentCommandError::Rejected {
+        StreamError::Connection(conn) => command_error(conn, session),
+        StreamError::Busy => AgentCommandError::Rejected {
             code: Some("acp_prompt_refused".into()),
             message: "ACP stream already has an active prompt".into(),
         },
-        crate::StreamError::Capacity => AgentCommandError::Rejected {
+        StreamError::Capacity => AgentCommandError::Rejected {
             code: Some("acp_prompt_refused".into()),
             message: "ACP prompt exceeds maximum payload size".into(),
         },
-        crate::StreamError::InvalidContent => AgentCommandError::Rejected {
+        StreamError::InvalidContent => AgentCommandError::Rejected {
             code: Some("acp_prompt_refused".into()),
             message: "ACP prompt contains invalid content".into(),
         },
@@ -2086,7 +2095,10 @@ fn stream_prompt_error(error: crate::StreamError, session: &SessionId) -> AgentC
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     use agent_client_protocol::AcpAgentConfig;
     use octarium_agent_protocol::{
@@ -2104,8 +2116,10 @@ mod tests {
             queue::QueuePauseReason,
         },
     };
+    use serde_json::Value;
 
     use super::*;
+    use crate::{agent::TEST_PRODUCT, storage::Store};
 
     #[test]
     fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
@@ -2114,7 +2128,7 @@ mod tests {
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
             "cancel".into(),
         ]);
-        let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
+        let mut host = SessionHost::new(TEST_PRODUCT, config);
         let session = SessionId::new("saturated-runtime");
         host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
             .unwrap();
@@ -2163,7 +2177,7 @@ mod tests {
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
             "complete".into(),
         ]);
-        let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
+        let mut host = SessionHost::new(TEST_PRODUCT, config);
         let session = SessionId::new("retired-leaf");
         host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
             .unwrap();
@@ -2218,17 +2232,17 @@ mod tests {
 
     #[test]
     fn retained_history_spills_large_normalized_content_without_a_session_lifetime_limit() {
-        let store = crate::storage::Store::default();
+        let store = Store::default();
         for index in 0..5 {
             let id = format!("large-{index}");
             let mut message = NormalizedMessage::new(
                 MessageRole::Assistant,
                 vec![ContentBlock::Text("x".repeat(2 * 1024 * 1024))],
-                serde_json::Value::Null,
+                Value::Null,
             );
             message.source_entry_id = Some(id.clone());
             let entry = SessionEntry {
-                meta: EntryMeta::new(Some(id.clone()), None, None, serde_json::Value::Null),
+                meta: EntryMeta::new(Some(id.clone()), None, None, Value::Null),
                 kind: SessionEntryKind::Message(message),
             };
             store.put_entry(&entry).unwrap();
@@ -2294,9 +2308,6 @@ mod tests {
     fn abort_tracks_cancel_dispatched_until_prompt_finished_or_disconnect() {
         use super::{SessionHost, TurnCancelState};
         use crate::agent::{Catalog, KEY, Product};
-        use octarium_agent_protocol::{
-            AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
-        };
 
         let dir = tempfile::tempdir().unwrap();
         let script = format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR"));
@@ -2310,7 +2321,7 @@ mod tests {
         // 1. Streaming cancel tracks CancelDispatched -> TurnCancelled and resets on next prompt.
         let mut host = SessionHost::with_catalog(cfg("cancel-streaming"), catalog);
         let (tx, rx) = std::sync::mpsc::channel();
-        host.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+        host.set_event_ready_wake(Some(Arc::new(move || {
             let _ = tx.send(());
         })));
         let local = SessionId::new("acp-cancel-state");
@@ -2372,7 +2383,7 @@ mod tests {
         );
         let mut disc_host = SessionHost::with_catalog(cfg("cancel-disconnect"), catalog_disc);
         let (tx2, rx2) = std::sync::mpsc::channel();
-        disc_host.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+        disc_host.set_event_ready_wake(Some(Arc::new(move || {
             let _ = tx2.send(());
         })));
         let local2 = SessionId::new("acp-cancel-disconnect");
@@ -2403,27 +2414,31 @@ mod tests {
         }
         assert!(all.iter().any(|e| matches!(
             &e.kind,
-            AgentEvent::Diagnostic(octarium_agent_protocol::AgentDiagnostic::Advisory { code, .. })
+            AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. })
                 if code == "acp_cancellation_unknown"
         )));
     }
 
     mod queue {
-        use super::*;
+        use super::{super::super::inputs::INPUTS, *};
+        use crate::agent::{KEY, TEST_PRODUCT};
 
         mod bootstrap {
+            use serde_json::Value;
+
             use super::*;
+            use crate::storage::Store;
 
             fn entry(id: &str, text: &str) -> SessionEntry {
                 let mut message = NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text(text.into())],
-                    serde_json::Value::Null,
+                    Value::Null,
                 );
                 message.source_entry_id = Some(id.into());
                 message.producer_message_id = Some(id.into());
                 SessionEntry {
-                    meta: EntryMeta::new(Some(id.into()), None, None, serde_json::Value::Null),
+                    meta: EntryMeta::new(Some(id.into()), None, None, Value::Null),
                     kind: SessionEntryKind::Message(message),
                 }
             }
@@ -2440,7 +2455,7 @@ mod tests {
                     let (mut host, session, _directory) = host("complete");
                     let seed = entry("seed", "loaded");
                     let run = host.run.as_mut().unwrap();
-                    run.history = crate::storage::Store::default();
+                    run.history = Store::default();
                     run.history.put_entry(&seed).unwrap();
                     run.history_leaf = seed.meta.id.clone();
                     run.bootstrap_history = Some(["seed".to_owned()].into_iter().collect());
@@ -2546,6 +2561,8 @@ mod tests {
         }
 
         mod storage_failure {
+            use serde_json::Value;
+
             use super::*;
 
             #[test]
@@ -2566,16 +2583,11 @@ mod tests {
                     let mut message = NormalizedMessage::new(
                         MessageRole::Assistant,
                         vec![ContentBlock::Text("changed".into())],
-                        serde_json::Value::Null,
+                        Value::Null,
                     );
                     message.source_entry_id = Some("broken".into());
                     let entry = SessionEntry {
-                        meta: EntryMeta::new(
-                            Some("broken".into()),
-                            None,
-                            None,
-                            serde_json::Value::Null,
-                        ),
+                        meta: EntryMeta::new(Some("broken".into()), None, None, Value::Null),
                         kind: SessionEntryKind::Message(message),
                     };
                     run.retain_history_entry(entry, false);
@@ -2615,7 +2627,7 @@ mod tests {
                 let mut repaired = NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text("readable again".into())],
-                    serde_json::Value::Null,
+                    Value::Null,
                 );
                 repaired.source_entry_id = Some("broken".into());
                 host.run
@@ -2623,12 +2635,7 @@ mod tests {
                     .unwrap()
                     .history
                     .put_entry(&SessionEntry {
-                        meta: EntryMeta::new(
-                            Some("broken".into()),
-                            None,
-                            None,
-                            serde_json::Value::Null,
-                        ),
+                        meta: EntryMeta::new(Some("broken".into()), None, None, Value::Null),
                         kind: SessionEntryKind::Message(repaired),
                     })
                     .unwrap();
@@ -2657,7 +2664,7 @@ mod tests {
                 format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
                 mode.into(),
             ]);
-            let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
+            let mut host = SessionHost::new(TEST_PRODUCT, config);
             let session = SessionId::new("fifo-runtime");
             host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
                 .unwrap();
@@ -2959,7 +2966,7 @@ mod tests {
                     .send(
                         &session,
                         SessionIntent::SetModel {
-                            model: ModelIdentity::new(crate::agent::KEY, "model-a"),
+                            model: ModelIdentity::new(KEY, "model-a"),
                         },
                     )
                     .unwrap();
@@ -3006,7 +3013,7 @@ mod tests {
         #[test]
         fn capacity_refuses_new_payload_and_joined_custody_waits_for_semantic_poll_boundary() {
             let (mut host, session, _directory) = host("complete");
-            for index in 0..super::super::super::queue::INPUTS {
+            for index in 0..INPUTS {
                 host.send(
                     &session,
                     prompt(&format!("queued-{index}"), PromptDelivery::FollowUp),
@@ -3037,7 +3044,10 @@ mod tests {
     }
 
     mod usage {
+        use octarium_domain::session::usage::UsageSnapshot;
+
         use super::*;
+        use crate::agent::{KEY, TEST_PRODUCT};
 
         fn until(
             host: &mut SessionHost,
@@ -3054,9 +3064,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
-        fn observations(
-            events: &[AgentEnvelope],
-        ) -> Vec<&octarium_domain::session::usage::UsageSnapshot> {
+        fn observations(events: &[AgentEnvelope]) -> Vec<&UsageSnapshot> {
             events
                 .iter()
                 .filter_map(|event| match &event.kind {
@@ -3073,7 +3081,7 @@ mod tests {
                 format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
                 "usage-settings".into(),
             ]);
-            let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
+            let mut host = SessionHost::new(TEST_PRODUCT, config);
             let session = SessionId::new("usage-runtime");
             host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
                 .unwrap();
@@ -3091,7 +3099,7 @@ mod tests {
                 .send(
                     &session,
                     SessionIntent::SetModel {
-                        model: ModelIdentity::new(crate::agent::KEY, "model-b"),
+                        model: ModelIdentity::new(KEY, "model-b"),
                     },
                 )
                 .unwrap();
@@ -3106,7 +3114,7 @@ mod tests {
                 .send(
                     &session,
                     SessionIntent::SetModel {
-                        model: ModelIdentity::new(crate::agent::KEY, "model-a"),
+                        model: ModelIdentity::new(KEY, "model-a"),
                     },
                 )
                 .unwrap();

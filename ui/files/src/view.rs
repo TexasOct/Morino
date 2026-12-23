@@ -5,7 +5,15 @@
 //! own signal, so tracked and untracked reads keep the App's semantics. Every
 //! action that leaves this feature — opening a file (which navigates), the
 //! connection's admission of an intent — is a closure the App injects.
+use std::{cell::RefCell, rc::Rc};
+
 use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::{I18n, message::UiText};
+use octarium_ui_kit::design::FeedbackLevel;
+use octarium_ui_surface::plugin::{
+    FailureDisposition, LinkPhase, RequestKind, evaluate_error_text,
+};
 
 use crate::browser::FilesView;
 
@@ -13,35 +21,30 @@ pub mod editor;
 pub mod files;
 pub mod new_file;
 
-pub type FileCopy =
-    nsh_core::prelude::ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
+pub type FileCopy = nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>;
 
 /// Host-owned global notification delivery for immediate file action refusals.
 /// The refusal keeps its authored text, so the host renders it in the locale
 /// current at display time rather than the one that was active at refusal.
 #[derive(Clone)]
-pub struct FilesFeedback(
-    pub std::rc::Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_kit::design::FeedbackLevel)>,
-);
+pub struct FilesFeedback(pub Rc<dyn Fn(UiText, FeedbackLevel)>);
 
 /// Host-owned link lifecycle state for silent reconnect handling in Files views.
 #[derive(Clone, Copy)]
-pub struct FilesLinkState(pub nsh_core::prelude::Memo<octarium_ui_surface::plugin::LinkPhase>);
+pub struct FilesLinkState(pub nsh_core::prelude::Memo<LinkPhase>);
 
 /// Host-owned reconnect wake callback triggered on silent or blocking link failures.
 #[derive(Clone)]
-pub struct FilesReconnect(pub std::rc::Rc<dyn Fn()>);
+pub struct FilesReconnect(pub Rc<dyn Fn()>);
 
 /// Route retained failures through the host without mounting a notice row.
 fn observe_error(read: impl Fn() -> Option<String> + 'static) {
     use nsh_core::prelude::*;
-    use octarium_ui_surface::plugin::{
-        FailureDisposition, LinkPhase, RequestKind, evaluate_error_text,
-    };
+
     let notify = use_context::<FilesFeedback>();
     let link_state = use_context::<FilesLinkState>();
     let reconnect = use_context::<FilesReconnect>();
-    let last = std::cell::RefCell::new(None);
+    let last = RefCell::new(None);
     effect(move || {
         let next = read().filter(|error| !error.is_empty());
         if *last.borrow() != next {
@@ -60,10 +63,10 @@ fn observe_error(read: impl Fn() -> Option<String> + 'static) {
                         if let Some(reconnect) = &reconnect {
                             (reconnect.0)();
                         }
-                        (notify.0)(text, octarium_ui_kit::design::FeedbackLevel::Error);
+                        (notify.0)(text, FeedbackLevel::Error);
                     }
                     FailureDisposition::Notify(text) => {
-                        (notify.0)(text, octarium_ui_kit::design::FeedbackLevel::Error);
+                        (notify.0)(text, FeedbackLevel::Error);
                     }
                 }
             }
@@ -72,15 +75,15 @@ fn observe_error(read: impl Fn() -> Option<String> + 'static) {
     });
 }
 
-fn observe_error_text(read: impl Fn() -> Option<octarium_i18n::message::UiText> + 'static) {
+fn observe_error_text(read: impl Fn() -> Option<UiText> + 'static) {
     use nsh_core::prelude::*;
     let notify = use_context::<FilesFeedback>();
-    let last = std::cell::RefCell::new(None);
+    let last = RefCell::new(None);
     effect(move || {
         let next = read();
         if *last.borrow() != next {
             if let (Some(notify), Some(error)) = (&notify, &next) {
-                (notify.0)(error.clone(), octarium_ui_kit::design::FeedbackLevel::Error);
+                (notify.0)(error.clone(), FeedbackLevel::Error);
             }
             *last.borrow_mut() = next;
         }
@@ -98,7 +101,7 @@ pub struct FilesModel {
     pub selected: Option<WorkspaceKey>,
     pub files: FilesView,
     /// The selected workspace's active canonical file, when published.
-    pub active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
+    pub active_file: Option<WorkspaceFileId>,
     /// File-input composition pin.
     pub composing: bool,
 }
@@ -120,7 +123,7 @@ impl FilesModel {
         &self.files
     }
 
-    pub fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
+    pub fn active_file(&self) -> Option<&WorkspaceFileId> {
         self.active_file.as_ref()
     }
 

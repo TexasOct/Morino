@@ -1,6 +1,9 @@
 //! Trusted, one-attempt reserved-prompt transport. No startup or native-ACK claim.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, TryRecvError},
+};
 
 use octarium_agent_protocol::{PromptDelivery, SessionIntent};
 use octarium_api::{
@@ -8,10 +11,13 @@ use octarium_api::{
     identity::RuntimeLease,
     workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings},
 };
+use octarium_domain::SessionId;
 use octarium_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
 
-use super::{ProducerGuard, ProducerResult, RuntimeAdapter, RuntimeDispatchOwner, RuntimeService};
-use crate::{domain::SessionId, resource::settings::SessionSettings, runtime::RuntimeStatus};
+use super::{
+    AgentRuntimeHost, ProducerGuard, ProducerResult, RuntimeDispatchOwner, RuntimeService,
+};
+use crate::{resource::settings::SessionSettings, runtime::AgentStatus};
 
 const MAX_DISPATCH_JOBS: usize = 64;
 
@@ -66,7 +72,7 @@ pub(super) struct DispatchDelivery {
 struct DispatchProducer {
     producer: Option<ProducerGuard>,
     completion: mpsc::Sender<ProducerResult<DispatchDelivery>>,
-    wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DispatchProducer {
@@ -106,7 +112,7 @@ impl Drop for DispatchProducer {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Mirrors the SAME retained resource's settled, correlated settings. This
     /// trusted composition seam must not be fed reservation values or local
     /// chooser/startup intent. A changed/uncertain context withdraws pending work
@@ -241,7 +247,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let result = match runtime_guard.as_mut() {
                 None => Err(BackendError::new(ErrorCode::WorkerFailed, "dispatch runtime is poisoned")),
                 Some(runtime) => winner.with_current_member_recording(lease.clone(), |record| {
-                    if record.destination != lease.session || !matches!(runtime.status(&lease.session.session), RuntimeStatus::Running { generation } if generation == lease.generation) {
+                    if record.destination != lease.session || !matches!(runtime.status(&lease.session.session), AgentStatus::Running { generation } if generation == lease.generation) {
                         return Err(BackendError::new(ErrorCode::StaleGeneration, "original reserved runtime changed"));
                     }
                     permit.commit(|| runtime.send(&lease.session.session, command))

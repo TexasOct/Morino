@@ -501,17 +501,21 @@ mod tests {
     };
 
     use octarium_api::{
-        Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
-        ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
-        SessionHistoryPage, SessionKey, SnapshotSubscription, Wake,
+        Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
+        CommandResult, ErrorCode, LocalLifetimePolicy, MessageKey, Query, QueryResult,
+        RequestHandle, RequestId, ServiceId, SessionHistoryPage, SessionKey, SnapshotSubscription,
+        Wake, WorkspaceKey,
         identity::ResourceKey,
         requests::{AdmittedRequest, RequestQueue, RequestReceiver},
-        snapshots::SessionSnapshot,
+        snapshots::{ReadingWindow, SessionSnapshot},
     };
     use octarium_domain::{
-        SessionId,
+        SessionId, TimelineItem,
         session::{
-            history::{EntryMeta, SessionEntry, SessionEntryKind},
+            history::{
+                CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntry,
+                SessionEntryKind,
+            },
             message::{ContentBlock, MessageRole, NormalizedMessage},
         },
         workspace::WorkspaceId,
@@ -565,11 +569,11 @@ mod tests {
 
     fn identity() -> (ServiceId, SessionKey) {
         let service = ServiceId {
-            backend: octarium_api::BackendId::parse("paging").unwrap(),
+            backend: BackendId::parse("paging").unwrap(),
             epoch: 1,
         };
         let key = SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: service.backend.clone(),
                 workspace: WorkspaceId::parse("workspace").unwrap(),
             },
@@ -580,11 +584,11 @@ mod tests {
 
     fn secret_identity() -> (ServiceId, SessionKey) {
         let service = ServiceId {
-            backend: octarium_api::BackendId::parse("SECRET-backend").unwrap(),
+            backend: BackendId::parse("SECRET-backend").unwrap(),
             epoch: 1,
         };
         let key = SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: service.backend.clone(),
                 workspace: WorkspaceId::parse("SECRET-workspace").unwrap(),
             },
@@ -606,7 +610,7 @@ mod tests {
             None,
             json!({"id": id}),
         );
-        meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
+        meta.canonical_kind = CanonicalEntryKind::Message;
         SessionEntry {
             meta,
             kind: SessionEntryKind::Message(message),
@@ -798,8 +802,7 @@ mod tests {
         let SessionEntryKind::Message(message) = root.kind else {
             unreachable!();
         };
-        snapshot.conversation.timeline =
-            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
         snapshot.conversation.history_entries = vec![root.meta];
         snapshot.conversation.leaf_id = Some("visible-root".into());
 
@@ -823,8 +826,7 @@ mod tests {
         let SessionEntryKind::Message(message) = oldest.kind else {
             unreachable!();
         };
-        snapshot.conversation.timeline =
-            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
         snapshot.conversation.history_entries = vec![oldest.meta];
         snapshot.conversation.leaf_id = Some("first-retained".into());
 
@@ -2108,7 +2110,7 @@ mod tests {
         assert!(pager.poll(&key));
 
         let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
-        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries: 3,
         });
@@ -2288,7 +2290,7 @@ mod tests {
         assert!(pager.poll(key));
 
         let mut snapshot = crate::controller::drafts::composer::test_snapshot(key);
-        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries: 3,
         });
@@ -2402,7 +2404,7 @@ mod tests {
 
         let windowed = |leaf: &str, parent: &str, start: u64| {
             let mut snapshot = paging_snapshot(&key);
-            snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            snapshot.reading_window = Some(ReadingWindow {
                 timeline_start: start,
                 omitted_entries: start,
             });
@@ -2410,8 +2412,7 @@ mod tests {
             let SessionEntryKind::Message(message) = tail.kind else {
                 unreachable!();
             };
-            snapshot.conversation.timeline =
-                vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+            snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
             snapshot.conversation.history_entries = vec![tail.meta];
             snapshot.conversation.leaf_id = Some(leaf.into());
             snapshot
@@ -2476,7 +2477,7 @@ mod tests {
         // The pane was shorter than its viewport once, so the old autofill admitted
         // an upward page. That install is what used to be re-fetched forever.
         let mut first = paging_snapshot(&key);
-        first.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        first.reading_window = Some(ReadingWindow {
             timeline_start: 1,
             omitted_entries: 1,
         });
@@ -2484,9 +2485,7 @@ mod tests {
         let SessionEntryKind::Message(opening_message) = opening.kind else {
             unreachable!();
         };
-        first.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(
-            opening_message,
-        )];
+        first.conversation.timeline = vec![TimelineItem::HistoryMessage(opening_message)];
         first.conversation.history_entries = vec![opening.meta];
         first.conversation.leaf_id = Some("pane-fill".into());
         pager.project(&key, &service, &first).unwrap();
@@ -2508,7 +2507,7 @@ mod tests {
         for index in 0..24u32 {
             let id = format!("item-{index}");
             let mut snapshot = paging_snapshot(&key);
-            snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            snapshot.reading_window = Some(ReadingWindow {
                 timeline_start: 1 + u64::from(index),
                 omitted_entries: 1 + u64::from(index),
             });
@@ -2516,8 +2515,7 @@ mod tests {
             let SessionEntryKind::Message(message) = item.kind else {
                 unreachable!();
             };
-            snapshot.conversation.timeline =
-                vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+            snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
             snapshot.conversation.history_entries = vec![item.meta];
             snapshot.conversation.leaf_id = Some(id.clone());
 
@@ -2559,7 +2557,7 @@ mod tests {
         let mut pager = HistoryPager::default();
 
         let mut tail = paging_snapshot(&key);
-        tail.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        tail.reading_window = Some(ReadingWindow {
             timeline_start: 2,
             omitted_entries: 2,
         });
@@ -2567,7 +2565,7 @@ mod tests {
         let SessionEntryKind::Message(message) = leaf.kind else {
             unreachable!();
         };
-        tail.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        tail.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
         tail.conversation.history_entries = vec![leaf.meta];
         tail.conversation.leaf_id = Some("three".into());
 
@@ -2601,7 +2599,7 @@ mod tests {
     fn a_sliding_publication_without_overlap_reports_gap_until_overlap_returns() {
         let (service, key) = identity();
         let mut pager = HistoryPager::default();
-        let mut lane = super::super::PagedSession::new(key.clone(), service.clone(), 1, 7);
+        let mut lane = PagedSession::new(key.clone(), service.clone(), 1, 7);
         lane.navigation.following = false;
         lane.apply_page(page(
             &key,
@@ -2616,7 +2614,7 @@ mod tests {
         pager.sessions.insert(key.clone(), lane);
 
         let mut tail = paging_snapshot(&key);
-        tail.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        tail.reading_window = Some(ReadingWindow {
             timeline_start: 2,
             omitted_entries: 2,
         });
@@ -2624,7 +2622,7 @@ mod tests {
         let SessionEntryKind::Message(message) = three.kind else {
             unreachable!();
         };
-        tail.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        tail.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
         tail.conversation.history_entries = vec![three.meta];
         tail.conversation.leaf_id = Some("three".into());
         let (rows, _) = pager.project(&key, &service, &tail).unwrap();
@@ -2641,9 +2639,7 @@ mod tests {
         let mut next = tail.clone();
         next.transcript.sources += 1;
         next.reading_window.as_mut().unwrap().timeline_start += 1;
-        next.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(
-            message.clone(),
-        )];
+        next.conversation.timeline = vec![TimelineItem::HistoryMessage(message.clone())];
         next.conversation.history_entries = vec![four.meta.clone()];
         next.conversation.leaf_id = Some("four".into());
         pager.project(&key, &service, &next).unwrap();
@@ -2668,7 +2664,7 @@ mod tests {
                 let SessionEntryKind::Message(message) = &entry.kind else {
                     unreachable!()
                 };
-                octarium_domain::TimelineItem::HistoryMessage(message.clone())
+                TimelineItem::HistoryMessage(message.clone())
             })
             .collect();
         next.conversation.history_entries = proof.iter().map(|entry| entry.meta.clone()).collect();
@@ -2708,9 +2704,7 @@ mod tests {
                 snapshot
                     .conversation
                     .timeline
-                    .push(octarium_domain::TimelineItem::HistoryMessage(
-                        message.clone(),
-                    ));
+                    .push(TimelineItem::HistoryMessage(message.clone()));
                 snapshot
                     .conversation
                     .history_entries
@@ -2758,25 +2752,25 @@ mod tests {
                 entry(&id, parent.as_deref())
             })
             .collect();
-        let snapshot =
-            |end: usize| {
-                let mut snapshot = paging_snapshot(&key);
-                snapshot.transcript.sources = end as u64 + 1;
-                for entry in &entries[..=end] {
-                    let SessionEntryKind::Message(message) = &entry.kind else {
-                        unreachable!();
-                    };
-                    snapshot.conversation.timeline.push(
-                        octarium_domain::TimelineItem::HistoryMessage(message.clone()),
-                    );
-                    snapshot
-                        .conversation
-                        .history_entries
-                        .push(entry.meta.clone());
-                }
-                snapshot.conversation.leaf_id = entries[end].meta.id.clone();
-                snapshot.windowed(120)
-            };
+        let snapshot = |end: usize| {
+            let mut snapshot = paging_snapshot(&key);
+            snapshot.transcript.sources = end as u64 + 1;
+            for entry in &entries[..=end] {
+                let SessionEntryKind::Message(message) = &entry.kind else {
+                    unreachable!();
+                };
+                snapshot
+                    .conversation
+                    .timeline
+                    .push(TimelineItem::HistoryMessage(message.clone()));
+                snapshot
+                    .conversation
+                    .history_entries
+                    .push(entry.meta.clone());
+            }
+            snapshot.conversation.leaf_id = entries[end].meta.id.clone();
+            snapshot.windowed(120)
+        };
         pager.project(&key, &service, &snapshot(119)).unwrap();
         pager.project(&key, &service, &snapshot(239)).unwrap();
         for end in 240..360 {
@@ -2794,8 +2788,6 @@ mod tests {
 
     #[test]
     fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view() {
-        use octarium_domain::session::history::{CanonicalEntryKind, HistoryPageContinuity};
-
         for (certified, fault) in [
             (true, ""),
             (true, "uncertified sidechain"),
@@ -2837,9 +2829,10 @@ mod tests {
                 snapshot.transcript.sources = end as u64 + 1;
                 for record in &records[..=end] {
                     if let SessionEntryKind::Message(message) = &record.kind {
-                        snapshot.conversation.timeline.push(
-                            octarium_domain::TimelineItem::HistoryMessage(message.clone()),
-                        );
+                        snapshot
+                            .conversation
+                            .timeline
+                            .push(TimelineItem::HistoryMessage(message.clone()));
                     }
                     snapshot
                         .conversation
@@ -2847,7 +2840,7 @@ mod tests {
                         .push(record.meta.clone());
                 }
                 snapshot.conversation.leaf_id = records[end].meta.id.clone();
-                snapshot.read_state.latest = Some(octarium_api::MessageKey {
+                snapshot.read_state.latest = Some(MessageKey {
                     session: key.clone(),
                     source_epoch: 1,
                     native_session: key.session.clone(),
@@ -3102,8 +3095,7 @@ mod tests {
         let SessionEntryKind::Message(message) = anchor.kind else {
             unreachable!()
         };
-        snapshot.conversation.timeline =
-            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
         snapshot.conversation.history_entries = vec![anchor.meta];
 
         pager
@@ -3130,7 +3122,7 @@ mod tests {
         assert_eq!(waiting.error, None);
         assert!(waiting.has_older);
 
-        let snapshots = std::collections::HashMap::from([(key.clone(), Arc::new(snapshot))]);
+        let snapshots = HashMap::from([(key.clone(), Arc::new(snapshot))]);
         assert_eq!(
             pager.advance_retries(1, 1, Some(&handle), &snapshots),
             vec![key.clone()]

@@ -8,12 +8,13 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, FrameKind, Hello, Limits, OPERATION_BACKEND_INFO, OperationName, OperationRequest,
-    OperationResult, Outcome, PROTOCOL_VERSION, RequestId, decode_payload, deserialize, encode,
+    BackendInfo, ChannelId, ClientIdentity, Epoch, FrameKind, Hello, Limits,
+    OPERATION_BACKEND_INFO, OperationName, OperationRequest, OperationResult, Outcome,
+    PROTOCOL_VERSION, RequestId, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Transport, connect_unix, connect_with_reply_timeout};
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{
         OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
         OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, WireProjectRegistered,
@@ -21,11 +22,11 @@ use octarium_wire::{
         WireWorkspaceDefinition, WireWorkspacePoll, WireWorkspacePollRequest,
         WireWorkspaceRegistered,
     },
-    ids::WirePath,
+    ids::{WirePath, WireWorkspaceKey},
     pty::{
         OPERATION_PTY_LOOKUP, OPERATION_PTY_OPEN, OPERATION_PTY_READ, OPERATION_PTY_WRITE,
         WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyRead, WirePtySize,
-        WirePtyWrite,
+        WirePtyTarget, WirePtyWrite,
     },
 };
 use process_supervisor::{
@@ -33,11 +34,13 @@ use process_supervisor::{
     model::{EnvMode, SupervisorConfig, WorkerSpec, WorkerState},
     runtime,
 };
+use serde::Serialize;
+use serde_json::Value;
 
 struct TestClient {
     transport: Box<dyn Transport>,
     backend_id: String,
-    epoch: octarium_protocol::Epoch,
+    epoch: Epoch,
     limits: Limits,
     next_id: u32,
 }
@@ -48,9 +51,9 @@ impl TestClient {
         let transport = connect_unix(socket).expect("connect daemon socket");
         let hello = Hello {
             version: PROTOCOL_VERSION,
-            wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+            wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
             wire_schema_max: WIRE_SCHEMA_VERSION,
-            client: octarium_protocol::ClientIdentity {
+            client: ClientIdentity {
                 name: "supervised-reload-test".into(),
                 version: env!("CARGO_PKG_VERSION").into(),
             },
@@ -72,7 +75,7 @@ impl TestClient {
     fn call<R: serde::de::DeserializeOwned>(
         &mut self,
         operation: &str,
-        arguments: &impl serde::Serialize,
+        arguments: &impl Serialize,
     ) -> Result<R, String> {
         let id = self.next_id;
         self.next_id += 1;
@@ -134,10 +137,7 @@ fn wait_for_running(state_dir: &Path, socket: &Path, min_starts: u32, timeout: D
     }
 }
 
-fn acquire_workspace(
-    client: &mut TestClient,
-    workspace: &octarium_wire::ids::WireWorkspaceKey,
-) {
+fn acquire_workspace(client: &mut TestClient, workspace: &WireWorkspaceKey) {
     let mut poll: WireWorkspacePoll = client
         .call(
             OPERATION_WORKSPACE_ACQUIRE,
@@ -173,7 +173,7 @@ fn acquire_workspace(
 
 fn read_until_marker(
     client: &mut TestClient,
-    target: &octarium_wire::pty::WirePtyTarget,
+    target: &WirePtyTarget,
     mut cursor: u64,
     prefix: &str,
 ) -> (u64, String) {
@@ -248,7 +248,7 @@ fn real_morino_daemon_reload_under_process_supervisor_keeps_live_pty_shell_alive
 
     let starts1 = wait_for_running(&state_dir, &daemon_sock, 1, Duration::from_secs(15));
     let mut c1 = TestClient::connect(&daemon_sock);
-    let info1: octarium_protocol::BackendInfo = c1
+    let info1: BackendInfo = c1
         .call(OPERATION_BACKEND_INFO, &serde_json::json!({}))
         .expect("backend.info v1");
 
@@ -293,7 +293,7 @@ fn real_morino_daemon_reload_under_process_supervisor_keeps_live_pty_shell_alive
         )
         .expect("pty.open v1");
     let target1 = mapping1.target();
-    let _: serde_json::Value = c1
+    let _: Value = c1
         .call(
             OPERATION_PTY_WRITE,
             &WirePtyWrite {
@@ -323,7 +323,7 @@ fn real_morino_daemon_reload_under_process_supervisor_keeps_live_pty_shell_alive
 
     // Connect a fresh client to daemon v2 and verify the exact live shell survived!
     let mut c2 = TestClient::connect(&daemon_sock);
-    let info2: octarium_protocol::BackendInfo = c2
+    let info2: BackendInfo = c2
         .call(OPERATION_BACKEND_INFO, &serde_json::json!({}))
         .expect("backend.info v2");
     assert_ne!(
@@ -350,7 +350,7 @@ fn real_morino_daemon_reload_under_process_supervisor_keeps_live_pty_shell_alive
     );
 
     let target2 = mapping2.target();
-    let _: serde_json::Value = c2
+    let _: Value = c2
         .call(
             OPERATION_PTY_WRITE,
             &WirePtyWrite {

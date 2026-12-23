@@ -155,8 +155,7 @@ pub(super) async fn run_process_worker_async(
                     }
                 }
 
-                if graceful_deadline
-                    .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                if graceful_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
                 {
                     return kill_now_async(&mut child, sigchld.as_mut()).await;
                 }
@@ -199,8 +198,7 @@ pub(super) async fn run_process_worker_async(
                 if let Some(code) = hosted.try_exit_code() {
                     return ExitReport::Exited { code };
                 }
-                if graceful_deadline
-                    .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                if graceful_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
                 {
                     let hosted = std::sync::Arc::clone(&hosted);
                     let code = tokio::task::spawn_blocking(move || hosted.close(200))

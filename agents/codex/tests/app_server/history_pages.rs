@@ -1,3 +1,4 @@
+use octarium_codex::CodexCatalog;
 use serde_json::{Value, json};
 
 use super::*;
@@ -10,8 +11,7 @@ fn item_id(item: &str, projection: usize) -> String {
 fn history_pages_join_native_batches_and_reset_after_source_change() {
     let (root, _, _, _) = host("history-pages");
     let workspace = root.path().canonicalize().unwrap();
-    let catalog =
-        octarium_codex::CodexCatalog::new(CodexConfig::new(workspace.join("codex fixture")));
+    let catalog = CodexCatalog::new(CodexConfig::new(workspace.join("codex fixture")));
     let thread = SessionId::new("native-thread");
     let native = NativeSessionIdentity::new(
         thread,

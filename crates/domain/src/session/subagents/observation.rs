@@ -2,11 +2,14 @@
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{
-    InspectionError, InspectionMessage, MAX_RETAINED_INSPECTIONS, SubagentActivity,
-    SubagentHostStep, SubagentState,
+    ChildMessageEvidence, ChildSessionHistory, InspectionError, InspectionMessage,
+    InspectionMessageKind, MAX_RETAINED_INSPECTIONS, SubagentActivity, SubagentHostStep,
+    SubagentState,
 };
+use crate::session::history::HistoryBatch;
 
 pub const OBSERVATION_KIND: &str = "octarium.subagents.snapshot";
 pub const OBSERVATION_INSPECTION_KIND: &str = "octarium.subagents.inspect-reply";
@@ -210,13 +213,13 @@ pub enum ObservationStreamPhase {
 pub struct ObservationStreamMessage {
     /// Implementation-normalized evidence; never deserialized from source JSON.
     #[serde(skip)]
-    pub normalized: Option<Box<super::ChildMessageEvidence>>,
+    pub normalized: Option<Box<ChildMessageEvidence>>,
     /// Original bounded message envelope; unlike text fallback, preserves metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_message: Option<serde_json::Value>,
+    pub raw_message: Option<Value>,
     /// Original tool execution event for parity with the main event adapter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_event: Option<serde_json::Value>,
+    pub tool_event: Option<Value>,
     /// Actual message slot assigned by the capture, not parsed from a display key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_key: Option<String>,
@@ -226,10 +229,10 @@ pub struct ObservationStreamMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<Vec<serde_json::Value>>,
+    pub content: Option<Vec<Value>>,
     pub key: String,
     pub role: String,
-    pub kind: super::InspectionMessageKind,
+    pub kind: InspectionMessageKind,
     pub text: String,
     pub name: Option<String>,
     #[serde(default)]
@@ -254,7 +257,7 @@ pub struct ObservationInspectReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<ObservationStream>,
     #[serde(default)]
-    pub history: Option<super::ChildSessionHistory>,
+    pub history: Option<ChildSessionHistory>,
     /// Explicit producer marker; legacy replies stay classified by typed evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer: Option<InspectProducer>,
@@ -294,7 +297,7 @@ impl ObservationInspectReply {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservationInspection {
-    pub history: Option<crate::session::history::HistoryBatch>,
+    pub history: Option<HistoryBatch>,
     pub reply: ObservationInspectReply,
     /// Exact received JSON, including compatible future fields.
     pub source: String,

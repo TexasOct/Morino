@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -268,7 +270,7 @@ impl EventWire {
                 tool_name: tool_name.unwrap_or_else(|| "unknown tool".into()),
                 result,
                 is_error,
-                execution_duration: duration_ms.map(std::time::Duration::from_millis),
+                execution_duration: duration_ms.map(Duration::from_millis),
             },
             KnownEventWire::QueueUpdate {
                 steering,

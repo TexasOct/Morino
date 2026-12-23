@@ -1,3 +1,13 @@
+use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use octarium_api::{
+    self as api,
+    commands::{PromptMode, SettingsIntent},
+};
+use octarium_domain::session::presentation::ComposerMode;
+use octarium_pi::process::RuntimeEventKind;
+use octarium_sessions::{resource::RoutedEvent, service::RoutedExecutionEvent};
+use serde_json::Value;
+
 use super::*;
 
 #[test]
@@ -38,7 +48,7 @@ fn queue_control_terminal_retention_evicts_backend_completion_ownership_without_
     );
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        octarium_api::requests::RetainedOutcome::Expired
+        api::requests::RetainedOutcome::Expired
     ));
     assert_eq!(
         queue_receipt(&first),
@@ -63,19 +73,19 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     h.worker.inner.run_once();
     let issued = h.issued("clear_queue");
     let event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
             serde_json::json!({"type":"response","id":issued,"command":"clear_queue","success":true,"data":queue_text()}),
         )),
     };
-    let crate::sessions::service::RoutedExecutionEvent::Delivered(event) =
+    let RoutedExecutionEvent::Delivered(event) =
         h.worker.state.services.runtime.route_event(event.into())
     else {
         panic!("exact service routing");
     };
-    let crate::sessions::resource::RoutedEvent::RpcResponse(response) = h
+    let RoutedEvent::RpcResponse(response) = h
         .worker
         .state
         .sessions
@@ -91,7 +101,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(octarium_agent_protocol::AgentLaunchRequest {
+        .start(AgentLaunchRequest {
             fresh_membership_epoch: None,
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
@@ -180,14 +190,8 @@ fn queue_control_preexecution_cancel_foreign_lease_and_inverse_mixed_operation_h
     assert_eq!(second.operation, *clear.id());
     assert_eq!(second.request, *duplicate.id());
     assert_eq!(second.clear, first.clear);
-    assert_eq!(
-        first.recovery,
-        octarium_api::QueueControlRecovery::ControlClear
-    );
-    assert_eq!(
-        second.recovery,
-        octarium_api::QueueControlRecovery::ControlClear
-    );
+    assert_eq!(first.recovery, api::QueueControlRecovery::ControlClear);
+    assert_eq!(second.recovery, api::QueueControlRecovery::ControlClear);
     assert_eq!(second.abort, None);
     assert_eq!(h.command_count("clear_queue"), 1);
     assert_eq!(h.command_count("abort"), 0);
@@ -227,20 +231,20 @@ fn queue_control_interleaved_command_query_admissions_have_distinct_original_ids
     h.worker.inner.run_once();
     assert!(matches!(
         query.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Pending(_)
+        RequestPoll::Ready(Ok(api::QueryResult::RequestOutcome(
+            api::requests::RetainedOutcome::Pending(_)
         )))
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
     let expected = queue_receipt(&command);
     for _ in 0..4 {
-        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
+        let api::requests::RetainedOutcome::Command(Ok(value)) =
             prompt_outcome(&mut h, command.id())
         else {
             panic!("original command survives query IDs");
         };
-        let octarium_api::CommandResult::QueueControlled(receipt) = *value else {
+        let api::CommandResult::QueueControlled(receipt) = *value else {
             panic!("queue result");
         };
         assert_eq!(receipt, expected);
@@ -252,7 +256,7 @@ fn queue_control_interleaved_command_query_admissions_have_distinct_original_ids
 fn queue_control_tolerant_clear_payloads_are_terminal_typed_lists() {
     for data in [
         None,
-        Some(serde_json::Value::Null),
+        Some(Value::Null),
         Some(serde_json::json!(false)),
         Some(serde_json::json!([])),
         Some(serde_json::json!({"steering":42,"followUp":null})),
@@ -277,7 +281,7 @@ fn queue_control_tolerant_clear_payloads_are_terminal_typed_lists() {
             assert_eq!(text.steering, vec!["", "  \t\n", "後で 🦀", "end"]);
             assert_eq!(text.follow_up, vec!["é\n", ""]);
         } else {
-            assert_eq!(text, octarium_api::QueuedText::default());
+            assert_eq!(text, api::QueuedText::default());
         }
         assert_eq!(h.command_count("abort"), 0);
     }
@@ -305,10 +309,10 @@ fn queue_control_exit_poison_and_close_end_owned_phases_without_replay() {
             match failure {
                 "exit" => {
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                        observation: AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: lease.generation,
-                        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
+                        kind: RuntimeEventKind::Exited { code: Some(1) },
                     });
                     h.drain_runtime();
                 }
@@ -391,16 +395,13 @@ fn queue_control_matching_clear_success_or_rejection_precedes_one_acknowledged_a
         assert_eq!(receipt.lease, lease);
         assert_eq!(receipt.operation, *stop.id());
         assert_eq!(receipt.request, *stop.id());
-        assert_eq!(receipt.kind, octarium_api::QueueControlKind::StopWork);
-        assert_eq!(
-            receipt.recovery,
-            octarium_api::QueueControlRecovery::ControlClear
-        );
+        assert_eq!(receipt.kind, api::QueueControlKind::StopWork);
+        assert_eq!(receipt.recovery, api::QueueControlRecovery::ControlClear);
         assert_eq!(receipt.abort, Some(Ok(())));
         if success {
             assert_eq!(
                 receipt.clear.unwrap(),
-                octarium_api::QueuedText {
+                api::QueuedText {
                     steering: vec!["".into(), "  \t\n".into(), "後で 🦀".into(), "end".into()],
                     follow_up: vec!["é\n".into(), "".into()],
                     ..Default::default()
@@ -439,7 +440,7 @@ fn queue_control_phase_delivery_and_acknowledgement_errors_preserve_clear_text()
                 .test_runtime()
                 .lock()
                 .unwrap()
-                .send_error = Some(RuntimeCommandError::Backpressure {
+                .send_error = Some(AgentCommandError::Backpressure {
                 session_id: key.session.clone(),
                 capacity: 1,
             });
@@ -466,7 +467,7 @@ fn queue_control_phase_delivery_and_acknowledgement_errors_preserve_clear_text()
         assert_eq!(h.command_count("abort"), usize::from(!delivery_failure));
         assert_eq!(h.worker.attached_generation(&key), Some(lease.generation));
         assert!(
-            matches!(prompt_outcome(&mut h, stop.id()), octarium_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(*value, octarium_api::CommandResult::QueueControlled(_)))
+            matches!(prompt_outcome(&mut h, stop.id()), api::requests::RetainedOutcome::Command(Ok(value)) if matches!(*value, api::CommandResult::QueueControlled(_)))
         );
     }
 }
@@ -483,7 +484,7 @@ fn queue_control_clear_delivery_refusal_has_no_accepted_effect_or_compound_succe
         .test_runtime()
         .lock()
         .unwrap()
-        .send_error = Some(RuntimeCommandError::Disconnected {
+        .send_error = Some(AgentCommandError::Disconnected {
         session_id: key.session.clone(),
     });
     let clear = h.backend.command(Command::ClearQueue { lease }).unwrap();
@@ -513,7 +514,7 @@ fn queue_control_clear_rejection_is_retained_without_abort() {
     let receipt = queue_receipt(&clear);
     assert_eq!(receipt.clear.unwrap_err().code, ErrorCode::Rejected);
     assert_eq!(receipt.abort, None);
-    assert_eq!(receipt.kind, octarium_api::QueueControlKind::ClearQueue);
+    assert_eq!(receipt.kind, api::QueueControlKind::ClearQueue);
     assert_eq!(h.command_count("abort"), 0);
 }
 
@@ -541,8 +542,8 @@ fn queue_control_foreign_unknown_wrong_kind_and_stale_generation_cannot_authoriz
     );
     h.reply(&other, foreign_generation, &clear, true, Some(queue_text()));
     h.reply(&key, foreign_generation, &clear, true, Some(queue_text()));
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
     h.drain_runtime();
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.command_count("abort"), 0);
@@ -571,7 +572,7 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(octarium_agent_protocol::AgentLaunchRequest {
+            .start(AgentLaunchRequest {
                 fresh_membership_epoch: None,
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
@@ -703,7 +704,7 @@ fn queue_control_observer_drop_cancel_coalescing_and_repeated_queries_keep_origi
     );
     assert!(matches!(
         prompt_outcome(&mut h, &operation),
-        octarium_api::requests::RetainedOutcome::Pending(_)
+        api::requests::RetainedOutcome::Pending(_)
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
@@ -714,12 +715,11 @@ fn queue_control_observer_drop_cancel_coalescing_and_repeated_queries_keep_origi
     assert_eq!(receipt.request, *observer.id());
     assert_ne!(receipt.operation, receipt.request);
     for _ in 0..3 {
-        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
-            prompt_outcome(&mut h, &operation)
+        let api::requests::RetainedOutcome::Command(Ok(value)) = prompt_outcome(&mut h, &operation)
         else {
             panic!("original retained outcome");
         };
-        let octarium_api::CommandResult::QueueControlled(original) = *value else {
+        let api::CommandResult::QueueControlled(original) = *value else {
             panic!("typed original outcome");
         };
         assert_eq!(original.request, operation);
@@ -747,11 +747,11 @@ fn queue_control_blocks_competing_session_mutations_preparations_release_and_idl
         Command::Prompt {
             session: key.clone(),
             text: "new work".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         },
         Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         },
         rename_command(&h, &key, "new".into()),
         Command::PrepareSessionClose {
@@ -803,13 +803,13 @@ fn queue_control_blocks_competing_session_mutations_preparations_release_and_idl
         .command(Command::Prompt {
             session: key.clone(),
             text: "explicit later work".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();
     assert!(matches!(
         new_prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(api::CommandResult::Delivered(_)))
     ));
     assert_eq!(h.command_count("abort"), 1);
 }
@@ -842,7 +842,7 @@ fn queue_control_refuses_preexisting_close_settings_and_unsent_prompt_ownership(
                     &key.session,
                     "held".into(),
                     false,
-                    octarium_domain::session::presentation::ComposerMode::Steer,
+                    ComposerMode::Steer,
                 );
             }
         }
@@ -890,7 +890,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
     );
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        octarium_api::requests::RetainedOutcome::Pending(_)
+        api::requests::RetainedOutcome::Pending(_)
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
@@ -906,7 +906,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
     }
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        octarium_api::requests::RetainedOutcome::Expired
+        api::requests::RetainedOutcome::Expired
     ));
     assert!(queue_receipt(&first).clear.is_ok());
     assert_eq!(h.command_count("clear_queue"), 1);
@@ -939,6 +939,6 @@ fn queue_control_red_clear_keeps_original_completion_pending() {
     assert!(matches!(clear.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, clear.id()),
-        octarium_api::requests::RetainedOutcome::Pending(_)
+        api::requests::RetainedOutcome::Pending(_)
     ));
 }

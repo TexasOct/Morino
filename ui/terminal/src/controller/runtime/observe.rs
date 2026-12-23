@@ -9,29 +9,30 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use std::time::Duration;
-
 use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
+use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_sync::PoisonExt;
-use tokio::sync::mpsc::{self, Sender, error::TrySendError};
+use tokio::sync::mpsc::{
+    self, Sender,
+    error::{TryRecvError, TrySendError},
+};
 
 use super::{
     EXITED_TURN, INPUT_QUEUE, READ_LIMIT, ReplySink, State, TURN, TerminalEvents, WRITE_LIMIT,
     bounded, control::Input,
 };
 use crate::{
-    controller::operation::Completion,
-    controller::wait::Wait,
+    capture::Capture,
+    controller::{operation::Completion, wait::Wait},
     pty::{Pty, PtyStatus},
 };
 
 pub(super) struct Parts<'a> {
     pub(super) state: &'a Arc<State>,
-    pub(super) terminal: &'a octarium_domain::workspace::WorkspaceTerminalId,
+    pub(super) terminal: &'a WorkspaceTerminalId,
     pub(super) term: &'a Arc<Mutex<Term<TerminalEvents>>>,
     pub(super) replies: &'a Arc<Mutex<Vec<u8>>>,
     pub(super) detached: &'a Arc<AtomicBool>,
@@ -57,7 +58,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut parser: Processor = Processor::new();
     // Image protocols are consumed before the parser: sixel, kitty and iTerm2
     // payloads are not text and must never reach the grid.
-    let mut capture = crate::capture::Capture::new();
+    let mut capture = Capture::new();
     // Only live parser reservations belong in the version-specific estimate.
     struct ParserPresence<'a>(&'a State);
     impl Drop for ParserPresence<'_> {
@@ -140,8 +141,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     result?;
                 }
                 Ok(Input::Replies(_)) | Ok(Input::Barrier) => unreachable!("legacy input only"),
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Ok(()),
             }
         }
         // A full control FIFO must not suppress synchronized-update
@@ -203,43 +204,80 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 continue;
             }
         }
-        let Some(mut output) = remote.try_pull(cursor)? else {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            let snapshot_waiting = if let Some(since) = snapshot_since {
-                let now = Instant::now();
-                let debounce = last_output.is_none_or(|at| {
-                    now.saturating_duration_since(at) >= Duration::from_millis(40)
-                });
-                let ready = if fresh_parser {
-                    now.saturating_duration_since(since) >= Duration::from_millis(400)
+        let mut output = match remote.try_pull(cursor) {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                let snapshot_waiting = if let Some(since) = snapshot_since {
+                    let now = Instant::now();
+                    let debounce = last_output.is_none_or(|at| {
+                        now.saturating_duration_since(at) >= Duration::from_millis(40)
+                    });
+                    let ready = if fresh_parser {
+                        now.saturating_duration_since(since) >= Duration::from_millis(400)
+                    } else {
+                        debounce
+                            && now.saturating_duration_since(since) >= Duration::from_millis(40)
+                            || now.saturating_duration_since(since) >= Duration::from_millis(400)
+                    };
+                    if ready {
+                        publish_snapshot(state, term);
+                        snapshot_since = None;
+                        last_output = None;
+                        false
+                    } else {
+                        true
+                    }
                 } else {
-                    debounce && now.saturating_duration_since(since) >= Duration::from_millis(40)
-                        || now.saturating_duration_since(since) >= Duration::from_millis(400)
-                };
-                if ready {
-                    publish_snapshot(state, term);
-                    snapshot_since = None;
-                    last_output = None;
                     false
+                };
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+                let snapshot_waiting = false;
+                let deadline = if remote.event_driven() {
+                    if snapshot_waiting {
+                        Some(Instant::now() + TURN)
+                    } else {
+                        sync_deadline(&parser)
+                    }
                 } else {
-                    true
-                }
-            } else {
-                false
-            };
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-            let snapshot_waiting = false;
-            let deadline = if remote.event_driven() {
-                if snapshot_waiting {
                     Some(Instant::now() + TURN)
-                } else {
-                    sync_deadline(&parser)
+                };
+                readiness.wait_until(deadline);
+                continue;
+            }
+            Err(error) => {
+                if detached.load(Ordering::Acquire)
+                    || state.closing.load(Ordering::Acquire)
+                    || state.exited.load(Ordering::Acquire)
+                {
+                    return Ok(());
                 }
-            } else {
-                Some(Instant::now() + TURN)
-            };
-            readiness.wait_until(deadline);
-            continue;
+                const BACKOFF_MS: [u64; 4] = [200, 500, 1000, 2000];
+                let mut reattached = false;
+                let mut last_error = error;
+                for delay_ms in BACKOFF_MS {
+                    readiness.wait(Instant::now() + Duration::from_millis(delay_ms));
+                    if detached.load(Ordering::Acquire)
+                        || state.closing.load(Ordering::Acquire)
+                        || state.exited.load(Ordering::Acquire)
+                    {
+                        return Ok(());
+                    }
+                    match remote.reattach_output(cursor) {
+                        Ok(true) => {
+                            let _ = remote.resize(*state.size.lock_or_recover());
+                            reattached = true;
+                            break;
+                        }
+                        Ok(false) => break,
+                        Err(err) => last_error = err,
+                    }
+                }
+                if !reattached {
+                    return Err(last_error);
+                }
+                continue;
+            }
         };
         *state.program_status.lock_or_recover() = output.program_status.take();
         if state.exited.load(Ordering::Acquire) {
@@ -263,9 +301,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     replies: ReplySink(replies.clone()),
                 },
             );
-            state.title.lock_or_recover().clear();
             parser = Processor::new();
-            capture = crate::capture::Capture::new();
+            capture = Capture::new();
             fresh_parser = true;
             state.dirty.store(true, Ordering::Release);
         }

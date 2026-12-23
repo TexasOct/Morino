@@ -25,7 +25,7 @@ impl AgentDirectory {
         let cached = self.bindings.lock_or_recover().get(id).cloned();
         let durable = if let Some((registry, workspace)) = &self.scope {
             registry
-                .session_agent(&workspace.workspace, id, self.legacy.as_str())?
+                .session_agent(&workspace.workspace, id, self.default_agent.as_str())?
                 .map(AgentKey::new)
         } else {
             None
@@ -57,9 +57,9 @@ impl AgentDirectory {
                         registry.registered(&workspace.workspace).ok_or_else(|| {
                             BackendError::new(ErrorCode::NotFound, "workspace is not registered")
                         })?;
-                    AgentKey::new(registry.project_agent(&project.id, self.legacy.as_str())?)
+                    AgentKey::new(registry.project_agent(&project.id, self.default_agent.as_str())?)
                 } else {
-                    self.legacy.clone()
+                    self.default_agent.clone()
                 }
             }
         };
@@ -86,7 +86,7 @@ impl AgentDirectory {
                 &workspace.workspace,
                 id.clone(),
                 Some(selected.as_str()),
-                self.legacy.as_str(),
+                self.default_agent.as_str(),
             )?)
         } else {
             selected
@@ -115,7 +115,7 @@ impl AgentDirectory {
             &workspace.workspace,
             id.clone(),
             selected.as_str(),
-            self.legacy.as_str(),
+            self.default_agent.as_str(),
         )?;
         // The scoped reader resolves committed ownership from the registry;
         // there is no second fallible publication after the durable commit.

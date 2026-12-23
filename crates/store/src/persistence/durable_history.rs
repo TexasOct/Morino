@@ -14,14 +14,15 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use octarium_agent_protocol::NativeSessionRef;
+use octarium_agent_protocol::{HistoryPageLimits, NativeSessionRef};
 use octarium_api::{BackendError, ErrorCode};
 use octarium_domain::{
-    SessionId,
+    HistoryCursor, SessionId,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryRaw},
         reading::{HistoryPageBudgetMode, HistoryPageDirection},
@@ -29,6 +30,8 @@ use octarium_domain::{
 };
 use redb::{ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use serde::{Deserialize, Serialize};
+
+use super::SplitStorePaths;
 
 pub const DURABLE_HISTORY_DIR_NAME: &str = "runtime-history-store";
 pub const DURABLE_HISTORY_SCHEMA_VERSION: u32 = 1;
@@ -185,7 +188,7 @@ impl DurableHistoryStore {
         }
     }
 
-    pub fn for_split_store(paths: &super::SplitStorePaths) -> Self {
+    pub fn for_split_store(paths: &SplitStorePaths) -> Self {
         Self::new(paths.root().join(DURABLE_HISTORY_DIR_NAME))
     }
 
@@ -217,7 +220,7 @@ impl DurableHistoryStore {
         let path = self.entry_path(session_id, locator)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(BackendError::new(ErrorCode::WriteFailed, error.to_string())),
         }
     }
@@ -268,9 +271,8 @@ impl DurableHistoryStore {
 
         let start = entries.len().saturating_sub(MAX_DURABLE_HISTORY_ENTRIES);
         let slice = &entries[start..];
-        let final_truncated = truncated
-            || start > 0
-            || slice.first().is_some_and(|meta| meta.parent_id.is_some());
+        let final_truncated =
+            truncated || start > 0 || slice.first().is_some_and(|meta| meta.parent_id.is_some());
 
         let write_txn = db
             .begin_write()
@@ -299,7 +301,9 @@ impl DurableHistoryStore {
                 let (_, encoded) = StoredEntryRecord::from_meta(meta);
                 entries_table
                     .insert(seq, encoded.as_slice())
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                    .map_err(|error| {
+                        BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                    })?;
                 if let Some(id) = meta.id.as_deref().filter(|id| !id.is_empty()) {
                     id_table.insert(id, seq).map_err(|error| {
                         BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -401,7 +405,9 @@ impl DurableHistoryStore {
                 let (_, encoded) = StoredEntryRecord::from_meta(entry);
                 entries_table
                     .insert(seq, encoded.as_slice())
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                    .map_err(|error| {
+                        BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                    })?;
                 if let Some(id) = entry.id.as_deref().filter(|id| !id.is_empty()) {
                     id_table.insert(id, seq).map_err(|error| {
                         BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -463,9 +469,9 @@ impl DurableHistoryStore {
                 .open_table(ID_INDEX_TABLE)
                 .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
             let to_remove: Vec<(u64, Option<String>)> = {
-                let iter = entries_table
-                    .range(retire_from_seq..)
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                let iter = entries_table.range(retire_from_seq..).map_err(|error| {
+                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                })?;
                 let mut rows = Vec::new();
                 for item in iter {
                     let (key, value) = item.map_err(|error| {
@@ -479,9 +485,9 @@ impl DurableHistoryStore {
                 rows
             };
             for (seq, id) in to_remove {
-                entries_table
-                    .remove(seq)
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                entries_table.remove(seq).map_err(|error| {
+                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                })?;
                 if let Some(id) = id.as_deref().filter(|id| !id.is_empty()) {
                     let _ = id_table.remove(id);
                 }
@@ -722,7 +728,7 @@ impl DurableHistoryStore {
         session_id: &SessionId,
         locator: &NativeSessionRef,
         entry_id: &str,
-    ) -> Result<Option<octarium_domain::HistoryCursor>, BackendError> {
+    ) -> Result<Option<HistoryCursor>, BackendError> {
         let path = self.entry_path(session_id, locator)?;
         let Ok(Some(db)) = super::base::kv::open_existing(&path) else {
             return Ok(None);
@@ -739,10 +745,7 @@ impl DurableHistoryStore {
         let Ok(Some(seq)) = id_table.get(entry_id) else {
             return Ok(None);
         };
-        Ok(Some(octarium_domain::HistoryCursor::new(
-            meta.epoch,
-            seq.value(),
-        )))
+        Ok(Some(HistoryCursor::new(meta.epoch, seq.value())))
     }
 
     /// Return the native entry ID immediately preceding `before_seq` in O(log N).
@@ -854,10 +857,8 @@ fn read_page_from_table(
                 let mut extra = Vec::new();
                 let mut extra_source = 0usize;
                 let mut extra_scanned = 0usize;
-                let walkback_limit = MAX_WHOLE_TURN_EXTRA_ENTRIES.min(
-                    octarium_agent_protocol::HistoryPageLimits::MAX_ENTRIES
-                        .saturating_sub(collected.len()),
-                );
+                let walkback_limit = MAX_WHOLE_TURN_EXTRA_ENTRIES
+                    .min(HistoryPageLimits::MAX_ENTRIES.saturating_sub(collected.len()));
                 if walkback_limit > 0
                     && let Ok(range) = entries_table.range(..walkback_seq)
                 {
@@ -1000,8 +1001,7 @@ fn read_existing_epoch(write_txn: &redb::WriteTransaction) -> u64 {
     let Ok(Some(guard)) = table.get(META_KEY) else {
         return 0;
     };
-    serde_json::from_slice::<DurableHistoryMeta>(guard.value())
-        .map_or(0, |meta| meta.epoch)
+    serde_json::from_slice::<DurableHistoryMeta>(guard.value()).map_or(0, |meta| meta.epoch)
 }
 
 fn prune_oldest(root: &Path, max_files: usize, keep: &Path) {
@@ -1044,9 +1044,10 @@ fn prune_oldest(root: &Path, max_files: usize, keep: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    use super::*;
 
     fn sample_meta(id: &str, parent: Option<&str>, text: &str) -> EntryMeta {
         let mut meta = EntryMeta::new(
@@ -1109,7 +1110,11 @@ mod tests {
         };
         match store.read_page(&session, &loc, &after_query).unwrap() {
             DurablePageOutcome::Page(page) => {
-                let ids: Vec<_> = page.entries.iter().filter_map(|e| e.id.as_deref()).collect();
+                let ids: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.id.as_deref())
+                    .collect();
                 assert_eq!(ids, vec!["e-4", "e-5", "e-6"]);
                 assert!(page.has_older);
                 assert!(!page.has_newer);
@@ -1176,7 +1181,11 @@ mod tests {
         };
         match store.read_page(&session, &loc, &tail_query).unwrap() {
             DurablePageOutcome::Page(page) => {
-                let ids: Vec<_> = page.entries.iter().filter_map(|e| e.id.as_deref()).collect();
+                let ids: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.id.as_deref())
+                    .collect();
                 assert_eq!(ids, vec!["e-3", "e-4"]);
             }
             other => panic!("expected page, got {other:?}"),
@@ -1223,7 +1232,12 @@ mod tests {
         fs::write(&path, b"not a valid redb file").unwrap();
 
         assert!(store.read_meta(&session, &loc).unwrap().is_none());
-        assert!(store.read_tail_window(&session, &loc, 10).unwrap().is_none());
+        assert!(
+            store
+                .read_tail_window(&session, &loc, 10)
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             store
                 .read_page(&session, &loc, &DurablePageQuery::tail(10))

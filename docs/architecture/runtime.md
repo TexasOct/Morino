@@ -113,7 +113,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
   → native hook/shell helper 快速返回（终端 agent 复用该可执行文件）
   → 启动日志（失败降级到 stderr，不阻塞启动）
   → 取 store 进程锁（单实例）
-  → 打开 split store，激活客户端/后端文档
+  → 打开 split store，激活或初始化 S2 分片 generation
   → octarium-host 组装 LocalBackend、agent 目录、执行资源
   → 监听 Unix socket（或 TCP），准备接受握手
   → 就绪
@@ -135,7 +135,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 限值逐字段取双方较小值。协商完成后编码/解码一律用协商值，不用本地默认值，避免一方
 在握手后自行放宽上限。
 
-daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一条已准入的业务连接上选择工作区。冷切换仍获取目标工作区的观察权和初始快照。工作区观察共用连接级请求编号，同键的本地消费者共用一次获取。旧 daemon 走独立工作区连接。
+桌面客户端在已准入的业务连接上经共享观察路径（`workspace.observation.shared.v1`）选择工作区。冷切换仍获取目标工作区的观察权和初始快照。工作区观察共用连接级请求编号，同键的本地消费者共用一次获取。
 
 切换被取消后，观察任务继续结算原 acquire。同键再次获取须等上一次观察释放完成。如果连接仍在但获取、订阅或释放的结果无法确认，客户端关闭该连接，由连接所有者重连。daemon 注销 origin 后拒绝其排队的 acquire，同时清理该 origin 在进行中和已就绪工作区上的引用。
 
@@ -171,10 +171,11 @@ daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一�
 
 ## 失败与恢复
 
-- **连接保活与重连闭环**：
-  1. **传输层**：两端 TCP 开启 `SO_KEEPALIVE`（`15s / 5s × 3`）+ `TCP_NODELAY`，应用层 `Ping`/`Pong` 空闲 `15s` 探测、`10s` 超时进入 `Suspect` 后改为 `2s` 快速复核，连续 `3` 次未响应断开僵尸链路并触发重连。
-  2. **宿主连接层**：主连接保持有界退避（`schedule`）；已验证的 secondary 主机在启动拨号（`sync_catalog`）、断链与重试失败时进入持续低频保活（`schedule_keepalive`：`500ms → 30s` 退避后持续每 `30s` 探测，永不 `exhausted`），显式 `Disconnect` 立即停止探测；应用回到 `Lifecycle::Active` 发送 `Command::ProbeOffline`，点击离线远程项目经 `probe_backend_now` 立即唤醒重连。
-  3. **观察与业务恢复层**：`Worker::withdraw_workspace_bindings_with` 按 6→6 语义映射 `DetachReason`（不再将 `LinkLost`/`Reconnect`/`Released`/`Reset` 误映射为 `Archived`），`Sessions`/`Terminal`/`Files`/`Git` 在 `LinkLost`/`Reconnect` 下保留现有视图、草稿与终端绑定；`observation_lost` 经独立的 `observation_retry` 持续重获取并携带保留的 `retained_hints` 会话提示；添加项目对话框在目标主机重新上线时自动拉取目录列表。
+- **连接保活、休眠唤醒与重连闭环**（跨平台完整设计与演进路线见 [同步与唤醒韧性方案](../sync-resilience-plan.md)）：
+  1. **传输层**：两端 TCP 开启 `SO_KEEPALIVE`（Unix/Android `15s / 5s × 3`，Windows `WSAIoctl(SIO_KEEPALIVE_VALS)` `15s / 5s`）+ `TCP_NODELAY`；网络切换调用 `notify_network_changed()` 使过期 sticky 端点失效；应用层 `Ping`/`Pong` 空闲 `15s` 探测、`10s` 超时进入 `Suspect` 后改为 `2s` 快速复核，连续 `3` 次未响应断开僵尸链路；唤醒后切换 `WakeFast` 探测（`2500ms` 超时、`500ms` 重试、连续 `2` 次失败判定断链）。
+  2. **双时钟与平台信号**：`octarium_ui_core::runtime::clock` 提供 `awake`（休眠暂停）与 `continuous`（休眠继续计时）双时钟、`SleepGapDetector`、`AwakeDeadline` 与 `ContinuousDeadline`，覆盖 macOS/iOS、Linux/Android 与 Windows。macOS 经 `framework::power` 监听 `NSWorkspace` 休眠/唤醒、息屏/亮屏与会话切换通知；`ClientActivityMode`（`ForegroundActive` / `VisibleUnfocused` / `Background` / `SystemSuspended`）驱动注册表轮询与后台摘要暂停，并在后台/挂起期间冻结重连退避。
+  3. **宿主连接层与移动端优雅停泊**：主连接保持有界退避（`schedule`）；已验证的 secondary 主机在启动拨号（`sync_catalog`）、断链与重试失败时进入持续低频保活（`schedule_keepalive`：`500ms → 30s` 退避后持续每 `30s` 探测，永不 `exhausted`），显式 `Disconnect` 立即停止探测。移动端进入 `Background` 超过宽限期后执行优雅停泊：先以 `DetachReason::Parked` 撤回工作区绑定触发干净 `release`，再断开 socket 并挂起退避；回到前台或收到 `ProtectedDataAvailable` / 网络恢复 / 唤醒信号时通过 `reset_and_retry_now` 与 `Revalidate` 立即复核，不自动重放任何写操作、PTY 输入或 `git fetch`。
+  4. **观察与业务自愈层**：`Worker::withdraw_workspace_bindings_with` 按 `DetachReason` 语义映射（含 `Parked`），`Sessions`/`Terminal`/`Files`/`Git` 在 `LinkLost`/`Reconnect`/`Parked` 下保留现有视图、草稿与终端绑定；`observation_lost` 经独立的 `observation_retry` 持续重获取并携带保留的 `retained_hints` 会话提示；`remote_backend`、`GitOverview`、`Files` 目录 replica 与 `Terminal` 二进制输出流均具备有界退避自动重开与状态保留（`Terminal` 重开后仅发送幂等 `resize`，绝不重放输入），打开的编辑器文档在唤醒/复焦时经 2s 冷却执行 `CheckDisk`，配对倒计时使用 `ContinuousDeadline` 校准并在复焦时刷新状态，浏览器链接弹窗在恢复连接后自动补拉只读 `List`，添加项目对话框在目标主机重新上线时自动拉取目录列表。
 - **统一状态词汇、静默重试与插件请求契约**：
   - **状态真源**：`octarium_ui_workspace::hosts` 定义 `HostConnectionPhase`（`Connected / Syncing / Connecting / Reconnecting / Disconnected / Unsupported`）与 `selected_link_phase`，并映射到 `octarium_ui_surface::plugin::LinkPhase` 经 `HostSnapshot::link_phase` 下发至所有插件；全端文案统一为「已连接 / 同步中 / 连接中 / 重连中 / 已断连」（英文 `Connected / Syncing / Connecting / Reconnecting / Disconnected`），断连与同步中不再误显「活动状态可能已过期」，也不透出 `the daemon lane failed`、`tls handshake eof`、`observation`、`RuntimeLease` 等内部实现措辞。
   - **静默自动重试与通知去重**：自动重连退避期，空画布、侧栏、文件树和会话视图保持温和等待态（不甩原始传输报错或闪烁「重新连接」按钮）；`WindowNotifications::publish_at` 对可见及待出队队列中的相同 `(message, level)` 通知去重，避免多面板同时断链刷屏。

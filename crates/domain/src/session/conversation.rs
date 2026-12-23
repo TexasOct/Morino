@@ -1,8 +1,13 @@
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
+    DraftMode, PromptFile, PromptImage,
     activity::ActivityState,
-    message::{ExtensionNotificationLevel, NormalizedMessage},
+    hook::HookObservation,
+    message::{ExtensionNotificationLevel, HistoryReconciliation, NormalizedMessage},
 };
 
 /// Where a stream diagnostic came from.
@@ -11,7 +16,7 @@ use super::{
 /// translated label: a row can only offer an action its origin actually
 /// supports. A new retryable failure adds a variant here and tags its emission
 /// site; existing text keeps rendering unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiagnosticOrigin {
     /// Model catalog discovery failed: the offline SDK read or a runtime
     /// `get_available_models` request. The panel can re-run it with
@@ -29,15 +34,15 @@ impl DiagnosticOrigin {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TimelineItem {
     /// Measured by the retained session owner, never inferred from message time.
     #[serde(with = "crate::clock::work_duration_variant")]
-    WorkDuration(std::time::Duration),
+    WorkDuration(Duration),
     Message(NormalizedMessage),
     HistoryMessage(NormalizedMessage),
     Compaction(CompactionItem),
-    Hook(super::hook::HookObservation),
+    Hook(HookObservation),
     HookRetention(super::hook::HookRetention),
     Marker(TimelineMarker),
     Notification {
@@ -53,7 +58,7 @@ pub enum TimelineItem {
 
 /// One context-compaction operation. Local ID is presentation correspondence,
 /// never an execution capability or a producer entry ID.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CompactionItem {
     pub id: u64,
@@ -112,9 +117,7 @@ impl TimelineItem {
                 if history.raw == live.raw {
                     return true;
                 }
-                if history.history_reconciliation
-                    != super::message::HistoryReconciliation::NormalizedContent
-                {
+                if history.history_reconciliation != HistoryReconciliation::NormalizedContent {
                     return false;
                 }
 
@@ -149,13 +152,13 @@ impl TimelineItem {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimelineSource {
     History,
     Live,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MarkerKind {
     ModelChange,
     ThinkingLevelChange,
@@ -163,7 +166,7 @@ pub enum MarkerKind {
     Subagent,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimelineMarker {
     pub id: String,
     pub kind: MarkerKind,
@@ -174,7 +177,7 @@ pub struct TimelineMarker {
     pub source: TimelineSource,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UnknownTimelineItem {
     pub source_entry_id: Option<String>,
     pub label: String,
@@ -208,7 +211,7 @@ impl UnknownTimelineItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ConversationPhase {
     #[default]
     Settled,
@@ -245,71 +248,71 @@ pub struct ConversationDrafts {
     pub prompt: String,
     pub steer: String,
     pub follow_up: String,
-    pub prompt_images: Vec<super::PromptImage>,
-    pub steer_images: Vec<super::PromptImage>,
-    pub follow_up_images: Vec<super::PromptImage>,
-    pub prompt_files: Vec<super::PromptFile>,
-    pub steer_files: Vec<super::PromptFile>,
-    pub follow_up_files: Vec<super::PromptFile>,
+    pub prompt_images: Vec<PromptImage>,
+    pub steer_images: Vec<PromptImage>,
+    pub follow_up_images: Vec<PromptImage>,
+    pub prompt_files: Vec<PromptFile>,
+    pub steer_files: Vec<PromptFile>,
+    pub follow_up_files: Vec<PromptFile>,
 }
 
 impl ConversationDrafts {
-    pub fn draft(&self, mode: super::DraftMode) -> &str {
+    pub fn draft(&self, mode: DraftMode) -> &str {
         match mode {
-            super::DraftMode::Prompt => &self.prompt,
-            super::DraftMode::Steer => &self.steer,
-            super::DraftMode::FollowUp => &self.follow_up,
+            DraftMode::Prompt => &self.prompt,
+            DraftMode::Steer => &self.steer,
+            DraftMode::FollowUp => &self.follow_up,
         }
     }
 
-    pub fn set_draft(&mut self, mode: super::DraftMode, text: String) {
+    pub fn set_draft(&mut self, mode: DraftMode, text: String) {
         *match mode {
-            super::DraftMode::Prompt => &mut self.prompt,
-            super::DraftMode::Steer => &mut self.steer,
-            super::DraftMode::FollowUp => &mut self.follow_up,
+            DraftMode::Prompt => &mut self.prompt,
+            DraftMode::Steer => &mut self.steer,
+            DraftMode::FollowUp => &mut self.follow_up,
         } = text;
     }
 
-    pub fn draft_images(&self, mode: super::DraftMode) -> &[super::PromptImage] {
+    pub fn draft_images(&self, mode: DraftMode) -> &[PromptImage] {
         match mode {
-            super::DraftMode::Prompt => &self.prompt_images,
-            super::DraftMode::Steer => &self.steer_images,
-            super::DraftMode::FollowUp => &self.follow_up_images,
+            DraftMode::Prompt => &self.prompt_images,
+            DraftMode::Steer => &self.steer_images,
+            DraftMode::FollowUp => &self.follow_up_images,
         }
     }
 
-    pub fn set_draft_images(&mut self, mode: super::DraftMode, images: Vec<super::PromptImage>) {
+    pub fn set_draft_images(&mut self, mode: DraftMode, images: Vec<PromptImage>) {
         *match mode {
-            super::DraftMode::Prompt => &mut self.prompt_images,
-            super::DraftMode::Steer => &mut self.steer_images,
-            super::DraftMode::FollowUp => &mut self.follow_up_images,
+            DraftMode::Prompt => &mut self.prompt_images,
+            DraftMode::Steer => &mut self.steer_images,
+            DraftMode::FollowUp => &mut self.follow_up_images,
         } = images;
     }
 
-    pub fn draft_files(&self, mode: super::DraftMode) -> &[super::PromptFile] {
+    pub fn draft_files(&self, mode: DraftMode) -> &[PromptFile] {
         match mode {
-            super::DraftMode::Prompt => &self.prompt_files,
-            super::DraftMode::Steer => &self.steer_files,
-            super::DraftMode::FollowUp => &self.follow_up_files,
+            DraftMode::Prompt => &self.prompt_files,
+            DraftMode::Steer => &self.steer_files,
+            DraftMode::FollowUp => &self.follow_up_files,
         }
     }
 
-    pub fn set_draft_files(&mut self, mode: super::DraftMode, files: Vec<super::PromptFile>) {
+    pub fn set_draft_files(&mut self, mode: DraftMode, files: Vec<PromptFile>) {
         *match mode {
-            super::DraftMode::Prompt => &mut self.prompt_files,
-            super::DraftMode::Steer => &mut self.steer_files,
-            super::DraftMode::FollowUp => &mut self.follow_up_files,
+            DraftMode::Prompt => &mut self.prompt_files,
+            DraftMode::Steer => &mut self.steer_files,
+            DraftMode::FollowUp => &mut self.follow_up_files,
         } = files;
     }
 
     /// Replace both halves only while the slot still belongs to this payload.
     pub fn replace_if_matches(
         &mut self,
-        mode: super::DraftMode,
+        mode: DraftMode,
         text: &str,
-        images: &[super::PromptImage],
+        images: &[PromptImage],
         replacement: String,
-        replacement_images: Vec<super::PromptImage>,
+        replacement_images: Vec<PromptImage>,
     ) -> bool {
         if self.draft(mode) != text || self.draft_images(mode) != images {
             return false;
@@ -320,12 +323,7 @@ impl ConversationDrafts {
     }
 
     /// Restore returned work alongside edits made while delivery was pending.
-    pub fn restore_payload(
-        &mut self,
-        mode: super::DraftMode,
-        text: String,
-        images: Vec<super::PromptImage>,
-    ) {
+    pub fn restore_payload(&mut self, mode: DraftMode, text: String, images: Vec<PromptImage>) {
         let current = self.draft(mode).to_owned();
         let current_images = self.draft_images(mode).to_vec();
         let same_text = current.trim() == text.trim();
@@ -365,7 +363,7 @@ impl ConversationDrafts {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionWidgetState {
     pub lines: Vec<String>,
     pub placement: Option<String>,

@@ -7,11 +7,12 @@ use std::{
     },
 };
 
-use crate::{AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt};
 use octarium_domain::{
     SessionId,
     session::{PromptImage, queue::QueuePauseReason},
 };
+
+use crate::{AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt};
 
 pub const INPUTS: usize = 16;
 const BYTES: usize = 8 * 1024 * 1024;
@@ -46,7 +47,6 @@ impl<R> Pending<R> {
 struct Cleared<R> {
     receipt: Receipt,
     revision: R,
-    text: String,
     images: Vec<PromptImage>,
     bytes: usize,
 }
@@ -153,7 +153,6 @@ impl<R: Copy> Inputs<R> {
             .map(|p| Cleared {
                 receipt: p.receipt.clone(),
                 revision: p.revision,
-                text: p.text.clone(),
                 images: p.images.clone(),
                 bytes: p.bytes,
             })
@@ -165,7 +164,7 @@ impl<R: Copy> Inputs<R> {
     pub fn replay_revision(
         &self,
         receipt: &Receipt,
-        text: &str,
+        _text: &str,
         images: &[PromptImage],
     ) -> Option<R> {
         if self.cleared_epoch != self.epoch.load(Ordering::Acquire) {
@@ -173,15 +172,19 @@ impl<R: Copy> Inputs<R> {
         }
         self.cleared
             .iter()
-            .find(|p| &p.receipt == receipt && p.text.trim() == text.trim() && p.images == images)
+            .find(|p| &p.receipt == receipt && p.images == images)
             .map(|p| p.revision)
     }
 
     /// Explicit resume is the only operation allowed to rebind known-unsent
     /// items to a newly confirmed selection. It never retries an active prompt.
     pub fn resume(&mut self, revision: R) {
+        self.resume_with(|_| revision);
+    }
+
+    pub fn resume_with(&mut self, mut update: impl FnMut(R) -> R) {
         for pending in &mut self.pending {
-            pending.revision = revision;
+            pending.revision = update(pending.revision);
         }
         self.pause = None;
     }

@@ -4,9 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::session::{
-    activity::{ActivityTiming, ObservedToolTiming},
-    message::MessageDuration,
+use octarium_domain::{
+    ActivityKind, ActivityState,
+    session::{
+        activity::{ActivityTiming, ObservedToolTiming},
+        message::MessageDuration,
+    },
 };
 
 use super::*;
@@ -50,8 +53,8 @@ fn source_duration_committed_tool_result_wins_over_event_and_local_and_survives_
     let mut activity = ActivityItem::new(
         "call".into(),
         "read".into(),
-        crate::domain::ActivityKind::Tool,
-        crate::domain::ActivityState::Succeeded,
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
         None,
     );
     activity.execution_duration = Some(Duration::from_secs(19));
@@ -96,8 +99,8 @@ fn source_duration_terminal_event_updates_header_only_and_clears_without_a_fabri
     let mut activity = ActivityItem::new(
         "call".into(),
         "read".into(),
-        crate::domain::ActivityKind::Tool,
-        crate::domain::ActivityState::Succeeded,
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
         None,
     );
     activity.execution_duration = Some(Duration::from_secs(57));
@@ -156,8 +159,8 @@ fn source_duration_absent_does_not_infer_from_response_or_wrong_tool_and_preserv
     let mut wrong = ActivityItem::new(
         "call".into(),
         "bash".into(),
-        crate::domain::ActivityKind::Tool,
-        crate::domain::ActivityState::Succeeded,
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
         None,
     );
     wrong.execution_duration = Some(Duration::from_secs(57));
@@ -185,8 +188,8 @@ fn source_duration_distinct_duplicate_invocations_keep_message_owned_times_and_o
     let mut a = ActivityItem::new(
         "call".into(),
         "read".into(),
-        crate::domain::ActivityKind::Tool,
-        crate::domain::ActivityState::Succeeded,
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
         None,
     );
     a.execution_duration = Some(Duration::from_secs(99));

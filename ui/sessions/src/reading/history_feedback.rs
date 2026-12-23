@@ -1,9 +1,18 @@
 //! History feedback is outside the transcript extent to keep prepend geometry stable.
 
-use crate::reading::transcript::{HistoryLoad, PagingFeedback};
+use std::time::Duration;
+
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    badge::BadgeTone,
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, space},
+};
+use octarium_ui_message::style::typography::TOOL_META;
+
+use crate::reading::transcript::{HistoryLoad, PagingFeedback};
 
 pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
     let PagingFeedback {
@@ -36,19 +45,18 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             move || {
                 let visible = signal(false);
                 spawn(async move {
-                    timer(std::time::Duration::from_millis(300)).await;
+                    timer(Duration::from_millis(300)).await;
                     visible.try_set(true);
                 });
                 when(
                     move || visible.try_get() == Some(true),
                     move || {
-                        octarium_ui_kit::badge::pill(octarium_ui_kit::badge::BadgeTone::Neutral)
+                        ui_kit::badge::pill(BadgeTone::Neutral)
                             .h(px(26.0))
                             .py(px(0.0))
                             .justify_center()
                             .pointer_events(PointerEvents::None)
                             .bg(style::color(ColorRole::Overlay))
-                            .border_color(style::color(ColorRole::SoftBorder))
                             .shadow_sm()
                             .accessible(true)
                             .role(AccessibilityRole::Progressbar)
@@ -80,43 +88,37 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             },
             move || {
                 let retry = retry.clone();
-                octarium_ui_kit::button::button(
-                    octarium_ui_kit::button::ButtonTone::Secondary,
-                    octarium_ui_kit::button::ButtonSize::Compact,
-                )
-                .h(px(26.0))
-                .px(px(space::MD))
-                .gap(px(space::XS + 2.0))
-                .rounded_full()
-                .bg(style::color(ColorRole::Overlay))
-                .border_color(style::tint(ColorRole::Warning, 0.28))
-                .shadow_sm()
-                .text_color(style::color(ColorRole::Body))
-                .modern_type(typography::TOOL_META)
-                .hover(|s| {
-                    s.bg(style::color(ColorRole::Raised))
-                        .border_color(style::tint(ColorRole::Warning, 0.45))
-                })
-                .active(|s| s.bg(style::color(ColorRole::Hover)))
-                .on_press(move || {
-                    if owner.is_live() {
-                        retry();
-                    }
-                })
-                .child(
-                    style::icon("refresh-cw")
-                        .w(px(12.0))
-                        .h(px(12.0))
-                        .text_color(style::color(ColorRole::Warning))
-                        .accessibility_elements_hidden(true),
-                )
-                .child(
-                    text(move || {
-                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[]))
+                ui_kit::button::pill_button(ButtonTone::Secondary, ButtonSize::Compact)
+                    .h(px(26.0))
+                    .px(px(space::MD))
+                    .gap(px(space::XS + 2.0))
+                    .bg(style::color(ColorRole::Overlay))
+                    .shadow_sm()
+                    .text_color(style::color(ColorRole::Body))
+                    .modern_type(TOOL_META)
+                    .hover(|s| s.bg(style::color(ColorRole::Raised)))
+                    .active(|s| s.bg(style::color(ColorRole::Hover)))
+                    .on_press(move || {
+                        if owner.is_live() {
+                            retry();
+                        }
                     })
-                    .modern_type(typography::TOOL_META)
-                    .text_color(style::color(ColorRole::Body)),
-                )
+                    .child(
+                        style::icon("refresh-cw")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(style::color(ColorRole::Warning))
+                            .accessibility_elements_hidden(true),
+                    )
+                    .child(
+                        text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
+                            })
+                        })
+                        .modern_type(TOOL_META)
+                        .text_color(style::color(ColorRole::Body)),
+                    )
             },
         ));
     view()
@@ -136,16 +138,15 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     .justify_center()
                     .pointer_events(PointerEvents::None)
                     .child(
-                        octarium_ui_kit::badge::pill(octarium_ui_kit::badge::BadgeTone::Warning)
-                            .child(
-                                text(move || {
-                                    copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
-                                    })
+                        ui_kit::badge::pill(BadgeTone::Warning).child(
+                            text(move || {
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
                                 })
-                                .text_color(style::color(ColorRole::Body))
-                                .modern_type(typography::TOOL_META),
-                            ),
+                            })
+                            .text_color(style::color(ColorRole::Body))
+                            .modern_type(TOOL_META),
+                        ),
                     )
             },
         ))
@@ -161,8 +162,9 @@ fn earlier_failed(local_failure: Memo<bool>, remote_failed: impl FnOnce() -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use nsh_core::element::reactive::{Runtime, create_root};
+
+    use super::*;
 
     #[test]
     fn failure_binding_ignores_retired_reading_in_same_batch() {

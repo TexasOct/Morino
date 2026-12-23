@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use nsh_core::prelude::{Signal, computed};
 use octarium_ui_surface::frame::FrameServices;
-use octarium_ui_workspace::draft::{draft_origin, poll_settings_receipt};
-use octarium_ui_workspace::snapshot::Snapshot;
+use octarium_ui_workspace::{
+    draft::{draft_origin, poll_settings_receipt},
+    snapshot::Snapshot,
+};
 
-use crate::runtime::Connection;
+use crate::runtime::{Connection, WorkspaceHandle};
 
 /// Register request adapters after the connection owns the workspace worker.
 pub(crate) fn install_connection_services(
@@ -15,10 +17,7 @@ pub(crate) fn install_connection_services(
     connection: &Rc<Connection>,
     model: Signal<Snapshot>,
 ) {
-    if let Some(workspace) = connection
-        .feature::<crate::runtime::WorkspaceHandle>()
-        .cloned()
-    {
+    if let Some(workspace) = connection.feature::<WorkspaceHandle>().cloned() {
         use octarium_ui_sessions::surface::{DraftCatalog, DraftOrigin, SettingsQuery};
         // Registry commands use the control connection's epoch. Workspace
         // observation has its own epoch, even on the same daemon.

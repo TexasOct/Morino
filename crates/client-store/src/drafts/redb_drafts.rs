@@ -62,6 +62,7 @@ impl RedbDraftStore {
     }
 
     /// Insert each draft whose key is absent in one write transaction.
+    #[cfg(test)]
     pub(super) fn import_batch_if_absent(
         &self,
         drafts: &[FileDraft],

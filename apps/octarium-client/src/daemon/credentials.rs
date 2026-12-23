@@ -143,8 +143,9 @@ impl CredentialStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
 
     #[test]
     fn round_trip_private_mode_and_path_traversal_rejection() {

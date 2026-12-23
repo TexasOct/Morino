@@ -12,12 +12,15 @@ use std::{
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::request::Requests;
-use octarium_ui_core::runtime::{
-    prewarm::{PrewarmEntry, Prewarms},
-    scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
-    tasks::TaskKey,
-    worker::{WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        activity::ClientActivityMode,
+        prewarm::{PrewarmEntry, Prewarms},
+        scope::{PrewarmTarget, ScopeAttachment, ScopeStamp, WorkspaceCatalog},
+        tasks::TaskKey,
+        worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
 };
 use tokio::sync::mpsc::{self, error::TryRecvError};
 
@@ -50,6 +53,7 @@ pub(super) struct GitFeature {
     summaries: HashMap<WorkspaceKey, WorkspaceGitSummary>,
     publisher: Publisher,
     request: Arc<AtomicU64>,
+    activity: ClientActivityMode,
 }
 
 impl PrewarmEntry for Prewarm {
@@ -80,17 +84,18 @@ impl GitFeature {
             summaries: HashMap::new(),
             publisher,
             request,
+            activity: ClientActivityMode::ForegroundActive,
         }
     }
 
-    fn current_scope(&self, active_request: u64) -> octarium_ui_core::runtime::scope::ScopeStamp {
+    fn current_scope(&self, active_request: u64) -> ScopeStamp {
         match &self.foreground {
-            Some(fg) => octarium_ui_core::runtime::scope::ScopeStamp {
+            Some(fg) => ScopeStamp {
                 request: fg.request,
                 service: Some(fg.service.clone()),
                 workspace: Some(fg.workspace.clone()),
             },
-            None => octarium_ui_core::runtime::scope::ScopeStamp {
+            None => ScopeStamp {
                 request: active_request,
                 service: None,
                 workspace: None,
@@ -127,6 +132,9 @@ impl GitFeature {
     }
 
     fn maybe_refresh_summaries(&mut self, host: &mut dyn WorkerHost, now: Instant) {
+        if self.activity.is_background_or_suspended() {
+            return;
+        }
         let workspaces = self.catalog.workspaces.iter().map(|row| WorkspaceLocation {
             key: &row.key,
             root: &row.root,
@@ -134,8 +142,12 @@ impl GitFeature {
         });
         let pending = self.pending_sweeps.clone();
         let tasks = host.tasks();
-        self.runtime
-            .refresh_summaries(self.catalog.connected, workspaces, now, |scan| {
+        self.runtime.refresh_summaries(
+            self.catalog.connected,
+            workspaces,
+            &self.catalog.backend_requests,
+            now,
+            |scan| {
                 tasks.cancel_owner("git:summary");
                 if let Some(scan) = scan {
                     tasks.spawn(TaskKey::new("git:summary", 0), async move {
@@ -144,12 +156,13 @@ impl GitFeature {
                         }
                     });
                 }
-            });
+            },
+        );
     }
 
     fn on_scope_attached(&mut self, scope: &ScopeAttachment<'_>) {
         if self.foreground.is_some() {
-            self.withdraw_foreground(scope.request, false);
+            self.withdraw_foreground(scope.request, scope.reconnecting);
         }
         let service = RemoteGit::new(
             scope.requests.clone(),
@@ -157,17 +170,28 @@ impl GitFeature {
             scope.map_request_error,
         )
         .service();
-        self.runtime.attach(
-            GitScope {
-                workspace: scope.workspace.clone(),
-                request: scope.request,
-                incarnation: scope.incarnation,
-            },
-            scope.service.clone(),
-            service,
-            scope.root.to_path_buf(),
-            &mut self.published_view,
-        );
+        let git_scope = GitScope {
+            workspace: scope.workspace.clone(),
+            request: scope.request,
+            incarnation: scope.incarnation,
+        };
+        if scope.reconnecting {
+            self.runtime.attach_retaining_view(
+                git_scope,
+                scope.service.clone(),
+                service,
+                scope.root.to_path_buf(),
+                &mut self.published_view,
+            );
+        } else {
+            self.runtime.attach(
+                git_scope,
+                scope.service.clone(),
+                service,
+                scope.root.to_path_buf(),
+                &mut self.published_view,
+            );
+        }
         self.foreground = Some(ForegroundBinding {
             request: scope.request,
             service: scope.service.clone(),
@@ -188,15 +212,10 @@ impl GitFeature {
         self.publish(scope.request);
     }
 
-    fn on_scope_detached(
-        &mut self,
-        reason: octarium_ui_core::runtime::worker::DetachReason,
-        active_request: u64,
-    ) {
+    fn on_scope_detached(&mut self, reason: DetachReason, active_request: u64) {
         let retain_view = matches!(
             reason,
-            octarium_ui_core::runtime::worker::DetachReason::LinkLost
-                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+            DetachReason::LinkLost | DetachReason::Reconnect | DetachReason::Parked
         );
         self.withdraw_foreground(active_request, retain_view);
         self.publish(active_request);
@@ -277,7 +296,26 @@ impl WorkerPlugin for GitFeature {
             }
             WorkerEvent::CatalogUpdated { catalog } => {
                 self.catalog = catalog.clone();
+                let before = self.summaries.len();
+                self.summaries
+                    .retain(|key, _| catalog.workspaces.iter().any(|row| &row.key == key));
+                if self.summaries.len() != before {
+                    self.publish(host.request());
+                }
                 self.maybe_refresh_summaries(host, Instant::now());
+            }
+            WorkerEvent::ActivityChanged(mode) => {
+                self.activity = mode;
+            }
+            WorkerEvent::Revalidate { .. } => {
+                if let Some(fg) = &mut self.foreground {
+                    fg.observation.request_reopen();
+                }
+                self.runtime.invalidate_summaries();
+                self.maybe_refresh_summaries(host, Instant::now());
+            }
+            WorkerEvent::MemoryWarning => {
+                self.runtime.clear_cache();
             }
             WorkerEvent::Archived { key } => self.on_workspace_archived(key, host.request()),
             WorkerEvent::Shutdown => self.on_shutdown(host.request(), host),
@@ -362,6 +400,12 @@ impl WorkerPlugin for GitFeature {
             )
             .tick(active_request);
         self.publish(active_request)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.foreground
+            .as_ref()
+            .and_then(|fg| fg.observation.next_deadline())
     }
 
     fn settled(&self) -> bool {

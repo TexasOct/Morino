@@ -1,7 +1,7 @@
 //! Atomic snapshot/listener registration and bounded per-observer delivery.
 use std::{
     collections::{BTreeMap, VecDeque},
-    num::NonZeroUsize,
+    num::{NonZeroU64, NonZeroUsize},
     sync::{Arc, Mutex, Weak},
 };
 
@@ -12,6 +12,7 @@ use crate::{
     identity::{EventCursor, ResourceKey, RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
     requests::{failed, lock_error},
     snapshots::{RegistrySnapshot, SessionSnapshot},
+    terminal_agents::TerminalAgentStates,
 };
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -31,7 +32,7 @@ impl EventWakes {
 
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
-    TerminalAgentsChanged(crate::terminal_agents::TerminalAgentStates),
+    TerminalAgentsChanged(TerminalAgentStates),
     QueueRecoveriesChanged,
     RegistryChanged(RegistrySnapshot),
     SessionChanged(Arc<SessionSnapshot>),
@@ -49,7 +50,7 @@ pub struct Event<T> {
     pub cursor: EventCursor,
     pub value: T,
     /// Separate from delivery order: a control-only change can retain the same viewport source.
-    pub viewport_publication: Option<std::num::NonZeroU64>,
+    pub viewport_publication: Option<NonZeroU64>,
 }
 #[derive(Clone, Debug)]
 pub enum SubscriptionPoll<T> {
@@ -74,7 +75,7 @@ impl<T: Clone> Listener<T> {
         &mut self,
         cursor: &EventCursor,
         value: &T,
-        viewport_publication: Option<std::num::NonZeroU64>,
+        viewport_publication: Option<NonZeroU64>,
     ) -> bool {
         if self.filter.as_ref().is_some_and(|filter| !filter(value)) {
             return false;
@@ -243,7 +244,7 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
     /// Commit an event with the exact viewport publication it describes.
     pub fn publish_with_viewport(
         &self,
-        update: impl FnOnce(&mut S, u64) -> (T, Option<std::num::NonZeroU64>),
+        update: impl FnOnce(&mut S, u64) -> (T, Option<NonZeroU64>),
     ) -> Result<EventCursor, BackendError> {
         self.publish_projected(|_| true, update)
     }
@@ -266,7 +267,7 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
     fn publish_projected(
         &self,
         changed: impl FnOnce(&S) -> bool,
-        update: impl FnOnce(&mut S, u64) -> (T, Option<std::num::NonZeroU64>),
+        update: impl FnOnce(&mut S, u64) -> (T, Option<NonZeroU64>),
     ) -> Result<EventCursor, BackendError> {
         let mut hub = self.inner.lock().map_err(|_| failed())?;
         if hub.closed {
@@ -566,7 +567,7 @@ mod tests {
         cell::Cell,
         num::NonZeroUsize,
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicUsize, Ordering},
             mpsc,
         },
@@ -805,11 +806,11 @@ mod tests {
                 backend: BackendId::parse("deferred-source").unwrap(),
                 epoch: 1,
             };
-            let source = Arc::new(super::SubscriptionSource::new(EventCursor {
+            let source = Arc::new(SubscriptionSource::new(EventCursor {
                 service: service.clone(),
                 revision: 0,
             }));
-            let adapter_revision = Arc::new(std::sync::Mutex::new(0));
+            let adapter_revision = Arc::new(Mutex::new(0));
             let calls = Arc::new(AtomicUsize::new(0));
             let wake_source = source.clone();
             let wake_revision = adapter_revision.clone();

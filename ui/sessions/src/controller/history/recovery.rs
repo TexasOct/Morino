@@ -2,8 +2,10 @@
 //! order alone is not continuity: only adapter-certified predecessor links may
 //! bridge a detached tail.
 
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use octarium_api::{ErrorCode, MessageKey, Query, QueryResult, RequestHandle, SessionHistoryPage};
 use octarium_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};

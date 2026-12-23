@@ -3,7 +3,9 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    error::Error,
+    fmt::{Display, Formatter},
     rc::Rc,
 };
 
@@ -11,23 +13,27 @@ use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
 use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    frame::activity::{WorkspaceStatusRollup, combine_status},
-    frame::close::{CloseKind, ClosePrompt, ClosePromptItem},
     frame::{
+        activity::{WorkspaceStatusRollup, combine_status},
         arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked},
+        close::{CloseDecision, CloseKind, ClosePrompt, ClosePromptItem},
         closing::{CloseOutcome, CloseQueue},
-        drag::SplitEdge,
+        drag::{DragCoordinator, SplitEdge},
         drawer::DrawerStage,
+        persistence::MAX_PERSISTED_LABEL_BYTES,
+        projection::{Boundary, Rect},
         stage::{ResourceStagePlacement, StageId, StageState},
     },
-    plugin::ResourceKey,
     plugin::{
-        AddMenuEntry, ContentFocus, DemandLedger, DragPolicy, EventBus, GuardArbitrator,
-        HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent,
-        ModalRequest, OpenPanelSummary, PanelDescriptor, PanelInstance, PlacementHint,
-        PluginRegistry, ServiceContainer, SurfaceSlot, WindowFocusHook,
+        AddMenuEntry, ContentFocus, DaemonBridge, DemandLedger, DragPolicy, EventBus,
+        GuardArbitrator, HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey,
+        LifecycleEvent, ModalRequest, NativeHost, OctariumPlugin, OpenPanelSummary,
+        PaneSizeConstraints, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RegistryError, RequestBus, ResourceKey, SearchEntry, ServiceContainer,
+        SurfaceSlot, WindowFocusHook, WorkerRegistry,
     },
 };
 
@@ -89,11 +95,11 @@ pub struct StageGeometry {
     pub single_pane: SinglePaneReason,
     pub leaf_rects: BTreeMap<LeafId, [f32; 4]>,
     pub split_handles: Vec<SplitHandle>,
-    pub boundaries: Vec<crate::frame::projection::Boundary>,
+    pub boundaries: Vec<Boundary>,
 }
 
 /// Which way a split divides its rectangle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum SplitAxis {
     /// Side by side: width is divided.
     Horizontal,
@@ -392,11 +398,7 @@ impl TilingNode {
         viewport: [f32; 4],
         gap: f32,
         leaf_min: &F,
-    ) -> (
-        BTreeMap<LeafId, [f32; 4]>,
-        Vec<SplitHandle>,
-        Vec<crate::frame::projection::Boundary>,
-    )
+    ) -> (BTreeMap<LeafId, [f32; 4]>, Vec<SplitHandle>, Vec<Boundary>)
     where
         F: Fn(LeafId) -> (f32, f32),
     {
@@ -421,7 +423,7 @@ impl TilingNode {
         leaf_min: &F,
         rects: &mut BTreeMap<LeafId, [f32; 4]>,
         handles: &mut Vec<SplitHandle>,
-        boundaries: &mut Vec<crate::frame::projection::Boundary>,
+        boundaries: &mut Vec<Boundary>,
     ) where
         F: Fn(LeafId) -> (f32, f32),
     {
@@ -450,9 +452,9 @@ impl TilingNode {
                     min_ratio: split.min_ratio,
                     max_ratio: split.max_ratio,
                 });
-                boundaries.push(crate::frame::projection::Boundary {
+                boundaries.push(Boundary {
                     axis: *axis,
-                    rect: crate::frame::projection::Rect::from_array(split.divider_rect),
+                    rect: Rect::from_array(split.divider_rect),
                     first: first_leaf,
                     second: second_leaf,
                 });
@@ -761,6 +763,8 @@ pub struct Instance {
     pub drag_policy: DragPolicy,
     pub close_weight: i32,
     pub instance: Box<dyn PanelInstance>,
+    /// Monotonic activation sequence for MRU focus fallback.
+    pub last_active_seq: u64,
     /// Facts at the last lifecycle dispatch, to emit only transitions.
     pub last_facts: InstanceFacts,
 }
@@ -808,11 +812,11 @@ impl DrawerState {
 /// Client-owned collaborators the frame shares with every instance.
 #[derive(Clone, Default)]
 pub struct FrameServices {
-    pub daemon: crate::plugin::DaemonBridge,
-    pub native: crate::plugin::NativeHost,
-    pub workers: Rc<RefCell<crate::plugin::WorkerRegistry>>,
+    pub daemon: DaemonBridge,
+    pub native: NativeHost,
+    pub workers: Rc<RefCell<WorkerRegistry>>,
     pub events: EventBus,
-    pub requests: crate::plugin::RequestBus,
+    pub requests: RequestBus,
     pub guards: GuardArbitrator,
     pub demands: DemandLedger,
     pub command_wake: Option<Rc<dyn Fn()>>,
@@ -835,8 +839,8 @@ pub enum FrameError {
     FixedPanel,
 }
 
-impl std::fmt::Display for FrameError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FrameError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownKind(kind) => write!(formatter, "no provider for kind: {kind}"),
             Self::UnknownDrawer(drawer) => write!(formatter, "no drawer: {drawer}"),
@@ -853,7 +857,7 @@ impl std::fmt::Display for FrameError {
     }
 }
 
-impl std::error::Error for FrameError {}
+impl Error for FrameError {}
 
 #[derive(Clone, Debug)]
 struct QueuedCommand {
@@ -902,6 +906,7 @@ pub struct FrameState {
     frame_facts: Rc<RefCell<FrameProjectionFacts>>,
     open_panels: Rc<RefCell<HashMap<ResourceKey, OpenPanelSummary>>>,
     facts_counter: u64,
+    activation_seq: u64,
     facts_version: Stored<Signal<u64>>,
     stages: Vec<StageState>,
     active_stage: StageId,
@@ -910,6 +915,8 @@ pub struct FrameState {
     instances: BTreeMap<InstanceKey, Instance>,
     main_page: Option<InstanceKey>,
     drawer: DrawerState,
+    /// While mobile, retain only the desktop preference for the current workspace.
+    pub(crate) desktop_drawer_visible: Option<bool>,
     layout_generation: u64,
     close_queue: CloseQueue,
     close_errors: Vec<(InstanceKey, String)>,
@@ -917,7 +924,7 @@ pub struct FrameState {
     modals: Vec<ModalRequest>,
     reconnect_requested: bool,
     pending_workspace: Option<String>,
-    drag: crate::frame::drag::DragCoordinator,
+    drag: DragCoordinator,
     focus_hook: Option<Rc<dyn WindowFocusHook>>,
 }
 
@@ -939,6 +946,7 @@ impl FrameState {
             frame_facts: Rc::new(RefCell::new(FrameProjectionFacts::default())),
             open_panels: Rc::new(RefCell::new(HashMap::new())),
             facts_counter: 0,
+            activation_seq: 0,
             facts_version: stored(signal(0)),
             stages: vec![StageState::single(0, 0)],
             active_stage: 0,
@@ -947,6 +955,7 @@ impl FrameState {
             instances: BTreeMap::new(),
             main_page: None,
             drawer: DrawerState::default(),
+            desktop_drawer_visible: None,
             layout_generation: 0,
             close_queue: CloseQueue::new(),
             close_errors: Vec::new(),
@@ -954,7 +963,7 @@ impl FrameState {
             modals: Vec::new(),
             reconnect_requested: false,
             pending_workspace: None,
-            drag: crate::frame::drag::DragCoordinator::default(),
+            drag: DragCoordinator::default(),
             focus_hook: None,
         };
         let host = frame.host_bridge();
@@ -967,10 +976,7 @@ impl FrameState {
     }
 
     /// Install one plugin after the frame exists; later opens see it.
-    pub fn install(
-        &mut self,
-        plugin: &dyn crate::plugin::OctariumPlugin,
-    ) -> Result<(), crate::plugin::RegistryError> {
+    pub fn install(&mut self, plugin: &dyn OctariumPlugin) -> Result<(), RegistryError> {
         self.registry.install(plugin)
     }
 
@@ -978,8 +984,8 @@ impl FrameState {
     /// provider but not a plugin wrapper.
     pub fn register_provider(
         &mut self,
-        provider: Rc<dyn crate::plugin::PanelProvider>,
-    ) -> Result<(), crate::plugin::RegistryError> {
+        provider: Rc<dyn PanelProvider>,
+    ) -> Result<(), RegistryError> {
         self.registry.register_provider(provider)
     }
 
@@ -999,7 +1005,7 @@ impl FrameState {
         &self.services.events
     }
 
-    pub fn requests(&self) -> &crate::plugin::RequestBus {
+    pub fn requests(&self) -> &RequestBus {
         &self.services.requests
     }
 
@@ -1073,12 +1079,58 @@ impl FrameState {
         self.current_stage().active_leaf
     }
 
+    /// Return the reactive tab title (and initial fallback string) for the
+    /// active open tab, or the first open tab in stage order when the active
+    /// leaf is empty.
+    pub fn active_tab_title_memo(&self) -> Option<(Option<Memo<String>>, String)> {
+        let stage = self.current_stage();
+        let resource = stage
+            .panes
+            .get(&stage.active_leaf)
+            .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()))
+            .or_else(|| {
+                self.stages.iter().find_map(|s| {
+                    s.leaf_order().into_iter().find_map(|leaf| {
+                        let pane = s.panes.get(&leaf)?;
+                        pane.selected.as_ref().or_else(|| pane.items.first())
+                    })
+                })
+            })?;
+        let pres = self
+            .instance_for_resource(resource)
+            .and_then(|inst| inst.instance.tab_presentation());
+        let fallback = pres
+            .as_ref()
+            .map(|p| p.title.get_untracked())
+            .unwrap_or_else(|| resource.key.clone());
+        Some((pres.map(|p| p.title), fallback))
+    }
+
     pub fn maximized_leaf(&self) -> Option<LeafId> {
         self.current_stage().maximized_leaf
     }
 
     pub fn layout_generation(&self) -> u64 {
         self.layout_generation
+    }
+
+    /// Mobile drawers are transient. Returning to desktop restores its saved visibility.
+    pub fn set_mobile_drawer_layout(&mut self, mobile: bool) {
+        if self.desktop_drawer_visible.is_some() == mobile {
+            return;
+        }
+        let reopen = if mobile {
+            self.desktop_drawer_visible = Some(self.drawer.is_visible());
+            false
+        } else {
+            self.desktop_drawer_visible.take().unwrap_or(false)
+        };
+        if self.drawer.is_visible() || self.drawer.closing {
+            self.close_drawer();
+        }
+        if reopen && let Some(id) = self.drawer.last_active {
+            let _ = self.show_drawer(id);
+        }
     }
 
     pub fn drawer(&self) -> &DrawerState {
@@ -1126,11 +1178,11 @@ impl FrameState {
         &self.close_errors
     }
 
-    pub fn drag(&self) -> &crate::frame::drag::DragCoordinator {
+    pub fn drag(&self) -> &DragCoordinator {
         &self.drag
     }
 
-    pub fn drag_mut(&mut self) -> &mut crate::frame::drag::DragCoordinator {
+    pub fn drag_mut(&mut self) -> &mut DragCoordinator {
         &mut self.drag
     }
 
@@ -1211,7 +1263,9 @@ impl FrameState {
         let mut found = false;
         let mut strongest = StatusLight::Normal;
         for instance in self.instances.values() {
-            if instance.slot != SurfaceSlot::Tiling {
+            if instance.slot != SurfaceSlot::Tiling
+                || instance.key.workspace_scope.as_deref() != Some(raw.as_str())
+            {
                 continue;
             }
             if let Some(memo) = instance.instance.tab_status() {
@@ -1252,7 +1306,7 @@ impl FrameState {
 
     /// Minimum `(width, height)` requested by the visible content in `leaf`.
     pub fn leaf_min_size(&self, leaf: LeafId) -> (f32, f32) {
-        let fallback = crate::plugin::PaneSizeConstraints::default();
+        let fallback = PaneSizeConstraints::default();
         let resource = self
             .pane(leaf)
             .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()));
@@ -1481,15 +1535,27 @@ impl FrameState {
             .unwrap_or_else(|| stage.leaf_rects.clone());
         let hidden_leaf = self.drag_hidden_leaf();
         let active_stage_id = self.active_stage;
-        let current = self.current_stage();
-        let active = current.active_leaf;
+        let active = self.current_stage().active_leaf;
         let maximized = matches!(stage.single_pane, SinglePaneReason::Maximized(_));
         let compact = self.snapshot.compact.get();
         let visible_leaf = stage.single_pane.leaf();
-        let active_resource = current
+        let active_resource = self
+            .current_stage()
             .panes
             .get(&active)
             .and_then(|pane| pane.selected.clone());
+        let previous_active = self.frame_facts.borrow().active_resource.clone();
+        if let Some(res) = &active_resource
+            && let Some(key) = self
+                .instance_for_resource(res)
+                .map(|instance| instance.key.clone())
+            && let Some(instance) = self.instances.get_mut(&key)
+            && (previous_active.as_ref() != Some(res) || instance.last_active_seq == 0)
+        {
+            self.activation_seq = self.activation_seq.saturating_add(1);
+            instance.last_active_seq = self.activation_seq;
+        }
+        let current = self.current_stage();
         let mut placements: Vec<(ResourceKey, LeafId)> = Vec::new();
         let mut stage_placements: Vec<ResourceStagePlacement> = Vec::new();
         for (stage_index, stage_entry) in self.stages.iter().enumerate() {
@@ -1795,7 +1861,7 @@ impl FrameState {
             .collect()
     }
 
-    pub fn search_entries(&self, query: &str) -> Vec<crate::plugin::SearchEntry> {
+    pub fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
         self.registry
             .providers()
             .flat_map(|provider| provider.search_entries(query))
@@ -1969,6 +2035,7 @@ impl FrameState {
                         drag_policy,
                         close_weight: descriptor.close_order_weight,
                         instance,
+                        last_active_seq: 0,
                         last_facts: InstanceFacts::default(),
                     },
                 );
@@ -2012,6 +2079,7 @@ impl FrameState {
                             drag_policy,
                             close_weight: descriptor.close_order_weight,
                             instance,
+                            last_active_seq: 0,
                             last_facts: InstanceFacts::default(),
                         },
                     );
@@ -2473,10 +2541,48 @@ impl FrameState {
         self.ensure_primary_except(leaf, None)
     }
 
+    /// Return the selected tiling resource of the active stage's active leaf.
+    pub fn active_tiling_resource(&self) -> Option<ResourceKey> {
+        let current = self.current_stage();
+        current
+            .panes
+            .get(&current.active_leaf)
+            .and_then(|pane| pane.selected.clone())
+    }
+
+    /// Stage one persisted label before incrementally mounting a resource.
+    pub fn set_persisted_label(&mut self, resource: ResourceKey, label: String) {
+        if label.len() <= MAX_PERSISTED_LABEL_BYTES {
+            self.persisted_labels.insert(resource, label);
+        }
+    }
+
+    /// Seed the MRU activation sequence for an existing resource from external sync.
+    pub fn set_resource_activity_seq(&mut self, resource: &ResourceKey, seq: u64) {
+        self.activation_seq = self.activation_seq.max(seq);
+        for instance in self.instances.values_mut() {
+            if &instance.key.resource == resource {
+                instance.last_active_seq = seq;
+            }
+        }
+    }
+
     fn ensure_primary_except(
         &mut self,
         leaf: LeafId,
         closed: Option<&ResourceKey>,
+    ) -> Result<Option<InstanceKey>, FrameError> {
+        let mut excluded = HashSet::new();
+        if let Some(resource) = closed {
+            excluded.insert(resource.clone());
+        }
+        self.ensure_primary_except_set(leaf, &excluded)
+    }
+
+    fn ensure_primary_except_set(
+        &mut self,
+        leaf: LeafId,
+        closed: &HashSet<ResourceKey>,
     ) -> Result<Option<InstanceKey>, FrameError> {
         if self.pane(leaf).is_none_or(|pane| !pane.items.is_empty()) {
             return Ok(None);
@@ -2498,7 +2604,7 @@ impl FrameState {
         else {
             return Ok(None);
         };
-        if Some(&resource) == closed || self.instance_for_resource(&resource).is_some() {
+        if closed.contains(&resource) || self.instance_for_resource(&resource).is_some() {
             return Ok(None);
         }
         let _ = self.focus_leaf(leaf);
@@ -2829,6 +2935,7 @@ impl FrameState {
                     drag_policy,
                     close_weight: 100,
                     instance,
+                    last_active_seq: 0,
                     last_facts: InstanceFacts::default(),
                 },
             );
@@ -2933,13 +3040,8 @@ impl FrameState {
         }
 
         let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
-        let mut attached: std::collections::BTreeSet<&'static str> =
-            std::collections::BTreeSet::new();
-        for kind in pending
-            .iter()
-            .map(|entry| entry.1)
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        let mut attached: BTreeSet<&'static str> = BTreeSet::new();
+        for kind in pending.iter().map(|entry| entry.1).collect::<BTreeSet<_>>() {
             let targets: Vec<&dyn PanelInstance> = pending
                 .iter()
                 .filter(|entry| entry.1 == kind)
@@ -3014,12 +3116,8 @@ impl FrameState {
         }
 
         let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
-        let mut attached: std::collections::BTreeSet<&'static str> = Default::default();
-        for kind in pending
-            .iter()
-            .map(|entry| entry.1)
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        let mut attached: BTreeSet<&'static str> = Default::default();
+        for kind in pending.iter().map(|entry| entry.1).collect::<BTreeSet<_>>() {
             let targets: Vec<&dyn PanelInstance> = pending
                 .iter()
                 .filter(|entry| entry.1 == kind)
@@ -3070,6 +3168,197 @@ impl FrameState {
         self.request_close(&key)
     }
 
+    /// Remove every panel bound to `resource` without invoking `begin_close`
+    /// or prompting. Idempotent when the panel has already left the frame.
+    pub fn retire_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        self.retire_resources(std::slice::from_ref(resource))
+    }
+
+    /// Atomically remove every panel bound to any resource in `resources`
+    /// without invoking `begin_close` or prompting, relocating focus once by
+    /// MRU (`last_active_seq`) to avoid intermediate focus thrashing.
+    pub fn retire_resources(&mut self, resources: &[ResourceKey]) -> Result<(), FrameError> {
+        self.retire_resources_inner(resources, true)
+    }
+
+    /// Atomically remove every panel bound to any resource in `resources`
+    /// without auto-opening a primary candidate when the workspace becomes empty.
+    pub fn retire_resources_without_primary(
+        &mut self,
+        resources: &[ResourceKey],
+    ) -> Result<(), FrameError> {
+        self.retire_resources_inner(resources, false)
+    }
+
+    fn retire_resources_inner(
+        &mut self,
+        resources: &[ResourceKey],
+        ensure_primary_when_empty: bool,
+    ) -> Result<(), FrameError> {
+        let retired_set: HashSet<ResourceKey> = resources.iter().cloned().collect();
+        if retired_set.is_empty() {
+            return Ok(());
+        }
+        let keys: Vec<InstanceKey> = self
+            .instances
+            .values()
+            .filter(|instance| retired_set.contains(&instance.key.resource))
+            .map(|instance| instance.key.clone())
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let was_active_retired = {
+            let current = self.current_stage();
+            current
+                .panes
+                .get(&current.active_leaf)
+                .and_then(|pane| pane.selected.as_ref())
+                .is_some_and(|selected| retired_set.contains(selected))
+        };
+        let mut affected_leaves: HashSet<LeafId> = HashSet::new();
+        let mut close_drawer_needed = false;
+        for key in keys {
+            self.close_queue.retire_target(&key);
+            let Some(instance) = self.instances.remove(&key) else {
+                continue;
+            };
+            instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+            if let Some(pane) = self.pane_mut(instance.leaf) {
+                pane.items.retain(|item| item != &instance.key.resource);
+                if pane.selected.as_ref() == Some(&instance.key.resource) {
+                    pane.selected = None;
+                }
+            }
+            if instance.slot == SurfaceSlot::RightDrawer
+                && self.drawer.active == Some(instance.kind)
+            {
+                close_drawer_needed = true;
+            }
+            if self.main_page.as_ref() == Some(&key) {
+                self.main_page = None;
+            }
+            if instance.slot == SurfaceSlot::Tiling {
+                affected_leaves.insert(instance.leaf);
+            }
+        }
+        if close_drawer_needed {
+            self.drawer.active = None;
+            self.drawer.docked_open = false;
+            self.drawer.overlay_open = false;
+            self.drawer.closing = false;
+            self.drawer.reveal = 1.0;
+            self.drawer.close_seq = self.drawer.close_seq.wrapping_add(1);
+            self.remove_all_drawer_instances();
+        }
+        // Pick MRU selection for any non-empty affected tiling pane whose selected tab was retired.
+        for leaf in &affected_leaves {
+            let needs_selected = self
+                .pane(*leaf)
+                .is_some_and(|pane| !pane.items.is_empty() && pane.selected.is_none());
+            if !needs_selected {
+                continue;
+            }
+            let best = self.pane(*leaf).and_then(|pane| {
+                pane.items
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(pos, res)| {
+                        let seq = self
+                            .instance_for_resource(res)
+                            .map_or(0, |inst| inst.last_active_seq);
+                        (seq, *pos)
+                    })
+                    .map(|(_, res)| res.clone())
+            });
+            if let Some(pane) = self.pane_mut(*leaf) {
+                pane.selected = best;
+            }
+        }
+        // Collapse emptied tiling leaves/stages without intermediate sync_facts calls.
+        let mut sorted_leaves: Vec<LeafId> = affected_leaves.into_iter().collect();
+        sorted_leaves.sort_unstable();
+        for leaf in sorted_leaves {
+            let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+                continue;
+            };
+            if self.stages[stage_idx]
+                .panes
+                .get(&leaf)
+                .is_none_or(|pane| !pane.items.is_empty())
+            {
+                continue;
+            }
+            if self.stages[stage_idx].panes.len() <= 1 {
+                if self.stages.len() <= 1 {
+                    continue;
+                }
+                let removed = self.stages.remove(stage_idx);
+                if self.active_stage == removed.id {
+                    let fallback_idx = stage_idx.min(self.stages.len() - 1);
+                    self.active_stage = self.stages[fallback_idx].id;
+                }
+                continue;
+            }
+            let stage = &mut self.stages[stage_idx];
+            if let Some(tiling) = stage.tiling.without_leaf(leaf) {
+                stage.tiling = tiling;
+                stage.panes.remove(&leaf);
+                if stage.active_leaf == leaf {
+                    stage.active_leaf = stage.panes.keys().next().copied().unwrap_or(0);
+                }
+                if stage.maximized_leaf == Some(leaf) || stage.panes.len() <= 1 {
+                    stage.maximized_leaf = None;
+                }
+            }
+        }
+        let active_has_selection = {
+            let current = self.current_stage();
+            current
+                .panes
+                .get(&current.active_leaf)
+                .and_then(|pane| pane.selected.as_ref())
+                .is_some()
+        };
+        if was_active_retired || !active_has_selection {
+            let target = self
+                .instances
+                .values()
+                .filter(|inst| inst.slot == SurfaceSlot::Tiling)
+                .filter_map(|inst| {
+                    let stage_idx = self.stage_index_for_leaf(inst.leaf)?;
+                    Some((
+                        inst.last_active_seq,
+                        stage_idx,
+                        inst.leaf,
+                        inst.key.resource.clone(),
+                    ))
+                })
+                .max_by(|a, b| {
+                    a.0.cmp(&b.0)
+                        .then_with(|| a.1.cmp(&b.1))
+                        .then_with(|| a.2.cmp(&b.2))
+                        .then_with(|| a.3.cmp(&b.3))
+                });
+            if let Some((_, stage_idx, leaf, resource)) = target {
+                let stage = &mut self.stages[stage_idx];
+                if stage.maximized_leaf.is_some_and(|max| max != leaf) {
+                    stage.maximized_leaf = None;
+                }
+                if let Some(pane) = stage.panes.get_mut(&leaf) {
+                    pane.select(&resource);
+                }
+                stage.active_leaf = leaf;
+                self.active_stage = stage.id;
+            } else if ensure_primary_when_empty {
+                let leaf = self.active_leaf();
+                let _ = self.ensure_primary_except_set(leaf, &retired_set);
+            }
+        }
+        self.sync_facts();
+        Ok(())
+    }
+
     /// Run the mutations the user confirmed.
     pub fn confirm_close(&mut self) {
         self.close_queue.confirm();
@@ -3077,7 +3366,7 @@ impl FrameState {
     }
 
     /// Answer a save/discard/keep prompt.
-    pub fn decide_close(&mut self, decision: crate::frame::close::CloseDecision) {
+    pub fn decide_close(&mut self, decision: CloseDecision) {
         self.close_queue.decide(decision);
         self.poll_close();
     }
@@ -3146,23 +3435,61 @@ impl FrameState {
 
     /// Apply every command plugins queued since the last drain.
     pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
+        self.drain_commands_with_navigation().0
+    }
+
+    /// Apply queued commands while coalescing consecutive background retirement
+    /// commands into a single atomic pass. Returns `(results, has_user_command)`.
+    pub fn drain_commands_with_navigation(&mut self) -> (Vec<Result<(), FrameError>>, bool) {
         let mut results = Vec::new();
+        let mut has_user_command = false;
         for _ in 0..16 {
             let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
             if queued.is_empty() {
                 break;
             }
+            let mut retire_batch: Vec<ResourceKey> = Vec::new();
+            let mut retire_count = 0_usize;
             for queued in queued {
                 if let Some(source) = &queued.source
                     && !self.instances.contains_key(source)
                 {
                     continue;
                 }
-                results.push(self.apply_command(queued.source.as_ref(), queued.command));
+                match queued.command {
+                    HostCommand::RetirePanel(resource) => {
+                        retire_batch.push(resource);
+                        retire_count += 1;
+                    }
+                    HostCommand::RetirePanels(resources) => {
+                        retire_batch.extend(resources);
+                        retire_count += 1;
+                    }
+                    command => {
+                        if !retire_batch.is_empty() {
+                            let res = self.retire_resources(&retire_batch);
+                            retire_batch.clear();
+                            for _ in 0..retire_count {
+                                results.push(res.clone());
+                            }
+                            retire_count = 0;
+                        }
+                        if !command.is_background_sync() {
+                            has_user_command = true;
+                        }
+                        results.push(self.apply_command(queued.source.as_ref(), command));
+                    }
+                }
+            }
+            if !retire_batch.is_empty() {
+                let res = self.retire_resources(&retire_batch);
+                for _ in 0..retire_count {
+                    results.push(res.clone());
+                }
             }
         }
         self.sync_facts();
-        results
+        (results, has_user_command)
     }
 
     pub fn apply_command(
@@ -3200,6 +3527,8 @@ impl FrameState {
             HostCommand::FocusPanel(resource) => self.focus_resource(&resource),
             HostCommand::ContentFocus(resource) => self.content_focus(&resource),
             HostCommand::ClosePanel(resource) => self.request_close_resource(&resource),
+            HostCommand::RetirePanel(resource) => self.retire_resource(&resource),
+            HostCommand::RetirePanels(resources) => self.retire_resources(&resources),
             HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
             HostCommand::ToggleMaximizeLeaf(leaf) => {
                 self.toggle_maximize(leaf);
@@ -3445,6 +3774,7 @@ impl FrameState {
                 drag_policy,
                 close_weight: descriptor.close_order_weight,
                 instance,
+                last_active_seq: 0,
                 last_facts: InstanceFacts::default(),
             },
         );

@@ -1,4 +1,9 @@
-use octarium_domain::{ActivityState, ConversationState, HistoryApplyMode, TimelineItem};
+use std::collections::HashSet;
+
+use octarium_domain::{
+    ActivityState, ConversationState, HistoryApplyMode, TimelineItem,
+    session::conversation::CompactionItem,
+};
 use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record},
@@ -11,7 +16,7 @@ fn apply(state: &mut ConversationState, raw: Value) {
     };
     state.apply(*event);
 }
-fn rows(state: &ConversationState) -> Vec<&octarium_domain::session::conversation::CompactionItem> {
+fn rows(state: &ConversationState) -> Vec<&CompactionItem> {
     state
         .timeline
         .iter()
@@ -180,7 +185,7 @@ fn compaction_stream_old_history_does_not_claim_new_running_and_snapshot_ids_rem
     let ids = rows(&restored)
         .iter()
         .map(|row| row.id)
-        .collect::<std::collections::HashSet<_>>();
+        .collect::<HashSet<_>>();
     assert_eq!(ids.len(), 3);
 }
 

@@ -6,13 +6,15 @@ use std::{
     },
 };
 
-use octarium_api::ServiceId;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use octarium_ui_core::runtime::scope::WorkspaceAccess;
 
-use super::{Binding, Registry, SavedTerminal};
-use crate::{controller::TerminalScope, daemon::PtyOpener};
+use super::{Binding, Registry, SavedTerminal, retained::LiveTerminals};
+use crate::{
+    controller::TerminalScope,
+    daemon::{PtyLane, PtyOpener},
+};
 
 /// Facts and PTY authority from the binding's acquired workspace owner.
 pub trait BindingOwner {
@@ -21,19 +23,19 @@ pub trait BindingOwner {
     fn pty_opener(&self) -> PtyOpener;
 }
 
-impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> BindingOwner for W {
+impl<W: WorkspaceAccess> BindingOwner for W {
     fn observation_service(&self) -> ServiceId {
         self.service_id().clone()
     }
 
     fn is_live(&self) -> bool {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::is_live(self)
+        WorkspaceAccess::is_live(self)
     }
 
     fn pty_opener(&self) -> PtyOpener {
         let lane = octarium_ui_core::runtime::scope::shared_client_resource(
             self,
-            |requests, connector| crate::daemon::PtyLane::new(requests.clone(), connector),
+            |requests, connector| PtyLane::new(requests.clone(), connector),
         );
         PtyOpener::new(
             lane,
@@ -49,6 +51,7 @@ pub struct Admission<'a, O> {
     request: &'a AtomicU64,
     slot: &'a Mutex<Option<Binding<Arc<O>>>>,
     registry: &'a Mutex<Registry<Arc<O>>>,
+    live_terminals: &'a Mutex<Option<LiveTerminals>>,
 }
 
 impl<'a, O: BindingOwner> Admission<'a, O> {
@@ -56,11 +59,13 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         request: &'a AtomicU64,
         slot: &'a Mutex<Option<Binding<Arc<O>>>>,
         registry: &'a Mutex<Registry<Arc<O>>>,
+        live_terminals: &'a Mutex<Option<LiveTerminals>>,
     ) -> Self {
         Self {
             request,
             slot,
             registry,
+            live_terminals,
         }
     }
 
@@ -87,6 +92,15 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
             .registry
             .lock()
             .map_err(|_| "Terminal registry unavailable")?;
+        let rebound = registry.rebind_disconnected(
+            request,
+            workspace,
+            root,
+            &daemon,
+            |owner| owner.is_live(),
+            owner,
+            || owner.pty_opener(),
+        )?;
         let terminal = if let Some(binding) =
             registry.adopt(request, workspace, root, &daemon, |owner| owner.is_live())
         {
@@ -110,14 +124,25 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
             .slot
             .lock()
             .map_err(|_| "Terminal registry unavailable")? = Some(terminal);
+        for binding in rebound {
+            let _ = binding.launch_if_idle();
+        }
         Ok(())
     }
 
     pub fn create(&self, agent: Option<TerminalAgentKind>) -> Result<Binding<Arc<O>>, String> {
-        self.with_authority(None, |registry, current, opener| {
+        let binding = self.with_authority(None, |registry, current, opener| {
             Self::check_owner(&current.owner)?;
             registry.create(current, opener, agent)
-        })
+        })?;
+        if let Ok(mut live) = self.live_terminals.try_lock()
+            && let Some(entry) = live.as_mut()
+            && &entry.workspace == binding.scope.workspace()
+            && entry.service == binding.control_service
+        {
+            entry.identities.insert(binding.scope.terminal().clone());
+        }
+        Ok(binding)
     }
 
     /// An interactive open launches after the host accepts placement. Neither
@@ -216,3 +241,195 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
 
 const ACQUISITION_CHANGED: &str =
     "Terminal workspace acquisition changed; wait for the selected workspace";
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
+
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use octarium_transport::{Transport, TransportError};
+    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+
+    use super::*;
+    use crate::{
+        controller::{TerminalController, TerminalState},
+        daemon::{LeaseScope, PtyLane, PtyOpener},
+        pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+        runtime::TerminalSize,
+    };
+
+    struct DummyTransport;
+    impl Transport for DummyTransport {
+        fn send(&mut self, _: &[u8]) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Closed)
+        }
+    }
+
+    fn dummy_opener(workspace: &WorkspaceKey, service: &ServiceId) -> PtyOpener {
+        let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
+        let outbound = Arc::new(Outbound::new(
+            Box::new(DummyTransport),
+            Limits::default(),
+            lane,
+        ));
+        let requests = Arc::new(Requests::new(
+            outbound,
+            ServerIdentity {
+                backend_id: service.backend.as_str().to_owned(),
+                epoch: Epoch(service.epoch),
+                hostname: None,
+            },
+        ));
+        let pty_lane = PtyLane::new(requests, None);
+        PtyOpener::new(
+            pty_lane,
+            workspace.clone(),
+            service.clone(),
+            Arc::new(LeaseScope::default()),
+        )
+    }
+
+    #[test]
+    fn rebind_disconnected_replaces_dead_active_bindings_and_skips_closed() {
+        let backend = BackendId::parse("term-rebind").unwrap();
+        let workspace = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let old_service = ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        };
+        let new_service = ServiceId { backend, epoch: 2 };
+        let root = PathBuf::from("/workspace");
+        let old_live = Arc::new(AtomicBool::new(false));
+        let new_live = Arc::new(AtomicBool::new(true));
+
+        let mut registry = Registry::<Arc<AtomicBool>>::default();
+        let active_id = WorkspaceTerminalId::new();
+        let active = Binding::prepare(
+            101,
+            TerminalScope::new(workspace.clone(), root.clone(), active_id.clone()),
+            dummy_opener(&workspace, &old_service),
+            old_live.clone(),
+            old_service.clone(),
+        )
+        .unwrap();
+        let active_incarnation = active.incarnation;
+        struct CloseablePty;
+        impl Pty for CloseablePty {
+            fn id(&self) -> u64 {
+                1
+            }
+            fn mapped_cursor(&self) -> u64 {
+                0
+            }
+            fn read(&self, _: u64) -> Result<PtyRead, String> {
+                Ok(PtyRead {
+                    bytes: Vec::new(),
+                    next: 0,
+                    status: PtyStatus::Running,
+                    gap: false,
+                    replay_prelude: Vec::new(),
+                    program_status: None,
+                    agent: None,
+                })
+            }
+            fn write(&self, _: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+            fn resize(&self, _: TerminalSize) -> Result<(), String> {
+                Ok(())
+            }
+            fn close(&self) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        struct CloseableOpener;
+        impl PtyOpen for CloseableOpener {
+            fn open_terminal(
+                &self,
+                _: TerminalSize,
+                _: &WorkspaceTerminalId,
+            ) -> Result<Box<dyn Pty>, String> {
+                Ok(Box::new(CloseablePty))
+            }
+            fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+                Ok(Box::new(CloseablePty))
+            }
+        }
+        let closed_scope =
+            TerminalScope::new(workspace.clone(), root.clone(), WorkspaceTerminalId::new());
+        let closed_ctrl = TerminalController::start().unwrap();
+        closed_ctrl
+            .launch(102, closed_scope.clone(), Arc::new(CloseableOpener))
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !closed_ctrl
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Running)
+        {
+            assert!(std::time::Instant::now() < deadline, "mock launch stalled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        closed_ctrl.close(1, closed_ctrl.generation()).unwrap();
+        while !closed_ctrl
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Closed)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mock close did not settle to Closed"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let closed = Binding {
+            request: 102,
+            incarnation: 99,
+            authority_request: 102,
+            retired: Arc::new(AtomicBool::new(false)),
+            controller: closed_ctrl,
+            scope: closed_scope,
+            opener: Arc::new(CloseableOpener),
+            agent_intent: None,
+            owner: old_live,
+            control_service: old_service,
+        };
+        registry.publish(active);
+        registry.publish(closed);
+
+        let rebound = registry
+            .rebind_disconnected(
+                2,
+                &workspace,
+                &root,
+                &new_service,
+                |flag| flag.load(Ordering::Acquire),
+                &new_live,
+                || dummy_opener(&workspace, &new_service),
+            )
+            .unwrap();
+        assert_eq!(rebound.len(), 1);
+        assert_eq!(rebound[0].request, 101);
+        assert_eq!(rebound[0].scope.terminal(), &active_id);
+        assert_ne!(rebound[0].incarnation, active_incarnation);
+        assert_eq!(rebound[0].authority_request, 2);
+        assert_eq!(rebound[0].control_service, new_service);
+        assert!(
+            !registry
+                .retained(102)
+                .unwrap()
+                .retired
+                .load(Ordering::Acquire)
+        );
+    }
+}

@@ -1,11 +1,16 @@
 //! Composer settings projection shared by snapshot queries, events and fixtures.
 use octarium_api::{
-    ErrorCode,
-    commands::{SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
+    BackendError, ErrorCode,
+    commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
+    identity::SessionKey,
     snapshots::{
         InputCapabilities, SettingAction, SettingChoice, SettingConnection, SettingControl,
         SettingsControls, SettingsSnapshot,
     },
+};
+use octarium_domain::session::{
+    projection::ConversationState,
+    settings::{SessionOption, SessionOptionChange, SessionOptionKind},
 };
 
 /// Resolve all capability and adapter policy before the client paints a slot.
@@ -13,8 +18,8 @@ use octarium_api::{
 pub fn project_settings_controls(
     settings: &mut SettingsSnapshot,
     capabilities: Option<InputCapabilities>,
-    conversation: Option<&octarium_domain::session::projection::ConversationState>,
-    key: &octarium_api::identity::SessionKey,
+    conversation: Option<&ConversationState>,
+    key: &SessionKey,
     attached: bool,
     starting: bool,
 ) {
@@ -115,7 +120,7 @@ pub fn project_settings_controls(
     if model_visible {
         let selection = settings.displayed();
         let historical_model = conversation.and_then(|state| {
-            Some(octarium_api::commands::ModelChoice {
+            Some(ModelChoice {
                 provider: state.current_provider.clone()?,
                 id: state.current_model.clone()?,
             })
@@ -232,12 +237,10 @@ pub fn project_settings_controls(
         // One toolbar control carries the agent's own selects: the mode and any
         // further select options it advertises. Booleans need a dedicated toggle
         // whose labels the client localizes, so they stay out of this list.
-        let selects: Vec<&octarium_domain::session::settings::SessionOption> = facts
+        let selects: Vec<&SessionOption> = facts
             .options
             .iter()
-            .filter(|option| {
-                option.kind == octarium_domain::session::settings::SessionOptionKind::Select
-            })
+            .filter(|option| option.kind == SessionOptionKind::Select)
             .collect();
         let choices: Vec<SettingChoice> = selects
             .iter()
@@ -262,12 +265,10 @@ pub fn project_settings_controls(
                             candidate.value
                         ),
                         &candidate.label,
-                        action(SettingsChange::Option(
-                            octarium_domain::session::settings::SessionOptionChange::new(
-                                &option.id,
-                                &candidate.value,
-                            ),
-                        )),
+                        action(SettingsChange::Option(SessionOptionChange::new(
+                            &option.id,
+                            &candidate.value,
+                        ))),
                     );
                     choice.group = Some(match &candidate.group {
                         Some(subgroup) => format!("{group} / {subgroup}"),
@@ -328,7 +329,7 @@ pub fn project_settings_controls(
     settings.controls = controls;
 }
 
-fn user_facing_setting_failure(failure: &octarium_api::BackendError) -> String {
+fn user_facing_setting_failure(failure: &BackendError) -> String {
     let lower = failure.detail.to_ascii_lowercase();
     if lower.contains("auth_required") || lower.contains("authentication") {
         return "Sign in to the agent again and retry.".into();
@@ -359,6 +360,8 @@ fn user_facing_setting_failure(failure: &octarium_api::BackendError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_api::{
         BackendId, ServiceId, SessionKey, WorkspaceKey,
         commands::ModelChoice,
@@ -390,9 +393,7 @@ mod tests {
         };
         SettingsSnapshot {
             agent: Some("unfamiliar-agent".into()),
-            project: Some(
-                ProjectId::from_persisted_path(std::path::Path::new("/project")).unwrap(),
-            ),
+            project: Some(ProjectId::from_persisted_path(Path::new("/project")).unwrap()),
             agents: vec![AgentOption::new(
                 "unfamiliar-agent",
                 "Backend agent name",

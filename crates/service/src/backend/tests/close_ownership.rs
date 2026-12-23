@@ -1,9 +1,12 @@
 //! Connection EOF abandons only uncommitted session-close custody.
-use octarium_api::{CommandResult, SessionCloseOwner, identity::PreparationToken};
+use std::time::Instant;
+
+use octarium_api::{CommandResult, SessionCloseOwner, SessionKey, identity::PreparationToken};
 
 use super::{preparation::hold_poll, *};
+use crate::backend::lifecycle::SESSION_CLOSE_PREPARATION_TTL;
 
-fn prepare_command(h: &Harness, key: &octarium_api::SessionKey, variant: usize) -> Command {
+fn prepare_command(h: &Harness, key: &SessionKey, variant: usize) -> Command {
     let incarnation = h.worker.state.sessions.opening.open_epochs[&key.session];
     let lease = h.worker.state.services.runtime.lease(&key.session);
     match variant {
@@ -19,14 +22,14 @@ fn prepare_command(h: &Harness, key: &octarium_api::SessionKey, variant: usize) 
             session: key.clone(),
             incarnation,
             lease,
-            admission_deadline: std::time::Instant::now() + Duration::from_secs(1),
+            admission_deadline: Instant::now() + Duration::from_secs(1),
         },
     }
 }
 
 fn prepare(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     owner: &SessionCloseOwner,
     variant: usize,
 ) -> PreparationToken {
@@ -316,4 +319,33 @@ fn eof_preserves_local_preparation_and_fresh_connection_custody() {
         cancel_local.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
+}
+
+#[test]
+fn stale_uncommitted_close_preparation_expires_after_ttl() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "expired-close");
+    let owner = SessionCloseOwner::default();
+    let token = prepare(&mut h, &key, &owner, 0);
+    h.worker
+        .state
+        .lifecycle
+        .session_closes
+        .get_mut(&token.sequence)
+        .unwrap()
+        .created_at = Instant::now() - SESSION_CLOSE_PREPARATION_TTL - Duration::from_secs(1);
+    assert_eq!(h.worker.abandon_session_closes(), 1);
+    assert!(h.worker.state.lifecycle.session_closes.is_empty());
+    assert!(h.worker.state.sessions.contains(&key.session));
+    assert!(
+        h.worker
+            .state
+            .services
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
 }

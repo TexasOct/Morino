@@ -5,11 +5,14 @@
 //! implementation can refuse with [`crate::AgentCommandError::Unsupported`]
 //! instead of silently ignoring unknown fields.
 
-use octarium_domain::session::PromptImage;
+use octarium_domain::session::{
+    PromptImage, model::ThinkingLevel, permission::PermissionDecision,
+    settings::SessionOptionChange,
+};
 
-use octarium_domain::session::model::ThinkingLevel;
-
-use crate::{Capability, SessionOperation, model::ModelIdentity};
+use crate::{
+    AgentCapabilities, AgentCommandError, Capability, SessionOperation, model::ModelIdentity,
+};
 
 #[cfg(test)]
 mod tests {
@@ -239,10 +242,10 @@ pub enum SessionIntent {
     SetThinking {
         level: ThinkingLevel,
     },
-    SetOption(octarium_domain::session::settings::SessionOptionChange),
+    SetOption(SessionOptionChange),
     DecidePermission {
         request: String,
-        decision: octarium_domain::session::permission::PermissionDecision,
+        decision: PermissionDecision,
     },
     RenameSession {
         name: Option<String>,
@@ -275,20 +278,19 @@ impl SessionIntent {
     /// required for a queued command. Application routes never cross this port.
     pub fn validate_command_target(
         &self,
-        capabilities: crate::AgentCapabilities,
-    ) -> Result<(), crate::AgentCommandError> {
+        capabilities: AgentCapabilities,
+    ) -> Result<(), AgentCommandError> {
         use octarium_domain::session::prompt::{CommandTarget, targeted_command};
         let Self::Prompt { text, .. } = self else {
             return Ok(());
         };
-        let target =
-            targeted_command(text).map_err(|_| crate::AgentCommandError::InvalidCommand)?;
+        let target = targeted_command(text).map_err(|_| AgentCommandError::InvalidCommand)?;
         match target {
             Some(command) if command.target() == CommandTarget::Application => {
-                Err(crate::AgentCommandError::InvalidCommand)
+                Err(AgentCommandError::InvalidCommand)
             }
             Some(_) if !capabilities.supports(Capability::CommandTargets) => {
-                Err(crate::AgentCommandError::Unsupported {
+                Err(AgentCommandError::Unsupported {
                     capability: Capability::CommandTargets,
                 })
             }

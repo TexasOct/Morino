@@ -1,12 +1,16 @@
 //! Canonical session configuration. ACP IDs and category interpretation never
 //! escape this module; all projections are derived from one full snapshot.
+use agent_client_protocol::v1::schema::{
+    self, AvailableCommandInput, NewSessionResponse, SessionConfigId, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelect,
+    SessionConfigSelectOption, SessionConfigSelectOptions, SessionConfigValueId, SessionModeId,
+    SessionUpdate,
+};
 use octarium_agent_protocol::{
     AutoApproveMode, AvailableModel, ModelIdentity, SessionSettingsFacts, ThinkingLevel,
     response::{AgentCommand, CommandInventory},
 };
 use octarium_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
-
-use agent_client_protocol::v1::schema as acp;
 
 const SYNTHETIC_MODE_OPTION_ID: &str = "octarium:mode";
 const SYNTHETIC_DEFAULT_MODE_VALUE: &str = "default";
@@ -16,11 +20,11 @@ pub(super) struct Controls {
     provider: String,
     auto_approve: Option<AutoApproveMode>,
     auto_approve_active: bool,
-    response: Option<acp::NewSessionResponse>,
+    response: Option<NewSessionResponse>,
     // Notifications may precede session/new. Install its baseline first, then
     // replay the latest accepted same-session snapshot; never lose early facts.
-    early: Option<Vec<acp::SessionConfigOption>>,
-    early_mode: Option<acp::SessionModeId>,
+    early: Option<Vec<SessionConfigOption>>,
+    early_mode: Option<SessionModeId>,
     mode_observation: u64,
     commands: CommandInventory,
     command_error: Option<String>,
@@ -29,13 +33,13 @@ pub(super) struct Controls {
 
 #[derive(Clone, Debug)]
 pub(super) enum RemoteModeChange {
-    Configuration(acp::SessionConfigId, acp::SessionConfigOptionValue),
-    Mode(acp::SessionModeId),
+    Configuration(SessionConfigId, SessionConfigOptionValue),
+    Mode(SessionModeId),
 }
 
 pub(super) enum OptionChange {
-    Configuration(acp::SessionConfigId, acp::SessionConfigOptionValue),
-    Mode(acp::SessionModeId),
+    Configuration(SessionConfigId, SessionConfigOptionValue),
+    Mode(SessionModeId),
     EnterAutoApprove {
         remote: Option<RemoteModeChange>,
     },
@@ -82,7 +86,7 @@ impl Controls {
     fn remote_mode_value(&self) -> Option<String> {
         let response = self.response.as_ref()?;
         if response.config_options.is_some() {
-            self.select(acp::SessionConfigOptionCategory::Mode)
+            self.select(SessionConfigOptionCategory::Mode)
                 .map(|select| select.current_value.to_string())
         } else {
             response
@@ -97,7 +101,7 @@ impl Controls {
             return false;
         };
         if response.config_options.is_some() {
-            self.select(acp::SessionConfigOptionCategory::Mode)
+            self.select(SessionConfigOptionCategory::Mode)
                 .is_some_and(|select| {
                     Self::choices(select)
                         .into_iter()
@@ -122,7 +126,7 @@ impl Controls {
         }
     }
 
-    pub(super) fn started(&mut self, response: acp::NewSessionResponse) {
+    pub(super) fn started(&mut self, response: NewSessionResponse) {
         if self.response.is_some() {
             return;
         }
@@ -137,12 +141,12 @@ impl Controls {
         self.sync_native_auto_approve();
     }
 
-    pub(super) fn update(&mut self, update: &acp::SessionUpdate) {
+    pub(super) fn update(&mut self, update: &SessionUpdate) {
         match update {
-            acp::SessionUpdate::ConfigOptionUpdate(update) => {
+            SessionUpdate::ConfigOptionUpdate(update) => {
                 self.replace(update.config_options.clone());
             }
-            acp::SessionUpdate::AvailableCommandsUpdate(update) => {
+            SessionUpdate::AvailableCommandsUpdate(update) => {
                 let revision = Some(self.commands.revision.unwrap_or(0).saturating_add(1));
                 let inventory = CommandInventory {
                     revision,
@@ -153,7 +157,7 @@ impl Controls {
                             name: command.name.clone(),
                             description: Some(command.description.clone()),
                             input_hint: command.input.as_ref().and_then(|input| match input {
-                                acp::AvailableCommandInput::Unstructured(input) => {
+                                AvailableCommandInput::Unstructured(input) => {
                                     Some(input.hint.clone())
                                 }
                                 _ => None,
@@ -179,7 +183,7 @@ impl Controls {
                 // Command discovery is independent of settings authority. A late
                 // inventory notification must not invalidate an open selector.
             }
-            acp::SessionUpdate::CurrentModeUpdate(update) => {
+            SessionUpdate::CurrentModeUpdate(update) => {
                 self.mode_changed(update.current_mode_id.clone());
             }
             _ => {}
@@ -193,7 +197,7 @@ impl Controls {
     /// Adopt a setter's answer. The response is specified to carry the full
     /// option set; an agent that echoes none has not said the session lost its
     /// options, so the last snapshot stands until the update it owes arrives.
-    pub(super) fn settle(&mut self, options: Vec<acp::SessionConfigOption>) {
+    pub(super) fn settle(&mut self, options: Vec<SessionConfigOption>) {
         let had_options = self
             .response
             .as_ref()
@@ -209,7 +213,7 @@ impl Controls {
         self.replace(options);
     }
 
-    pub(super) fn replace(&mut self, options: Vec<acp::SessionConfigOption>) {
+    pub(super) fn replace(&mut self, options: Vec<SessionConfigOption>) {
         let previous_mode = self.remote_mode_value();
         if let Some(response) = &mut self.response {
             if response.config_options.as_ref() == Some(&options) {
@@ -239,10 +243,7 @@ impl Controls {
         self.revision = self.revision.wrapping_add(1).max(1);
     }
 
-    fn select(
-        &self,
-        category: acp::SessionConfigOptionCategory,
-    ) -> Option<&acp::SessionConfigSelect> {
+    fn select(&self, category: SessionConfigOptionCategory) -> Option<&SessionConfigSelect> {
         self.response
             .as_ref()?
             .config_options
@@ -253,32 +254,32 @@ impl Controls {
                     return None;
                 }
                 match &option.kind {
-                    acp::SessionConfigKind::Select(select) => Some(select),
+                    schema::SessionConfigKind::Select(select) => Some(select),
                     _ => None,
                 }
             })
     }
 
-    fn choices(select: &acp::SessionConfigSelect) -> Vec<&acp::SessionConfigSelectOption> {
+    fn choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOption> {
         match &select.options {
-            acp::SessionConfigSelectOptions::Ungrouped(options) => options.iter().collect(),
-            acp::SessionConfigSelectOptions::Grouped(groups) => {
+            SessionConfigSelectOptions::Ungrouped(options) => options.iter().collect(),
+            SessionConfigSelectOptions::Grouped(groups) => {
                 groups.iter().flat_map(|group| &group.options).collect()
             }
             _ => Vec::new(),
         }
     }
 
-    fn presentation(select: &acp::SessionConfigSelect) -> Vec<SessionOptionChoice> {
+    fn presentation(select: &SessionConfigSelect) -> Vec<SessionOptionChoice> {
         match &select.options {
-            acp::SessionConfigSelectOptions::Ungrouped(choices) => choices
+            SessionConfigSelectOptions::Ungrouped(choices) => choices
                 .iter()
                 .map(|choice| {
                     SessionOptionChoice::new(choice.value.to_string(), choice.name.clone())
                         .with_details(choice.description.clone(), None)
                 })
                 .collect(),
-            acp::SessionConfigSelectOptions::Grouped(groups) => groups
+            SessionConfigSelectOptions::Grouped(groups) => groups
                 .iter()
                 .flat_map(|group| {
                     group.options.iter().map(|choice| {
@@ -292,7 +293,7 @@ impl Controls {
     }
 
     pub(super) fn models(&self) -> Vec<AvailableModel> {
-        let Some(select) = self.select(acp::SessionConfigOptionCategory::Model) else {
+        let Some(select) = self.select(SessionConfigOptionCategory::Model) else {
             return Vec::new();
         };
         Self::choices(select)
@@ -305,7 +306,7 @@ impl Controls {
                 // infer another model's reasoning from this session's current list.
                 reasoning: option.value == select.current_value
                     && self
-                        .select(acp::SessionConfigOptionCategory::ThoughtLevel)
+                        .select(SessionConfigOptionCategory::ThoughtLevel)
                         .is_some(),
                 metadata: Default::default(),
             })
@@ -313,7 +314,7 @@ impl Controls {
     }
 
     pub(super) fn model(&self) -> Option<AvailableModel> {
-        let select = self.select(acp::SessionConfigOptionCategory::Model)?;
+        let select = self.select(SessionConfigOptionCategory::Model)?;
         Some(
             self.models()
                 .into_iter()
@@ -323,7 +324,7 @@ impl Controls {
                     id: select.current_value.to_string(),
                     name: select.current_value.to_string(),
                     reasoning: self
-                        .select(acp::SessionConfigOptionCategory::ThoughtLevel)
+                        .select(SessionConfigOptionCategory::ThoughtLevel)
                         .is_some(),
                     metadata: Default::default(),
                 }),
@@ -331,12 +332,12 @@ impl Controls {
     }
 
     pub(super) fn thinking(&self) -> Option<ThinkingLevel> {
-        self.select(acp::SessionConfigOptionCategory::ThoughtLevel)
+        self.select(SessionConfigOptionCategory::ThoughtLevel)
             .map(|select| ThinkingLevel::from(select.current_value.to_string()))
     }
 
     pub(super) fn levels(&self) -> Vec<ThinkingLevel> {
-        self.select(acp::SessionConfigOptionCategory::ThoughtLevel)
+        self.select(SessionConfigOptionCategory::ThoughtLevel)
             .map(|select| {
                 Self::choices(select)
                     .into_iter()
@@ -350,17 +351,16 @@ impl Controls {
         SessionSettingsFacts::discovered(
             self.revision,
             self.models(),
-            self.select(acp::SessionConfigOptionCategory::Model)
-                .is_some(),
-            self.select(acp::SessionConfigOptionCategory::ThoughtLevel)
+            self.select(SessionConfigOptionCategory::Model).is_some(),
+            self.select(SessionConfigOptionCategory::ThoughtLevel)
                 .is_some(),
         )
         .with_thinking_levels(self.levels())
         .with_choices(
-            self.select(acp::SessionConfigOptionCategory::Model)
+            self.select(SessionConfigOptionCategory::Model)
                 .map(Self::presentation)
                 .unwrap_or_default(),
-            self.select(acp::SessionConfigOptionCategory::ThoughtLevel)
+            self.select(SessionConfigOptionCategory::ThoughtLevel)
                 .map(Self::presentation)
                 .unwrap_or_default(),
         )
@@ -371,7 +371,7 @@ impl Controls {
         self.mode_observation
     }
 
-    pub(super) fn confirms_mode(&self, after: u64, mode: &acp::SessionModeId) -> bool {
+    pub(super) fn confirms_mode(&self, after: u64, mode: &SessionModeId) -> bool {
         self.mode_observation > after
             && self.response.as_ref().is_some_and(|response| {
                 response.config_options.is_none()
@@ -382,7 +382,7 @@ impl Controls {
             })
     }
 
-    pub(super) fn mode_changed(&mut self, mode: acp::SessionModeId) {
+    pub(super) fn mode_changed(&mut self, mode: SessionModeId) {
         self.mode_observation = self.mode_observation.saturating_add(1);
         let Some(response) = self.response.as_mut() else {
             self.early_mode = Some(mode);
@@ -481,16 +481,16 @@ impl Controls {
                 })
                 .unwrap_or_else(|| self.synthetic_mode_option().into_iter().collect());
         };
-        let primary_mode = self.select(acp::SessionConfigOptionCategory::Mode);
+        let primary_mode = self.select(SessionConfigOptionCategory::Mode);
         let mut projected_options: Vec<SessionOption> = options
             .iter()
             .filter_map(|option| {
                 // Only the selected primary select belongs to the common toolbar.
                 // Additional options in the same category remain independently usable.
-                if let acp::SessionConfigKind::Select(select) = &option.kind
+                if let schema::SessionConfigKind::Select(select) = &option.kind
                     && [
-                        acp::SessionConfigOptionCategory::Model,
-                        acp::SessionConfigOptionCategory::ThoughtLevel,
+                        SessionConfigOptionCategory::Model,
+                        SessionConfigOptionCategory::ThoughtLevel,
                     ]
                     .into_iter()
                     .any(|category| {
@@ -503,11 +503,11 @@ impl Controls {
                 let id = format!("config:{}", option.id);
                 let is_primary_mode = matches!(
                     &option.kind,
-                    acp::SessionConfigKind::Select(select)
+                    schema::SessionConfigKind::Select(select)
                         if primary_mode.is_some_and(|primary| std::ptr::eq(primary, select))
                 );
                 let projected = match &option.kind {
-                    acp::SessionConfigKind::Select(select) => {
+                    schema::SessionConfigKind::Select(select) => {
                         let choices = Self::presentation(select);
                         SessionOption::new(
                             id,
@@ -516,7 +516,7 @@ impl Controls {
                             choices,
                         )
                     }
-                    acp::SessionConfigKind::Boolean(boolean) => {
+                    schema::SessionConfigKind::Boolean(boolean) => {
                         SessionOption::boolean(id, option.name.clone(), boolean.current_value)
                     }
                     _ => return None,
@@ -621,7 +621,7 @@ impl Controls {
             return self.mode_transition(
                 &change.value,
                 modes.available_modes.iter().map(|mode| mode.id.0.as_ref()),
-                |value| RemoteModeChange::Mode(acp::SessionModeId::new(value.to_owned())),
+                |value| RemoteModeChange::Mode(SessionModeId::new(value.to_owned())),
             );
         }
         let id = change.id.strip_prefix("config:")?;
@@ -632,9 +632,9 @@ impl Controls {
             .as_ref()?
             .iter()
             .find(|option| option.id.0.as_ref() == id)?;
-        if let acp::SessionConfigKind::Select(select) = &option.kind
+        if let schema::SessionConfigKind::Select(select) = &option.kind
             && self
-                .select(acp::SessionConfigOptionCategory::Mode)
+                .select(SessionConfigOptionCategory::Mode)
                 .is_some_and(|primary| std::ptr::eq(primary, select))
         {
             return self.mode_transition(
@@ -645,7 +645,7 @@ impl Controls {
                 |value| {
                     RemoteModeChange::Configuration(
                         option.id.clone(),
-                        acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
+                        SessionConfigOptionValue::value_id(SessionConfigValueId::new(
                             value.to_owned(),
                         )),
                     )
@@ -653,12 +653,12 @@ impl Controls {
             );
         }
         let value = match &option.kind {
-            acp::SessionConfigKind::Boolean(_) => {
-                acp::SessionConfigOptionValue::boolean(change.value.parse().ok()?)
+            schema::SessionConfigKind::Boolean(_) => {
+                SessionConfigOptionValue::boolean(change.value.parse().ok()?)
             }
-            acp::SessionConfigKind::Select(_) => acp::SessionConfigOptionValue::value_id(
-                acp::SessionConfigValueId::new(change.value.clone()),
-            ),
+            schema::SessionConfigKind::Select(_) => {
+                SessionConfigOptionValue::value_id(SessionConfigValueId::new(change.value.clone()))
+            }
             _ => return None,
         };
         Some(OptionChange::Configuration(option.id.clone(), value))
@@ -671,28 +671,25 @@ impl Controls {
     pub(super) fn model_change(
         &self,
         model: &ModelIdentity,
-    ) -> Option<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
+    ) -> Option<(SessionConfigId, SessionConfigOptionValue)> {
         if model.provider != self.provider {
             return None;
         }
-        self.change(acp::SessionConfigOptionCategory::Model, &model.id)
+        self.change(SessionConfigOptionCategory::Model, &model.id)
     }
 
     pub(super) fn thinking_change(
         &self,
         level: &ThinkingLevel,
-    ) -> Option<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
-        self.change(
-            acp::SessionConfigOptionCategory::ThoughtLevel,
-            level.as_str(),
-        )
+    ) -> Option<(SessionConfigId, SessionConfigOptionValue)> {
+        self.change(SessionConfigOptionCategory::ThoughtLevel, level.as_str())
     }
 
     fn change(
         &self,
-        category: acp::SessionConfigOptionCategory,
+        category: SessionConfigOptionCategory,
         value: &str,
-    ) -> Option<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
+    ) -> Option<(SessionConfigId, SessionConfigOptionValue)> {
         let option = self
             .response
             .as_ref()?
@@ -701,9 +698,9 @@ impl Controls {
             .iter()
             .find(|option| {
                 option.category.as_ref() == Some(&category)
-                    && matches!(option.kind, acp::SessionConfigKind::Select(_))
+                    && matches!(option.kind, schema::SessionConfigKind::Select(_))
             })?;
-        let acp::SessionConfigKind::Select(select) = &option.kind else {
+        let schema::SessionConfigKind::Select(select) = &option.kind else {
             return None;
         };
         Self::choices(select)
@@ -712,7 +709,7 @@ impl Controls {
             .map(|choice| {
                 (
                     option.id.clone(),
-                    acp::SessionConfigOptionValue::value_id(choice.value.clone()),
+                    SessionConfigOptionValue::value_id(choice.value.clone()),
                 )
             })
     }
@@ -720,11 +717,12 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
+    use octarium_agent_protocol::AutoApproveMode;
     use serde_json::json;
 
     use super::*;
 
-    fn options(model: &str, reasoning: bool) -> Vec<acp::SessionConfigOption> {
+    fn options(model: &str, reasoning: bool) -> Vec<schema::SessionConfigOption> {
         let mut options = vec![
             json!({"id":"opaque-model", "name":"Model", "category":"model", "type":"select",
             "currentValue":model, "options":[{"group":"group", "name":"Models", "options":[
@@ -742,7 +740,7 @@ mod tests {
         let mut controls = Controls::new(super::super::KEY);
         controls.replace(options("b", false));
         controls
-            .started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+            .started(schema::NewSessionResponse::new("session").config_options(options("a", true)));
         assert_eq!(controls.model().unwrap().id, "b");
         assert!(controls.levels().is_empty());
         assert!(!controls.facts().thinking_available);
@@ -769,7 +767,7 @@ mod tests {
     fn a_setter_echo_without_options_never_blanks_the_last_snapshot() {
         let mut controls = Controls::new(super::super::KEY);
         controls
-            .started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+            .started(schema::NewSessionResponse::new("session").config_options(options("a", true)));
         let revision = controls.facts().revision;
         // Some agents answer `session/set_config_option` without the option set. That
         // is not evidence the session lost its model or thinking lists.
@@ -790,7 +788,7 @@ mod tests {
     fn setters_use_advertised_ids_not_categories_labels_or_builtin_thinking_names() {
         let mut controls = Controls::new(super::super::KEY);
         controls
-            .started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+            .started(schema::NewSessionResponse::new("session").config_options(options("a", true)));
         let (id, value) = controls
             .model_change(&ModelIdentity::new(super::super::KEY, "b"))
             .unwrap();
@@ -825,7 +823,7 @@ mod tests {
     fn command_notifications_do_not_invalidate_configuration_choices() {
         let mut controls = Controls::new(super::super::KEY);
         controls
-            .started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+            .started(schema::NewSessionResponse::new("session").config_options(options("a", true)));
         let revision = controls.facts().revision;
         let update = serde_json::from_value(json!({"sessionUpdate":"available_commands_update", "availableCommands":[{"name":"review","description":"Review"}]})).unwrap();
         controls.update(&update);
@@ -846,7 +844,7 @@ mod tests {
             .unwrap()
         };
         controls.update(&update(json!([{"name":"review", "description":"Review"}])));
-        controls.started(acp::NewSessionResponse::new("session"));
+        controls.started(schema::NewSessionResponse::new("session"));
         assert_eq!(
             controls.commands().commands[0].name,
             "review",
@@ -907,12 +905,12 @@ mod tests {
     #[test]
     fn extra_options_preserve_groups_boolean_types_and_unlisted_current_values() {
         let mut controls = Controls::new(super::super::KEY);
-        let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+        let options: Vec<schema::SessionConfigOption> = serde_json::from_value(json!([
             {"id":"opaque-policy", "name":"Policy", "type":"select", "category":"mode", "currentValue":"unlisted",
              "options":[{"group":"guard", "name":"Guard", "options":[{"value":"safe", "name":"Safe", "description":"Ask first"}]}]},
             {"id":"opaque-fast", "name":"Fast", "type":"boolean", "category":"model_config", "currentValue":false}
         ])).unwrap();
-        controls.started(acp::NewSessionResponse::new("session").config_options(options));
+        controls.started(schema::NewSessionResponse::new("session").config_options(options));
         let facts = controls.facts();
         assert_eq!(facts.options.len(), 2);
         assert_eq!(facts.options[0].current, "unlisted");
@@ -961,13 +959,13 @@ mod tests {
     #[test]
     fn legacy_modes_replay_early_updates_but_never_override_modern_config_options() {
         let mut controls = Controls::new(super::super::KEY);
-        controls.mode_changed(acp::SessionModeId::new("safe"));
-        let modes: acp::SessionModeState =
+        controls.mode_changed(schema::SessionModeId::new("safe"));
+        let modes: schema::SessionModeState =
             serde_json::from_value(json!({"currentModeId":"auto", "availableModes":[
                 {"id":"safe", "name":"Safe"}, {"id":"auto", "name":"Auto"}
             ]}))
             .unwrap();
-        controls.started(acp::NewSessionResponse::new("session").modes(modes));
+        controls.started(schema::NewSessionResponse::new("session").modes(modes));
         assert_eq!(controls.options()[0].current, "safe");
         assert!(
             matches!(controls.option_change(&SessionOptionChange::new("mode", "auto")), Some(OptionChange::Mode(mode)) if mode.to_string() == "auto")
@@ -979,7 +977,7 @@ mod tests {
         );
         controls.replace(Vec::new());
         let revision = controls.facts().revision;
-        controls.mode_changed(acp::SessionModeId::new("auto"));
+        controls.mode_changed(schema::SessionModeId::new("auto"));
         assert_eq!(controls.facts().revision, revision);
         assert!(controls.options().is_empty());
     }
@@ -987,7 +985,7 @@ mod tests {
     #[test]
     fn primary_selector_metadata_and_secondary_categories_remain_accessible() {
         let mut controls = Controls::new(super::super::KEY);
-        let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+        let options: Vec<schema::SessionConfigOption> = serde_json::from_value(json!([
             {"id":"primary-model", "name":"Model", "category":"model", "type":"select", "currentValue":"a",
              "options":[{"group":"models", "name":"Server models", "options":[{"value":"a", "name":"Advertised A", "description":"Model detail"}]}]},
             {"id":"secondary-model", "name":"Worker model", "category":"model", "type":"select", "currentValue":"worker",
@@ -997,7 +995,7 @@ mod tests {
             {"id":"secondary-effort", "name":"Worker effort", "category":"thought_level", "type":"select", "currentValue":"other",
              "options":[{"value":"other", "name":"Other"}]}
         ])).unwrap();
-        controls.started(acp::NewSessionResponse::new("session").config_options(options));
+        controls.started(schema::NewSessionResponse::new("session").config_options(options));
         let facts = controls.facts();
         assert_eq!(facts.model_choices[0].label, "Advertised A");
         assert_eq!(
@@ -1048,7 +1046,7 @@ mod tests {
     fn unknown_effective_choice_is_preserved_without_becoming_an_advertised_choice() {
         let mut controls = Controls::new(super::super::KEY);
         controls.started(
-            acp::NewSessionResponse::new("session").config_options(options("unlisted", false)),
+            schema::NewSessionResponse::new("session").config_options(options("unlisted", false)),
         );
         assert_eq!(controls.model().unwrap().id, "unlisted");
         assert!(
@@ -1062,7 +1060,7 @@ mod tests {
     fn provenance_follows_the_registered_product_not_the_crate_default() {
         let mut controls = Controls::new("agy");
         controls
-            .started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+            .started(schema::NewSessionResponse::new("session").config_options(options("a", true)));
         assert!(
             controls
                 .models()
@@ -1084,13 +1082,13 @@ mod tests {
 
     #[test]
     fn host_auto_approve_appends_to_mode_and_exits_restricted_modes() {
-        let auto = octarium_agent_protocol::AutoApproveMode::new("turbo", "Turbo")
+        let auto = AutoApproveMode::new("turbo", "Turbo")
             .with_description("Run all commands without restrictions.")
             .with_companion_mode("auto")
             .with_restricted_modes(["plan"]);
         let mode_options = |current_mode: &str,
                             current_model: &str|
-         -> Vec<acp::SessionConfigOption> {
+         -> Vec<schema::SessionConfigOption> {
             serde_json::from_value(json!([
                     {"id":"model", "name":"Model", "category":"model", "type":"select", "currentValue":current_model,
                      "options":[{"value":"m1", "name":"Model 1"}, {"value":"m2", "name":"Model 2"}]},
@@ -1106,7 +1104,7 @@ mod tests {
 
         let mut controls = Controls::new("agy").with_auto_approve(Some(auto));
         controls.started(
-            acp::NewSessionResponse::new("session").config_options(mode_options("plan", "m1")),
+            schema::NewSessionResponse::new("session").config_options(mode_options("plan", "m1")),
         );
         let mode_option = controls
             .options()
@@ -1132,7 +1130,7 @@ mod tests {
         };
         assert!(matches!(
             remote,
-            RemoteModeChange::Configuration(id, acp::SessionConfigOptionValue::ValueId { value })
+            RemoteModeChange::Configuration(id, schema::SessionConfigOptionValue::ValueId { value })
                 if id.0.as_ref() == "mode" && value.0.as_ref() == "auto"
         ));
 
@@ -1172,11 +1170,11 @@ mod tests {
 
     #[test]
     fn host_auto_approve_synthesizes_mode_when_absent_and_skips_duplicate_when_native() {
-        let auto = octarium_agent_protocol::AutoApproveMode::new("turbo", "Turbo")
+        let auto = AutoApproveMode::new("turbo", "Turbo")
             .with_description("Run all commands without restrictions.");
 
         let mut without_mode = Controls::new("agy").with_auto_approve(Some(auto.clone()));
-        without_mode.started(acp::NewSessionResponse::new("s1"));
+        without_mode.started(schema::NewSessionResponse::new("s1"));
         let synthesized = without_mode.options();
         assert_eq!(synthesized.len(), 1);
         assert_eq!(synthesized[0].id, "octarium:mode");
@@ -1194,13 +1192,13 @@ mod tests {
             Some(OptionChange::EnterAutoApprove { remote: None })
         ));
 
-        let native_options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+        let native_options: Vec<schema::SessionConfigOption> = serde_json::from_value(json!([
             {"id":"mode", "name":"Mode", "category":"mode", "type":"select", "currentValue":"turbo",
              "options":[{"value":"default", "name":"Default"}, {"value":"turbo", "name":"Turbo"}]}
         ]))
         .unwrap();
         let mut with_native = Controls::new("agy").with_auto_approve(Some(auto));
-        with_native.started(acp::NewSessionResponse::new("s2").config_options(native_options));
+        with_native.started(schema::NewSessionResponse::new("s2").config_options(native_options));
         assert!(with_native.auto_approve_active());
         assert_eq!(with_native.options()[0].choices.len(), 2);
     }

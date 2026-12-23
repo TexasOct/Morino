@@ -1,17 +1,21 @@
 //! Project actions shared by the sidebar row context menu and trailing menu button.
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    process::{Command, Stdio},
+};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_kit::dialog::confirm_dialog;
-use octarium_ui_surface::plugin::{GuardKind, GuardLease};
-use octarium_ui_workspace::snapshot::RemoveProject;
+use octarium_ui_kit::{design::FeedbackLevel, dialog::confirm_dialog};
+use octarium_ui_surface::plugin::{
+    FailureDisposition, GuardKind, GuardLease, LinkPhase, RequestKind,
+};
+use octarium_ui_workspace::{hosts::HostConnectionPhase, snapshot::RemoveProject};
 
 use crate::{
-    nsh::{app::Locale, shell::ShellState as Workspace},
+    nsh::{app::Locale, shell::ShellState},
     runtime::WorkspaceHandle,
 };
 
@@ -38,7 +42,7 @@ impl Removal {
         }
     }
 
-    pub(in crate::nsh) fn confirm(&self, state: &Workspace, target: TargetProject) {
+    pub(in crate::nsh) fn confirm(&self, state: &ShellState, target: TargetProject) {
         if state.blocked() {
             return;
         }
@@ -57,7 +61,7 @@ impl Removal {
 }
 
 pub(in crate::nsh) fn capture(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: Option<&ServiceId>,
     project: &ProjectId,
@@ -78,7 +82,7 @@ pub(in crate::nsh) fn capture(
 }
 
 pub(in crate::nsh) fn can_remove(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: Option<&ServiceId>,
     project: &ProjectId,
@@ -88,7 +92,7 @@ pub(in crate::nsh) fn can_remove(
 }
 
 pub(in crate::nsh) fn can_remove_ignoring_ime(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: Option<&ServiceId>,
     project: &ProjectId,
@@ -98,7 +102,7 @@ pub(in crate::nsh) fn can_remove_ignoring_ime(
 }
 
 fn can_remove_with(
-    state: &Workspace,
+    state: &ShellState,
     blocked: bool,
     request: u64,
     service: Option<&ServiceId>,
@@ -110,7 +114,7 @@ fn can_remove_with(
         && capture(state, request, service, project, title).is_some()
 }
 
-pub(in crate::nsh) fn can_open(state: &Workspace, service: Option<&ServiceId>) -> bool {
+pub(in crate::nsh) fn can_open(state: &ShellState, service: Option<&ServiceId>) -> bool {
     let Some(service) = service else {
         return false;
     };
@@ -122,7 +126,7 @@ pub(in crate::nsh) fn can_open(state: &Workspace, service: Option<&ServiceId>) -
 }
 
 pub(in crate::nsh) fn open_in_finder(
-    state: &Workspace,
+    state: &ShellState,
     service: Option<&ServiceId>,
     project: &ProjectId,
 ) {
@@ -132,16 +136,16 @@ pub(in crate::nsh) fn open_in_finder(
     let path = project.as_path().to_path_buf();
     crate::async_runtime::spawn_blocking(move || {
         path.is_dir()
-            && std::process::Command::new("/usr/bin/open")
+            && Command::new("/usr/bin/open")
                 .arg(path)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status()
                 .is_ok_and(|status| status.success())
     });
 }
 
-pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement {
+pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
     let removal = use_context::<Removal>().expect("removal state");
     when(
@@ -199,38 +203,26 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                     if let Err(error) = result {
                         let phase = submit.link.model.with_untracked(|m| {
                             match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                                    octarium_ui_surface::plugin::LinkPhase::Connected
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                                    octarium_ui_surface::plugin::LinkPhase::Syncing
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                                    octarium_ui_surface::plugin::LinkPhase::Connecting
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                                    octarium_ui_surface::plugin::LinkPhase::Disconnected
-                                }
+                                HostConnectionPhase::Connected => LinkPhase::Connected,
+                                HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                                HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                                HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                                HostConnectionPhase::Disconnected
+                                | HostConnectionPhase::Unsupported => LinkPhase::Disconnected,
                             }
                         });
                         match octarium_ui_surface::plugin::evaluate_error_text(
-                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                            RequestKind::Mutation,
                             &error,
                             phase,
                         ) {
-                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                            FailureDisposition::Silent => {}
+                            FailureDisposition::WakeSilently => {
                                 if let Some(connection) = &submit.link.connection {
                                     connection.probe_offline_daemons();
                                 }
                             }
-                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(
-                                text,
-                            ) => {
+                            FailureDisposition::WakeAndNotify(text) => {
                                 if let Some(connection) = &submit.link.connection {
                                     connection.probe_offline_daemons();
                                 }
@@ -238,7 +230,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                     .notifications
                                     .try_publish_at(text, FeedbackLevel::Error);
                             }
-                            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                            FailureDisposition::Notify(text) => {
                                 submit
                                     .notifications
                                     .try_publish_at(text, FeedbackLevel::Error);

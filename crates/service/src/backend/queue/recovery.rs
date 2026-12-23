@@ -1,13 +1,12 @@
 //! Controller-lifetime recovery custody, separate from execution ownership.
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, QueueRecoveryOwner,
     RequestId, WorkspaceKey,
 };
 
-use crate::backend::CommandRequest;
-use crate::backend::LocalBackend;
-use crate::backend::LocalBackendWorker;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use super::reconciliation::RecoveryOwner;
+use crate::backend::{CommandRequest, LocalBackend, LocalBackendWorker};
 
 pub(in crate::backend) fn withdrawn() -> BackendError {
     BackendError::new(
@@ -78,7 +77,7 @@ impl LocalBackend {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn apply_queue_recovery(
         &mut self,
         command: Command,
@@ -91,7 +90,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = consumer
             .admit(|| match command {
                 Command::ClaimQueueRecovery { key } => {
-                    let owner = super::reconciliation::RecoveryOwner {
+                    let owner = RecoveryOwner {
                         operation: key.operation.clone(),
                         lease: key.lease.clone(),
                     };
@@ -109,7 +108,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 Command::AcknowledgeQueueRecovery { key, claim } => {
                     self.inner.identity.service.validate_request(&claim)?;
-                    let owner = super::reconciliation::RecoveryOwner {
+                    let owner = RecoveryOwner {
                         operation: key.operation.clone(),
                         lease: key.lease.clone(),
                     };
@@ -135,7 +134,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // the only ledger writer, so the accepted claim remains stable here.
         let result = result.map(|mut result| {
             if let CommandResult::QueueRecoveryClaimed { key, payloads, .. } = &mut result {
-                let owner = super::reconciliation::RecoveryOwner {
+                let owner = RecoveryOwner {
                     operation: key.operation.clone(),
                     lease: key.lease.clone(),
                 };

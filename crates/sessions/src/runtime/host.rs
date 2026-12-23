@@ -1,9 +1,18 @@
 //! Headless coordination state for one open session. The GPUI adapter owns the
 //! resource entity and panel; this host owns request receipts and reservations.
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    num::NonZeroU64,
+    time::{Duration, Instant},
+};
 
-use octarium_domain::session::{DraftMode, PromptImage, presentation::ComposerMode};
+use octarium_api::QueuedText;
+use octarium_domain::session::{
+    DraftMode, PromptImage, message::NormalizedMessage, presentation::ComposerMode,
+};
+
+use crate::resource::settings::SettingsIntent;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedPrompt {
@@ -53,7 +62,7 @@ pub struct PromptReceipt {
 /// checks them; it cannot spawn, poll, or stop a runtime.
 pub struct SessionRuntimeHost<F> {
     pub settings_context: u64,
-    pub pending_settings: Option<crate::resource::settings::SettingsIntent>,
+    pub pending_settings: Option<SettingsIntent>,
     pub pending_settings_deadline: Option<Instant>,
     pub history_refresh: bool,
     pub pending: HashMap<String, PendingCommand>,
@@ -73,7 +82,7 @@ pub struct SessionRuntimeHost<F> {
     pub pending_prompt: Option<PendingIntent>,
     /// Retained until refusal, immediate acceptance, consumption, or correlated clear.
     pub accepted_prompts: Vec<AcceptedPrompt>,
-    pub(crate) queue_ids: HashMap<String, std::num::NonZeroU64>,
+    pub(crate) queue_ids: HashMap<String, NonZeroU64>,
     next_queue_id: u64,
 }
 
@@ -123,7 +132,7 @@ impl<F> SessionRuntimeHost<F> {
             .expect("queue identity exhausted");
         self.queue_ids.insert(
             request_id.clone(),
-            std::num::NonZeroU64::new(self.next_queue_id).expect("nonzero sequence"),
+            NonZeroU64::new(self.next_queue_id).expect("nonzero sequence"),
         );
         self.accepted_prompts.push(AcceptedPrompt {
             request_id,
@@ -138,7 +147,7 @@ impl<F> SessionRuntimeHost<F> {
         });
     }
 
-    pub(crate) fn rebind_queue_id(&mut self, request: &str, sequence: std::num::NonZeroU64) {
+    pub(crate) fn rebind_queue_id(&mut self, request: &str, sequence: NonZeroU64) {
         *self
             .queue_ids
             .get_mut(request)
@@ -166,10 +175,7 @@ impl<F> SessionRuntimeHost<F> {
         }
     }
 
-    pub fn matching_prompt_request(
-        &self,
-        message: &octarium_domain::session::message::NormalizedMessage,
-    ) -> Option<String> {
+    pub fn matching_prompt_request(&self, message: &NormalizedMessage) -> Option<String> {
         use octarium_domain::session::message::{ContentBlock, MessageRole};
         if message.role != MessageRole::User {
             return None;
@@ -242,11 +248,7 @@ impl<F> SessionRuntimeHost<F> {
 
     /// Exact sources are authoritative only after a complete ordered proof in
     /// both slots. Partial caption matches cannot identify duplicate payloads.
-    pub fn cleared_payload(
-        &mut self,
-        steering: Vec<String>,
-        follow_up: Vec<String>,
-    ) -> octarium_api::QueuedText {
+    pub fn cleared_payload(&mut self, steering: Vec<String>, follow_up: Vec<String>) -> QueuedText {
         let proven = [
             (DraftMode::Steer, &steering),
             (DraftMode::FollowUp, &follow_up),
@@ -265,7 +267,7 @@ impl<F> SessionRuntimeHost<F> {
                     .all(|(p, t)| p.text.trim() == t)
         });
         if !proven {
-            let mut result = octarium_api::QueuedText::default();
+            let mut result = QueuedText::default();
             for (slot, returned, texts, images) in [
                 (
                     DraftMode::Steer,
@@ -311,7 +313,7 @@ impl<F> SessionRuntimeHost<F> {
             }
             return result;
         }
-        let mut result = octarium_api::QueuedText::default();
+        let mut result = QueuedText::default();
         self.accepted_prompts.retain(|p| {
             if !p.queued {
                 return true;
@@ -368,7 +370,7 @@ impl<F> SessionRuntimeHost<F> {
                 kind,
                 cursor,
                 context: self.settings_context,
-                deadline: Instant::now() + std::time::Duration::from_secs(30),
+                deadline: Instant::now() + Duration::from_secs(30),
             },
         );
         self.last_feedback = None;
@@ -432,6 +434,8 @@ impl<F> SessionRuntimeHost<F> {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+
     use super::*;
 
     mod queue_items {
@@ -544,11 +548,11 @@ mod tests {
         );
         host.prompt_response("follow", true, true);
         host.prompt_response("steer", true, true);
-        let message = octarium_domain::session::message::NormalizedMessage::new(
-            octarium_domain::session::message::MessageRole::User,
+        let message = NormalizedMessage::new(
+            MessageRole::User,
             vec![
-                octarium_domain::session::message::ContentBlock::Text("same".into()),
-                octarium_domain::session::message::ContentBlock::Image {
+                ContentBlock::Text("same".into()),
+                ContentBlock::Image {
                     mime_type: Some(image.mime_type.clone()),
                     data: Some(image.data.to_string()),
                 },
@@ -566,7 +570,6 @@ mod tests {
 
     #[test]
     fn prompt_custody_uses_only_complete_normalized_user_payloads() {
-        use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
         let mut host = SessionRuntimeHost::<()>::default();
         host.retain_prompt(
             "accepted".into(),

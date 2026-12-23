@@ -6,8 +6,9 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
+    time::{Duration, SystemTime},
 };
 
 use nsh_core::{
@@ -15,21 +16,31 @@ use nsh_core::{
     element::{Root, Styled, reactive::Runtime},
     prelude::*,
 };
-use octarium_i18n::message::UiText;
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{
+    self as ui_kit,
+    design::dimension::{SEGMENTED_GROUP_GAP, SEGMENTED_TRACK_INSET, STATUS_DOT},
+    style::{ColorRole, StatusLight},
+};
+use serde_json::Value;
 
 use crate::{
-    frame::close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
     frame::{
-        CloseOutcome, DragAnchor, DragTarget, DrawerLayoutMode, EscapeAction, EscapeSignals,
-        FrameLayoutDocument, FrameServices, FrameState, MAX_PERSISTED_LABEL_BYTES,
-        RetainedLayerHost, SinglePaneReason, SplitAxis, SplitEdge, TilingNode, pane_cards,
+        CloseOutcome, DragAnchor, DragTarget, DrawerLayoutMode, DrawerSnapshot, EscapeAction,
+        EscapeSignals, FrameLayoutDocument, FrameServices, FrameState, MAX_PERSISTED_LABEL_BYTES,
+        NamingForm, RetainedLayerHost, SCHEMA_VERSION, SinglePaneReason, SplitAxis, SplitEdge,
+        TilingNode,
+        close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
+        pane_cards,
     },
-    plugin::ResourceKey,
     plugin::{
-        ContentFocus, DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand,
-        InstanceKey, LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider,
-        PlacementHint, PluginRegistry, SurfaceSlot, TabPresentation, WindowFocusHook,
-        test_snapshot, test_snapshot_with_compact,
+        ContentFocus, DemandHandle, DragPolicy, DrawerSpec, DrawerWidthContext, DrawerWidthRange,
+        GuardKind, GuardLease, HostBridge, HostCommand, HostDependencies, InstanceKey,
+        LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabInlineEditor, TabPresentation,
+        WindowFocusHook, test_snapshot, test_snapshot_with_compact,
     },
 };
 
@@ -58,7 +69,7 @@ struct Recorder {
     mounts: RefCell<BTreeMap<String, u32>>,
     instantiations: RefCell<BTreeMap<String, u32>>,
     saved_labels: RefCell<BTreeMap<String, Option<String>>>,
-    actions: RefCell<Vec<(String, String, serde_json::Value)>>,
+    actions: RefCell<Vec<(String, String, Value)>>,
     lifecycle: RefCell<Vec<(String, LifecycleEvent)>>,
 }
 
@@ -83,13 +94,13 @@ impl Recorder {
             .or_default() += 1;
     }
 
-    fn action(&self, key: &str, action: &str, payload: &serde_json::Value) {
+    fn action(&self, key: &str, action: &str, payload: &Value) {
         self.actions
             .borrow_mut()
             .push((key.to_owned(), action.to_owned(), payload.clone()));
     }
 
-    fn actions_for(&self, key: &str) -> Vec<(String, serde_json::Value)> {
+    fn actions_for(&self, key: &str) -> Vec<(String, Value)> {
         self.actions
             .borrow()
             .iter()
@@ -149,7 +160,7 @@ struct MockInstance {
     compact_hidden: Memo<bool>,
     close_prompt: Option<ClosePrompt>,
     close_outcome: Option<Rc<RefCell<CloseProgress>>>,
-    guard: RefCell<Option<crate::plugin::GuardLease>>,
+    guard: RefCell<Option<GuardLease>>,
 }
 
 impl PanelInstance for MockInstance {
@@ -194,7 +205,7 @@ impl PanelInstance for MockInstance {
         }))
     }
 
-    fn handle_action(&self, action: &str, payload: &serde_json::Value) {
+    fn handle_action(&self, action: &str, payload: &Value) {
         match action {
             "open" => {
                 let kind = kind_of(payload["kind"].as_str().expect("kind"));
@@ -381,8 +392,7 @@ fn mock_registry(
             .unwrap();
     }
 
-    let policy_a =
-        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(300.0, 200.0, 400.0));
+    let policy_a = Rc::new(|_: &DrawerWidthContext| DrawerWidthRange::new(300.0, 200.0, 400.0));
     registry
         .register_provider(Rc::new(MockProvider {
             descriptor: PanelDescriptor::new(
@@ -391,13 +401,8 @@ fn mock_registry(
                 MountMode::Inline,
             )
             .with_drawer(
-                DrawerSpec::new(
-                    "mock.drawer.a",
-                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
-                    "files",
-                    10,
-                )
-                .with_width_policy(policy_a),
+                DrawerSpec::new("mock.drawer.a", MessageId::WorkspaceCloseTab, "files", 10)
+                    .with_width_policy(policy_a),
             ),
             merge: None,
             recorder: recorder.clone(),
@@ -405,8 +410,7 @@ fn mock_registry(
             close_outcome: None,
         }))
         .unwrap();
-    let policy_b =
-        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(500.0, 300.0, 700.0));
+    let policy_b = Rc::new(|_: &DrawerWidthContext| DrawerWidthRange::new(500.0, 300.0, 700.0));
     registry
         .register_provider(Rc::new(MockProvider {
             descriptor: PanelDescriptor::new(
@@ -415,13 +419,8 @@ fn mock_registry(
                 MountMode::Inline,
             )
             .with_drawer(
-                DrawerSpec::new(
-                    "mock.drawer.b",
-                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
-                    "git",
-                    20,
-                )
-                .with_width_policy(policy_b),
+                DrawerSpec::new("mock.drawer.b", MessageId::WorkspaceCloseTab, "git", 20)
+                    .with_width_policy(policy_b),
             ),
             merge: None,
             recorder: recorder.clone(),
@@ -605,7 +604,7 @@ fn guard_lease_blocks_escape_and_navigation_until_dropped() {
                 HostCommand::SendToPanel {
                     resource: ResourceKey::new("mock.guard", "g1"),
                     action: "release_guard".to_owned(),
-                    payload: serde_json::Value::Null,
+                    payload: Value::Null,
                 },
             )
             .unwrap();
@@ -650,6 +649,43 @@ fn escape_priority_puts_dialogs_before_guards_and_overlays() {
 }
 
 #[test]
+fn mobile_drawer_is_transient_across_workspace_restores_and_layout_changes() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| false)),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        frame.show_drawer("mock.drawer.a").unwrap();
+        let desktop = FrameLayoutDocument::capture(&frame);
+        frame.set_mobile_drawer_layout(true);
+        assert!(!frame.drawer_stage().visible);
+        FrameLayoutDocument::restore(&mut frame, &desktop).unwrap();
+        assert!(!frame.drawer_stage().visible);
+        frame.show_drawer("mock.drawer.b").unwrap();
+        frame.set_mobile_drawer_layout(false);
+        assert!(frame.drawer_stage().visible);
+        frame.close_drawer();
+        let saved = FrameLayoutDocument::capture(&frame);
+        assert!(!saved.drawer.visible);
+        frame.set_mobile_drawer_layout(true);
+        assert!(!frame.drawer_stage().visible);
+        frame.show_drawer("mock.drawer.b").unwrap();
+        assert!(frame.drawer_stage().visible);
+        let saved = FrameLayoutDocument::capture(&frame);
+        assert!(!saved.drawer.visible);
+        let loaded = FrameLayoutDocument::from_json(&saved.to_json()).unwrap();
+        FrameLayoutDocument::restore(&mut frame, &loaded).unwrap();
+        assert!(!frame.drawer_stage().visible);
+        frame.set_mobile_drawer_layout(false);
+        assert!(!frame.drawer_stage().visible);
+    });
+}
+
+#[test]
 fn drawer_segments_width_policy_and_compact_presentation() {
     in_owner(|| {
         let compact = signal(false);
@@ -670,10 +706,7 @@ fn drawer_segments_width_policy_and_compact_presentation() {
         assert_eq!(ids, ["mock.drawer.a", "mock.drawer.b"]);
         assert!(stage.segment("mock.drawer.a").unwrap().active);
         assert_eq!(stage.width, 300.0);
-        assert_eq!(
-            stage.occupied_width(),
-            300.0 + crate::frame::DIVIDER_GAP
-        );
+        assert_eq!(stage.occupied_width(), 300.0 + crate::frame::DIVIDER_GAP);
         assert_eq!(
             frame.leaf_rect(0).unwrap()[2],
             1200.0 - 300.0 - crate::frame::DIVIDER_GAP
@@ -714,7 +747,9 @@ fn drawer_segments_width_policy_and_compact_presentation() {
         frame.set_viewport([0.0, 0.0, 800.0, 600.0]);
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
         compact.set(true);
-        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::BottomSheet);
+        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
+        assert_eq!(frame.drawer_stage().width, 800.0);
+        compact.set(false);
 
         frame.close_drawer();
         assert!(!frame.drawer_stage().visible);
@@ -1249,7 +1284,7 @@ fn ImeCompositionChromeHarness() -> impl IntoElement {
         .unwrap();
     frame.show_drawer("mock.drawer.a").unwrap();
     let guards = frame.guards().clone();
-    let lease = Rc::new(RefCell::new(None::<crate::plugin::GuardLease>));
+    let lease = Rc::new(RefCell::new(None::<GuardLease>));
     effect(move || {
         if composing.get() {
             let mut slot = lease.borrow_mut();
@@ -1298,7 +1333,24 @@ fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
             ));
             core.run_component_tasks();
         }
-        for item in core.commit().unwrap().items {
+        // Segment on_layout records the indicator bounds after the first layout.
+        let mut items = core.commit().unwrap().items;
+        if !transition {
+            for item in &items {
+                if let MountItem::Frame { id, frame } = item {
+                    core.component_event(
+                        *id,
+                        nsh_core::EventKind::Layout,
+                        &nsh_core::EventPayload::Layout(*frame),
+                    );
+                }
+            }
+            core.run_component_tasks();
+            if let Some(update) = core.commit() {
+                items.extend(update.items);
+            }
+        }
+        for item in items {
             match item {
                 MountItem::ViewProps { id, props } => {
                     if props.accessibility.label.as_deref() == Some("Toggle IME") {
@@ -1334,7 +1386,7 @@ fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
         let indicator = indicator_id.expect("drawer-tab-indicator mounted");
         let indicator_frame = frames_by_id[&indicator];
         assert!(
-            indicator_frame.size.width.0 > 0.0 && indicator_frame.size.height.0 > 0.0,
+            indicator_frame.size.width.0 > 2.0 && indicator_frame.size.height.0 > 0.0,
             "drawer-tab-indicator must stay visible during IME composition"
         );
         assert_eq!(opacity_by_id[&indicator], 1.0);
@@ -1808,8 +1860,8 @@ fn tab_drag_commands_move_split_cancel_and_reject_fixed() {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new("mock.fixed", SurfaceSlot::Tiling, MountMode::Inline)
         }
-        fn drag_policy(&self) -> crate::plugin::DragPolicy {
-            crate::plugin::DragPolicy::Fixed
+        fn drag_policy(&self) -> DragPolicy {
+            DragPolicy::Fixed
         }
         fn instantiate(&self, resource: ResourceKey, bridge: HostBridge) -> Box<dyn PanelInstance> {
             Box::new(MockInstance {
@@ -1934,10 +1986,6 @@ fn closing_tabs_and_collapsing_splits_return_focus_cleanly() {
 
 #[test]
 fn frame_rolls_up_tab_and_provider_statuses_and_renders_accessible_tab_light() {
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_kit::style::StatusLight;
-
     struct StatusInstance {
         key: ResourceKey,
         status: Memo<StatusLight>,
@@ -2154,10 +2202,7 @@ fn restore_drops_rejected_persisted_resources_and_collapses_empty_splits() {
             Box::new(MockInstance {
                 key: resource,
                 recorder: Rc::new(Recorder::default()),
-                bridge: HostBridge::new(
-                    test_snapshot(),
-                    crate::plugin::HostDependencies::new(Rc::new(|_| {})),
-                ),
+                bridge: HostBridge::new(test_snapshot(), HostDependencies::new(Rc::new(|_| {}))),
                 title: None,
                 dirty: computed(|| false),
                 compact_hidden: computed(|| false),
@@ -2241,7 +2286,7 @@ fn switching_workspaces_with_same_active_drawer_remounts_drawer_with_live_visibi
             )
             .with_drawer(DrawerSpec::new(
                 "mock.drawer.probe",
-                octarium_i18n::message::MessageId::FilePanelHeading,
+                MessageId::FilePanelHeading,
                 "files",
                 10,
             ))
@@ -2550,9 +2595,7 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
         (tab_a.size.width.0 - tab_b.size.width.0).abs() <= 1.0,
         "drawer tabs must share equal width across the segmented track: a={tab_a:?}, b={tab_b:?}"
     );
-    let inner_track = tabs_frame.size.width.0
-        - 2.0 * octarium_ui_kit::design::dimension::SEGMENTED_TRACK_INSET
-        - octarium_ui_kit::design::dimension::SEGMENTED_GROUP_GAP;
+    let inner_track = tabs_frame.size.width.0 - 2.0 * SEGMENTED_TRACK_INSET - SEGMENTED_GROUP_GAP;
     assert!(
         ((tab_a.size.width.0 + tab_b.size.width.0) - inner_track).abs() <= 1.5,
         "drawer tabs must fill the segmented track without trailing dead space: a={tab_a:?}, b={tab_b:?}, track={tabs_frame:?}"
@@ -2601,9 +2644,6 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
 #[test]
 fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollup() {
     use nsh_core::{Core, MountItem, NodeId, Points, Size};
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_kit::style::StatusLight;
 
     struct CustomStatusInstance {
         key: ResourceKey,
@@ -2629,9 +2669,9 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
                 dirty: computed(|| false),
                 decoration: Rc::new(move || {
                     if renders_status {
-                        octarium_ui_kit::style::status_glyph(status, "terminal").into_element()
+                        ui_kit::style::status_glyph(status, "terminal").into_element()
                     } else {
-                        octarium_ui_kit::style::icon("bot").into_element()
+                        ui_kit::style::icon("bot").into_element()
                     }
                 }),
             })
@@ -2760,10 +2800,8 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
         let mut dots = 0;
         while let Some(node) = stack.pop() {
             if let Some(frame) = frames.get(&node)
-                && (frame.size.width.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
-                    < 0.01
-                && (frame.size.height.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
-                    < 0.01
+                && (frame.size.width.0 - STATUS_DOT).abs() < 0.01
+                && (frame.size.height.0 - STATUS_DOT).abs() < 0.01
             {
                 dots += 1;
             }
@@ -2789,7 +2827,6 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
 #[test]
 fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
     use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
-    use octarium_i18n::message::UiText;
 
     struct MenuTabInstance {
         key: ResourceKey,
@@ -2894,13 +2931,13 @@ fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
     core.run_component_tasks();
 
     let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
-    let mut context_hosts: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+    let mut context_hosts: HashSet<NodeId> = HashSet::new();
     let mut labels: HashMap<NodeId, String> = HashMap::new();
     let mut disabled_state: HashMap<NodeId, bool> = HashMap::new();
 
     let apply = |core: &mut Core<ApproxTextEngine>,
                  parents: &mut HashMap<NodeId, NodeId>,
-                 context_hosts: &mut std::collections::HashSet<NodeId>,
+                 context_hosts: &mut HashSet<NodeId>,
                  labels: &mut HashMap<NodeId, String>,
                  disabled_state: &mut HashMap<NodeId, bool>| {
         for item in core.commit().unwrap().items {
@@ -3051,12 +3088,7 @@ fn switching_drawer_tabs_mounts_only_active_drawer_and_disposes_on_close() {
     impl PanelProvider for CountingDrawerProvider {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new(self.id, SurfaceSlot::RightDrawer, MountMode::Inline).with_drawer(
-                DrawerSpec::new(
-                    self.id,
-                    octarium_i18n::message::MessageId::FilePanelHeading,
-                    "files",
-                    self.order,
-                ),
+                DrawerSpec::new(self.id, MessageId::FilePanelHeading, "files", self.order),
             )
         }
 
@@ -3578,8 +3610,8 @@ fn core_teardown_dropping_frame_from_key_handler_does_not_abort() {
 
     struct DemandAndGuardProvider;
     struct DemandAndGuardInstance {
-        _demand: crate::plugin::DemandHandle,
-        _guard: crate::plugin::GuardLease,
+        _demand: DemandHandle,
+        _guard: GuardLease,
     }
     impl PanelInstance for DemandAndGuardInstance {
         fn mount(&self) -> AnyElement {
@@ -3724,7 +3756,10 @@ fn live_drag_preview_supports_global_edge_swap_and_cross_dimension_parting_witho
 
         assert_eq!(frame.tiling().leaves().len(), 3);
         assert_eq!(
-            frame.tiling().boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0].0,
+            frame
+                .tiling()
+                .boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0]
+                .0,
             SplitAxis::Vertical,
             "root split becomes top-vs-bottom full-span"
         );
@@ -3767,7 +3802,10 @@ fn flip_swap_and_equalize_host_commands_update_frame_layout() {
         assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
         assert_eq!(frame.tiling().leaves(), vec![1, 0]);
         assert_eq!(
-            frame.tiling().boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0].0,
+            frame
+                .tiling()
+                .boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0]
+                .0,
             SplitAxis::Vertical
         );
         assert!((frame.tiling().ratios()[0] - 0.3).abs() < 1e-5);
@@ -3805,10 +3843,12 @@ fn detach_leaf_to_stage_near_places_the_new_stage_before_or_after_the_target() {
         let target_pos = ids.iter().position(|id| *id == target).unwrap();
         assert!(before_pos < target_pos, "new stage before target: {ids:?}");
         assert_eq!(frame.stages().len(), 3);
-        assert!(!frame.stages()[ids.iter().position(|id| *id == group).unwrap()]
-            .contains_leaf(b_leaf));
-        assert!(frame.stages()[ids.iter().position(|id| *id == group).unwrap()]
-            .contains_leaf(a_leaf));
+        assert!(
+            !frame.stages()[ids.iter().position(|id| *id == group).unwrap()].contains_leaf(b_leaf)
+        );
+        assert!(
+            frame.stages()[ids.iter().position(|id| *id == group).unwrap()].contains_leaf(a_leaf)
+        );
 
         let after = frame
             .detach_leaf_to_stage_near(a_leaf, target, true)
@@ -3828,9 +3868,15 @@ fn drag_ghost_tilt_tracks_pointer_velocity_with_limits() {
     assert_eq!(drag_tilt_target(f32::NAN, 0.0), (0.0, 0.0, 0.0));
     assert_eq!(drag_tilt_target(0.0, f32::INFINITY), (0.0, 0.0, 0.0));
     let (z, x, y) = drag_tilt_target(1000.0, -800.0);
-    assert!(z > 0.0 && z <= 3.2, "rotate z follows horizontal velocity: {z}");
+    assert!(
+        z > 0.0 && z <= 3.2,
+        "rotate z follows horizontal velocity: {z}"
+    );
     assert!(x > 0.0 && x <= 4.5, "tilt x follows vertical velocity: {x}");
-    assert!(y > 0.0 && y <= 5.5, "tilt y follows horizontal velocity: {y}");
+    assert!(
+        y > 0.0 && y <= 5.5,
+        "tilt y follows horizontal velocity: {y}"
+    );
     let (z, x, y) = drag_tilt_target(100_000.0, -100_000.0);
     assert_eq!((z, x, y), (3.2, 4.5, 5.5));
 }
@@ -3859,12 +3905,10 @@ fn drag_anchor_pins_tab_handle_and_header_to_pointer_without_edge_clamping() {
     let moved_page = [510.0, 120.0];
     let header_origin = header_anchor.ghost_origin(moved_page, lane_origin);
     assert!(
-        (header_origin[0] + header_anchor.anchor_x - (moved_page[0] - lane_origin[0])).abs()
-            < 1e-4
+        (header_origin[0] + header_anchor.anchor_x - (moved_page[0] - lane_origin[0])).abs() < 1e-4
     );
     assert!(
-        (header_origin[1] + header_anchor.anchor_y - (moved_page[1] - lane_origin[1])).abs()
-            < 1e-4
+        (header_origin[1] + header_anchor.anchor_y - (moved_page[1] - lane_origin[1])).abs() < 1e-4
     );
 
     in_owner(|| {
@@ -4017,7 +4061,11 @@ fn drawer_dock_threshold_and_tree_min_width_switch_cleanly_at_exact_boundaries()
         frame.restore_maximize();
         frame.set_viewport([0.0, 0.0, 1278.0, 800.0]);
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Docked);
-        assert_eq!(frame.drawer().width, None, "user drawer width stays unmutated");
+        assert_eq!(
+            frame.drawer().width,
+            None,
+            "user drawer width stays unmutated"
+        );
     });
 }
 
@@ -4058,7 +4106,10 @@ fn narrow_stage_and_single_pane_fold_without_mutating_tree_or_remounting_retaine
         assert_eq!(frame.leaf_rects().len(), 2);
 
         frame.set_viewport([0.0, 0.0, 645.0, 800.0]);
-        assert_eq!(frame.single_pane_reason(), SinglePaneReason::NarrowViewport(1));
+        assert_eq!(
+            frame.single_pane_reason(),
+            SinglePaneReason::NarrowViewport(1)
+        );
         assert_eq!(frame.leaf_rects().len(), 1);
         assert!(frame.instance_facts(&r2).visible);
         assert!(!frame.instance_facts(&r1).visible);
@@ -4068,7 +4119,10 @@ fn narrow_stage_and_single_pane_fold_without_mutating_tree_or_remounting_retaine
         frame.set_viewport([0.0, 0.0, 760.0, 800.0]);
         single_pane.set(true);
         frame.sync_facts();
-        assert_eq!(frame.single_pane_reason(), SinglePaneReason::NarrowViewport(1));
+        assert_eq!(
+            frame.single_pane_reason(),
+            SinglePaneReason::NarrowViewport(1)
+        );
         assert_eq!(frame.leaf_rects().len(), 1);
 
         // Degenerate zero / NaN / tiny viewports never yield negative sizes.
@@ -4112,8 +4166,18 @@ fn narrow_viewport_pane_switcher_switches_active_leaf_without_altering_tree() {
             FrameServices::default(),
             [0.0, 0.0, 700.0, 800.0],
         );
-        open(&mut state, "mock.inline", "Pane Alpha", PlacementHint::ActivePane);
-        open(&mut state, "mock.inline", "Pane Beta", PlacementHint::SplitRight);
+        open(
+            &mut state,
+            "mock.inline",
+            "Pane Alpha",
+            PlacementHint::ActivePane,
+        );
+        open(
+            &mut state,
+            "mock.inline",
+            "Pane Beta",
+            PlacementHint::SplitRight,
+        );
         let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
         SWITCH_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
         let revision = signal(0_u64);
@@ -4121,7 +4185,10 @@ fn narrow_viewport_pane_switcher_switches_active_leaf_without_altering_tree() {
         view()
             .flex_col()
             .size_full()
-            .child(crate::frame::WorkspaceFrame::mount(frame, revision.read_only()))
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
             .child(
                 nsh_base::button()
                     .accessibility_label("Drain switcher commands")
@@ -4181,7 +4248,9 @@ fn narrow_viewport_pane_switcher_switches_active_leaf_without_altering_tree() {
     ));
     drain_switcher(&mut core, &mut switcher_node, &mut labels);
 
-    let alpha = *labels.get("Pane Alpha").expect("first leaf listed in switcher");
+    let alpha = *labels
+        .get("Pane Alpha")
+        .expect("first leaf listed in switcher");
     assert!(core.component_event(
         alpha,
         nsh_core::EventKind::Press,
@@ -4232,8 +4301,8 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
                 .primary_candidate(true)
         }
 
-        fn drag_policy(&self) -> crate::plugin::DragPolicy {
-            crate::plugin::DragPolicy::Fixed
+        fn drag_policy(&self) -> DragPolicy {
+            DragPolicy::Fixed
         }
 
         fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
@@ -4261,7 +4330,9 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
         let p2 = open(&mut frame, "mock.primary", "p2", PlacementHint::Companion);
         assert_eq!(frame.panes().len(), 2);
         assert_eq!(frame.tiling().leaves(), vec![0, 1]);
-        assert!((frame.tiling().ratios()[0] - crate::frame::DEFAULT_COMPANION_SPLIT_RATIO).abs() < 1e-5);
+        assert!(
+            (frame.tiling().ratios()[0] - crate::frame::DEFAULT_COMPANION_SPLIT_RATIO).abs() < 1e-5
+        );
         assert_eq!(frame.instance(&p1).unwrap().leaf, 0);
         assert_eq!(frame.instance(&p2).unwrap().leaf, 1);
         assert_eq!(frame.active_leaf(), 1);
@@ -4275,7 +4346,11 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
         assert_eq!(frame.instance(&p3).unwrap().leaf, 1);
         assert_eq!(frame.pane(1).unwrap().items, vec![p3.resource.clone()]);
         assert_eq!(frame.pane(1).unwrap().selected, Some(p3.resource.clone()));
-        assert!(!recorder.events_for("p2").contains(&LifecycleEvent::Disposed));
+        assert!(
+            !recorder
+                .events_for("p2")
+                .contains(&LifecycleEvent::Disposed)
+        );
         assert_ne!(frame.instance(&p2).unwrap().leaf, 1);
 
         // 3. Opening an already-open resource (p1 or p2) focuses & reveals it without splitting.
@@ -4289,30 +4364,52 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
         // Make it 2 panes cleanly: remove leaf 1 tabs first by recreating 2-pane [primary | inline].
         drop(aux);
         let mut reg2 = mock_registry(&recorder, &outcome);
-        reg2.register_provider(Rc::new(FixedPrimaryProvider)).unwrap();
+        reg2.register_provider(Rc::new(FixedPrimaryProvider))
+            .unwrap();
         let mut protect = FrameState::new(
             reg2,
             test_snapshot(),
             FrameServices::default(),
             [0.0, 0.0, 1200.0, 800.0],
         );
-        let _left = open(&mut protect, "mock.primary", "left", PlacementHint::ActivePane);
-        let _right_aux = open(&mut protect, "mock.inline", "term", PlacementHint::SplitRight);
+        let _left = open(
+            &mut protect,
+            "mock.primary",
+            "left",
+            PlacementHint::ActivePane,
+        );
+        let _right_aux = open(
+            &mut protect,
+            "mock.inline",
+            "term",
+            PlacementHint::SplitRight,
+        );
         protect.focus_leaf(0).unwrap();
-        let next = open(&mut protect, "mock.primary", "next", PlacementHint::Companion);
+        let next = open(
+            &mut protect,
+            "mock.primary",
+            "next",
+            PlacementHint::Companion,
+        );
         assert_eq!(protect.instance(&next).unwrap().leaf, 0);
         assert_eq!(protect.panes().len(), 2);
 
         // 5. DragPolicy::Fixed primary inactive pane is protected: falls back to active_leaf.
         let mut reg3 = mock_registry(&recorder, &outcome);
-        reg3.register_provider(Rc::new(FixedPrimaryProvider)).unwrap();
+        reg3.register_provider(Rc::new(FixedPrimaryProvider))
+            .unwrap();
         let mut fixed_frame = FrameState::new(
             reg3,
             test_snapshot(),
             FrameServices::default(),
             [0.0, 0.0, 1200.0, 800.0],
         );
-        let _a = open(&mut fixed_frame, "mock.primary", "a", PlacementHint::ActivePane);
+        let _a = open(
+            &mut fixed_frame,
+            "mock.primary",
+            "a",
+            PlacementHint::ActivePane,
+        );
         let _fixed = open(
             &mut fixed_frame,
             "mock.fixed_primary",
@@ -4320,15 +4417,30 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
             PlacementHint::SplitRight,
         );
         fixed_frame.focus_leaf(0).unwrap();
-        let in_active = open(&mut fixed_frame, "mock.primary", "b", PlacementHint::Companion);
+        let in_active = open(
+            &mut fixed_frame,
+            "mock.primary",
+            "b",
+            PlacementHint::Companion,
+        );
         assert_eq!(fixed_frame.instance(&in_active).unwrap().leaf, 0);
         assert_eq!(fixed_frame.panes().len(), 2);
 
         // 6. Three panes: companion falls back to active_leaf (no new 4th split).
-        let _third = open(&mut protect, "mock.primary", "third", PlacementHint::SplitDown);
+        let _third = open(
+            &mut protect,
+            "mock.primary",
+            "third",
+            PlacementHint::SplitDown,
+        );
         assert_eq!(protect.panes().len(), 3);
         let active_before = protect.active_leaf();
-        let fourth = open(&mut protect, "mock.primary", "fourth", PlacementHint::Companion);
+        let fourth = open(
+            &mut protect,
+            "mock.primary",
+            "fourth",
+            PlacementHint::Companion,
+        );
         assert_eq!(protect.panes().len(), 3);
         assert_eq!(protect.instance(&fourth).unwrap().leaf, active_before);
 
@@ -4357,17 +4469,40 @@ fn maximize_leaf_tucks_siblings_and_restores_without_disposing() {
             FrameServices::default(),
             [0.0, 0.0, 1200.0, 800.0],
         );
-        let first = open(&mut frame, "mock.primary", "left", PlacementHint::ActivePane);
+        let first = open(
+            &mut frame,
+            "mock.primary",
+            "left",
+            PlacementHint::ActivePane,
+        );
         assert!(!frame.maximize(0));
         assert!(frame.tucked_tabs().is_empty());
 
-        let second = open(&mut frame, "mock.primary", "right", PlacementHint::Companion);
-        let third = open(&mut frame, "mock.inline", "right-aux", PlacementHint::ActivePane);
+        let second = open(
+            &mut frame,
+            "mock.primary",
+            "right",
+            PlacementHint::Companion,
+        );
+        let third = open(
+            &mut frame,
+            "mock.inline",
+            "right-aux",
+            PlacementHint::ActivePane,
+        );
         assert_eq!(frame.instance(&third).unwrap().leaf, 1);
         assert!(frame.maximize(0));
         assert_eq!(frame.maximized_leaf(), Some(0));
-        assert!(!recorder.events_for("right").contains(&LifecycleEvent::Disposed));
-        assert!(!recorder.events_for("right-aux").contains(&LifecycleEvent::Disposed));
+        assert!(
+            !recorder
+                .events_for("right")
+                .contains(&LifecycleEvent::Disposed)
+        );
+        assert!(
+            !recorder
+                .events_for("right-aux")
+                .contains(&LifecycleEvent::Disposed)
+        );
 
         let tucked = frame.tucked_tabs();
         assert_eq!(tucked.len(), 2);
@@ -4380,8 +4515,13 @@ fn maximize_leaf_tucks_siblings_and_restores_without_disposing() {
         assert_eq!(frame.maximized_leaf(), None);
         assert!(frame.tucked_tabs().is_empty());
         assert_eq!(frame.active_leaf(), 1);
-        assert_eq!(frame.pane(1).unwrap().selected, Some(second.resource.clone()));
-        assert!((frame.tiling().ratios()[0] - crate::frame::DEFAULT_COMPANION_SPLIT_RATIO).abs() < 1e-5);
+        assert_eq!(
+            frame.pane(1).unwrap().selected,
+            Some(second.resource.clone())
+        );
+        assert!(
+            (frame.tiling().ratios()[0] - crate::frame::DEFAULT_COMPANION_SPLIT_RATIO).abs() < 1e-5
+        );
 
         // Maximize leaf 1 via HostCommand::ToggleMaximizeLeaf, then reveal first via OpenPanel/FocusPanel.
         frame.focus_leaf(1).unwrap();
@@ -4412,8 +4552,18 @@ fn header_drag_swaps_two_panes_carrying_leaf_identity_focus_and_ratio() {
             FrameServices::default(),
             [0.0, 0.0, 1200.0, 800.0],
         );
-        let retained_left = open(&mut frame, "mock.retained", "r-left", PlacementHint::ActivePane);
-        let right = open(&mut frame, "mock.inline", "r-right", PlacementHint::SplitRight);
+        let retained_left = open(
+            &mut frame,
+            "mock.retained",
+            "r-left",
+            PlacementHint::ActivePane,
+        );
+        let right = open(
+            &mut frame,
+            "mock.inline",
+            "r-right",
+            PlacementHint::SplitRight,
+        );
         assert_eq!(frame.tiling().leaves(), vec![0, 1]);
         frame.set_split_ratio(0, 0.68);
 
@@ -4451,7 +4601,7 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
         let recorder = Rc::new(Recorder::default());
         let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
 
-        // 1. Minimal legacy V2 document without optional fields (selected/label/active_leaf/maximized_leaf).
+        // 1. Legacy V2 document missing `stages` is rejected.
         let legacy_json = r#"{
             "schema_version": 2,
             "tiling": { "Leaf": { "leaf_id": 0 } },
@@ -4461,16 +4611,12 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
             }],
             "drawer": { "active_id": null, "visible": false, "width": null }
         }"#;
-        let legacy_doc = FrameLayoutDocument::from_json(legacy_json).unwrap();
-        let mut legacy_frame = FrameState::new(
-            mock_registry(&recorder, &outcome),
-            test_snapshot(),
-            FrameServices::default(),
-            [0.0, 0.0, 1200.0, 800.0],
+        assert_eq!(
+            FrameLayoutDocument::from_json(legacy_json),
+            Err(crate::frame::PersistError::InvalidDocument(
+                "malformed json"
+            ))
         );
-        FrameLayoutDocument::restore(&mut legacy_frame, &legacy_doc).unwrap();
-        assert_eq!(legacy_frame.panes().len(), 1);
-        assert_eq!(legacy_frame.tiling().leaves(), vec![0]);
 
         // 2. Three-pane nested tree + ratios + maximized_leaf + tucked_tabs + drawer.width round-trip.
         let mut frame = FrameState::new(
@@ -4534,7 +4680,32 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
             ],
             "active_leaf": 999,
             "maximized_leaf": 999,
-            "drawer": { "active_id": null, "visible": false, "width": -50.0 }
+            "drawer": { "active_id": null, "visible": false, "width": -50.0 },
+            "stages": [{
+                "stage_id": 0,
+                "tiling": {
+                    "Split": {
+                        "axis": "Horizontal",
+                        "ratio": 5.0,
+                        "first": { "Leaf": { "leaf_id": 0 } },
+                        "second": { "Leaf": { "leaf_id": 1 } }
+                    }
+                },
+                "panes": [
+                    {
+                        "leaf_id": 0,
+                        "items": [{ "kind": "mock.close.a", "key": "surviving" }],
+                        "selected": { "kind": "mock.close.a", "key": "surviving" }
+                    },
+                    {
+                        "leaf_id": 1,
+                        "items": [{ "kind": "unknown.kind", "key": "gone" }]
+                    }
+                ],
+                "active_leaf": 999,
+                "maximized_leaf": 999
+            }],
+            "active_stage": 0
         }"#;
         let dirty_doc = FrameLayoutDocument::from_json(dirty_json).unwrap();
         let mut degraded = FrameState::new(
@@ -4579,21 +4750,21 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
             })
         }
 
-        fn tab_inline_editor(&self) -> Option<crate::plugin::TabInlineEditor> {
+        fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
             let token_signal = self.token;
             let active = computed(move || token_signal.get());
             let value = self.value;
             let composing = self.composing;
             let mount: Rc<dyn Fn() -> AnyElement> = Rc::new(move || {
                 crate::frame::tab_inline_naming(
-                    crate::frame::NamingForm {
+                    NamingForm {
                         value,
                         composing,
                         title: Rc::new(|| "Rename".into()),
                         confirm_label: Rc::new(|| "Save".into()),
                         dismiss_label: Rc::new(|| "Cancel".into()),
                         check_label: Rc::new(|| "Check".into()),
-                        status: Rc::new(|| (String::new(), octarium_ui_kit::style::ColorRole::Muted)),
+                        status: Rc::new(|| (String::new(), ColorRole::Muted)),
                         editable: computed(|| true),
                         confirmable: computed(move || !value.get().trim().is_empty()),
                         cancellable: computed(|| true),
@@ -4610,7 +4781,7 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
                 )
                 .into_element()
             });
-            Some(crate::plugin::TabInlineEditor { active, mount })
+            Some(TabInlineEditor { active, mount })
         }
     }
 
@@ -4632,7 +4803,7 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
 
     #[component]
     fn InlineTabHarness() -> impl IntoElement {
-        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        nsh_core::element::set_tokens(ui_kit::style::tokens());
         let token = signal_with(None::<Rc<()>>, SignalEquals::Never);
         let mut registry = PluginRegistry::new();
         registry
@@ -4670,10 +4841,7 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
             .child(frame.render())
     }
 
-    let mut core = Core::new(
-        ApproxTextEngine,
-        Size::new(Points(900.0), Points(600.0)),
-    );
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(600.0)));
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<InlineTabHarness>(|| ()));
 
@@ -4785,7 +4953,10 @@ fn escape_priority_places_popup_above_overlay_and_below_modal_and_ime() {
             }),
             EscapeAction::CloseOverlay
         );
-        assert_eq!(frame.escape(EscapeSignals::default()), EscapeAction::Ignored);
+        assert_eq!(
+            frame.escape(EscapeSignals::default()),
+            EscapeAction::Ignored
+        );
     });
 }
 
@@ -4846,7 +5017,7 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
         // Switching layout resets queued commands and disposes ws-a's instance.
         workspace.set(Some("ws-b".to_owned()));
         let blank_b = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("ws-b".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -4857,8 +5028,18 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![crate::frame::StageSnapshot {
+                stage_id: 0,
+                tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
+                panes: vec![crate::frame::PaneSnapshot {
+                    leaf_id: 0,
+                    items: Vec::new(),
+                    selected: None,
+                }],
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         };
         FrameLayoutDocument::restore(&mut frame, &blank_b).unwrap();
         assert_eq!(frame.queued_commands(), 0);
@@ -4882,7 +5063,7 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
 fn fast_drawer_tool_switch_and_interrupt_never_unmounts_new_tool_from_stale_close_callback() {
     use nsh_core::{Core, MountItem, Points, Size, time::Clock};
 
-    let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
 
     thread_local! {
@@ -4993,32 +5174,57 @@ fn fast_drawer_tool_switch_and_interrupt_never_unmounts_new_tool_from_stale_clos
     }
     let frame = DRAWER_FRAME.with(|slot| slot.borrow_mut().take().unwrap());
 
-    assert!(core.component_event(btns["Open A"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None));
+    assert!(core.component_event(
+        btns["Open A"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
     core.run_component_tasks();
     core.commit();
-    assert_eq!(frame.borrow().state().drawer().active, Some("mock.drawer.a"));
+    assert_eq!(
+        frame.borrow().state().drawer().active,
+        Some("mock.drawer.a")
+    );
 
     // Begin closing (starts exit timer), then immediately switch to B before the exit timer fires.
-    assert!(core.component_event(btns["Close drawer"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None));
+    assert!(core.component_event(
+        btns["Close drawer"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
     core.run_component_tasks();
     core.commit();
     let seq_after_close = frame.borrow().state().drawer_close_seq();
 
-    assert!(core.component_event(btns["Switch to B"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None));
+    assert!(core.component_event(
+        btns["Switch to B"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
     core.run_component_tasks();
     core.commit();
     assert!(frame.borrow().state().drawer_close_seq() > seq_after_close);
-    assert_eq!(frame.borrow().state().drawer().active, Some("mock.drawer.b"));
+    assert_eq!(
+        frame.borrow().state().drawer().active,
+        Some("mock.drawer.b")
+    );
     assert!(frame.borrow().layers().drawer.visible);
 
     // Advance past DRAWER_EXIT_MS and drain any queued commands: B must stay mounted and visible!
-    clock.advance_to(clock.now() + std::time::Duration::from_millis(500));
+    clock.advance_to(clock.now() + Duration::from_millis(500));
     core.run_component_tasks();
     core.commit();
-    assert!(core.component_event(btns["Drain queued"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None));
+    assert!(core.component_event(
+        btns["Drain queued"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
     core.run_component_tasks();
     core.commit();
-    assert_eq!(frame.borrow().state().drawer().active, Some("mock.drawer.b"));
+    assert_eq!(
+        frame.borrow().state().drawer().active,
+        Some("mock.drawer.b")
+    );
     assert!(frame.borrow().layers().drawer.visible);
     assert!(!frame.borrow().layers().drawer.closing);
 }
@@ -5039,7 +5245,11 @@ fn frame_snapshot_projects_live_active_placements_and_tucked_resources() {
         let left_res = ResourceKey::new("mock.inline", "left");
         let right_res = ResourceKey::new("mock.inline", "right");
         frame
-            .open_panel(SurfaceSlot::Tiling, left_res.clone(), PlacementHint::ActivePane)
+            .open_panel(
+                SurfaceSlot::Tiling,
+                left_res.clone(),
+                PlacementHint::ActivePane,
+            )
             .unwrap();
         frame
             .open_panel(
@@ -5048,7 +5258,10 @@ fn frame_snapshot_projects_live_active_placements_and_tucked_resources() {
                 PlacementHint::Companion,
             )
             .unwrap();
-        assert_eq!(bridge.snapshot.active_resource.get(), Some(right_res.clone()));
+        assert_eq!(
+            bridge.snapshot.active_resource.get(),
+            Some(right_res.clone())
+        );
         assert_eq!(bridge.snapshot.placements.get().len(), 2);
         assert_eq!(
             bridge.snapshot.visible_resources.get(),
@@ -5064,7 +5277,10 @@ fn frame_snapshot_projects_live_active_placements_and_tucked_resources() {
             .find(|&leaf| leaf != right_leaf)
             .unwrap();
         assert!(frame.maximize(left_leaf));
-        assert_eq!(bridge.snapshot.tucked_resources.get(), vec![right_res.clone()]);
+        assert_eq!(
+            bridge.snapshot.tucked_resources.get(),
+            vec![right_res.clone()]
+        );
         assert_eq!(bridge.snapshot.visible_resources.get(), vec![left_res]);
     });
 }
@@ -5082,7 +5298,7 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
             [0.0, 0.0, 1200.0, 800.0],
         );
         let doc = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("workspace".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -5091,14 +5307,24 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
                 selected: None,
             }],
             active_leaf: Some(0),
-            drawer: crate::frame::DrawerSnapshot {
+            drawer: DrawerSnapshot {
                 active_id: Some("mock.unregistered.drawer".to_owned()),
                 visible: true,
                 width: Some(360.0),
             },
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![crate::frame::StageSnapshot {
+                stage_id: 0,
+                tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
+                panes: vec![crate::frame::PaneSnapshot {
+                    leaf_id: 0,
+                    items: Vec::new(),
+                    selected: None,
+                }],
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         };
         FrameLayoutDocument::restore(&mut frame, &doc).unwrap();
         assert!(!frame.drawer_stage().visible);
@@ -5159,10 +5385,23 @@ fn multi_stage_workspace_retains_retained_instances_across_split_groups_and_stan
         assert!(frame.state().stage(stage_b).unwrap().is_split());
         assert!(!frame.state().stage(stage_c).unwrap().is_split());
 
-        let placements = frame.state().host_bridge().snapshot.stage_placements.get_untracked();
+        let placements = frame
+            .state()
+            .host_bridge()
+            .snapshot
+            .stage_placements
+            .get_untracked();
         assert_eq!(placements.len(), 5);
-        assert!(placements.iter().any(|p| p.resource == a1 && p.in_split_group && !p.active_stage));
-        assert!(placements.iter().any(|p| p.resource == c1 && !p.in_split_group && p.active_stage));
+        assert!(
+            placements
+                .iter()
+                .any(|p| p.resource == a1 && p.in_split_group && !p.active_stage)
+        );
+        assert!(
+            placements
+                .iter()
+                .any(|p| p.resource == c1 && !p.in_split_group && p.active_stage)
+        );
 
         // Switch back to Split Group A, then Split Group B, then Standalone C:
         // every retained slot stays mounted exactly once with zero premature disposal.
@@ -5181,7 +5420,12 @@ fn multi_stage_workspace_retains_retained_instances_across_split_groups_and_stan
 
         for id in ["a1", "a2", "b1", "b2", "c1"] {
             let res = ResourceKey::new("mock.retained", id);
-            let key = frame.state().instance_for_resource(&res).unwrap().key.clone();
+            let key = frame
+                .state()
+                .instance_for_resource(&res)
+                .unwrap()
+                .key
+                .clone();
             assert_eq!(frame.retained().mounts(&key), 1);
             assert!(!recorder.events_for(id).contains(&LifecycleEvent::Disposed));
         }
@@ -5358,7 +5602,8 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
         let solo_stage = state.active_stage();
 
         let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
-        STRIP_STATE.with(|slot| *slot.borrow_mut() = Some((frame.clone(), split_stage, solo_stage)));
+        STRIP_STATE
+            .with(|slot| *slot.borrow_mut() = Some((frame.clone(), split_stage, solo_stage)));
 
         let revision = signal(0_u64);
         let drain_frame = frame.clone();
@@ -5439,13 +5684,10 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
     assert_eq!(ids.get("top-tab-standalone").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("top-tab-close-overlay").map_or(0, Vec::len), 1);
     let solo_tab_frame = core.measure(ids["top-tab-standalone"][0]).unwrap().frame;
-    let close_overlay_frame = core
-        .measure(ids["top-tab-close-overlay"][0])
-        .unwrap()
-        .frame;
+    let close_overlay_frame = core.measure(ids["top-tab-close-overlay"][0]).unwrap().frame;
     assert!(
         ((close_overlay_frame.origin.x.0 + close_overlay_frame.size.width.0)
-            - (solo_tab_frame.size.width.0 - octarium_ui_kit::design::dimension::BORDER))
+            - (solo_tab_frame.size.width.0 - ui_kit::design::dimension::BORDER))
             .abs()
             <= 1.5,
         "close overlay must align flush to the right edge of the standalone tab: tab={solo_tab_frame:?}, overlay={close_overlay_frame:?}"
@@ -5524,9 +5766,9 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
         assert_eq!(restored.stages().len(), 2);
         assert_eq!(FrameLayoutDocument::capture(&restored), doc);
 
-        // Legacy V2 doc (`stages` empty, 2 tabs stacked in one leaf) auto-promotes each tab to its own stage.
-        let legacy = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+        // Documents without explicit stages are rejected.
+        let invalid = FrameLayoutDocument {
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("ws".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -5555,15 +5797,11 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
             stages: Vec::new(),
             active_stage: None,
         };
-        FrameLayoutDocument::restore(&mut restored, &legacy).unwrap();
-        assert_eq!(restored.stages().len(), 2);
         assert_eq!(
-            restored.stages()[0].panes.values().next().unwrap().items.len(),
-            1
-        );
-        assert_eq!(
-            restored.stages()[1].panes.values().next().unwrap().items.len(),
-            1
+            FrameLayoutDocument::restore(&mut restored, &invalid),
+            Err(crate::frame::PersistError::InvalidDocument(
+                "missing stages"
+            ))
         );
     });
 }
@@ -5650,7 +5888,10 @@ fn dragging_split_pane_onto_sibling_center_swaps_and_orthogonal_rim_flips_axis()
         );
         assert!(frame.finish_drag().unwrap());
         assert_eq!(
-            frame.tiling().boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0].0,
+            frame
+                .tiling()
+                .boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0]
+                .0,
             SplitAxis::Vertical
         );
     });
@@ -5827,16 +6068,13 @@ fn top_tab_strip_updates_rendered_titles_reactively_without_frame_sync() {
         "split segment title must update reactively: {texts:?}"
     );
     assert!(
-        texts.values().any(|t| t == "OSC-Right")
-            && !texts.values().any(|t| t == "SplitRight"),
+        texts.values().any(|t| t == "OSC-Right") && !texts.values().any(|t| t == "SplitRight"),
         "both split segment and tucked chip must update reactively (no stale SplitRight): {texts:?}"
     );
 }
 
 #[test]
 fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
-    use std::collections::HashSet;
-
     use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
 
     use crate::plugin::PaneHeaderDivider;
@@ -5972,7 +6210,7 @@ fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
     let divider_id = *dividers.iter().next().unwrap();
     assert_eq!(
         frames[&divider_id].size.height.0,
-        octarium_ui_kit::design::dimension::BORDER
+        ui_kit::design::dimension::BORDER
     );
     assert_eq!(custom_wrappers.len(), 1);
     assert_eq!(custom_edges.len(), 1);
@@ -6184,12 +6422,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
                 disabled: false,
             }]
         }
-        fn invoke_add_menu(
-            &self,
-            id: &'static str,
-            placement: PlacementHint,
-            host: HostBridge,
-        ) {
+        fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
             self.calls.borrow_mut().push((id, placement));
             let suffix = self.calls.borrow().len();
             host.dispatch(HostCommand::OpenPanel {
@@ -6238,8 +6471,15 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
         for result in frame.drain_commands() {
             result.unwrap();
         }
-        assert_eq!(*calls.borrow(), vec![("open-item", PlacementHint::Leaf(fresh))]);
-        assert_eq!(frame.stages().len(), 1, "should stay in the same split stage");
+        assert_eq!(
+            *calls.borrow(),
+            vec![("open-item", PlacementHint::Leaf(fresh))]
+        );
+        assert_eq!(
+            frame.stages().len(),
+            1,
+            "should stay in the same split stage"
+        );
         assert_eq!(frame.pane(0).unwrap().items, vec![first.resource.clone()]);
         assert_eq!(
             frame.pane(fresh).unwrap().items,
@@ -6260,13 +6500,19 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
         for result in frame.drain_commands() {
             result.unwrap();
         }
-        assert_eq!(frame.stages().len(), 1, "AppendToStage keeps focused split stage");
+        assert_eq!(
+            frame.stages().len(),
+            1,
+            "AppendToStage keeps focused split stage"
+        );
         assert_eq!(frame.panes().len(), 3, "AppendToStage splits focused pane");
 
         // Opening an already-open singleton into a new empty leaf relocates it and collapses its old stage.
         let merge_key = open(&mut frame, "mock.merge", "m1", PlacementHint::NewStage);
         assert_eq!(frame.stages().len(), 2);
-        let fresh2 = frame.split_leaf(frame.active_leaf(), SplitAxis::Vertical).unwrap();
+        let fresh2 = frame
+            .split_leaf(frame.active_leaf(), SplitAxis::Vertical)
+            .unwrap();
         assert!(frame.pane(fresh2).unwrap().items.is_empty());
         let moved = frame
             .open_panel(
@@ -6287,8 +6533,18 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
             FrameServices::default(),
             [0.0, 0.0, 390.0, 844.0],
         );
-        open(&mut compact_frame, "mock.inline", "c1", PlacementHint::ActivePane);
-        open(&mut compact_frame, "mock.inline", "c2", PlacementHint::AppendToStage);
+        open(
+            &mut compact_frame,
+            "mock.inline",
+            "c1",
+            PlacementHint::ActivePane,
+        );
+        open(
+            &mut compact_frame,
+            "mock.inline",
+            "c2",
+            PlacementHint::AppendToStage,
+        );
         assert_eq!(compact_frame.stages().len(), 2);
         assert_eq!(compact_frame.panes().len(), 1);
     });
@@ -6323,7 +6579,7 @@ fn empty_split_leaf_mounts_placeholder_header_and_add_menu() {
     }
     core.mount_root(&Root::new::<PlaceholderFixture>(|| ()));
     core.run_component_tasks();
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = HashSet::new();
     for item in core.commit().unwrap().items {
         if let MountItem::ViewProps { props, .. } = item
             && let Some(id) = props.test_id
@@ -6416,15 +6672,24 @@ fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
             }
         }
     }
-    assert!(ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
-    assert!(ids.contains_key("drawer-sheet-grabber"), "ids: {ids:?}");
+    assert!(ids.contains_key("drawer-right-overlay"), "ids: {ids:?}");
+    assert!(!ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
+    let overlay_frame = core
+        .measure(ids["drawer-right-overlay"])
+        .expect("drawer-right-overlay frame");
+    assert_eq!(
+        overlay_frame.frame.size.width.0, 402.0,
+        "mobile right drawer should fill full viewport width"
+    );
     let close_id = ids["drawer-sheet-close"];
     assert!(core.component_event(
         close_id,
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame captured");
+    let frame = CAPTURED
+        .with(|slot| slot.borrow_mut().take())
+        .expect("frame captured");
     assert_eq!(frame.borrow().state.queued_commands(), 1);
     assert!(core.component_event(
         ids["test-drain-commands"],
@@ -6435,7 +6700,7 @@ fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
     let _ = core.commit();
     assert!(
         !frame.borrow().layers.drawer.visible,
-        "close button must close bottom sheet drawer"
+        "close button must close right overlay drawer"
     );
 }
 
@@ -6505,7 +6770,7 @@ fn hides_compact_header_hides_pane_header_only_in_compact_mode() {
 }
 
 #[test]
-fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
+fn mobile_tab_controls_list_open_stages_and_switch_without_mutating_tree() {
     thread_local! {
         static CAPTURED: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
             const { RefCell::new(None) };
@@ -6521,6 +6786,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
     #[component]
     fn MobileTabsFixture() -> impl IntoElement {
         let recorder = Rc::new(Recorder::default());
@@ -6552,7 +6818,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
@@ -6566,35 +6832,108 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
                     }),
             )
     }
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
     core.mount_root(&Root::new::<MobileTabsFixture>(|| ()));
-    let mut tab_ids = Vec::<NodeId>::new();
+    let mut switcher_id = None;
+    let mut tab_ids = Vec::<(NodeId, String)>::new();
     let mut drain_id = None;
     let mut has_bar = false;
+    let mut saw_count_two = false;
+    let mut saw_sheet = false;
     for _ in 0..8 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            if let MountItem::ViewProps { id, props } = item {
-                match props.test_id.as_deref() {
+            match item {
+                MountItem::ViewProps { id, props } => match props.test_id.as_deref() {
                     Some("mobile-tab-bar") => has_bar = true,
-                    Some("mobile-tab-item") => tab_ids.push(id),
+                    Some("mobile-tab-switcher") => switcher_id = Some(id),
                     Some("test-drain-commands") => drain_id = Some(id),
                     _ => {}
+                },
+                MountItem::Text { text, .. } if text.text == "2" => {
+                    saw_count_two = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(!has_bar, "second-row mobile-tab-bar must not mount");
+    assert!(
+        saw_count_two,
+        "mobile-tab-switcher badge should display open count '2'"
+    );
+    assert!(core.component_event(
+        switcher_id.expect("mobile-tab-switcher"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
+    for _ in 0..10 {
+        let mut events = Vec::new();
+        core.take_events(&mut events);
+        for event in events {
+            match event {
+                nsh_core::element::JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } => core.component_layout(host, id, &listener, frame),
+                nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                    core.component_event(id, kind, &payload);
+                }
+                _ => {}
+            }
+        }
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item {
+                if props.test_id.as_deref() == Some("mobile-tabs-sheet") {
+                    saw_sheet = true;
+                }
+                if props.test_id.as_deref() == Some("mobile-tab-item")
+                    && !tab_ids.iter().any(|(existing, _)| *existing == id)
+                {
+                    let label = props
+                        .accessibility
+                        .label
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned();
+                    tab_ids.push((id, label));
                 }
             }
         }
     }
-    assert!(has_bar, "mobile-tab-bar should mount");
-    assert_eq!(tab_ids.len(), 2, "two open stages should appear");
-    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame");
+    assert!(saw_sheet, "mobile-tabs-sheet should open on press");
+    assert_eq!(
+        tab_ids.len(),
+        2,
+        "two open stages should appear in tabs sheet"
+    );
+    let frame = CAPTURED
+        .with(|slot| slot.borrow_mut().take())
+        .expect("frame");
     let stages_before = frame.borrow().state.stages().len();
     let panes_before = frame.borrow().state.panes().len();
     let active_before = frame.borrow().state.active_stage();
+    let stage_ids: Vec<_> = frame.borrow().state.stages().iter().map(|s| s.id).collect();
+    let (target_tab, _) = tab_ids
+        .iter()
+        .find(|(_, label)| label.contains("First"))
+        .expect("First tab in mobile tabs sheet");
+    let target_tab = *target_tab;
     assert!(core.component_event(
-        tab_ids[0],
+        target_tab,
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
+    let queued = frame.borrow().state.queued_commands();
+    core.run_component_tasks();
+    let _ = core.commit();
     assert!(core.component_event(
         drain_id.expect("drain button"),
         nsh_core::EventKind::Press,
@@ -6605,14 +6944,14 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     assert_ne!(
         frame.borrow().state.active_stage(),
         active_before,
-        "pressing first mobile tab should switch active stage"
+        "pressing non-active mobile tab in sheet should switch active stage (stages={stage_ids:?}, tab_ids={tab_ids:?}, target={target_tab:?}, queued_after_press={queued}, active_before={active_before})"
     );
     assert_eq!(frame.borrow().state.stages().len(), stages_before);
     assert_eq!(frame.borrow().state.panes().len(), panes_before);
 }
 
 #[test]
-fn mobile_tab_items_left_align_content_inside_tab_pills() {
+fn mobile_tab_items_left_align_content_inside_sheet_rows() {
     let mut core = Core::new(
         ApproxTextEngine,
         nsh_core::Size::new(Points(402.0), Points(844.0)),
@@ -6624,6 +6963,8 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
     #[component]
     fn MobileLeftAlignTabsFixture() -> impl IntoElement {
         let recorder = Rc::new(Recorder::default());
@@ -6646,15 +6987,49 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
     }
     core.mount_root(&Root::new::<MobileLeftAlignTabsFixture>(|| ()));
+    let mut switcher_id = None;
     let mut tab_id = None;
     let mut text_id = None;
     for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && props.test_id.as_deref() == Some("mobile-tab-switcher")
+            {
+                switcher_id = Some(id);
+            }
+        }
+    }
+    assert!(core.component_event(
+        switcher_id.expect("mobile-tab-switcher"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
+    for _ in 0..10 {
+        let mut events = Vec::new();
+        core.take_events(&mut events);
+        for event in events {
+            match event {
+                nsh_core::element::JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } => core.component_layout(host, id, &listener, frame),
+                nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                    core.component_event(id, kind, &payload);
+                }
+                _ => {}
+            }
+        }
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
@@ -6676,12 +7051,12 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
     let leading_offset = label.page.x.0 - tab.page.x.0;
     assert!(
         leading_offset < tab.frame.size.width.0 / 4.0,
-        "mobile tab content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
+        "mobile tab sheet row content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
     );
 }
 
 #[test]
-fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
+fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries() {
     struct ResourceListProvider {
         resources: Rc<RefCell<Vec<crate::plugin::WorkspaceResourceSummary>>>,
     }
@@ -6689,6 +7064,7 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new("mock.list", SurfaceSlot::Tiling, MountMode::Inline)
                 .primary_candidate(true)
+                .with_launcher(MessageId::WorkspaceNewTab, "message-square")
         }
         fn workspace_resources(&self) -> Vec<crate::plugin::WorkspaceResourceSummary> {
             self.resources.borrow().clone()
@@ -6732,7 +7108,7 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
     #[component]
     fn MobileOverflowFixture() -> impl IntoElement {
@@ -6742,14 +7118,14 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
                 resource: ResourceKey::new("mock.list", "active"),
                 title: "Active session".into(),
                 icon: "message-square",
-                status: octarium_ui_kit::style::StatusLight::Normal,
+                status: StatusLight::Normal,
                 attention: false,
             },
             crate::plugin::WorkspaceResourceSummary {
                 resource: ResourceKey::new("mock.list", "pending"),
                 title: "Pending approval session".into(),
                 icon: "message-square",
-                status: octarium_ui_kit::style::StatusLight::Running,
+                status: StatusLight::Running,
                 attention: true,
             },
         ]));
@@ -6776,7 +7152,7 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
@@ -6791,88 +7167,68 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
             )
     }
     core.mount_root(&Root::new::<MobileOverflowFixture>(|| ()));
-    let mut alert_present = false;
-    let mut actions_id = None;
+    let mut switcher_id = None;
+    let mut add_id = None;
     let mut drain_id = None;
-    let mut pending_item_id = None;
-    let mut parents = std::collections::HashMap::<NodeId, NodeId>::new();
-    let mut pending_text_id = None;
+    let mut saw_pending_history = false;
+    let mut add_item_id = None;
     for _ in 0..8 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            match item {
-                MountItem::Insert { parent, child, .. } => {
-                    parents.insert(child, parent);
+            if let MountItem::ViewProps { id, props } = item {
+                match props.test_id.as_deref() {
+                    Some("mobile-tab-switcher") => switcher_id = Some(id),
+                    Some("mobile-tab-add") => add_id = Some(id),
+                    Some("test-drain-commands") => drain_id = Some(id),
+                    _ => {}
                 }
-                MountItem::ViewProps { id, props } => {
-                    if props.accessibility.label.as_deref() == Some("Pending approval session") {
-                        pending_item_id = Some(id);
-                    }
-                    match props.test_id.as_deref() {
-                        Some("mobile-tab-actions-alert") => alert_present = true,
-                        Some("mobile-tab-actions") => actions_id = Some(id),
-                        Some("test-drain-commands") => drain_id = Some(id),
-                        _ => {}
-                    }
-                }
-                _ => {}
             }
         }
     }
-    assert!(
-        alert_present,
-        "unopened attention resource should show alert dot on mobile-tab-actions"
-    );
     assert!(core.component_event(
-        actions_id.expect("actions button"),
+        switcher_id.expect("mobile-tab-switcher"),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
     for _ in 0..10 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            match item {
-                MountItem::Insert { parent, child, .. } => {
-                    parents.insert(child, parent);
-                }
-                MountItem::ViewProps { id, props }
-                    if props.accessibility.label.as_deref() == Some("Pending approval session") =>
-                {
-                    pending_item_id = Some(id);
-                }
-                MountItem::Text { id, text, .. } if text.text == "Pending approval session" => {
-                    pending_text_id = Some(id);
-                }
-                _ => {}
+            if let MountItem::Text { text, .. } = item
+                && text.text == "Pending approval session"
+            {
+                saw_pending_history = true;
             }
         }
     }
-    let item_id = pending_item_id
-        .or_else(|| {
-            let mut cur = pending_text_id?;
-            while let Some(&parent) = parents.get(&cur) {
-                if core.component_event(
-                    parent,
-                    nsh_core::EventKind::Press,
-                    &nsh_core::EventPayload::None,
-                ) {
-                    return Some(parent);
-                }
-                cur = parent;
+    assert!(
+        !saw_pending_history,
+        "unopened history resources must not appear in mobile tabs sheet"
+    );
+    assert!(core.component_event(
+        add_id.expect("mobile-tab-add"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
+    for _ in 0..10 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && props.test_id.as_deref() == Some("mobile-add-menu-item")
+            {
+                add_item_id = Some(id);
             }
-            None
-        })
-        .expect("unopened session should appear in overflow menu");
-    if pending_item_id.is_some() {
-        assert!(core.component_event(
-            item_id,
-            nsh_core::EventKind::Press,
-            &nsh_core::EventPayload::None,
-        ));
+        }
     }
+    assert!(core.component_event(
+        add_item_id.expect("mobile-add-menu-item should mount in add sheet"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
     core.run_component_tasks();
     let _ = core.commit();
     assert!(core.component_event(
@@ -6882,16 +7238,379 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
     ));
     core.run_component_tasks();
     let _ = core.commit();
-    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame");
-    let active_leaf = frame.borrow().state.active_leaf();
-    let selected = frame
-        .borrow()
-        .state
-        .pane(active_leaf)
-        .and_then(|p| p.selected.clone());
+    let frame = CAPTURED
+        .with(|slot| slot.borrow_mut().take())
+        .expect("frame");
     assert_eq!(
-        selected,
-        Some(ResourceKey::new("mock.list", "pending")),
-        "selecting unopened resource should open and focus it"
+        frame.borrow().state.stages().len(),
+        2,
+        "selecting item in mobile add sheet should open a new stage"
     );
+}
+
+#[test]
+fn mobile_tab_controls_show_zero_without_placeholder_bar_when_empty() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn MobileEmptyTabBarFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
+                frame,
+                revision.read_only(),
+            ))
+    }
+    core.mount_root(&Root::new::<MobileEmptyTabBarFixture>(|| ()));
+    let mut saw_add = false;
+    let mut saw_switcher = false;
+    let mut saw_bar = false;
+    let mut saw_zero = false;
+    let mut saw_placeholder = false;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::ViewProps { props, .. } => match props.test_id.as_deref() {
+                    Some("mobile-tab-add") => saw_add = true,
+                    Some("mobile-tab-switcher") => saw_switcher = true,
+                    Some("mobile-tab-bar") => saw_bar = true,
+                    _ => {}
+                },
+                MountItem::Text { text, .. } => {
+                    if text.text == "0" {
+                        saw_zero = true;
+                    }
+                    if text.text.contains("No sessions yet") {
+                        saw_placeholder = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_add, "empty mobile header must keep the more/add button");
+    assert!(
+        saw_switcher,
+        "empty mobile header must keep the tab-count switcher button"
+    );
+    assert!(saw_zero, "empty mobile tab-count badge must show '0'");
+    assert!(!saw_bar, "second-row mobile-tab-bar must not mount");
+    assert!(
+        !saw_placeholder,
+        "empty mobile controls must not render 'No sessions yet'"
+    );
+}
+
+#[test]
+fn mobile_empty_workspace_renders_centered_actions_and_dispatches_launch() {
+    struct EmptyDraftProvider {
+        calls: Rc<RefCell<Vec<(&'static str, PlacementHint)>>>,
+        kind: &'static str,
+    }
+    impl PanelProvider for EmptyDraftProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+                .primary_candidate(true)
+        }
+        fn mount_empty(&self, _host: HostBridge, _leaf: u64) -> Option<AnyElement> {
+            Some(view().test_id("desktop-empty-draft").into_element())
+        }
+        fn add_menu_entries(&self, _host: &HostBridge) -> Vec<crate::plugin::AddMenuEntry> {
+            vec![
+                crate::plugin::AddMenuEntry {
+                    id: "create-session",
+                    section: crate::plugin::AddMenuSection::Primary,
+                    order: 0,
+                    icon: crate::plugin::AddMenuIcon::Named("message-square"),
+                    label: UiText::verbatim("Create session"),
+                    disabled: false,
+                },
+                crate::plugin::AddMenuEntry {
+                    id: "open-terminal",
+                    section: crate::plugin::AddMenuSection::Primary,
+                    order: 10,
+                    icon: crate::plugin::AddMenuIcon::Named("terminal"),
+                    label: UiText::verbatim("Open terminal"),
+                    disabled: false,
+                },
+            ]
+        }
+        fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, _host: HostBridge) {
+            self.calls.borrow_mut().push((id, placement));
+        }
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            struct Blank;
+            impl PanelInstance for Blank {
+                fn mount(&self) -> AnyElement {
+                    view().into_element()
+                }
+            }
+            Box::new(Blank)
+        }
+    }
+
+    thread_local! {
+        static CALLS: RefCell<Option<Rc<RefCell<Vec<(&'static str, PlacementHint)>>>>> =
+            const { RefCell::new(None) };
+        static FRAME: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+
+    #[component]
+    fn MobileEmptyWorkspaceFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut registry = mock_registry(&recorder, &outcome);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        registry
+            .register_provider(Rc::new(EmptyDraftProvider {
+                calls: calls.clone(),
+                kind: "mock.empty",
+            }))
+            .unwrap();
+        let state = FrameState::new(
+            registry,
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        CALLS.with(|slot| *slot.borrow_mut() = Some(calls));
+        FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_empty_workspace(
+                frame.clone(),
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("drain-commands")
+                    .hidden()
+                    .on_press(move || {
+                        frame.borrow_mut().state.drain_commands();
+                    }),
+            )
+    }
+
+    core.mount_root(&Root::new::<MobileEmptyWorkspaceFixture>(|| ()));
+    let mut saw_root = false;
+    let mut saw_draft = false;
+    let mut primary_id = None;
+    let mut secondary_id = None;
+    let mut drain_id = None;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item {
+                match props.test_id.as_deref() {
+                    Some("mobile-empty-workspace") => saw_root = true,
+                    Some("desktop-empty-draft") => saw_draft = true,
+                    Some("mobile-empty-primary-action") => primary_id = Some(id),
+                    Some("mobile-empty-secondary-action") => secondary_id = Some(id),
+                    Some("drain-commands") => drain_id = Some(id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(saw_root, "mobile empty workspace root should mount");
+    assert!(
+        !saw_draft,
+        "mobile empty workspace must not mount desktop draft composer"
+    );
+    let primary_id = primary_id.expect("primary launch action");
+    let secondary_id = secondary_id.expect("secondary launch action");
+    let drain_id = drain_id.expect("drain commands button");
+    assert!(
+        core.component_event(
+            primary_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "primary launch action should be pressable"
+    );
+    assert!(
+        core.component_event(
+            secondary_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "secondary launch action should be pressable"
+    );
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert!(
+        core.component_event(
+            drain_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "drain button should be pressable"
+    );
+    core.run_component_tasks();
+    let _ = core.commit();
+    CALLS.with(|slot| {
+        let calls = slot.borrow().as_ref().unwrap().borrow().clone();
+        assert_eq!(
+            calls,
+            vec![
+                ("create-session", PlacementHint::NewStage),
+                ("open-terminal", PlacementHint::NewStage),
+            ]
+        );
+    });
+}
+
+#[test]
+fn retire_panel_removes_panel_and_clears_close_prompt_without_begin_close() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let resource = ResourceKey::new("mock.close.a", "peer-closed");
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                resource.clone(),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        frame.request_close_resource(&resource).unwrap();
+        assert_eq!(frame.close_queue().pending(), 1);
+        assert!(frame.instance_for_resource(&resource).is_some());
+
+        frame
+            .apply_command(None, HostCommand::RetirePanel(resource.clone()))
+            .unwrap();
+        assert!(frame.instance_for_resource(&resource).is_none());
+        assert_eq!(frame.close_queue().pending(), 0);
+        assert!(frame.poll_close().is_empty());
+
+        // Idempotent when called again after the panel is already gone.
+        frame
+            .apply_command(None, HostCommand::RetirePanel(resource))
+            .unwrap();
+    });
+}
+
+#[test]
+fn retire_resources_relocates_focus_by_mru_and_coalesces_background_commands() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = ResourceKey::new("mock.close.a", "a");
+        let b = ResourceKey::new("mock.close.a", "b");
+        let c = ResourceKey::new("mock.close.a", "c");
+        let d = ResourceKey::new("mock.close.a", "d");
+        for res in [&a, &b, &c, &d] {
+            frame
+                .open_panel(SurfaceSlot::Tiling, res.clone(), PlacementHint::ActivePane)
+                .unwrap();
+        }
+        // Visit b most recently before focusing d, so MRU order is d > b > c > a.
+        frame.focus_resource(&a).unwrap();
+        frame.focus_resource(&c).unwrap();
+        frame.focus_resource(&b).unwrap();
+        frame.focus_resource(&d).unwrap();
+
+        let sink = frame.command_sink();
+        sink(HostCommand::RetirePanel(d.clone()));
+        sink(HostCommand::RetirePanel(c.clone()));
+        let (results, has_user_command) = frame.drain_commands_with_navigation();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(Result::is_ok));
+        assert!(!has_user_command, "peer retirements are background sync");
+        let active = frame.pane(frame.active_leaf()).unwrap().selected.clone();
+        assert_eq!(active, Some(b.clone()), "must relocate to MRU tab b");
+
+        // User command marks navigation explicitly.
+        sink(HostCommand::FocusPanel(a.clone()));
+        let (_, has_user_command) = frame.drain_commands_with_navigation();
+        assert!(has_user_command);
+
+        // Retiring all panels on a registry without a primary leaves the pane defocused.
+        let mut no_primary = PluginRegistry::new();
+        no_primary
+            .register_provider(Rc::new(provider(
+                &recorder,
+                "mock.close.a",
+                SurfaceSlot::Tiling,
+                MountMode::Inline,
+            )))
+            .unwrap();
+        let mut empty_frame = FrameState::new(
+            no_primary,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        for res in [&a, &b] {
+            empty_frame
+                .open_panel(SurfaceSlot::Tiling, res.clone(), PlacementHint::ActivePane)
+                .unwrap();
+        }
+        empty_frame.command_sink()(HostCommand::RetirePanels(vec![a, b]));
+        let (results, has_user_command) = empty_frame.drain_commands_with_navigation();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_ok());
+        assert!(!has_user_command);
+        assert_eq!(
+            empty_frame
+                .pane(empty_frame.active_leaf())
+                .unwrap()
+                .selected,
+            None
+        );
+    });
 }

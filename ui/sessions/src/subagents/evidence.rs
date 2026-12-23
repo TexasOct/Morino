@@ -3,7 +3,7 @@
 //! This is deliberately not a canonical conversation: it is the producer's
 //! bounded capture or plugin preview, labelled as such, shown beside the
 //! canonical reading or in its place when that is unavailable.
-use octarium_domain::session::subagents::observation::ObservationInspection;
+use octarium_domain::session::subagents::observation::{InspectProducer, ObservationInspection};
 
 use crate::subagents::stream::ChildEvidenceCache;
 
@@ -76,10 +76,7 @@ pub fn project(inspection: &ObservationInspection) -> ChildEvidence {
         reply.field_errors,
         if inspection.history.is_some() {
             "Hydrated; replayed as the child conversation reading above"
-        } else if reply.evidence_producer()
-            == octarium_domain::session::subagents::observation::InspectProducer::Capture
-            && reply.stream.is_some()
-        {
+        } else if reply.evidence_producer() == InspectProducer::Capture && reply.stream.is_some() {
             "Not hydrated; the typed live-only child conversation above is the readable child evidence"
         } else {
             "Not hydrated; no canonical history or typed live stream; only the bounded/source evidence below is readable"
@@ -112,10 +109,8 @@ pub fn project(inspection: &ObservationInspection) -> ChildEvidence {
     let transcript = format!(
         "{}\n{transcript}",
         match reply.evidence_producer() {
-            octarium_domain::session::subagents::observation::InspectProducer::Capture =>
-                "Bounded capture evidence (not the full conversation)",
-            octarium_domain::session::subagents::observation::InspectProducer::Plugin =>
-                "Plugin preview only — never part of the child conversation",
+            InspectProducer::Capture => "Bounded capture evidence (not the full conversation)",
+            InspectProducer::Plugin => "Plugin preview only — never part of the child conversation",
         }
     );
     ChildEvidence {

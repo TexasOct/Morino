@@ -1,16 +1,19 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use nsh_core::{
     element::reactive::Runtime,
     prelude::{AnyElement, IntoElement, Memo, Owner, computed, signal, view},
 };
 use octarium_i18n::message::MessageId;
+use serde::Deserialize;
 
 use super::{
     bridge::{HostBridge, HostDependencies, test_snapshot},
     command::{HostCommand, PlacementHint},
     demand::{DemandKey, DemandLedger},
-    descriptor::{DrawerSpec, DrawerWidthRange, MountMode, PanelDescriptor, SurfaceSlot},
+    descriptor::{
+        DrawerSpec, DrawerWidthContext, DrawerWidthRange, MountMode, PanelDescriptor, SurfaceSlot,
+    },
     event::{DomainEvent, EventBus},
     guard::{GuardArbitrator, GuardKind},
     registry::{PluginRegistry, RegistryError},
@@ -347,7 +350,7 @@ fn a_demand_follows_its_active_memo() {
 
 #[test]
 fn daemon_bridge_is_one_generic_control_and_data_channel() {
-    let runtime = nsh_core::element::reactive::Runtime::default();
+    let runtime = Runtime::default();
     let _entered = runtime.enter();
     use std::{cell::Cell, collections::VecDeque};
 
@@ -453,7 +456,7 @@ fn daemon_bridge_is_one_generic_control_and_data_channel() {
     // A typed client wraps the same channel.
     let typed = bridge.call_with("fs.read", &serde_json::json!({ "path": "b" }));
     reply.set(Some(Ok(serde_json::json!({ "ok": false }))));
-    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[derive(Debug, PartialEq, Deserialize)]
     struct Reply {
         ok: bool,
     }
@@ -506,7 +509,7 @@ fn link_facts_describe_the_connection_generically() {
 
 #[test]
 fn a_disconnected_daemon_bridge_fails_cleanly() {
-    let runtime = nsh_core::element::reactive::Runtime::default();
+    let runtime = Runtime::default();
     let _entered = runtime.enter();
     let bridge = crate::plugin::DaemonBridge::disconnected();
     assert!(!bridge.is_available());
@@ -688,7 +691,7 @@ fn services_are_found_by_type_and_replaced() {
 
 #[test]
 fn drawer_width_policies_are_dynamic() {
-    let policy = Rc::new(|context: &super::descriptor::DrawerWidthContext| {
+    let policy = Rc::new(|context: &DrawerWidthContext| {
         if context.has_maximized_leaf {
             DrawerWidthRange::new(500.0, 400.0, 600.0)
         } else {
@@ -698,8 +701,8 @@ fn drawer_width_policies_are_dynamic() {
     let spec =
         DrawerSpec::new("mock", MessageId::WorkspaceCloseTab, "files", 0).with_width_policy(policy);
 
-    let normal = super::descriptor::DrawerWidthContext::new(1280.0, false, |_| false);
-    let maximized = super::descriptor::DrawerWidthContext::new(1280.0, true, |_| false);
+    let normal = DrawerWidthContext::new(1280.0, false, |_| false);
+    let maximized = DrawerWidthContext::new(1280.0, true, |_| false);
     assert_eq!(
         spec.width(&normal),
         DrawerWidthRange::new(300.0, 200.0, 400.0)
@@ -710,8 +713,9 @@ fn drawer_width_policies_are_dynamic() {
 
 #[test]
 fn rpc_router_dispatches_registered_calls_and_rejects_unknown_methods() {
-    use super::{DaemonTransport, PendingRpc, RpcRouter, next_rpc_id};
     use nsh_core::prelude::{SignalEquals, signal_with};
+
+    use super::{DaemonTransport, PendingRpc, RpcRouter, next_rpc_id};
 
     in_owner(|| {
         let router = RpcRouter::new();
@@ -797,8 +801,6 @@ fn frame_tracks_main_page_occlusion_and_mounts_provider_overlays() {
 
 #[test]
 fn demand_handle_drop_outside_runtime_updates_ledger_without_panicking() {
-    use std::collections::BTreeMap;
-
     let runtime = Runtime::default();
     let entered = runtime.enter();
     let ledger = DemandLedger::new();
@@ -833,8 +835,6 @@ fn demand_handle_drop_outside_runtime_updates_ledger_without_panicking() {
 
 #[test]
 fn guard_lease_drop_outside_runtime_releases_leases_without_panicking() {
-    use std::collections::BTreeMap;
-
     let runtime = Runtime::default();
     let entered = runtime.enter();
     let guards = GuardArbitrator::new();

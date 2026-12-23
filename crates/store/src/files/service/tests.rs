@@ -1,4 +1,4 @@
-use std::{borrow::Cow, fs};
+use std::{borrow::Cow, fs, path::Path};
 
 use octarium_domain::{
     files::{
@@ -36,7 +36,7 @@ impl std::io::Read for CountingReader {
 }
 
 #[cfg(unix)]
-fn create_fifo(path: &std::path::Path) {
+fn create_fifo(path: &Path) {
     use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
 
     let path = CString::new(path.as_os_str().as_bytes()).unwrap();
@@ -721,8 +721,6 @@ fn same_project_worksets_reject_foreign_file_results() {
 
 #[test]
 fn parent_traversal_is_denied() {
-    use std::path::Path;
-
     let directory = tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
     assert_eq!(
@@ -733,8 +731,6 @@ fn parent_traversal_is_denied() {
 
 #[test]
 fn file_identity_accepts_missing_contained_paths() {
-    use std::path::Path;
-
     let directory = tempdir().unwrap();
     fs::create_dir(directory.path().join("src")).unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
@@ -833,7 +829,7 @@ fn substituted_directory_never_lists_outside_entries() {
     fs::create_dir(workspace.path().join("child")).unwrap();
     fs::write(outside.path().join("secret"), "outside").unwrap();
     let service = WorkspaceService::new(workspace.path()).unwrap();
-    let result = service.list_dir_with(std::path::Path::new("child"), || {
+    let result = service.list_dir_with(Path::new("child"), || {
         fs::rename(workspace.path().join("child"), workspace.path().join("old")).unwrap();
         symlink(outside.path(), workspace.path().join("child")).unwrap();
     });
@@ -849,7 +845,7 @@ fn replaced_directory_does_not_return_entries() {
     let workspace = tempdir().unwrap();
     fs::create_dir(workspace.path().join("child")).unwrap();
     let service = WorkspaceService::new(workspace.path()).unwrap();
-    let result = service.list_dir_with(std::path::Path::new("child"), || {
+    let result = service.list_dir_with(Path::new("child"), || {
         fs::rename(workspace.path().join("child"), workspace.path().join("old")).unwrap();
         fs::create_dir(workspace.path().join("child")).unwrap();
         fs::write(workspace.path().join("child/secret"), "substitute").unwrap();
@@ -871,7 +867,7 @@ fn substituted_file_never_previews_outside_content() {
     fs::write(workspace.path().join("child/note"), "inside").unwrap();
     fs::write(outside.path().join("note"), "secret").unwrap();
     let service = WorkspaceService::new(workspace.path()).unwrap();
-    let preview = service.preview_with(std::path::Path::new("child/note"), || {
+    let preview = service.preview_with(Path::new("child/note"), || {
         fs::rename(workspace.path().join("child"), workspace.path().join("old")).unwrap();
         symlink(outside.path(), workspace.path().join("child")).unwrap();
     });
@@ -879,7 +875,7 @@ fn substituted_file_never_previews_outside_content() {
 
     fs::remove_file(workspace.path().join("child")).unwrap();
     fs::rename(workspace.path().join("old"), workspace.path().join("child")).unwrap();
-    let preview = service.preview_with(std::path::Path::new("child/note"), || {
+    let preview = service.preview_with(Path::new("child/note"), || {
         fs::remove_file(workspace.path().join("child/note")).unwrap();
         symlink(
             outside.path().join("note"),

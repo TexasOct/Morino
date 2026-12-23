@@ -130,23 +130,48 @@ fn prune(directory: &Path, keep: usize) {
     }
 }
 
-/// Quote a path for shell-like readers: leave ordinary paths alone and wrap the
-/// rest so a pasted path with spaces stays one argument.
-pub fn quote(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    if text
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+'))
+/// The MIME type for an image file path this terminal can stage.
+pub fn mime_for_path(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()?
     {
-        return text.into_owned();
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
     }
-    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Read an encoded image file bounded by `MAX_ENCODED`.
+pub(crate) fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ENCODED as u64 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    (!bytes.is_empty() && bytes.len() <= MAX_ENCODED).then_some(bytes)
+}
+
+/// Quote a path for shell-like readers using the path's OS conventions.
+pub fn quote(path: &Path) -> String {
+    quote_remote(&path.to_string_lossy())
+}
+
+/// Quote a remote daemon path for shell-like readers (POSIX or Windows).
+pub fn quote_remote(path: &str) -> String {
+    octarium_paths::remote::quote_for_shell(path)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::Duration;
+
+    use super::*;
 
     fn stamp(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
@@ -239,5 +264,13 @@ mod tests {
         assert_eq!(quote(Path::new("/tmp/a-b_c.png")), "/tmp/a-b_c.png");
         assert_eq!(quote(Path::new("/tmp/a b.png")), "'/tmp/a b.png'");
         assert_eq!(quote(Path::new("/tmp/a'b.png")), r"'/tmp/a'\''b.png'");
+        assert_eq!(
+            quote_remote(r"C:\Users\Me\AppData\Local\Temp\paste.png"),
+            r"C:\Users\Me\AppData\Local\Temp\paste.png"
+        );
+        assert_eq!(
+            quote_remote(r"C:\Users\My Name\paste.png"),
+            r#""C:\Users\My Name\paste.png""#
+        );
     }
 }

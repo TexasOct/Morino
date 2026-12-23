@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::domain::SessionId;
+use octarium_domain::SessionId;
 
 /// Current process ownership for one session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

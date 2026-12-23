@@ -1,13 +1,15 @@
+use std::f64::consts::TAU;
+
 use nsh_core::{element::ImageSrc, prelude::*};
 
-use super::{ColorRole, color};
+use super::{ColorRole, color, surface::RING_TRACK};
 
 /// Thin determinate ring with a quiet full track even before usage is known.
 pub fn progress_ring(
     ratio: impl Fn() -> Option<f64> + 'static,
     size: f32,
     tone: impl Fn() -> ColorRole + 'static,
-) -> impl IntoElement {
+) -> View {
     view()
         .relative()
         .flex_none()
@@ -17,7 +19,7 @@ pub fn progress_ring(
             svg(ImageSrc::svg_markup(TRACK))
                 .w_full()
                 .h_full()
-                .text_color(super::neutral(super::surface::RING_TRACK)),
+                .text_color(super::neutral(RING_TRACK)),
         )
         .child(
             svg(move || ImageSrc::svg_markup(&ring(ratio())))
@@ -36,7 +38,7 @@ fn ring(ratio: Option<f64>) -> String {
     match ratio {
         Some(ratio) if ratio >= 0.999 => TRACK.into(),
         Some(ratio) if ratio > 0.0 => {
-            let angle = ratio * std::f64::consts::TAU;
+            let angle = ratio * TAU;
             let (sin, cos) = angle.sin_cos();
             let (x, y) = (12.0 + 9.0 * sin, 12.0 - 9.0 * cos);
             let large = u8::from(ratio > 0.5);

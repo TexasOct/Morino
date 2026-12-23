@@ -1,17 +1,26 @@
 //! Reader refresh, withdrawal and retained child history.
 
+use std::{
+    fs::{File, OpenOptions},
+    time::Duration,
+};
+
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::CommandResult;
+use octarium_domain::{
+    ConversationState, HistoryApplyMode, TimelineItem,
+    session::subagents::{
+        SubagentInspectionRequest,
+        observation::{ObservationEvent, ObservationInspectRequest, ObservationInspection},
+    },
+};
+use octarium_pi::{self as pi, process::RuntimeEventKind, protocol::PiEvent};
+use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::session::subagents::observation::ObservationInspection;
 
 #[test]
 fn refresh_transfer_preserves_full_history_after_old_cancel() {
-    use serde_json::json;
-
-    use crate::domain::session::subagents::{
-        SubagentInspectionRequest, observation::ObservationInspectRequest,
-    };
     {
         for failure in ["missing", "foreign", "partial"] {
             let mut h = harness();
@@ -34,7 +43,7 @@ fn refresh_transfer_preserves_full_history_after_old_cancel() {
             let mut old_id = String::new();
             for refresh in [false, true] {
                 let q = ObservationInspectRequest {
-                    request_id: crate::pi::protocol::subagents::new_request_id().unwrap(),
+                    request_id: pi::protocol::subagents::new_request_id().unwrap(),
                     target: target.clone(),
                     limit: 100,
                 };
@@ -47,8 +56,8 @@ fn refresh_transfer_preserves_full_history_after_old_cancel() {
                 h.worker.run_once();
                 let receipt = h.issued("get_commands");
                 let name = "octarium-subagents-inspect";
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
                 h.drain_runtime();
                 assert!(matches!(
                     dispatch.try_poll().unwrap(),
@@ -75,8 +84,8 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                     "MORINO_SUBAGENTS_INSPECT_JSON:",
                     json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
                 );
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
                 h.drain_runtime();
                 if refresh {
                     let c = h.worker.state.sessions.sessions[&key.session].conversation();
@@ -110,11 +119,9 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
     let target = seed_observation(&mut h, &key, "epoch");
     let mut requests = Vec::new();
     for _ in 0..2 {
-        let request = crate::pi::protocol::subagents::observation::new_inspection_request(
-            target.clone(),
-            100,
-        )
-        .unwrap();
+        let request =
+            pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100)
+                .unwrap();
         let handle = h
             .backend
             .command(Command::InspectSubagentObservation {
@@ -124,9 +131,9 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
             .unwrap();
         h.worker.run_once();
         let receipt = h.issued("get_commands");
-        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}}))) });
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}}))) });
         h.drain_runtime();
         assert!(matches!(
             handle.try_poll().unwrap(),
@@ -137,12 +144,10 @@ session_id: key.session.clone(), generation: lease.generation,
     let send = |h: &mut Harness, index: usize, text: &str| {
         let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-inspect","widgetLines":[format!("MORINO_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
-                raw,
-            )),
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
         });
         h.drain_runtime();
     };
@@ -177,9 +182,6 @@ session_id: key.session.clone(), generation: lease.generation,
 fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_arrive_late() {
     use std::io::Write;
 
-    use octarium_domain::session::subagents::observation::{
-        ObservationEvent, ObservationInspection,
-    };
     let mut h = harness();
     let key = open_and_attach(&mut h, "attempt-history");
     let target = seed_observation(&mut h, &key, "epoch");
@@ -203,7 +205,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
         snapshot.roots.push(resumed);
     }
     let path = h._dir.path().join("shared-attempts.jsonl");
-    let mut file = std::fs::File::create(&path).unwrap();
+    let mut file = File::create(&path).unwrap();
     writeln!(
         file,
         "{}",
@@ -230,9 +232,9 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .apply(crate::pi::protocol::PiEvent::Subagents(
-            SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(inspection)))),
-        ));
+        .apply(PiEvent::Subagents(SubagentEvent::Observation(
+            ObservationEvent::Inspection(Some(Box::new(inspection))),
+        )));
     register_seeded_readers(&mut h, &key);
     let refresh = |h: &mut Harness| {
         let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -259,16 +261,14 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
             .back_mut()
             .unwrap();
         inspection.reply.request_id.push_str("_refresh");
-        let mut source: serde_json::Value = serde_json::from_str(&inspection.source).unwrap();
+        let mut source: Value = serde_json::from_str(&inspection.source).unwrap();
         source["requestId"] = serde_json::json!(inspection.reply.request_id);
         inspection.source = source.to_string();
-        let request = crate::domain::session::subagents::SubagentInspectionRequest::Observation(
-            octarium_domain::session::subagents::observation::ObservationInspectRequest {
-                request_id: inspection.reply.request_id.clone(),
-                target: target.clone(),
-                limit: 100,
-            },
-        );
+        let request = SubagentInspectionRequest::Observation(ObservationInspectRequest {
+            request_id: inspection.reply.request_id.clone(),
+            target: target.clone(),
+            limit: 100,
+        });
         h.worker.register_child_reader(&lease, &request).unwrap();
     };
     let reconcile = |h: &mut Harness| {
@@ -335,12 +335,12 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
     );
     // Both exact targets can observe the same physical file concurrently.
     // Equal labels and a shared session do not join their attempt boundaries.
-    let mut resumed_raw: serde_json::Value = serde_json::from_str(&original.source).unwrap();
+    let mut resumed_raw: Value = serde_json::from_str(&original.source).unwrap();
     resumed_raw["requestId"] = serde_json::json!("resumed");
     resumed_raw["target"] = serde_json::json!(resumed_target);
     resumed_raw["status"] =
         serde_json::json!(octarium_domain::session::subagents::SubagentState::Complete);
-    resumed_raw["executionError"] = serde_json::Value::Null;
+    resumed_raw["executionError"] = Value::Null;
     resumed_raw["history"]["executionLeafId"] = serde_json::json!("resume-B");
     h.worker
         .state
@@ -388,7 +388,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
             .unwrap();
         inspection.history = None;
         inspection.reply.history.as_mut().unwrap().execution_leaf_id = Some("final-B".into());
-        let mut raw: serde_json::Value = serde_json::from_str(&inspection.source).unwrap();
+        let mut raw: Value = serde_json::from_str(&inspection.source).unwrap();
         raw["history"]["executionLeafId"] = serde_json::json!("final-B");
         inspection.source = raw.to_string();
     }
@@ -441,7 +441,7 @@ fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
     seed(&mut h, &key);
     let target = seed_observation(&mut h, &key, "epoch");
     let path = h._dir.path().join("exact-child.jsonl");
-    let mut file = std::fs::File::create(&path).unwrap();
+    let mut file = File::create(&path).unwrap();
     writeln!(
         file,
         "{}",
@@ -489,10 +489,8 @@ fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
     let good = current.clone();
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let request =
-        crate::pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100)
-            .unwrap();
-    let request =
-        crate::domain::session::subagents::SubagentInspectionRequest::Observation(request);
+        pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100).unwrap();
+    let request = SubagentInspectionRequest::Observation(request);
     let mut foreign = lease.clone();
     foreign.generation += 1;
     assert!(
@@ -503,15 +501,12 @@ fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
     let mut foreign_target = target.clone();
     foreign_target.identity.run_id = "foreign-run".into();
     let foreign_request =
-        crate::pi::protocol::subagents::observation::new_inspection_request(foreign_target, 100)
-            .unwrap();
+        pi::protocol::subagents::observation::new_inspection_request(foreign_target, 100).unwrap();
     assert!(
         h.worker
             .validate_child_inspection(
                 &lease,
-                &crate::domain::session::subagents::SubagentInspectionRequest::Observation(
-                    foreign_request
-                )
+                &SubagentInspectionRequest::Observation(foreign_request)
             )
             .is_err()
     );
@@ -574,8 +569,6 @@ fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
 fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads() {
     use std::io::Write;
 
-    use serde_json::json;
-
     let mut h = harness();
     let key = open_and_attach(&mut h, "interleaved-child-history");
     seed(&mut h, &key);
@@ -583,7 +576,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
     let mut files = Vec::new();
     for index in 0..3 {
         let path = h._dir.path().join(format!("child-{index}.jsonl"));
-        let mut file = std::fs::File::create(&path).unwrap();
+        let mut file = File::create(&path).unwrap();
         writeln!(
             file,
             "{}",
@@ -639,12 +632,12 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
     for revision in 0..3 {
         if revision > 0 {
             for (index, path) in files.iter().enumerate() {
-                let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+                let mut file = OpenOptions::new().append(true).open(path).unwrap();
                 writeln!(file, "{}", json!({"type":"message","id":format!("m{}",299+revision),"parentId":format!("m{}",298+revision),
                     "message":{"role":"user","content":format!("child {index} revision {revision}")}})).unwrap();
             }
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             h.worker.tick_child_history(&mut changed);
             if h.jobs.lock().unwrap().len() == 3 {
@@ -654,7 +647,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
                 std::time::Instant::now() < deadline,
                 "native history notifications timed out"
             );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         // Finish the last child first, then interleave intake with the other workers.
         let mut jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
@@ -679,10 +672,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             );
         }
     }
-    let mut final_file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&files[2])
-        .unwrap();
+    let mut final_file = OpenOptions::new().append(true).open(&files[2]).unwrap();
     writeln!(
         final_file,
         "{}",
@@ -691,7 +681,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
     )
     .unwrap();
     drop(final_file);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         h.worker.tick_child_history(&mut changed);
         if !h.jobs.lock().unwrap().is_empty() {
@@ -701,7 +691,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             std::time::Instant::now() < deadline,
             "final native history notification timed out"
         );
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     let jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
     // Only the changed child needs a read; platforms may also emit an ambiguous
@@ -746,7 +736,7 @@ fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
     seed(&mut h, &key);
     let target = seed_observation(&mut h, &key, "epoch");
     let path = h._dir.path().join("original-child.jsonl");
-    let mut file = std::fs::File::create(&path).unwrap();
+    let mut file = File::create(&path).unwrap();
     let records = serde_json::json!([
         {"type":"session","version":3,"id":"real-child","cwd":h.project_root},
         {"type":"model_change","id":"model","parentId":null,"provider":"child-provider","modelId":"child-model"},
@@ -801,8 +791,8 @@ fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
             .as_deref(),
         Some("task")
     );
-    let mut conversation = crate::domain::ConversationState::default();
-    let _ = conversation.apply_history_batch(batch, crate::domain::HistoryApplyMode::Full);
+    let mut conversation = ConversationState::default();
+    let _ = conversation.apply_history_batch(batch, HistoryApplyMode::Full);
     assert_eq!(
         conversation.current_provider.as_deref(),
         Some("child-provider")
@@ -817,7 +807,7 @@ fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
         .timeline
         .iter()
         .find_map(|item| match item {
-            crate::domain::TimelineItem::HistoryMessage(message)
+            TimelineItem::HistoryMessage(message)
                 if message.tool_call_id.as_deref() == Some("actual-call") =>
             {
                 Some(message)
@@ -866,13 +856,11 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
             reply,
             source: raw.to_string(),
         });
-    let request = octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
-        octarium_domain::session::subagents::observation::ObservationInspectRequest {
-            request_id: "raw-only".into(),
-            target,
-            limit: 100,
-        },
-    );
+    let request = SubagentInspectionRequest::Observation(ObservationInspectRequest {
+        request_id: "raw-only".into(),
+        target,
+        limit: 100,
+    });
     h.worker.register_child_reader(&lease, &request).unwrap();
     h.worker.tick_child_history(&mut Vec::new());
     assert!(h.jobs.lock().unwrap().is_empty());

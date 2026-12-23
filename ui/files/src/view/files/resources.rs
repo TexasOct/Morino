@@ -1,18 +1,27 @@
 //! One immutable observation per opening, shared by row and header menus.
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
+use nsh_base::ContextMenuEvents;
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::occlusion::{ExitState, Occlusion, Popup, PopupExit};
-use octarium_ui_kit::style::{self, ModernStyled};
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText},
+};
+use octarium_ui_kit::{
+    occlusion::{ExitState, Occlusion, Popup, PopupExit},
+    style::{self, ModernStyled},
+};
 
 use super::{Create, CreateTarget, FileCreateKind, Open, ResourceError, Submit, TreeRow};
-use crate::browser::{FilesAction, FilesIntent, FilesScope};
-use crate::mutate::{CaptureError, MutationTarget};
-use crate::view::FilesModel;
-use crate::{TreeProjectionItem, TreeProjectionKind};
+use crate::{
+    FilesTreePath, TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
+    browser::{FilesAction, FilesIntent, FilesScope},
+    mutate::{CaptureError, MutationTarget},
+    view::FilesModel,
+};
 
-type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
+type CopySignal = ReadSignal<Rc<RefCell<I18n>>>;
 
 pub type Rename = Rc<dyn Fn(ResourceTarget, ElementRef) -> Result<(), UiText>>;
 pub type Delete = Rc<dyn Fn(ResourceTarget, ElementRef) -> Result<(), UiText>>;
@@ -34,8 +43,8 @@ pub(super) struct Actions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceTarget {
     pub scope: FilesScope,
-    pub key: crate::TreeProjectionKey,
-    pub path: crate::FilesTreePath,
+    pub key: TreeProjectionKey,
+    pub path: FilesTreePath,
     pub kind: TreeProjectionKind,
     pub is_symlink: bool,
 }
@@ -166,20 +175,41 @@ fn path_text(
     action: Action,
     model: &FilesModel,
 ) -> Result<String, MessageId> {
-    let path = match action {
-        Action::Absolute => model
-            .files()
-            .workspace_root
-            .as_ref()
-            .filter(|root| root.is_absolute())
-            .ok_or(MessageId::FileResourceRootUnavailable)?
-            .join(target.path.as_relative_path()),
-        _ if target.path == crate::FilesTreePath::Root => std::path::PathBuf::from("."),
-        _ => target.path.as_relative_path().to_path_buf(),
-    };
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or(MessageId::FileResourcePathEncoding)
+    match action {
+        Action::Absolute => {
+            let root = model
+                .files()
+                .workspace_root
+                .as_ref()
+                .ok_or(MessageId::FileResourceRootUnavailable)?
+                .to_str()
+                .ok_or(MessageId::FileResourcePathEncoding)?;
+            if !octarium_paths::remote::is_remote_absolute(root) {
+                return Err(MessageId::FileResourceRootUnavailable);
+            }
+            if target.path == FilesTreePath::Root {
+                let sep = octarium_paths::remote::separator_for(root);
+                return Ok(if root.ends_with('/') || root.ends_with('\\') {
+                    root.to_owned()
+                } else {
+                    format!("{root}{sep}")
+                });
+            }
+            let relative = target
+                .path
+                .as_relative_path()
+                .to_str()
+                .ok_or(MessageId::FileResourcePathEncoding)?;
+            Ok(octarium_paths::remote::remote_join(root, relative))
+        }
+        _ if target.path == FilesTreePath::Root => Ok(".".to_owned()),
+        _ => target
+            .path
+            .as_relative_path()
+            .to_str()
+            .map(str::to_owned)
+            .ok_or(MessageId::FileResourcePathEncoding),
+    }
 }
 fn reason(
     target: Option<&ResourceTarget>,
@@ -200,9 +230,7 @@ fn reason(
     let Some(target) = target.filter(|target| target.present(model)) else {
         return Some(MessageId::FileResourceStale);
     };
-    if matches!(action, Action::Rename | Action::Delete)
-        && target.path == crate::FilesTreePath::Root
-    {
+    if matches!(action, Action::Rename | Action::Delete) && target.path == FilesTreePath::Root {
         return Some(MessageId::FileResourceStale);
     }
     if matches!(action, Action::NewFolder) && !model.files().can_create_directory {
@@ -237,11 +265,9 @@ fn invoke(
             key: target.key.clone(),
             action: FilesAction::Expand,
         }),
-        Action::Open => {
-            octarium_domain::workspace::WorkspaceFileId::new(target.path.as_relative_path())
-                .map_err(|error| UiText::verbatim(error.to_string()))
-                .and_then(|file| open(target.scope.clone(), file))
-        }
+        Action::Open => WorkspaceFileId::new(target.path.as_relative_path())
+            .map_err(|error| UiText::verbatim(error.to_string()))
+            .and_then(|file| open(target.scope.clone(), file)),
         Action::Absolute | Action::Relative => {
             clipboard(path_text(target, action, model).map_err(UiText::message)?);
             // NSH's ambient clipboard setter returns (), not an OS acknowledgement.
@@ -334,7 +360,7 @@ fn inventory(
                 has_mutators
                     && target
                         .as_ref()
-                        .is_some_and(|t| t.path != crate::FilesTreePath::Root)
+                        .is_some_and(|t| t.path != FilesTreePath::Root)
             }
             Action::Refresh => target
                 .as_ref()
@@ -408,7 +434,7 @@ fn inventory(
                     if matches!(action, Action::Rename | Action::Delete) {
                         let target = target.with(|target| target.clone());
                         if let Some(target) = target.filter(|target| {
-                            target.path != crate::FilesTreePath::Root
+                            target.path != FilesTreePath::Root
                                 && model.with_untracked(|m| target.present(m))
                         }) && let Some(mutators) = mutators.with(|m| m.clone())
                         {
@@ -475,7 +501,7 @@ pub(super) fn context(
     let armed = menus.armed;
     let occlusion = use_context::<Occlusion>();
     octarium_ui_kit::occlusion::context_menu(move |event| {
-        if let nsh_base::ContextMenuEvents::Position(_, bounds, _) = event {
+        if let ContextMenuEvents::Position(_, bounds, _) = event {
             positioned.set_bounds(bounds);
         }
     })
@@ -484,8 +510,8 @@ pub(super) fn context(
         s.opacity(move || style::availability_opacity(model.with(|m| !m.connected()), 1.0))
     })
     .disabled(move || model.with(|m| !m.connected() || m.files_composing()))
-    .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
-        if let nsh_base::ContextMenuEvents::OpenChange(next, _) = event {
+    .on_open_change(move |event: &ContextMenuEvents| {
+        if let ContextMenuEvents::OpenChange(next, _) = event {
             // One shared context owner cannot transfer a live/animating
             // lease to another row. Leave the original untouched; a fresh
             // opening is admitted only after its own close and release.
@@ -549,7 +575,14 @@ pub(super) fn context(
 mod tests {
     use std::cell::RefCell;
 
-    use super::{super::tests::model, *};
+    use octarium_domain::workspace::WorkspaceFileId;
+    use octarium_i18n::I18n;
+
+    use super::{
+        super::tests::{Model, model},
+        *,
+    };
+    use crate::TreeProjectionKey;
 
     #[test]
     fn captured_directory_expands_never_collapses_and_lexical_symlink_paths_copy() {
@@ -588,7 +621,7 @@ mod tests {
         let scope = model.files.scope.clone().unwrap();
         let target = ResourceTarget::new(scope, &model.files.tree.as_ref().unwrap().children[0]);
         assert!(target.present(&model));
-        type Mutation = Box<dyn Fn(&mut super::super::tests::Model)>;
+        type Mutation = Box<dyn Fn(&mut Model)>;
         let mutations: Vec<Mutation> = vec![
             Box::new(|m| m.connected = false),
             Box::new(|m| m.composing = true),
@@ -668,11 +701,10 @@ mod tests {
         let row = &mut model.files.tree.as_mut().unwrap().children[0];
         row.kind = TreeProjectionKind::File;
         row.path = crate::FilesTreePath::entry("link/file.rs").unwrap();
-        row.key = crate::TreeProjectionKey::Node(row.path.clone());
+        row.key = TreeProjectionKey::Node(row.path.clone());
         row.is_symlink = true;
         let target = ResourceTarget::new(scope.clone(), row);
-        model.active_file =
-            Some(octarium_domain::workspace::WorkspaceFileId::new("different.rs").unwrap());
+        model.active_file = Some(WorkspaceFileId::new("different.rs").unwrap());
         let opened = Rc::new(RefCell::new(Vec::new()));
         let sink = opened.clone();
         let open: Open = Rc::new(move |scope, file| {
@@ -700,7 +732,7 @@ mod tests {
         use octarium_domain::settings::locale::SupportedLocale;
         let model = model();
         for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
-            let mut copy = octarium_i18n::I18n::new(locale);
+            let mut copy = I18n::new(locale);
             for action in Action::ALL {
                 assert!(!copy.tr(action.label(), &[]).is_empty());
             }

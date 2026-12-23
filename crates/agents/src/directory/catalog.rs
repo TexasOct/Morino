@@ -4,16 +4,25 @@
 //! creation time, so history paging and saved-source admission can reject a source
 //! that no longer matches the captured session ownership.
 use std::{
+    collections::HashSet,
+    fs::OpenOptions,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use octarium_agent_protocol::{
-    AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory, ModelCatalog,
+    AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory,
+    HistoryIndexLimits, HistoryOpenLimits, HistoryPageError, HistoryPageSource, ModelCatalog,
     NativeSessionIdentity, NativeSessionRef, SavedOpening, SavedSession, SavedSessionBinding,
+    catalog::{ExecutionSource, SavedSourceIdentity},
 };
 use octarium_api::ErrorCode;
-use octarium_domain::{SessionId, workspace::ProjectId};
+use octarium_domain::{
+    SessionId,
+    session::history::{EntryMeta, HistoryBatch},
+    workspace::ProjectId,
+};
+use octarium_store::persistence::SessionBinding;
 use octarium_sync::PoisonExt;
 
 use super::AgentDirectory;
@@ -68,15 +77,7 @@ impl AgentDirectory {
     fn history_binding(
         &self,
         id: &SessionId,
-    ) -> Result<
-        (
-            u64,
-            octarium_store::persistence::SessionBinding,
-            ProjectId,
-            std::path::PathBuf,
-        ),
-        AgentCatalogError,
-    > {
+    ) -> Result<(u64, SessionBinding, ProjectId, PathBuf), AgentCatalogError> {
         let (registry, workspace) = self.scope.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         registry
             .try_history_binding(&workspace.workspace, id)
@@ -104,7 +105,7 @@ struct DirectoryCatalog(
     AgentDirectory,
     Option<AgentKey>,
     Option<(SessionId, u64)>,
-    Option<(ProjectId, std::path::PathBuf)>,
+    Option<(ProjectId, PathBuf)>,
 );
 impl DirectoryCatalog {
     fn validate_history_workspace(&self, workspace: &Path) -> Result<(), AgentCatalogError> {
@@ -123,11 +124,8 @@ impl AgentCatalog for DirectoryCatalog {
         &self,
         workspace: &Path,
         identity: &NativeSessionIdentity,
-        limits: octarium_agent_protocol::HistoryOpenLimits,
-    ) -> Result<
-        Box<dyn octarium_agent_protocol::HistoryPageSource>,
-        octarium_agent_protocol::HistoryPageError,
-    > {
+        limits: HistoryOpenLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         self.validate_history_identity(identity)?;
         let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         let catalog = self
@@ -151,11 +149,8 @@ impl AgentCatalog for DirectoryCatalog {
         &self,
         workspace: &Path,
         identity: &NativeSessionIdentity,
-        limits: octarium_agent_protocol::HistoryIndexLimits,
-    ) -> Result<
-        Box<dyn octarium_agent_protocol::HistoryPageSource>,
-        octarium_agent_protocol::HistoryPageError,
-    > {
+        limits: HistoryIndexLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         self.validate_history_identity(identity)?;
         let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         let catalog = self
@@ -205,9 +200,9 @@ impl AgentCatalog for DirectoryCatalog {
     }
     fn retained_history(
         &self,
-        entries: &[octarium_domain::session::history::EntryMeta],
+        entries: &[EntryMeta],
         leaf: Option<String>,
-    ) -> Result<octarium_domain::session::history::HistoryBatch, AgentCatalogError> {
+    ) -> Result<HistoryBatch, AgentCatalogError> {
         // This catalog is captured from the immutable session owner. Never probe
         // other adapters or use the currently selected project agent to decode.
         self.0
@@ -219,7 +214,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn execution_source(
         &self,
         request: &AgentLaunchRequest,
-    ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+    ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         if request.fresh_membership_epoch.is_some() {
             if self.0.scope.is_none()
                 || request.resume.is_some()
@@ -291,7 +286,7 @@ impl AgentCatalog for DirectoryCatalog {
         &self,
         expected: &SessionId,
         prefix: &[u8],
-    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<SavedSourceIdentity, AgentCatalogError> {
         if self.0.scope.is_none() && self.0.registry.len() > 1 {
             return Err(AgentCatalogError::Unsupported);
         }
@@ -304,7 +299,7 @@ impl AgentCatalog for DirectoryCatalog {
                 detail: "Native source identity changed".into(),
             });
         }
-        Ok(octarium_agent_protocol::catalog::SavedSourceIdentity {
+        Ok(SavedSourceIdentity {
             session: expected.clone(),
             ..identity
         })
@@ -312,7 +307,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         self.0
             .registry
-            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
+            .catalog(self.1.as_ref().unwrap_or(&self.0.default_agent))
             .map_err(|e| e.as_catalog_error())?
             .storage_root(workspace)
     }
@@ -359,7 +354,7 @@ impl AgentCatalog for DirectoryCatalog {
                 .collect::<Vec<_>>()
         });
         let mut sessions = vec![];
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = HashSet::new();
         for ((key, catalog, _), result) in listings.iter().zip(results) {
             for mut saved in result? {
                 let native = catalog.saved_identity(&saved)?;
@@ -453,7 +448,7 @@ impl AgentCatalog for DirectoryCatalog {
                 })?
         } else {
             let mut proposed = memory.as_deref().expect("unscoped bindings").clone();
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             let mut locals = Vec::with_capacity(candidates.len());
             for (id, agent, native) in &candidates {
                 if !seen.insert((agent.clone(), native.session_id.clone())) {
@@ -536,7 +531,7 @@ impl AgentCatalog for DirectoryCatalog {
                 .as_file()
                 .filter(|path| path.is_absolute())
                 .ok_or(AgentCatalogError::Unsupported)?;
-            let mut options = std::fs::OpenOptions::new();
+            let mut options = OpenOptions::new();
             options.read(true);
             #[cfg(unix)]
             {
@@ -620,7 +615,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.0
             .registry
-            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
+            .catalog(self.1.as_ref().unwrap_or(&self.0.default_agent))
             .map_err(|e| e.as_catalog_error())?
             .model_catalog(workspace)
     }

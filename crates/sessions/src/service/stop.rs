@@ -7,23 +7,27 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::{ExitReason, SessionRecoverySupport};
 #[cfg(any(test, feature = "test-support"))]
 use octarium_api::identity::RuntimeLease;
 use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::SessionId;
+use octarium_telemetry::{
+    RUNTIME_CONNECTION_LOST, RUNTIME_DRAIN_COMPLETED, RUNTIME_DRAIN_STARTED, RUNTIME_DRAIN_TIMEOUT,
+    RUNTIME_EXIT_PROJECTED, RUNTIME_OWNERSHIP_RECONCILED, RUNTIME_OWNERSHIP_REPLACED,
+    RUNTIME_RECOVERY_FAILED, RUNTIME_RECOVERY_STARTED,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::TestStopObservation;
 use super::{
-    CaptureAttemptError, ConnectionLifecycle, LIFECYCLE_QUOTA, ProducerResult, ReleaseCapture,
-    ReleaseOwnership, RetiringStart, RuntimeAdapter, RuntimeOwnership, RuntimeService,
-    STOP_TIMEOUT, StopDelivery, StopOperation, WorkerJob,
+    AgentRuntimeHost, CaptureAttemptError, ConnectionLifecycle, LIFECYCLE_QUOTA,
+    MAX_RECOVERY_ATTEMPTS, ProducerResult, ReleaseCapture, ReleaseOwnership, RetiringStart,
+    RuntimeOwnership, RuntimeService, STOP_TIMEOUT, StopDelivery, StopOperation, WorkerJob,
 };
-use crate::{
-    domain::SessionId,
-    runtime::{RuntimeStatus, RuntimeStopOutcome},
-};
+use crate::runtime::{AgentStatus, AgentStopOutcome};
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     pub fn release_capture(&self, id: &SessionId) -> Result<ReleaseCapture, BackendError> {
         self.try_release_capture(id).map_err(|error| match error {
             CaptureAttemptError::MutexWouldBlock => {
@@ -40,7 +44,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn classify_ownership(
         &self,
         id: &SessionId,
-    ) -> Result<(RuntimeOwnership, RuntimeStatus), CaptureAttemptError> {
+    ) -> Result<(RuntimeOwnership, AgentStatus), CaptureAttemptError> {
         let owned = self.sessions.get(id).ok_or_else(|| {
             BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
         })?;
@@ -64,10 +68,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         };
         let ownership = match (owned.generation, status) {
-            (Some(expected), RuntimeStatus::Running { generation }) if expected == generation => {
+            (Some(expected), AgentStatus::Running { generation }) if expected == generation => {
                 RuntimeOwnership::Attached(expected)
             }
-            (Some(expected), RuntimeStatus::Stopping { generation }) if expected == generation => {
+            (Some(expected), AgentStatus::Stopping { generation }) if expected == generation => {
                 if !self.release_in_flight(id)
                     && (self.has_pending_exit_for(id, expected) || adapter_pending_exit)
                 {
@@ -76,7 +80,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     RuntimeOwnership::Attached(expected)
                 }
             }
-            (Some(expected), RuntimeStatus::NotRunning) => {
+            (Some(expected), AgentStatus::NotRunning) => {
                 if self.has_pending_exit_for(id, expected)
                     || adapter_pending_exit
                     || self.poll_in_flight
@@ -88,12 +92,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             (
                 Some(expected),
-                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation },
+                AgentStatus::Running { generation } | AgentStatus::Stopping { generation },
             ) => RuntimeOwnership::Replaced {
                 expected,
                 actual: generation,
             },
-            (None, RuntimeStatus::NotRunning) => RuntimeOwnership::Detached,
+            (None, AgentStatus::NotRunning) => RuntimeOwnership::Detached,
             (None, _) => RuntimeOwnership::Starting,
         };
         Ok((ownership, status))
@@ -107,31 +111,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Record why an explicit stop or close is terminating the current generation.
-    pub fn note_stop_intent(
-        &mut self,
-        id: &SessionId,
-        reason: octarium_agent_protocol::ExitReason,
-    ) {
+    pub fn note_stop_intent(&mut self, id: &SessionId, reason: ExitReason) {
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.pending_exit_reason = Some(reason);
         }
     }
 
-    pub fn last_exit_reason(&self, id: &SessionId) -> Option<octarium_agent_protocol::ExitReason> {
+    pub fn last_exit_reason(&self, id: &SessionId) -> Option<ExitReason> {
         self.sessions.get(id)?.last_exit_reason
     }
 
-    pub fn negotiated_recovery(
-        &self,
-        id: &SessionId,
-    ) -> Option<octarium_agent_protocol::SessionRecoverySupport> {
+    pub fn negotiated_recovery(&self, id: &SessionId) -> Option<SessionRecoverySupport> {
         self.sessions.get(id)?.negotiated_recovery
     }
 
-    pub fn session_recovery_support(
-        &self,
-        id: &SessionId,
-    ) -> Option<octarium_agent_protocol::SessionRecoverySupport> {
+    pub fn session_recovery_support(&self, id: &SessionId) -> Option<SessionRecoverySupport> {
         self.sessions
             .get(id)
             .and_then(|owned| owned.negotiated_recovery)
@@ -201,7 +195,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(super) fn schedule_recovery_after_failure(
         &mut self,
         id: &SessionId,
-        reason: octarium_agent_protocol::ExitReason,
+        reason: ExitReason,
         had_work: bool,
     ) -> bool {
         let supports_exact = self.supports_exact_recovery(id);
@@ -225,7 +219,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.had_work_at_exit = false;
             return false;
         }
-        if owned.recovery_attempts >= super::MAX_RECOVERY_ATTEMPTS {
+        if owned.recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
             owned.recovery_exhausted = true;
             owned.recovery_next_at = None;
             owned.had_work_at_exit = false;
@@ -237,7 +231,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.had_work_at_exit = true;
         owned.recovery_next_at = Some(Instant::now() + delay);
         self.emit_runtime_lifecycle(
-            &crate::instrumentation::RUNTIME_RECOVERY_STARTED,
+            &RUNTIME_RECOVERY_STARTED,
             id,
             None,
             None,
@@ -281,10 +275,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
             }
             RuntimeOwnership::Uncertain(_) => {
-                ConnectionLifecycle::Failed(octarium_agent_protocol::ExitReason::UnknownOutcome)
+                ConnectionLifecycle::Failed(ExitReason::UnknownOutcome)
             }
             RuntimeOwnership::Replaced { .. } => {
-                ConnectionLifecycle::Failed(octarium_agent_protocol::ExitReason::ProtocolFailure)
+                ConnectionLifecycle::Failed(ExitReason::ProtocolFailure)
             }
             RuntimeOwnership::Detached => {
                 if (owned.recovery_attempts > 0 || owned.recovery_next_at.is_some())
@@ -337,7 +331,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             RuntimeOwnership::Attached(_) | RuntimeOwnership::Detached => {}
             RuntimeOwnership::Draining(generation) => {
                 self.emit_runtime_lifecycle(
-                    &crate::instrumentation::RUNTIME_OWNERSHIP_RECONCILED,
+                    &RUNTIME_OWNERSHIP_RECONCILED,
                     id,
                     Some(generation),
                     None,
@@ -347,7 +341,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     None,
                 );
                 self.emit_runtime_lifecycle(
-                    &crate::instrumentation::RUNTIME_DRAIN_STARTED,
+                    &RUNTIME_DRAIN_STARTED,
                     id,
                     Some(generation),
                     None,
@@ -360,7 +354,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             RuntimeOwnership::Replaced { expected, actual } => {
                 self.emit_runtime_lifecycle(
-                    &crate::instrumentation::RUNTIME_OWNERSHIP_REPLACED,
+                    &RUNTIME_OWNERSHIP_REPLACED,
                     id,
                     Some(expected),
                     Some(actual),
@@ -377,7 +371,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             RuntimeOwnership::Uncertain(expected) => {
                 self.emit_runtime_lifecycle(
-                    &crate::instrumentation::RUNTIME_DRAIN_TIMEOUT,
+                    &RUNTIME_DRAIN_TIMEOUT,
                     id,
                     Some(expected),
                     None,
@@ -595,7 +589,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let exit_reason = owned
             .pending_exit_reason
             .take()
-            .unwrap_or(octarium_agent_protocol::ExitReason::ProcessExited);
+            .unwrap_or(ExitReason::ProcessExited);
         let had_work = owned.has_active_work
             || owned.had_work_at_exit
             || owned.recovery_attempts > 0
@@ -625,7 +619,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get(id)
             .is_some_and(|owned| owned.recovery_exhausted);
         self.emit_runtime_lifecycle(
-            &crate::instrumentation::RUNTIME_DRAIN_COMPLETED,
+            &RUNTIME_DRAIN_COMPLETED,
             id,
             Some(generation),
             Some(generation),
@@ -635,7 +629,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None,
         );
         self.emit_runtime_lifecycle(
-            &crate::instrumentation::RUNTIME_EXIT_PROJECTED,
+            &RUNTIME_EXIT_PROJECTED,
             id,
             Some(generation),
             Some(generation),
@@ -650,7 +644,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         );
         if !exit_reason.is_intentional_shutdown() {
             self.emit_runtime_lifecycle(
-                &crate::instrumentation::RUNTIME_CONNECTION_LOST,
+                &RUNTIME_CONNECTION_LOST,
                 id,
                 Some(generation),
                 Some(generation),
@@ -668,7 +662,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         if exhausted {
             self.emit_runtime_lifecycle(
-                &crate::instrumentation::RUNTIME_RECOVERY_FAILED,
+                &RUNTIME_RECOVERY_FAILED,
                 id,
                 Some(generation),
                 None,
@@ -812,8 +806,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "stop worker missed absolute deadline",
                 )),
                 Ok(mut runtime) => match runtime.status(&id) {
-                    RuntimeStatus::Running { generation: live }
-                    | RuntimeStatus::Stopping { generation: live }
+                    AgentStatus::Running { generation: live }
+                    | AgentStatus::Stopping { generation: live }
                         if live != generation =>
                     {
                         Err(BackendError::new(
@@ -821,11 +815,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             "stop worker found a replacement generation",
                         ))
                     }
-                    RuntimeStatus::NotRunning => Err(BackendError::new(
+                    AgentStatus::NotRunning => Err(BackendError::new(
                         ErrorCode::NotRunning,
                         "runtime disappeared without exact terminal evidence",
                     )),
-                    RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. }
+                    AgentStatus::Running { .. } | AgentStatus::Stopping { .. }
                         if Instant::now() >= deadline =>
                     {
                         Err(BackendError::new(
@@ -833,36 +827,35 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             "stop worker exceeded absolute deadline before dispatch",
                         ))
                     }
-                    RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
+                    AgentStatus::Running { .. } | AgentStatus::Stopping { .. } => {
                         let outcome =
                             runtime.stop(&id, deadline.saturating_duration_since(Instant::now()));
                         let exact = match &outcome {
-                            RuntimeStopOutcome::Stopped {
+                            AgentStopOutcome::Stopped {
                                 session_id,
                                 generation: actual,
                                 ..
                             }
-                            | RuntimeStopOutcome::Forced {
+                            | AgentStopOutcome::Forced {
                                 session_id,
                                 generation: actual,
                                 ..
                             }
-                            | RuntimeStopOutcome::TimedOut {
+                            | AgentStopOutcome::TimedOut {
                                 session_id,
                                 generation: actual,
                             } => session_id == &id && *actual == generation,
-                            RuntimeStopOutcome::NotRunning { .. } => false,
+                            AgentStopOutcome::NotRunning { .. } => false,
                         };
                         let terminal = match &outcome {
-                            RuntimeStopOutcome::Stopped { .. }
-                            | RuntimeStopOutcome::Forced { .. } => {
+                            AgentStopOutcome::Stopped { .. } | AgentStopOutcome::Forced { .. } => {
                                 let post = runtime.status(&id);
-                                post == RuntimeStatus::NotRunning
-                                    || (post == RuntimeStatus::Stopping { generation }
+                                post == AgentStatus::NotRunning
+                                    || (post == AgentStatus::Stopping { generation }
                                         && runtime.has_pending_exit(&id, generation))
                             }
-                            RuntimeStopOutcome::TimedOut { .. } => true,
-                            RuntimeStopOutcome::NotRunning { .. } => false,
+                            AgentStopOutcome::TimedOut { .. } => true,
+                            AgentStopOutcome::NotRunning { .. } => false,
                         };
                         if exact && terminal {
                             Ok(outcome)
@@ -941,24 +934,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Applies a stop acknowledgement only to the matching owned generation.
     /// Returns true when the acknowledgement matched and released ownership.
-    pub fn apply_stop_outcome(&mut self, outcome: RuntimeStopOutcome) -> bool {
+    pub fn apply_stop_outcome(&mut self, outcome: AgentStopOutcome) -> bool {
         self.mark_bounded_poll_ready();
         let result = self.apply_stop_outcome_inner(outcome);
         self.log_lifecycle();
         result
     }
 
-    fn apply_stop_outcome_inner(&mut self, outcome: RuntimeStopOutcome) -> bool {
+    fn apply_stop_outcome_inner(&mut self, outcome: AgentStopOutcome) -> bool {
         let id = outcome.session_id().clone();
         let stop_label = match &outcome {
-            RuntimeStopOutcome::Stopped { .. } => "stopped",
-            RuntimeStopOutcome::Forced { .. } => "forced",
-            RuntimeStopOutcome::NotRunning { .. } => "not_running",
-            RuntimeStopOutcome::TimedOut { .. } => "unknown",
+            AgentStopOutcome::Stopped { .. } => "stopped",
+            AgentStopOutcome::Forced { .. } => "forced",
+            AgentStopOutcome::NotRunning { .. } => "not_running",
+            AgentStopOutcome::TimedOut { .. } => "unknown",
         };
         match outcome {
-            RuntimeStopOutcome::Stopped { generation, .. }
-            | RuntimeStopOutcome::Forced { generation, .. } => {
+            AgentStopOutcome::Stopped { generation, .. }
+            | AgentStopOutcome::Forced { generation, .. } => {
                 self.detach_owned_queue(&id, Some(generation));
                 let current = self.generation(&id);
                 let retiring =
@@ -1010,7 +1003,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     owned
                         .pending_exit_reason
                         .take()
-                        .unwrap_or(octarium_agent_protocol::ExitReason::ExplicitStop),
+                        .unwrap_or(ExitReason::ExplicitStop),
                 );
                 owned.host.quarantined = None;
                 owned.host.pending.clear();
@@ -1020,7 +1013,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 owned.host.recovering_history = false;
                 true
             }
-            RuntimeStopOutcome::TimedOut { generation, .. } => {
+            AgentStopOutcome::TimedOut { generation, .. } => {
                 if let Some(operation) = self.stops.get_mut(&(id, generation))
                     && operation.result.is_none()
                 {
@@ -1031,7 +1024,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
                 false
             }
-            RuntimeStopOutcome::NotRunning { .. } => false,
+            AgentStopOutcome::NotRunning { .. } => false,
         }
     }
 }

@@ -7,7 +7,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64},
         mpsc::Receiver,
     },
@@ -15,20 +15,35 @@ use std::{
 };
 
 use octarium_api::{BackendHandle, ServiceId, SessionKey, WorkspaceKey};
-
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_core::runtime::reconnect::ReconnectState;
-
-pub(crate) type WorkspaceHandle =
-    octarium_ui_workspace::runtime::WorkspaceHandle<crate::ipc::RegistryCommandObservation>;
-pub(crate) type WorkspaceRuntime =
-    octarium_ui_workspace::runtime::WorkspaceRuntime<crate::ipc::RegistryCommandObservation>;
+use octarium_ui_core::{
+    runtime::{
+        activity::{ClientActivityMode, PlatformSyncPolicy},
+        clock::{ClockSample, SleepGapDetector},
+        mailbox::WorkerIntent,
+        reconnect::ReconnectState,
+        tasks::TaskRunner,
+    },
+    store::ClientStore,
+};
 use octarium_ui_workspace::{
     Binding, WorkspaceOwner,
+    observation::WorkspaceObserver,
+    prewarm::Prewarm,
+    selection::SelectionRequest,
     snapshot::{Latest, Snapshot},
 };
+use tokio::sync::Notify;
 
-use crate::RemoteWorkspace;
+use crate::{
+    RemoteWorkspace,
+    ipc::{RegistryCommandObservation, surface::SurfaceMutationSender},
+};
+
+pub(crate) type WorkspaceHandle =
+    octarium_ui_workspace::runtime::WorkspaceHandle<RegistryCommandObservation>;
+pub(crate) type WorkspaceRuntime =
+    octarium_ui_workspace::runtime::WorkspaceRuntime<RegistryCommandObservation>;
 
 mod connection;
 use connection::Action;
@@ -46,8 +61,6 @@ mod failure;
 mod lifecycle;
 use failure::Failure;
 mod projection;
-use octarium_ui_core::runtime::tasks::TaskRunner;
-
 #[cfg(test)]
 use octarium_api::{BackendId, Command, CommandResult};
 #[cfg(test)]
@@ -55,13 +68,13 @@ pub(crate) mod tests;
 pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
 
-type PaneIntent = octarium_ui_core::runtime::mailbox::WorkerIntent<Worker>;
+type PaneIntent = WorkerIntent<Worker>;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
 struct Observation {
     backend: BackendHandle,
-    observer: octarium_ui_workspace::observation::WorkspaceObserver,
+    observer: WorkspaceObserver,
     service: ServiceId,
     daemon_service: ServiceId,
     initial_hints: Option<Vec<SessionKey>>,
@@ -78,21 +91,21 @@ pub(in crate::runtime) enum TaskOutcome {
         result: Result<Arc<RemoteWorkspace>, Failure>,
     },
     WorkspaceAcquired {
-        selection: octarium_ui_workspace::selection::SelectionRequest,
+        selection: SelectionRequest,
         started: Instant,
         result: Result<Binding<RemoteWorkspace>, Failure>,
     },
 }
 
 struct Worker {
-    prewarm: octarium_ui_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
+    prewarm: Prewarm<workspace::prewarm::Ready>,
     prewarm_window_ready: Arc<AtomicBool>,
-    presentation: Arc<std::sync::OnceLock<octarium_ui_core::store::ClientStore>>,
+    presentation: Arc<OnceLock<ClientStore>>,
     backend: BackendOwner,
     daemons: daemons::DaemonPool,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Latest>>,
-    ui_wake: Arc<tokio::sync::Notify>,
+    ui_wake: Arc<Notify>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     observation: Option<Observation>,
@@ -101,6 +114,15 @@ struct Worker {
     model: Snapshot,
     reconnect: ReconnectState,
     observation_retry: ReconnectState,
+    policy: PlatformSyncPolicy,
+    activity: ClientActivityMode,
+    last_ui_activity: ClientActivityMode,
+    sleep_detector: SleepGapDetector,
+    away_since: Option<ClockSample>,
+    last_revalidate: Option<ClockSample>,
+    park_deadline: Option<Instant>,
+    parked: bool,
+    primary_wake_verified_seq: u64,
     /// Open session keys preserved across link/observation loss for rehydration hints.
     retained_hints: Vec<SessionKey>,
     /// The workspace service retained across a link failure.
@@ -110,6 +132,7 @@ struct Worker {
     project_roots: Receiver<workspace::AddProject>,
     pub(in crate::runtime) workspace_runtime: Option<WorkspaceRuntime>,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
+    surface_mutations: Arc<SurfaceMutationSender>,
     /// Where the app publishes its locale; read once per tick.
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,

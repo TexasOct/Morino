@@ -5,11 +5,17 @@ use std::path::{Path, PathBuf};
 use octarium_domain::{
     SessionId,
     session::{
-        catalog::SessionSummary, history::HistoryBatch, subagents::observation::RetainedObservation,
+        catalog::SessionSummary,
+        history::{EntryMeta, HistoryBatch},
+        subagents::observation::RetainedObservation,
     },
 };
 
-use crate::{AgentCatalogError, ModelCatalog, NativeSessionRef, RecordedSelection};
+use crate::{
+    AgentCatalogError, AgentKey, AgentLaunchRequest, HistoryIndexLimits, HistoryOpenLimits,
+    HistoryPageError, HistoryPageSource, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
+    RecordedSelection,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedSession {
@@ -22,8 +28,8 @@ pub struct SavedSession {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedSessionBinding {
-    pub agent: crate::AgentKey,
-    pub native: crate::NativeSessionIdentity,
+    pub agent: AgentKey,
+    pub native: NativeSessionIdentity,
 }
 
 #[derive(Clone, Debug)]
@@ -81,9 +87,9 @@ pub trait AgentCatalog: Send + Sync {
     fn open_history_pages(
         &self,
         _workspace: &Path,
-        _identity: &crate::NativeSessionIdentity,
-        _limits: crate::HistoryOpenLimits,
-    ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
+        _identity: &NativeSessionIdentity,
+        _limits: HistoryOpenLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         Err(AgentCatalogError::Unsupported.into())
     }
     /// Configuration-only capability. Never scan a source or launch an agent.
@@ -96,9 +102,9 @@ pub trait AgentCatalog: Send + Sync {
     fn open_history_index(
         &self,
         _workspace: &Path,
-        _identity: &crate::NativeSessionIdentity,
-        _limits: crate::HistoryIndexLimits,
-    ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
+        _identity: &NativeSessionIdentity,
+        _limits: HistoryIndexLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         Err(AgentCatalogError::Unsupported.into())
     }
     /// Revalidate the captured history owner's authority without source IO or
@@ -109,7 +115,7 @@ pub trait AgentCatalog: Send + Sync {
     /// merely native locator syntax.
     fn validate_history_identity(
         &self,
-        _identity: &crate::NativeSessionIdentity,
+        _identity: &NativeSessionIdentity,
     ) -> Result<(), AgentCatalogError> {
         Err(AgentCatalogError::Unsupported)
     }
@@ -135,14 +141,14 @@ pub trait AgentCatalog: Send + Sync {
     fn admit_opening(&self, opening: SavedOpening) -> Result<SavedOpening, AgentCatalogError> {
         Ok(opening)
     }
-    fn confirmed_identity(&self, _local: &SessionId) -> Option<crate::NativeSessionIdentity> {
+    fn confirmed_identity(&self, _local: &SessionId) -> Option<NativeSessionIdentity> {
         None
     }
     fn saved_identity(
         &self,
         saved: &SavedSession,
-    ) -> Result<crate::NativeSessionIdentity, AgentCatalogError> {
-        Ok(crate::NativeSessionIdentity::new(
+    ) -> Result<NativeSessionIdentity, AgentCatalogError> {
+        Ok(NativeSessionIdentity::new(
             saved.summary.id.clone(),
             saved.native.clone(),
         ))
@@ -151,7 +157,7 @@ pub trait AgentCatalog: Send + Sync {
     /// This validates adapter ownership; generic code still owns claim exclusion.
     fn execution_source(
         &self,
-        request: &crate::AgentLaunchRequest,
+        request: &AgentLaunchRequest,
     ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         if request.resume.is_some() {
             Err(AgentCatalogError::Unsupported)
@@ -195,7 +201,7 @@ pub trait AgentCatalog: Send + Sync {
     /// Validate the complete adapter-owned native identity, without granting ownership.
     fn validate_identity(
         &self,
-        _identity: &crate::NativeSessionIdentity,
+        _identity: &NativeSessionIdentity,
     ) -> Result<(), AgentCatalogError> {
         Ok(())
     }
@@ -243,7 +249,7 @@ pub trait AgentCatalog: Send + Sync {
     /// the implementation; canonical history retention can remove this seam.
     fn retained_history(
         &self,
-        entries: &[octarium_domain::session::history::EntryMeta],
+        entries: &[EntryMeta],
         leaf: Option<String>,
     ) -> Result<HistoryBatch, AgentCatalogError> {
         let _ = (entries, leaf);

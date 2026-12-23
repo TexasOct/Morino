@@ -1,18 +1,18 @@
 //! Complete detail payloads, formatted once during presentation projection.
+use std::path::Path;
+
 use base64::Engine as _;
 
 use crate::SharedString;
 mod image;
-use image::ImageFormat;
-pub use image::{ImageFormat as PreparedImageFormat, PreparedImage};
+pub use image::{ImageFormat, PreparedImage};
 
 pub(crate) const MAX_ENCODED_IMAGE: usize = 32 * 1024 * 1024;
-use serde_json::Value;
-
-use crate::domain::{
+use octarium_domain::{
     MarkerKind,
     session::{history::HistoryRaw, message::ContentBlock},
 };
+use serde_json::Value;
 
 #[cfg(any(test, feature = "test-support"))]
 static IMAGE_DECODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -261,7 +261,7 @@ impl Content {
     pub(crate) fn read_output(&mut self, reading: bool, target: Option<&str>) {
         let source = reading
             && target
-                .and_then(|path| std::path::Path::new(path).extension())
+                .and_then(|path| Path::new(path).extension())
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
                     matches!(
@@ -290,7 +290,7 @@ impl Content {
         if source && self.kind == ContentKind::Text {
             self.kind = ContentKind::Code;
             self.language = target
-                .and_then(|path| std::path::Path::new(path).extension())
+                .and_then(|path| Path::new(path).extension())
                 .and_then(|extension| extension.to_str())
                 .map(|extension| SharedString::from(extension.to_owned()));
             self.markdown = false;
@@ -314,7 +314,7 @@ impl std::ops::Deref for Metadata {
     }
 }
 #[cfg(test)]
-pub(crate) fn metadata(message: &crate::domain::session::message::NormalizedMessage) -> Metadata {
+pub(crate) fn metadata(message: &octarium_domain::session::message::NormalizedMessage) -> Metadata {
     let coverage = &message.coverage;
     Metadata {
         contents: if coverage.owns_payload() {

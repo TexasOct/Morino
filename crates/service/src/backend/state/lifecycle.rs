@@ -1,11 +1,16 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use octarium_api::{
-    BackendError, CommandResult,
-    identity::{SessionKey, WorkspaceKey},
+    BackendError, CommandResult, SessionCloseOwner,
+    commands::{CapturedRegistryAuthority, PreparedOpening},
+    identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey},
+    snapshots::ReleaseProgress,
 };
 
-use crate::backend::queue::completion::CommandCompletion;
+use crate::backend::{
+    lifecycle::{PreparationAdmission, ReleaseState, SessionCapture},
+    queue::completion::CommandCompletion,
+};
 
 /// Close/release preparation tokens and admission capacity. Tokens are
 /// service-scoped and never reused across one service lifetime.
@@ -13,8 +18,8 @@ pub(in crate::backend) struct LifecycleState {
     pub(in crate::backend) next_preparation: u64,
     pub(in crate::backend) session_closes: HashMap<u64, SessionClosePreparation>,
     pub(in crate::backend) workspace_releases: HashMap<u64, WorkspaceReleasePreparation>,
-    pub(in crate::backend) preparations: crate::backend::lifecycle::PreparationAdmission,
-    pub(in crate::backend) releases: crate::backend::lifecycle::ReleaseState,
+    pub(in crate::backend) preparations: PreparationAdmission,
+    pub(in crate::backend) releases: ReleaseState,
 }
 
 impl LifecycleState {
@@ -30,23 +35,24 @@ impl LifecycleState {
 pub(crate) struct SessionClosePreparation {
     pub(crate) session: SessionKey,
     pub(crate) generation: Option<u64>,
-    pub(in crate::backend) capture: crate::backend::lifecycle::SessionCapture,
-    pub(in crate::backend) token: octarium_api::identity::PreparationToken,
-    pub(in crate::backend) owner: Option<octarium_api::SessionCloseOwner>,
+    pub(in crate::backend) capture: SessionCapture,
+    pub(in crate::backend) token: PreparationToken,
+    pub(in crate::backend) owner: Option<SessionCloseOwner>,
+    pub(in crate::backend) created_at: Instant,
 }
 
 /// One live workspace-release preparation. Captures the exact generation each
 /// captured session owned when the release began.
 pub(crate) struct WorkspaceReleasePreparation {
     pub(crate) workspace: WorkspaceKey,
-    pub(crate) leases: Vec<octarium_api::identity::RuntimeLease>,
-    pub(in crate::backend) captures: Vec<crate::backend::lifecycle::SessionCapture>,
-    pub(in crate::backend) openings: Vec<octarium_api::commands::PreparedOpening>,
-    pub(in crate::backend) registry: octarium_api::commands::CapturedRegistryAuthority,
-    pub(in crate::backend) token: octarium_api::identity::PreparationToken,
+    pub(crate) leases: Vec<RuntimeLease>,
+    pub(in crate::backend) captures: Vec<SessionCapture>,
+    pub(in crate::backend) openings: Vec<PreparedOpening>,
+    pub(in crate::backend) registry: CapturedRegistryAuthority,
+    pub(in crate::backend) token: PreparationToken,
     pub(in crate::backend) approved: bool,
     pub(in crate::backend) committed: bool,
     pub(in crate::backend) terminal: Option<Result<CommandResult, BackendError>>,
     pub(in crate::backend) observers: Vec<CommandCompletion>,
-    pub(in crate::backend) progress: octarium_api::snapshots::ReleaseProgress,
+    pub(in crate::backend) progress: ReleaseProgress,
 }

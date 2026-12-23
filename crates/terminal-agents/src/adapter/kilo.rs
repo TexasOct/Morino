@@ -1,11 +1,12 @@
 //! Kilo uses the legacy TUI plugin API, not the OpenCode 2 observer API.
 use std::{ffi::OsString, fs};
 
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use serde_json::json;
 
 use super::{
-    LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
+    LaunchContext, NO_RESUME, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume,
+    ensure_resume_id,
 };
 use crate::{
     restore::{Context, NativeSession},
@@ -67,7 +68,7 @@ impl TerminalAgentAdapter for Kilo {
         })
     }
 
-    fn observation(&self, _event: &str) -> Option<O> {
+    fn observation(&self, _event: &str) -> Option<Observation> {
         None
     }
     fn adopts_session(&self, _event: &str) -> bool {
@@ -75,6 +76,6 @@ impl TerminalAgentAdapter for Kilo {
     }
 
     fn validate_resume(&self, _context: &Context, _session: &NativeSession) -> Result<(), String> {
-        Err(super::NO_RESUME.into())
+        Err(NO_RESUME.into())
     }
 }

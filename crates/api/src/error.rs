@@ -1,3 +1,8 @@
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
 use octarium_domain::files::FileFingerprint;
 use serde::{Deserialize, Serialize};
 
@@ -79,9 +84,9 @@ impl BackendError {
         }
     }
 }
-impl std::fmt::Display for BackendError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for BackendError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}: {}", self.code, self.detail)
     }
 }
-impl std::error::Error for BackendError {}
+impl Error for BackendError {}

@@ -2,7 +2,7 @@
 //! recreates an input; category custody remains with the panel.
 use nsh_core::{element::ScrollEvent, prelude::*};
 
-use super::{Page, T};
+use super::{MessageId, Page};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum Section {
@@ -16,8 +16,8 @@ pub(in crate::view) enum Section {
     SyntaxLight,
     SyntaxDark,
     Resources,
-    Language,
     Shortcuts,
+    Language,
     Updates,
 }
 impl Section {
@@ -32,8 +32,8 @@ impl Section {
         Self::SyntaxLight,
         Self::SyntaxDark,
         Self::Resources,
-        Self::Language,
         Self::Shortcuts,
+        Self::Language,
         Self::Updates,
     ];
     pub(in crate::view) fn id(self) -> &'static str {
@@ -63,21 +63,21 @@ impl Section {
             Self::Updates => Page::About,
         }
     }
-    pub(in crate::view) fn caption(self) -> T {
+    pub(in crate::view) fn caption(self) -> MessageId {
         match self {
-            Self::Theme => T::SettingsTheme,
-            Self::Accent => T::SettingsThemeColors,
-            Self::Material => T::SettingsMaterial,
-            Self::UnifiedFont => T::SettingsFontUnified,
-            Self::UiFont => T::SettingsFontUi,
-            Self::FileFont => T::SettingsFontFile,
-            Self::TerminalFont => T::SettingsFontTerminal,
-            Self::SyntaxLight => T::SyntaxLightTheme,
-            Self::SyntaxDark => T::SyntaxDarkTheme,
-            Self::Resources => T::SettingsSyntaxResources,
-            Self::Language => T::LocaleAccessibility,
-            Self::Shortcuts => T::SettingsShortcuts,
-            Self::Updates => T::SettingsUpdates,
+            Self::Theme => MessageId::SettingsTheme,
+            Self::Accent => MessageId::SettingsThemeColors,
+            Self::Material => MessageId::SettingsMaterial,
+            Self::UnifiedFont => MessageId::SettingsFontUnified,
+            Self::UiFont => MessageId::SettingsFontUi,
+            Self::FileFont => MessageId::SettingsFontFile,
+            Self::TerminalFont => MessageId::SettingsFontTerminal,
+            Self::SyntaxLight => MessageId::SyntaxLightTheme,
+            Self::SyntaxDark => MessageId::SyntaxDarkTheme,
+            Self::Resources => MessageId::SettingsSyntaxResources,
+            Self::Language => MessageId::LocaleAccessibility,
+            Self::Shortcuts => MessageId::SettingsShortcuts,
+            Self::Updates => MessageId::SettingsUpdates,
         }
     }
     pub(in crate::view) fn first(page: Page) -> Self {
@@ -279,11 +279,15 @@ mod tests {
             Section::Theme,
             Section::UnifiedFont,
             Section::SyntaxLight,
+            Section::Shortcuts,
             Section::Language,
         ] {
             let offset = anchors[expected.index()].unwrap();
-            assert_eq!(section_at(&anchors, offset, 200.0, 1300.0), expected);
+            assert_eq!(section_at(&anchors, offset, 200.0, 1400.0), expected);
         }
-        assert_eq!(section_at(&anchors, 900.0, 400.0, 1300.0), Section::Updates);
+        assert_eq!(
+            section_at(&anchors, 1000.0, 400.0, 1400.0),
+            Section::Updates
+        );
     }
 }

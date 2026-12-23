@@ -1,10 +1,16 @@
 use std::{collections::HashSet, num::NonZeroU64};
 
 use octarium_api::BackendError;
-use octarium_domain::workspace::{
-    FocusTarget, SessionTabLabels, WorkspaceFileId, WorkspaceTabKey, valid_session_tab_labels,
+use octarium_domain::{
+    SessionId,
+    workspace::{
+        BrowserTabId, BrowserUrl, FocusTarget, MAX_OPEN_TABS, SessionTabLabels,
+        TerminalAgentRestore, WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId,
+        valid_session_tab_labels,
+    },
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::document::invalid;
 
@@ -41,7 +47,7 @@ pub struct WorkspaceLayout {
     /// Restoration intent, never a native responder handle.
     pub active_pane: PaneId,
     pub content_focus: Option<FocusTarget>,
-    pub closed_sessions: Vec<octarium_domain::SessionId>,
+    pub closed_sessions: Vec<SessionId>,
     #[serde(default, skip_serializing_if = "SessionTabLabels::is_empty")]
     pub session_tab_labels: SessionTabLabels,
     pub parked: Vec<Tab>,
@@ -103,18 +109,18 @@ pub enum TabContent {
     },
     Git,
     Browser {
-        id: octarium_domain::workspace::BrowserTabId,
-        url: Option<octarium_domain::workspace::BrowserUrl>,
+        id: BrowserTabId,
+        url: Option<BrowserUrl>,
     },
     ManagedTerminal {
-        id: octarium_domain::workspace::WorkspaceTerminalId,
-        restore: octarium_domain::workspace::TerminalAgentRestore,
+        id: WorkspaceTerminalId,
+        restore: TerminalAgentRestore,
     },
     /// A plugin-owned tab; the store keeps its envelope verbatim.
     Opaque {
         owner_kind: String,
         schema: u32,
-        payload: serde_json::Value,
+        payload: Value,
     },
 }
 
@@ -193,33 +199,13 @@ impl Default for WorkspaceLayout {
     }
 }
 
-mod dock;
-
 impl WorkspaceLayout {
-    pub fn desktop(&self) -> Result<octarium_domain::workspace::DesktopLayout, String> {
-        dock::desktop(self)
-    }
-
-    pub fn with_desktop(
-        &self,
-        desktop: &octarium_domain::workspace::DesktopLayout,
-    ) -> Result<Self, String> {
-        dock::update(self, desktop)
-    }
-
     pub fn validate(&self) -> Result<(), BackendError> {
         validate(self, false)
     }
 }
 
 impl LayoutRecord {
-    pub fn admits_checkpoint(
-        restored: &crate::store::Versioned<Self>,
-        current: &crate::store::Versioned<Self>,
-    ) -> Result<(), String> {
-        dock::admits_checkpoint(restored, current)
-    }
-
     pub(super) fn validate(&self) -> Result<(), BackendError> {
         if self.cleared && self.epoch == LayoutEpoch::default() {
             return Err(invalid("cleared layout is missing its write fence"));
@@ -306,7 +292,7 @@ fn validate(layout: &WorkspaceLayout, cleared: bool) -> Result<(), BackendError>
         }
     }
     if !panes.contains(&layout.active_pane)
-        || layout.closed_sessions.len() > octarium_domain::workspace::MAX_OPEN_TABS
+        || layout.closed_sessions.len() > MAX_OPEN_TABS
         || layout.closed_sessions.iter().collect::<HashSet<_>>().len()
             != layout.closed_sessions.len()
         || (cleared && (!layout.closed_sessions.is_empty() || layout.content_focus.is_some()))

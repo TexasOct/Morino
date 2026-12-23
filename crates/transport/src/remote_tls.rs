@@ -10,9 +10,12 @@ use std::{
     fs::{self, OpenOptions},
     io,
     net::{IpAddr, SocketAddr},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -30,11 +33,12 @@ use rustls::{
     },
     server::WebPkiClientVerifier,
 };
-use tokio::{net::TcpStream, task::JoinHandle};
-use tokio_rustls::{TlsAcceptor, TlsConnector};
-pub use tokio_rustls::{
-    client::TlsStream as ClientTlsStream, server::TlsStream as ServerTlsStream,
+use tokio::{
+    net::TcpStream,
+    task::{JoinHandle, JoinSet},
 };
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+pub use tokio_rustls::{client, server};
 
 use crate::{
     lane::{DuplexTransport, FrameLane},
@@ -279,7 +283,7 @@ pub struct RemoteServerIdentity {
 impl RemoteServerIdentity {
     pub fn load_or_generate(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let _ = fs::set_permissions(dir, PermissionsExt::from_mode(0o700));
         let server_key_path = dir.join(SERVER_KEY_FILE);
         let server_cert_path = dir.join(SERVER_CERT_FILE);
         let ca_key_path = dir.join(CA_KEY_FILE);
@@ -419,11 +423,11 @@ impl RemoteServerIdentity {
 
 pub enum AcceptedRemote {
     Business {
-        stream: ServerTlsStream<TcpStream>,
+        stream: server::TlsStream<TcpStream>,
         client_fingerprint: String,
     },
     Pairing {
-        stream: ServerTlsStream<TcpStream>,
+        stream: server::TlsStream<TcpStream>,
     },
 }
 
@@ -553,6 +557,17 @@ fn error_priority(error: &io::Error) -> u8 {
     }
 }
 
+/// Monotonic network-path generation; incremented whenever a host switches network
+/// interfaces so stale sticky endpoints are immediately bypassed on reconnect.
+static NETWORK_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Invalidate cached sticky preferred endpoints across all [`PairedClient`] instances.
+pub fn notify_network_changed() -> u64 {
+    NETWORK_GENERATION
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1)
+}
+
 /// Enable TCP_NODELAY and kernel TCP keepalive probes (15s idle, 5s interval, 3 probes).
 pub fn configure_tcp_keepalive(stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
@@ -574,9 +589,14 @@ pub fn configure_tcp_keepalive(stream: &TcpStream) {
             );
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             let idle_opt = libc::TCP_KEEPALIVE;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             let idle_opt = libc::TCP_KEEPIDLE;
-            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux",
+                target_os = "android"
+            ))]
             let _ = libc::setsockopt(
                 fd,
                 libc::IPPROTO_TCP,
@@ -584,7 +604,12 @@ pub fn configure_tcp_keepalive(stream: &TcpStream) {
                 (&idle as *const libc::c_int).cast(),
                 std::mem::size_of::<libc::c_int>() as libc::socklen_t,
             );
-            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux",
+                target_os = "android"
+            ))]
             {
                 let _ = libc::setsockopt(
                     fd,
@@ -601,6 +626,55 @@ pub fn configure_tcp_keepalive(stream: &TcpStream) {
                     std::mem::size_of::<libc::c_int>() as libc::socklen_t,
                 );
             }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+
+        #[repr(C)]
+        struct TcpKeepalive {
+            onoff: u32,
+            keepalivetime: u32,
+            keepaliveinterval: u32,
+        }
+
+        const SIO_KEEPALIVE_VALS: u32 = 0x9800_0004;
+
+        #[link(name = "ws2_32")]
+        unsafe extern "system" {
+            fn WSAIoctl(
+                s: usize,
+                io_control_code: u32,
+                in_buffer: *mut core::ffi::c_void,
+                in_buffer_len: u32,
+                out_buffer: *mut core::ffi::c_void,
+                out_buffer_len: u32,
+                bytes_returned: *mut u32,
+                overlapped: *mut core::ffi::c_void,
+                completion_routine: *mut core::ffi::c_void,
+            ) -> i32;
+        }
+
+        let mut vals = TcpKeepalive {
+            onoff: 1,
+            keepalivetime: 15_000,
+            keepaliveinterval: 5_000,
+        };
+        let mut bytes_returned = 0_u32;
+        // SAFETY: `vals` outlives the synchronous ioctl and matches Windows `tcp_keepalive` layout.
+        unsafe {
+            let _ = WSAIoctl(
+                stream.as_raw_socket() as usize,
+                SIO_KEEPALIVE_VALS,
+                (&mut vals as *mut TcpKeepalive).cast(),
+                std::mem::size_of::<TcpKeepalive>() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut bytes_returned,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
         }
     }
 }
@@ -643,7 +717,7 @@ where
         .filter(|p| !p.trim().is_empty())
         .is_some_and(|p| candidates.iter().any(|ep| ep == p.trim()));
     let preferred_trimmed = preferred.map(str::trim);
-    let mut set = tokio::task::JoinSet::new();
+    let mut set = JoinSet::new();
     for ep in candidates {
         let loopback = is_loopback_endpoint(&ep);
         let stagger = if preferred_present && preferred_trimmed != Some(ep.as_str()) {
@@ -739,7 +813,7 @@ async fn connect_tls_first(
     preferred: Option<&str>,
     connector: TlsConnector,
     expected_alpn: &'static [u8],
-) -> io::Result<(String, ClientTlsStream<TcpStream>)> {
+) -> io::Result<(String, client::TlsStream<TcpStream>)> {
     race_endpoints(endpoints, port, preferred, move |ep, port, timeout| {
         let connector = connector.clone();
         async move {
@@ -770,7 +844,7 @@ pub async fn connect_pairing(
     endpoints: &[String],
     port: u16,
     expected_pin: [u8; 32],
-) -> io::Result<ClientTlsStream<TcpStream>> {
+) -> io::Result<client::TlsStream<TcpStream>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(PinnedServerVerifier {
         expected_pin,
@@ -797,7 +871,7 @@ pub struct PairedClient {
     endpoints: Vec<String>,
     port: u16,
     connector: TlsConnector,
-    preferred_endpoint: Arc<std::sync::Mutex<Option<String>>>,
+    preferred_endpoint: Arc<Mutex<Option<(u64, String)>>>,
 }
 
 impl PairedClient {
@@ -835,16 +909,17 @@ impl PairedClient {
             endpoints,
             port,
             connector: TlsConnector::from(Arc::new(config)),
-            preferred_endpoint: Arc::new(std::sync::Mutex::new(None)),
+            preferred_endpoint: Arc::new(Mutex::new(None)),
         })
     }
 
     pub async fn connect(&self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
-        let preferred = self
-            .preferred_endpoint
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone());
+        let network_gen = NETWORK_GENERATION.load(Ordering::Acquire);
+        let preferred = self.preferred_endpoint.lock().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|(generation, _)| *generation == network_gen)
+                .map(|(_, ep)| ep.clone())
+        });
         let (winner, stream) = connect_tls_first(
             &self.endpoints,
             self.port,
@@ -861,7 +936,7 @@ impl PairedClient {
             }
         })?;
         if let Ok(mut slot) = self.preferred_endpoint.lock() {
-            *slot = Some(winner);
+            *slot = Some((network_gen, winner));
         }
         let (socket, relay) = loopback_tls::bridge(stream)?;
         let mut lane = socket.into_lane(write_timeout)?;
@@ -901,7 +976,7 @@ impl Drop for PairedClientCancel {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, sync::Mutex, time::Instant};
 
     use tokio::net::TcpListener;
 
@@ -1005,7 +1080,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(empty.kind(), io::ErrorKind::NotConnected);
 
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let endpoints = vec![
             "proxy-reject.invalid".to_owned(),
             "blackhole.invalid".to_owned(),
@@ -1102,5 +1177,22 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fallback, "192.168.31.10");
+    }
+
+    #[test]
+    fn notify_network_changed_invalidates_stale_sticky_endpoint() {
+        let initial = NETWORK_GENERATION.load(Ordering::Acquire);
+        let slot = Mutex::new(Some((initial, "192.168.1.10".to_owned())));
+        let current = |network_gen: u64| {
+            slot.lock().ok().and_then(|s| {
+                s.as_ref()
+                    .filter(|(g, _)| *g == network_gen)
+                    .map(|(_, ep)| ep.clone())
+            })
+        };
+        assert_eq!(current(initial).as_deref(), Some("192.168.1.10"));
+        let next = notify_network_changed();
+        assert!(next > initial);
+        assert_eq!(current(next), None);
     }
 }

@@ -2,6 +2,9 @@
 
 use nsh_core::{element::WebNavigation, prelude::*};
 use octarium_domain::workspace::BrowserUrl;
+use serde_json::{Value, json};
+
+use super::{CHROMIUM_COMPONENT, ChromiumHost};
 
 #[derive(Clone, Copy)]
 pub(super) struct Surface {
@@ -11,7 +14,7 @@ pub(super) struct Surface {
 
 impl Surface {
     pub(super) fn new() -> Self {
-        let available = use_context::<super::ChromiumHost>().is_some_and(|host| (host.0)());
+        let available = use_context::<ChromiumHost>().is_some_and(|host| (host.0)());
         Self {
             element: element_ref(),
             available,
@@ -27,8 +30,7 @@ impl Surface {
     }
 
     pub(super) fn load(self, url: &BrowserUrl) {
-        self.element
-            .command("load", serde_json::json!(url.as_str()));
+        self.element.command("load", json!(url.as_str()));
     }
 
     pub(super) fn go_back(self) {
@@ -52,7 +54,7 @@ impl Surface {
     }
 
     fn command(self, name: &str) {
-        self.element.command(name, serde_json::Value::Null);
+        self.element.command(name, Value::Null);
     }
 
     #[allow(clippy::too_many_arguments)] // Keeps the plugin's event bindings explicit.
@@ -63,12 +65,11 @@ impl Surface {
         unavailable: impl Fn(&str) + 'static,
         error: impl Fn(&str) + 'static,
         navigation: impl Fn(&WebNavigation) + 'static,
-        loaded: impl Fn(&WebNavigation) + 'static,
-        title: impl Fn(&str) + 'static,
+        page_changed: impl Fn(&WebNavigation) + 'static,
         popup: impl Fn(&str) + 'static,
     ) -> AnyElement {
-        let native = native(super::CHROMIUM_COMPONENT)
-            .prop("initialUrl", serde_json::json!(source))
+        let native = native(CHROMIUM_COMPONENT)
+            .prop("initialUrl", json!(source))
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
@@ -86,7 +87,7 @@ impl Surface {
                     }),
                     "loaded" | "address" => {
                         if let Some(url) = event.data.as_str() {
-                            loaded(&WebNavigation {
+                            page_changed(&WebNavigation {
                                 url: url.to_owned(),
                                 ..Default::default()
                             });
@@ -94,7 +95,10 @@ impl Surface {
                     }
                     "title" => {
                         if let Some(value) = event.data.as_str() {
-                            title(value);
+                            page_changed(&WebNavigation {
+                                title: value.to_owned(),
+                                ..Default::default()
+                            });
                         }
                     }
                     "popup" => popup(event.data.as_str().unwrap_or("")),

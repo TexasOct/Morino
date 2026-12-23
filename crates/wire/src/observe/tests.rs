@@ -10,11 +10,19 @@ use octarium_api::{
             WorkspaceMembers,
         },
     },
+    snapshots::SessionSnapshot,
 };
 use octarium_domain::{
-    RuntimeState, SessionId, SessionSummary,
+    RuntimeState, SessionId, SessionSummary, TimelineItem,
+    session::{
+        history::{EntryMeta, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::{ConversationState, StreamingMessage},
+        provenance::StreamEpoch,
+    },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
+use serde_json::Value;
 
 use super::*;
 
@@ -397,7 +405,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
         session: session.clone(),
         timeline_limit: nz(9),
     });
-    let before = octarium_api::snapshots::SessionSnapshot {
+    let before = SessionSnapshot {
         summary: SessionSummary {
             id: session.session.clone(),
             session_file: None,
@@ -421,7 +429,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
         editor_text: None,
         revision: 2,
         transcript: Default::default(),
-        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         reading_window: None,
         read_state: Default::default(),
         settings: Default::default(),
@@ -444,7 +452,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
     let mut after = before.clone();
     after.revision = 4;
     after.summary.name = Some("renamed".into());
-    let good = WireSessionUpdate::between(&before, &after, 0).unwrap();
+    let good = WireSessionUpdate::between_with_stream_delta(&before, &after, 0, None).unwrap();
     let mut wrong = good.clone();
     wrong.key.session = "other".into();
     assert!(
@@ -472,7 +480,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
     let late = change(
         &open,
         WireChange::SessionDetail(Box::new(
-            WireSessionUpdate::between(&before, &after, 0).unwrap(),
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 0, None).unwrap(),
         )),
     );
     assert!(rx.receive(late.clone()).is_err());
@@ -491,12 +499,6 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
 
 #[test]
 fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
-    use octarium_domain::session::{
-        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-        projection::StreamingMessage,
-        provenance::StreamEpoch,
-    };
-
     let session = SessionKey {
         workspace: workspace(),
         session: SessionId::new("streaming-detail"),
@@ -505,7 +507,7 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
         session: session.clone(),
         timeline_limit: nz(9),
     });
-    let mut before = octarium_api::snapshots::SessionSnapshot {
+    let mut before = SessionSnapshot {
         summary: SessionSummary {
             id: session.session.clone(),
             session_file: None,
@@ -529,7 +531,7 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
         editor_text: None,
         revision: 2,
         transcript: Default::default(),
-        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         reading_window: None,
         read_state: Default::default(),
         settings: Default::default(),
@@ -537,8 +539,7 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
         queue: vec![],
         queue_state: None,
     };
-    let mut message =
-        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null);
     message.observation_sequence = Some(11);
     let mut draft = StreamingMessage {
         message: Some(message),
@@ -592,13 +593,6 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
 #[test]
 fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
     use octarium_api::snapshots::ReadingWindow;
-    use octarium_domain::{
-        TimelineItem,
-        session::{
-            message::{ContentBlock, MessageRole, NormalizedMessage},
-            projection::ConversationState,
-        },
-    };
 
     let session = SessionKey {
         workspace: workspace(),
@@ -613,7 +607,7 @@ fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
         subscription: SubscriptionId(nz(1)),
         interest_generation: InterestGeneration(nz(1)),
     };
-    let base = octarium_api::snapshots::SessionSnapshot {
+    let base = SessionSnapshot {
         summary: SessionSummary {
             id: session.session.clone(),
             session_file: None,
@@ -648,7 +642,7 @@ fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
     let live = TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text("live".into())],
-        serde_json::Value::Null,
+        Value::Null,
     ));
     let mut windowed = base.clone();
     windowed.conversation.timeline = vec![live.clone(), live.clone(), live.clone()];
@@ -675,18 +669,11 @@ fn history_message_entry(
     id: &str,
     text: &str,
     canonical_kind: CanonicalEntryKind,
-) -> (
-    octarium_domain::session::history::SessionEntry,
-    TimelineItem,
-) {
-    use octarium_domain::session::{
-        history::{EntryMeta, SessionEntry, SessionEntryKind},
-        message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
+) -> (SessionEntry, TimelineItem) {
     let mut message = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text(text.into())],
-        serde_json::Value::Null,
+        Value::Null,
     );
     message.source_entry_id = Some(id.into());
     let mut meta = EntryMeta::without_raw(Some(id.into()), None, None);
@@ -700,8 +687,8 @@ fn history_message_entry(
     )
 }
 
-fn base_detail_snapshot(session: &SessionKey) -> octarium_api::snapshots::SessionSnapshot {
-    octarium_api::snapshots::SessionSnapshot {
+fn base_detail_snapshot(session: &SessionKey) -> SessionSnapshot {
+    SessionSnapshot {
         summary: SessionSummary {
             id: session.session.clone(),
             session_file: None,
@@ -725,7 +712,7 @@ fn base_detail_snapshot(session: &SessionKey) -> octarium_api::snapshots::Sessio
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         reading_window: None,
         read_state: Default::default(),
         settings: Default::default(),
@@ -762,23 +749,16 @@ fn session_detail_accepts_windowed_oversized_pending_appended_tail() {
             "pending",
             CanonicalEntryKind::Unknown,
         );
-        source
-            .conversation
-            .history_entries
-            .push(entry.meta.clone());
+        source.conversation.history_entries.push(entry.meta.clone());
         source.conversation.pending_appended_entries.push(entry);
         source.conversation.timeline.push(item);
-        source
-            .conversation
-            .timeline_sequences
-            .push(Some(5 + index));
+        source.conversation.timeline_sequences.push(Some(5 + index));
     }
 
-    let windowed: octarium_api::snapshots::SessionSnapshot =
-        WireSessionSnapshot::windowed(&source, 3)
-            .unwrap()
-            .try_into()
-            .unwrap();
+    let windowed: SessionSnapshot = WireSessionSnapshot::windowed(&source, 3)
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(windowed.conversation.timeline.len(), 6);
     assert!(windowed.conversation.pending_appended_entries.is_empty());
     assert_eq!(
@@ -809,15 +789,13 @@ fn session_detail_accepts_windowed_oversized_pending_appended_tail() {
     next_source.conversation.timeline.push(extra_item);
     next_source.conversation.timeline_sequences.push(Some(11));
 
-    let next_windowed: octarium_api::snapshots::SessionSnapshot =
-        WireSessionSnapshot::windowed(&next_source, 3)
-            .unwrap()
-            .try_into()
-            .unwrap();
+    let next_windowed: SessionSnapshot = WireSessionSnapshot::windowed(&next_source, 3)
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(next_windowed.conversation.timeline.len(), 7);
-    let patch =
-        WireSessionUpdate::between_with_stream_delta(&windowed, &next_windowed, 0, Some(8))
-            .unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(&windowed, &next_windowed, 0, Some(8))
+        .unwrap();
     rx.receive(roundtrip(&change(
         &open,
         WireChange::SessionDetail(Box::new(patch)),
@@ -854,18 +832,20 @@ fn session_detail_accepts_windowed_oversized_pending_history_update_tail() {
             CanonicalEntryKind::Message,
         );
         if index == 2 {
-            source.conversation.pending_history_updates.push(entry.clone());
+            source
+                .conversation
+                .pending_history_updates
+                .push(entry.clone());
         }
         source.conversation.history_entries.push(entry.meta);
         source.conversation.timeline.push(item);
         source.conversation.timeline_sequences.push(Some(index));
     }
 
-    let windowed: octarium_api::snapshots::SessionSnapshot =
-        WireSessionSnapshot::windowed(&source, 3)
-            .unwrap()
-            .try_into()
-            .unwrap();
+    let windowed: SessionSnapshot = WireSessionSnapshot::windowed(&source, 3)
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(windowed.conversation.timeline.len(), 6);
     assert!(windowed.conversation.pending_history_updates.is_empty());
     assert_eq!(

@@ -1,12 +1,26 @@
 //! Compact context-window readout; cumulative consumption never fills the ring.
+use nsh_base::PopoverEvent;
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
+use octarium_ui_kit::{
+    badge::BadgeTone,
+    occlusion::Popup,
+    style::{self, ColorRole, ModernStyled, space, typography, weight},
+};
 
 use super::{Translations, tr};
 use crate::{
-    reading::context_usage::{ContextUsage, TokenBreakdown},
-    reading::row::SessionRow,
+    reading::{
+        context_usage::{ContextUsage, TokenBreakdown},
+        row::SessionRow,
+    },
+    style::{
+        dimension::{
+            COMPOSER_CONTEXT_METER, COMPOSER_CONTEXT_TOOLTIP, MOBILE_COMPOSER_CONTEXT_METER,
+        },
+        surface::COMPOSER_INACTIVE_INK,
+        typography::{COMPOSER_HINT, COMPOSER_PICKER, PICKER_DETAIL},
+    },
 };
 
 const WARNING_THRESHOLD: f64 = 0.80;
@@ -32,7 +46,7 @@ fn meter_from_usage(
             .get()
             .and_then(|usage| Some(usage.used? as f64 / usage.window? as f64))
     };
-    let popup = octarium_ui_kit::occlusion::Popup::new();
+    let popup = Popup::new();
     let (changed, opened, closed, canceled, placed, guard) = (
         popup.clone(),
         popup.clone(),
@@ -46,16 +60,16 @@ fn meter_from_usage(
         .align(Align::End)
         .offset(px(6.0))
         .popup_style(|s| s.modern_popover().p(px(space::MD)))
-        .on_open_change(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::OpenChange(open, _) = event {
+        .on_open_change(move |event: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(open, _) = event {
                 changed.open_change(*open);
             }
         })
         .on_open(move || opened.opened())
         .on_close(move || closed.closed())
         .on_cancel(move || canceled.canceled())
-        .on_position(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::Position(_, bounds, _) = event {
+        .on_position(move |event: &PopoverEvent| {
+            if let PopoverEvent::Position(_, bounds, _) = event {
                 placed.set_bounds(bounds);
             }
         })
@@ -66,14 +80,18 @@ fn meter_from_usage(
                         if focused.get() {
                             1.0
                         } else {
-                            style::surface::COMPOSER_INACTIVE_INK
+                            COMPOSER_INACTIVE_INK
                         }
                     })
-                    .child(style::progress_ring(
-                        ratio,
-                        dimension::COMPOSER_CONTEXT_METER,
-                        move || status_color(ratio()),
-                    )),
+                    .child(
+                        style::progress_ring(ratio, COMPOSER_CONTEXT_METER, move || {
+                            status_color(ratio())
+                        })
+                        .style_when(style::is_touch_layout, |s| {
+                            s.w(px(MOBILE_COMPOSER_CONTEXT_METER))
+                                .h(px(MOBILE_COMPOSER_CONTEXT_METER))
+                        }),
+                    ),
             )
             .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
             .test_id("session-context-meter"),
@@ -122,7 +140,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
 
     view()
         .flex_col()
-        .w(px(dimension::COMPOSER_CONTEXT_TOOLTIP))
+        .w(px(COMPOSER_CONTEXT_TOOLTIP))
         .gap(px(space::XS))
         .child(
             view()
@@ -131,7 +149,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .gap(px(space::SM))
                 .child(
                     text(move || tr(copy, MessageId::SessionContextTitle, &[]))
-                        .modern_type(typography::COMPOSER_PICKER)
+                        .modern_type(COMPOSER_PICKER)
                         .font_weight(weight::EMPHASIS)
                         .text_color(style::color(ColorRole::Text)),
                 )
@@ -140,7 +158,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                     move || ratio_text().is_some(),
                     move || {
                         text(move || ratio_text().unwrap_or_default())
-                            .modern_type(typography::COMPOSER_PICKER)
+                            .modern_type(COMPOSER_PICKER)
                             .tabular_nums()
                             .font_weight(weight::EMPHASIS)
                             .text_color(move || style::color(status_color(ratio())))
@@ -200,7 +218,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
             move || !has_window(),
             move || {
                 text(move || context_detail_text(copy, usage.get()))
-                    .modern_type(typography::COMPOSER_HINT)
+                    .modern_type(COMPOSER_HINT)
                     .text_color(style::color(ColorRole::Muted))
             },
         ))
@@ -209,8 +227,6 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .flex_col()
                 .gap(px(space::XS))
                 .pt(px(space::SM))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .child(
                     view()
                         .flex_row()
@@ -314,7 +330,7 @@ fn stat(
         .gap(px(space::XXS))
         .child(
             text(move || tr(copy, label, &[]))
-                .modern_type(typography::COMPOSER_HINT)
+                .modern_type(COMPOSER_HINT)
                 .text_color(style::color(ColorRole::Quiet)),
         )
         .child(
@@ -331,18 +347,18 @@ fn breakdown_chip(
     label: MessageId,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    octarium_ui_kit::badge::chip(octarium_ui_kit::badge::BadgeTone::Neutral)
+    octarium_ui_kit::badge::chip(BadgeTone::Neutral)
         .gap(px(space::XXS))
         .bg(style::wash_surface())
         .border(px(0.0))
         .child(
             text(move || tr(copy, label, &[]))
-                .modern_type(typography::COMPOSER_HINT)
+                .modern_type(COMPOSER_HINT)
                 .text_color(style::color(ColorRole::Muted)),
         )
         .child(
             text(value)
-                .modern_type(typography::PICKER_DETAIL)
+                .modern_type(PICKER_DETAIL)
                 .font_weight(weight::MEDIUM)
                 .text_color(style::color(ColorRole::Body)),
         )
@@ -416,9 +432,15 @@ fn format_percent(used: u64, window: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+    use std::{
+        cell::RefCell,
+        collections::HashMap,
+        rc::Rc,
+        time::{Duration, SystemTime},
+    };
 
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root};
+    use octarium_i18n::I18n;
 
     use super::*;
 
@@ -472,7 +494,7 @@ mod tests {
         }));
         let usage = computed(move || raw.get());
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(Default::default()))),
+            Rc::new(RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         )
         .read_only();
@@ -485,7 +507,7 @@ mod tests {
 
     #[test]
     fn pressing_meter_mounts_formatted_context_and_token_breakdown_popover() {
-        let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
         let _clock = clock.enter();
         let size = Size::new(Points(400.0), Points(300.0));
         let mut core = Core::new(ApproxTextEngine, size);

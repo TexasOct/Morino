@@ -1,6 +1,6 @@
 use octarium_domain::settings::file_tree::{
-    FileTreePreferenceChange as Change, FileTreePreferences, FileTreeSortDirection as Direction,
-    FileTreeSortField as Field,
+    FileTreePreferenceChange, FileTreePreferences, FileTreeSortDirection as SortDirection,
+    FileTreeSortField as SortField,
 };
 
 use super::*;
@@ -9,8 +9,8 @@ use super::*;
 fn initial_projection_uses_hydrated_preferences_before_the_first_listing() {
     let s = scope(1, 1);
     let preferences = FileTreePreferences {
-        field: Field::Modified,
-        direction: Direction::Descending,
+        field: SortField::Modified,
+        direction: SortDirection::Descending,
         show_hidden: false,
     };
     let (entered, blocked) = mpsc::channel();
@@ -24,7 +24,7 @@ fn initial_projection_uses_hydrated_preferences_before_the_first_listing() {
             gate.recv().unwrap();
             Ok(vec![
                 node("visible", false),
-                WorkspaceNode {
+                DirectoryEntry {
                     name: ".hidden".into(),
                     ..node(".hidden", false)
                 },
@@ -63,10 +63,10 @@ fn rapid_deltas_compose_while_listing_is_blocked_without_reloading() {
     .unwrap();
     blocked.recv_timeout(Duration::from_secs(1)).unwrap();
     for change in [
-        Change::SortField(Field::Type),
-        Change::ToggleDirection,
-        Change::ToggleHidden,
-        Change::ToggleHidden,
+        FileTreePreferenceChange::SortField(SortField::Type),
+        FileTreePreferenceChange::ToggleDirection,
+        FileTreePreferenceChange::ToggleHidden,
+        FileTreePreferenceChange::ToggleHidden,
     ] {
         actor
             .submit(intent(&s, "", FilesAction::SetPreferences(change)))
@@ -74,8 +74,8 @@ fn rapid_deltas_compose_while_listing_is_blocked_without_reloading() {
     }
     release.send(()).unwrap();
     let expected = FileTreePreferences {
-        field: Field::Type,
-        direction: Direction::Descending,
+        field: SortField::Type,
+        direction: SortDirection::Descending,
         show_hidden: true,
     };
     await_view(&actor, |v| v.preferences == expected && v.loading.is_none());
@@ -103,8 +103,8 @@ fn preference_state_publishes_with_disclosure_while_listing_is_blocked() {
     blocked.recv_timeout(Duration::from_secs(1)).unwrap();
     actor.submit(intent(&s, "", FilesAction::Expand)).unwrap();
     let expected = FileTreePreferences {
-        field: Field::Modified,
-        direction: Direction::Descending,
+        field: SortField::Modified,
+        direction: SortDirection::Descending,
         show_hidden: false,
     };
     actor.set_preferences(&s, expected).unwrap();
@@ -124,7 +124,7 @@ fn preferences_reject_stale_scope_nonroot_key_and_retired_request() {
             .submit(intent(
                 &s,
                 "other",
-                FilesAction::SetPreferences(Change::ToggleHidden)
+                FilesAction::SetPreferences(FileTreePreferenceChange::ToggleHidden)
             ))
             .is_err()
     );
@@ -145,7 +145,7 @@ fn preferences_reject_stale_scope_nonroot_key_and_retired_request() {
             .submit(intent(
                 &s,
                 "",
-                FilesAction::SetPreferences(Change::ToggleHidden)
+                FilesAction::SetPreferences(FileTreePreferenceChange::ToggleHidden)
             ))
             .is_err()
     );

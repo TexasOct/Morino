@@ -1,25 +1,22 @@
 //! Event-driven ended-message history observation, without polling or identity guesses.
+use octarium_api::SessionKey;
+use octarium_domain::TimelineItem;
+use octarium_pi::{self as pi, protocol::DecodedRecord};
 use serde_json::Value;
 
 use super::*;
-use crate::{domain::TimelineItem, pi::protocol::DecodedRecord};
 
-fn message_event(
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    kind: &str,
-    message: &Value,
-) -> RuntimeEvent {
+fn message_event(key: &SessionKey, generation: u64, kind: &str, message: &Value) -> RuntimeEvent {
     let DecodedRecord::Event(decoded) =
-        crate::pi::protocol::decode_record(serde_json::json!({"type":kind,"message":message}))
+        pi::protocol::decode_record(serde_json::json!({"type":kind,"message":message}))
     else {
         panic!("message event")
     };
     event(key, generation, *decoded)
 }
 
-fn text_delta_event(key: &octarium_api::SessionKey, generation: u64, text: &str) -> RuntimeEvent {
-    let DecodedRecord::Event(decoded) = crate::pi::protocol::decode_record(
+fn text_delta_event(key: &SessionKey, generation: u64, text: &str) -> RuntimeEvent {
+    let DecodedRecord::Event(decoded) = pi::protocol::decode_record(
         serde_json::json!({"type":"message_update","assistantMessageEvent":{
             "type":"text_delta","contentIndex":0,"delta":text
         }}),
@@ -43,7 +40,7 @@ fn entry(id: &str, text: &str) -> Value {
 }
 
 /// Every visible body with the canonical identity the projection actually adopted.
-fn body_rows(h: &Harness, key: &octarium_api::SessionKey) -> Vec<(String, Option<String>)> {
+fn body_rows(h: &Harness, key: &SessionKey) -> Vec<(String, Option<String>)> {
     h.worker.state.sessions.sessions[&key.session]
         .conversation()
         .timeline
@@ -197,8 +194,8 @@ fn termination_events_coalesce_and_reanchor_the_single_followup() {
                 "message_end",
                 &ended_message("second ended"),
             ),
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
         ],
     );
     assert_eq!(
@@ -350,8 +347,8 @@ fn empty_read_then_repeated_settlement_never_rearms_history_observation() {
     deliver(
         &mut h,
         vec![
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
         ],
     );
     assert_eq!(
@@ -401,11 +398,7 @@ fn settlement_while_ended_read_is_held_adds_no_observation() {
 
     deliver(
         &mut h,
-        vec![event(
-            &key,
-            generation,
-            crate::pi::protocol::PiEvent::AgentSettled,
-        )],
+        vec![event(&key, generation, pi::protocol::PiEvent::AgentSettled)],
     );
     assert_eq!(
         h.command_count("get_entries"),
@@ -449,8 +442,8 @@ fn settlement_while_ended_read_is_held_adds_no_observation() {
     deliver(
         &mut h,
         vec![
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
         ],
     );
     assert_eq!(
@@ -548,11 +541,7 @@ fn message_end_observation_is_fenced_by_preparation_release_and_generation() {
     // Starting resource. Enter Running through the production AgentStart event.
     deliver(
         &mut h,
-        vec![event(
-            &key,
-            generation,
-            crate::pi::protocol::PiEvent::AgentStart,
-        )],
+        vec![event(&key, generation, pi::protocol::PiEvent::AgentStart)],
     );
 
     deliver(
@@ -577,11 +566,7 @@ fn message_end_observation_is_fenced_by_preparation_release_and_generation() {
         .unwrap();
     deliver(
         &mut h,
-        vec![event(
-            &key,
-            generation,
-            crate::pi::protocol::PiEvent::AgentSettled,
-        )],
+        vec![event(&key, generation, pi::protocol::PiEvent::AgentSettled)],
     );
     assert_eq!(
         h.command_count("get_entries"),
@@ -772,8 +757,8 @@ fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
     deliver(
         &mut h,
         vec![
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
-            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, pi::protocol::PiEvent::AgentSettled),
         ],
     );
     assert_eq!(
@@ -799,11 +784,7 @@ fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
 
     deliver(
         &mut h,
-        vec![event(
-            &key,
-            generation,
-            crate::pi::protocol::PiEvent::AgentStart,
-        )],
+        vec![event(&key, generation, pi::protocol::PiEvent::AgentStart)],
     );
     assert_eq!(
         h.command_count("get_entries"),
@@ -916,7 +897,7 @@ fn ended_message_paired_with_appended_entry_confirms_history_before_retained_pag
     let reads_before = h.command_count("get_entries");
 
     let body = serde_json::json!({"role":"assistant","content":"paired retained body"});
-    let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(serde_json::json!({
+    let DecodedRecord::Event(appended) = pi::protocol::decode_record(serde_json::json!({
         "type":"entry_appended",
         "entry":{"type":"message","id":"acp-msg-1","message":body}
     })) else {

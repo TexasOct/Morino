@@ -1,11 +1,19 @@
+use std::{path::PathBuf, time::Instant};
+
+use octarium_domain::{
+    files::{
+        DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileImage, FileOperationError,
+        FileSaveRequest, LineEnding,
+    },
+    workspace::WorkspaceId,
+};
+
 use super::*;
+use crate::editor::document::DraftResult;
 
-pub(crate) type DraftSink = Arc<Mutex<Vec<crate::editor::document::DraftResult>>>;
+pub(crate) type DraftSink = Arc<Mutex<Vec<DraftResult>>>;
 
-pub(crate) fn draft_sink() -> (
-    DraftSink,
-    Arc<dyn Fn(crate::editor::document::DraftResult) + Send + Sync>,
-) {
+pub(crate) fn draft_sink() -> (DraftSink, Arc<dyn Fn(DraftResult) + Send + Sync>) {
     let sink: DraftSink = Arc::new(Mutex::new(Vec::new()));
     let handle = sink.clone();
     (
@@ -22,14 +30,9 @@ pub(crate) fn draft_sink() -> (
 mod navigation;
 mod regressions;
 mod stale_restore;
-use std::time::Instant;
 
 use access::{Operation, Reply};
 use octarium_api::{BackendId, identity::FileKey};
-use octarium_domain::files::{
-    DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileOperationError, LineEnding,
-};
-use octarium_domain::workspace::WorkspaceId;
 
 #[derive(Default)]
 pub(crate) struct Drafts(Mutex<HashMap<FileKey, FileDraft>>);
@@ -466,11 +469,10 @@ fn a_reopened_tab_rejects_actions_captured_for_its_retired_incarnation() {
 
 #[test]
 fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_change() {
-    use octarium_domain::files::FileImage;
     use octarium_store::files::WorkspaceService;
 
     struct ImageSource {
-        dir: std::path::PathBuf,
+        dir: PathBuf,
         workspace: WorkspaceId,
         file: WorkspaceFileId,
         version: AtomicU64,
@@ -505,10 +507,7 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
                 WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
             service.load_image(&self.workspace, &self.file)
         }
-        fn save(
-            &self,
-            _request: octarium_domain::files::FileSaveRequest,
-        ) -> Result<FileFingerprint, FileOperationError> {
+        fn save(&self, _request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {
             Err(FileOperationError::Denied)
         }
         fn stat(&self, _file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
@@ -570,4 +569,76 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
     .documents[0]
         .clone();
     assert_eq!(reloaded.revision, opened.revision + 1);
+}
+
+#[test]
+fn check_open_documents_on_disk_reloads_and_respects_cooldown() {
+    struct TextSource {
+        file: WorkspaceFileId,
+        version: AtomicU64,
+        text: Mutex<String>,
+    }
+    impl SourceFiles for TextSource {
+        fn resolve(&self, _file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
+            Ok(self.file.clone())
+        }
+        fn load(&self, _file: &WorkspaceFileId) -> Result<EditableText, FileOperationError> {
+            let v = self.version.load(Ordering::SeqCst);
+            let text = self.text.lock().unwrap().clone();
+            Ok(EditableText {
+                file_id: self.file.clone(),
+                logical_lines: text.lines().count().max(1),
+                text,
+                line_ending: LineEnding::Lf,
+                fingerprint: fingerprint(v as u8),
+            })
+        }
+        fn load_image(&self, _file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+            Err(FileOperationError::Binary)
+        }
+        fn save(&self, _request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {
+            Err(FileOperationError::Denied)
+        }
+        fn stat(&self, _file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
+            let v = self.version.load(Ordering::SeqCst);
+            Ok(fingerprint(v as u8))
+        }
+    }
+
+    let scope = scope();
+    let file = WorkspaceFileId::new("notes.txt").unwrap();
+    let source = Arc::new(TextSource {
+        file: file.clone(),
+        version: AtomicU64::new(1),
+        text: Mutex::new("first".into()),
+    });
+    let editor = Editor::start(
+        scope.clone(),
+        source.clone(),
+        Arc::new(Drafts::default()),
+        Arc::new(AtomicU64::new(1)),
+    )
+    .unwrap();
+    editor.open(scope.clone(), file).unwrap();
+    let opened = wait(&editor, |view| {
+        view.documents.first().is_some_and(|row| row.loaded)
+    })
+    .documents[0]
+        .clone();
+    assert_eq!(opened.text, "first");
+
+    source.version.store(2, Ordering::SeqCst);
+    *source.text.lock().unwrap() = "second".into();
+    assert_eq!(editor.check_open_documents_on_disk(&scope), 1);
+    let reloaded = wait(&editor, |view| {
+        view.documents
+            .first()
+            .is_some_and(|row| row.text == "second")
+    })
+    .documents[0]
+        .clone();
+    assert_eq!(reloaded.revision, opened.revision + 1);
+
+    // Within 2s cooldown, repeated wake/refocus checks are coalesced.
+    assert_eq!(editor.check_open_documents_on_disk(&scope), 0);
 }

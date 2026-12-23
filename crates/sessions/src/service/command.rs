@@ -6,13 +6,14 @@ use std::{
 };
 
 use octarium_agent_protocol::{HistoryAnchor, SessionIntent};
+use octarium_domain::SessionId;
+use octarium_telemetry::CANCEL_REQUESTED;
 
 use super::{
-    CommandAttemptError, ExecutionFeedback, PendingCommand, RuntimeAdapter, RuntimeService,
+    AgentRuntimeHost, CommandAttemptError, ExecutionFeedback, PendingCommand, RuntimeService,
 };
-use crate::domain::SessionId;
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     pub fn correlate(&mut self, id: &SessionId, request_id: &str) -> Option<PendingCommand> {
         self.sessions
             .get_mut(id)
@@ -182,8 +183,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     && let Some(logger) = &self.logger
                 {
                     logger.emit(
-                        &crate::instrumentation::CANCEL_REQUESTED,
-                        &crate::instrumentation::service_context(
+                        &CANCEL_REQUESTED,
+                        &octarium_telemetry::service_context(
                             logger,
                             &self.service,
                             Some(&owned.workspace),

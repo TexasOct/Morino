@@ -1,7 +1,6 @@
 //! Chunked daemon image transfer over `files.access` with SHA-256 verification.
 use std::sync::Arc;
 
-use crate::file_access::{ImageChunk, OpenedImage};
 use octarium_domain::{
     files::{FileImage, FileOperationError, MAX_IMAGE_BYTES},
     workspace::WorkspaceFileId,
@@ -10,6 +9,7 @@ use octarium_ui_core::store::private::file_image_from_snapshot;
 use tokio::sync::Semaphore;
 
 use super::{CapturedSource, read_error};
+use crate::file_access::{ImageChunk, OpenedImage};
 
 /// Daemon `FileService` reserves `MAX_IMAGE_BYTES` (32 MiB) per in-flight open
 /// against a 64 MiB daemon memory budget. Bounding client-side concurrency to

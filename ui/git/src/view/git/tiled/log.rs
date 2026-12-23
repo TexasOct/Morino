@@ -3,7 +3,8 @@
 //! updates the inspector; double click, Enter or clicking a file opens diff.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    f32::consts::TAU,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -19,18 +20,22 @@ use octarium_api::git::{
 };
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
-    badge,
+    self as ui_kit, badge,
     button::{ButtonSize, ButtonTone, button},
     design::dimension,
+    occlusion::KeyboardYield,
     style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
-use super::super::{git_search_field, head, labels, tr};
-use super::{TileContext, graph_query, icon_action};
+use super::{
+    super::{GitCopy, git_search_field, head, labels, tr},
+    TileContext, graph_query, icon_action,
+};
 use crate::{
     graph::{LaneRow, compute_graph_layout},
-    pane::GitPaneView,
+    pane::{GitPaneBinding, GitPaneView},
     reader::GitView,
+    style::dimension::GIT_GRAPH_FILTER_POPUP,
 };
 
 const ROW: f32 = 34.0;
@@ -266,12 +271,7 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
         .bg(style::wash_surface())
         .style_when(
             move || wide.get(),
-            |s| {
-                s.flex_none()
-                    .w(move || px(left_width.get()))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::line_border())
-            },
+            |s| s.flex_none().w(move || px(left_width.get())),
         )
         .style_when(
             move || !wide.get(),
@@ -283,8 +283,6 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
                     .w(px(RAIL_WIDTH))
                     .z_index(8)
                     .bg(style::surface_fill(style::SurfaceRole::Popover))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .shadow(style::popover_shadows())
                     .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
             },
@@ -314,24 +312,34 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
         .flex_row()
         .items_center()
         .flex_none()
-        .h(px(30.))
+        .h(move || {
+            if style::is_mobile_layout() {
+                let bottom = if keyboard_height().0 > 0.0 {
+                    0.0
+                } else {
+                    safe_area().bottom.0
+                };
+                px(36.0 + bottom)
+            } else {
+                px(30.)
+            }
+        })
+        .pb(move || {
+            if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                safe_area().bottom
+            } else {
+                px(0.0)
+            }
+        })
         .px(px(space::SM))
         .gap(px(space::SM))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::wash_surface())
         .child(
             text(move || model.with(|m| head_branch_of(m).unwrap_or_default()))
                 .modern_secondary()
                 .truncate(),
         )
-        .child(
-            view()
-                .flex_none()
-                .w(px(dimension::BORDER))
-                .h(px(12.))
-                .bg(style::line_border()),
-        )
+        .child(view().flex_none().w(px(dimension::BORDER)).h(px(12.)))
         .child(
             text(move || {
                 model.with(|m| {
@@ -427,12 +435,7 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
                         .style_when(move || narrow.get(), |s| s.flex_1())
                         .style_when(
                             move || !narrow.get(),
-                            |s| {
-                                s.flex_none()
-                                    .w(move || px(right_width.get()))
-                                    .border_l(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                            },
+                            |s| s.flex_none().w(move || px(right_width.get())),
                         )
                         .child(
                             stage()
@@ -491,7 +494,7 @@ fn log_column(
             let visible = commits
                 .iter()
                 .map(|commit| commit.oid.as_str())
-                .collect::<std::collections::HashSet<_>>();
+                .collect::<HashSet<_>>();
             for commit in &mut layout_input {
                 if accepted.first_parent {
                     commit.parents.truncate(1);
@@ -510,7 +513,7 @@ fn log_column(
     });
 
     let branch_tips = computed(move || {
-        let mut tips = std::collections::HashMap::<String, Vec<RefTip>>::new();
+        let mut tips = HashMap::<String, Vec<RefTip>>::new();
         let snapshot = model.with(|m| m.clone());
         let head_facts = head::head_of(&snapshot);
         let head_branch = head_facts.and_then(|head| head.branch.clone());
@@ -654,7 +657,7 @@ fn log_column(
             }
         })
     };
-    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
 
     let loading = computed(move || model.with(|m| m.loading));
     let loading_empty = computed(move || rows.with(Vec::is_empty) && loading.get());
@@ -1047,9 +1050,7 @@ fn log_column(
         )
         .child(when(
             move || loading_empty.get(),
-            move || {
-                octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading))
-            },
+            move || ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
         ))
         .child(when(
             move || empty_message.get().is_some(),
@@ -1105,9 +1106,9 @@ fn log_column(
 
 #[allow(clippy::too_many_arguments)]
 fn single_row_toolbar(
-    pane: crate::pane::GitPaneBinding,
+    pane: GitPaneBinding,
     model: Prop<GitView>,
-    copy: super::super::GitCopy,
+    copy: GitCopy,
     filter: Memo<GitGraphFilter>,
     rail_shown: Memo<bool>,
     wide: Memo<bool>,
@@ -1117,7 +1118,7 @@ fn single_row_toolbar(
     has_selection: Memo<bool>,
     blocked: Memo<bool>,
     reload: Signal<u64>,
-    yield_keyboard: Option<octarium_ui_kit::occlusion::KeyboardYield>,
+    yield_keyboard: Option<KeyboardYield>,
 ) -> AnyElement {
     let initial = pane.state().graph_filter;
     let path_text = signal(
@@ -1201,9 +1202,7 @@ fn single_row_toolbar(
         .gap(px(space::XS))
         .bg(style::color(ColorRole::Inset))
         .rounded(px(shape::CONTROL))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)))
+        .focus_within(|s| s.bg(style::focus_surface()))
         .child(
             style::icon("search")
                 .size(px(14.0))
@@ -1220,7 +1219,7 @@ fn single_row_toolbar(
                 .border(px(0.0))
                 .modern_type(typography::TAB)
                 .text_color(style::color(ColorRole::Text))
-                .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
+                .placeholder_color(ui_kit::input::placeholder_quiet)
                 .label(move || tr(copy, MessageId::GitGraphSearch))
                 .placeholder(move || tr(copy, MessageId::GitGraphSearch))
                 .value({
@@ -1279,7 +1278,7 @@ fn single_row_toolbar(
             .map(|author| author.name)
             .unwrap_or_else(|| tr(copy, MessageId::GitFilterAuthor))
     });
-    let author_select = style::menu_select(dimension::GIT_GRAPH_FILTER_POPUP)
+    let author_select = style::menu_select(GIT_GRAPH_FILTER_POPUP)
         .align(Align::Start)
         .items(move || {
             let mut items = vec![SelectItem::new("", tr(copy, MessageId::GitFilterAnyAuthor))];
@@ -1555,7 +1554,7 @@ fn single_row_toolbar(
         move || {
             let pane = pane.clone();
             button(ButtonTone::Ghost, ButtonSize::Compact)
-                .h(px(dimension::GIT_FIELD_HEIGHT))
+                .h(px(dimension::DENSE_CONTROL_HEIGHT))
                 .px(px(space::XS))
                 .accessibility_label(move || Some(tr(copy, MessageId::GitFilterClear).into()))
                 .on_press(move || {
@@ -1660,7 +1659,6 @@ fn single_row_toolbar(
                         .w(px(1.0))
                         .h(px(16.0))
                         .mx(px(space::XXS))
-                        .bg(style::line_border())
                         .accessibility_elements_hidden(true),
                 )
                 .child(linear_toggle)
@@ -1750,7 +1748,7 @@ fn graph_cell(label: impl Fn() -> String + 'static, width: impl Fn() -> f32 + 's
         .tabular_nums()
 }
 
-fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> impl IntoElement {
+fn graph_columns(columns: Memo<GraphColumns>, copy: GitCopy) -> impl IntoElement {
     let label = move |id| move || tr(copy, id);
     view()
         .h(px(30.0))
@@ -1760,8 +1758,6 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> im
         .px(px(space::XS))
         .gap(px(space::SM))
         .bg(style::wash_surface())
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(graph_cell(label(MessageId::GitGraphLanes), move || {
             columns.get().rail
         }))
@@ -1788,7 +1784,7 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> im
 
 fn graph_subject(
     entry: ReadSignal<LogRow>,
-    tips: Memo<std::collections::HashMap<String, Vec<RefTip>>>,
+    tips: Memo<HashMap<String, Vec<RefTip>>>,
 ) -> impl IntoElement {
     let refs = computed(move || {
         let oid = entry.get().target.commit.oid;
@@ -1863,10 +1859,7 @@ fn paint(row: &LaneRow, merge: bool, head: bool, selected: bool, step: f32) -> P
         }
         .stroke();
     }
-    let node = |p: Painter, radius| {
-        p.begin_path()
-            .arc(origin, center, radius, 0., std::f32::consts::TAU)
-    };
+    let node = |p: Painter, radius| p.begin_path().arc(origin, center, radius, 0., TAU);
     let background: AdaptiveColor = style::color(ColorRole::Pane).into();
     let fill = if merge {
         if dark() {
@@ -2250,7 +2243,7 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                         move || {
                             nsh_core::element::svg(move || {
                                 nsh_core::element::ImageSrc::svg_markup(
-                                    octarium_ui_kit::icons::markup(row_icon()).unwrap_or_default(),
+                                    ui_kit::icons::markup(row_icon()).unwrap_or_default(),
                                 )
                             })
                             .size(px(14.0))

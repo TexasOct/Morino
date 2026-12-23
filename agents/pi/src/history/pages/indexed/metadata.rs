@@ -1,12 +1,15 @@
 //! Opening facts derived during the index scan. Selection markers are folded
 //! only on the active ancestry; the title and name follow physical order.
+use octarium_domain::session::{
+    catalog::{explicit_name, first_user_display_title},
+    history::CanonicalEntryKind,
+};
 use serde_json::Value;
 
 use super::{PageError, PrefixRecord};
 use crate::{
-    domain::session::catalog::{explicit_name, first_user_display_title},
     history::saved::{RecordedSelection, SelectionChange, SelectionState},
-    pi::protocol::normalize_message,
+    protocol::normalize_message,
 };
 
 // Bound the temporary selection strings as well as the record scan. An
@@ -154,10 +157,7 @@ pub(super) fn prefix_record(raw: &Value) -> PrefixRecord {
         // The caller installs the active-branch recorded selection afterwards,
         // just like full saved opening. These markers only add one old row.
         Some("model_change" | "thinking_level_change") => PrefixRecord::Row { tokens: None },
-        Some("context_edit")
-            if super::canonical_kind(raw)
-                == octarium_domain::session::history::CanonicalEntryKind::Other =>
-        {
+        Some("context_edit") if super::canonical_kind(raw) == CanonicalEntryKind::Other => {
             PrefixRecord::Hidden { tokens: None }
         }
         Some("compaction") => {
@@ -168,7 +168,7 @@ pub(super) fn prefix_record(raw: &Value) -> PrefixRecord {
             }
         }
         Some("custom_message" | "branch_summary") => {
-            if crate::pi::activity::adapt_custom_message(
+            if crate::activity::adapt_custom_message(
                 optional_str(raw.get("customType")),
                 raw.get("details"),
             )
@@ -188,8 +188,7 @@ pub(super) fn prefix_record(raw: &Value) -> PrefixRecord {
                 return PrefixRecord::Row { tokens: None };
             };
             let custom_type = optional_str(message.get("customType"));
-            if crate::pi::activity::adapt_custom_message(custom_type, message.get("details"))
-                .is_some()
+            if crate::activity::adapt_custom_message(custom_type, message.get("details")).is_some()
             {
                 return PrefixRecord::NeedsReplay;
             }
@@ -197,7 +196,7 @@ pub(super) fn prefix_record(raw: &Value) -> PrefixRecord {
             let is_error = message.get("isError").and_then(Value::as_bool) == Some(true);
             if role == Some("toolResult")
                 && !is_error
-                && crate::pi::activity::adapt_tool_result(
+                && crate::activity::adapt_tool_result(
                     message,
                     optional_str(message.get("toolCallId")),
                 )

@@ -2,6 +2,7 @@
 
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
+use serde_json::Value;
 
 use crate::{
     frame::{LeafId, SplitAxis, SplitEdge, StageId},
@@ -55,13 +56,19 @@ pub enum HostCommand {
     SendToPanel {
         resource: ResourceKey,
         action: String,
-        payload: serde_json::Value,
+        payload: Value,
     },
     FocusPanel(ResourceKey),
     /// Content inside the pane gained focus; the frame's generic boundary
     /// asks the optional window focus hook before activating the leaf.
     ContentFocus(ResourceKey),
     ClosePanel(ResourceKey),
+    /// Remove a panel whose backend resource was already closed elsewhere,
+    /// without invoking `begin_close` or showing a confirmation prompt.
+    RetirePanel(ResourceKey),
+    /// Atomically remove multiple panels whose backend resources are already
+    /// gone, without invoking `begin_close` or prompting.
+    RetirePanels(Vec<ResourceKey>),
     SplitLeaf {
         leaf: LeafId,
         axis: SplitAxis,
@@ -133,4 +140,12 @@ pub enum HostCommand {
     },
     RequestModal(ModalRequest),
     RequestReconnect,
+}
+
+impl HostCommand {
+    /// Commands emitted by background sync reconciliation rather than direct user
+    /// navigation; they must not dismiss overlay drawers or sidebars.
+    pub fn is_background_sync(&self) -> bool {
+        matches!(self, Self::RetirePanel(_) | Self::RetirePanels(_))
+    }
 }

@@ -2,6 +2,8 @@
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
+use octarium_api::{ServiceId, WorkspaceKey};
+
 /// A request to make a directory available as a project.
 ///
 /// A feature that creates a working tree produces a path; whether that path
@@ -32,16 +34,16 @@ pub struct WorkspaceVcsSummary {
 
 /// Read-only workspace VCS summary provider registered into `FrameServices`.
 pub trait WorkspaceVcsProvider: 'static {
-    fn summaries(&self) -> HashMap<octarium_api::WorkspaceKey, WorkspaceVcsSummary>;
-    fn summary_for(&self, workspace: &octarium_api::WorkspaceKey) -> Option<WorkspaceVcsSummary>;
+    fn summaries(&self) -> HashMap<WorkspaceKey, WorkspaceVcsSummary>;
+    fn summary_for(&self, workspace: &WorkspaceKey) -> Option<WorkspaceVcsSummary>;
     fn observed_summary(
         &self,
         connected: bool,
         request: u64,
         registry_request: Option<u64>,
-        selected: Option<&octarium_api::WorkspaceKey>,
-        registry_service: Option<&octarium_api::ServiceId>,
-    ) -> Option<(octarium_api::WorkspaceKey, WorkspaceVcsSummary)>;
+        selected: Option<&WorkspaceKey>,
+        registry_service: Option<&ServiceId>,
+    ) -> Option<(WorkspaceKey, WorkspaceVcsSummary)>;
 }
 
 /// Type-safe wrapper registering [`WorkspaceVcsProvider`] into `FrameServices`.

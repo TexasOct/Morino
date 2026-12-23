@@ -4,23 +4,31 @@
 //! a conversation. Model discovery performs one bounded handshake with the
 //! installed CLI and never starts or resumes a session.
 use std::{
+    cmp::Reverse,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use octarium_agent_protocol::{
-    AgentCatalog, AgentCatalogError, AgentKey, CapturedHistory, HistoryIndexLimits,
-    HistoryOpenLimits, HistoryPageSource, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
-    SavedHistory, SavedOpening, SavedSession, SavedSessionBinding,
+    AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory,
+    CapturedHistorySource, HistoryIndexLimits, HistoryOpenLimits, HistoryPageError,
+    HistoryPageSource, ModelCatalog, NativeSessionIdentity, NativeSessionRef, SavedHistory,
+    SavedOpening, SavedSession, SavedSessionBinding,
     catalog::{ExecutionSource, SavedSourceIdentity},
 };
 use octarium_domain::{
     SessionId,
     session::catalog::{RuntimeState, SessionSummary},
 };
+use serde_json::Value;
 
-use crate::{ClaudeConfig, history, process, protocol, storage};
+use crate::{
+    ClaudeConfig, KEY, history, process,
+    protocol::{self, INITIALIZE_ID},
+    storage,
+};
 
 mod history_pages;
 
@@ -79,7 +87,7 @@ impl ClaudeCatalog {
         let mut models = None;
         let mut init_permission_mode: Option<String> = None;
         let settings_id = "octarium-catalog-settings";
-        let mut settings = serde_json::Value::Null;
+        let mut settings = Value::Null;
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Ok(line) = owned
@@ -92,15 +100,13 @@ impl ClaudeCatalog {
                 continue;
             };
             if raw["type"] == "control_response"
-                && raw["response"]["request_id"].as_str() == Some(protocol::INITIALIZE_ID)
+                && raw["response"]["request_id"].as_str() == Some(INITIALIZE_ID)
             {
                 if raw["response"]["subtype"] != "success" {
                     break;
                 }
                 let value = &raw["response"]["response"];
-                init_permission_mode = value["current_permission_mode"]
-                    .as_str()
-                    .map(str::to_owned);
+                init_permission_mode = value["current_permission_mode"].as_str().map(str::to_owned);
                 models = Some(
                     value["models"]
                         .as_array()
@@ -137,9 +143,9 @@ impl ClaudeCatalog {
         })?;
         if let Some(mode) = init_permission_mode {
             match &mut settings {
-                serde_json::Value::Object(map) => {
+                Value::Object(map) => {
                     map.entry("current_permission_mode")
-                        .or_insert_with(|| serde_json::Value::String(mode));
+                        .or_insert_with(|| Value::String(mode));
                 }
                 _ => {
                     settings = serde_json::json!({ "current_permission_mode": mode });
@@ -194,7 +200,7 @@ impl AgentCatalog for ClaudeCatalog {
 
     fn execution_source(
         &self,
-        request: &octarium_agent_protocol::AgentLaunchRequest,
+        request: &AgentLaunchRequest,
     ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         request
             .resume
@@ -235,7 +241,7 @@ impl AgentCatalog for ClaudeCatalog {
         let directory = storage::sessions_directory(&home, workspace);
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => {
                 return Err(AgentCatalogError::Io {
                     detail: error.to_string(),
@@ -286,7 +292,7 @@ impl AgentCatalog for ClaudeCatalog {
                 },
                 native: native.locator.clone(),
                 binding: Some(SavedSessionBinding {
-                    agent: AgentKey::new(crate::KEY),
+                    agent: AgentKey::new(KEY),
                     native,
                 }),
             });
@@ -294,7 +300,7 @@ impl AgentCatalog for ClaudeCatalog {
                 break;
             }
         }
-        saved.sort_by_key(|session| std::cmp::Reverse(session.summary.last_activity));
+        saved.sort_by_key(|session| Reverse(session.summary.last_activity));
         Ok(saved)
     }
 
@@ -318,7 +324,7 @@ impl AgentCatalog for ClaudeCatalog {
             session: expected.clone(),
             native: native.clone(),
             binding: Some(SavedSessionBinding {
-                agent: AgentKey::new(crate::KEY),
+                agent: AgentKey::new(KEY),
                 native: identity,
             }),
             history: SavedHistory {
@@ -362,7 +368,7 @@ impl AgentCatalog for ClaudeCatalog {
         expected: &SessionId,
         native: &NativeSessionRef,
         bytes: &[u8],
-    ) -> Result<octarium_agent_protocol::CapturedHistorySource, AgentCatalogError> {
+    ) -> Result<CapturedHistorySource, AgentCatalogError> {
         let identity = decode_identity(native)?;
         if identity.session_id != *expected {
             return Err(AgentCatalogError::Corrupt {
@@ -377,7 +383,7 @@ impl AgentCatalog for ClaudeCatalog {
                 detail: "captured transcript belongs to another native session".into(),
             });
         }
-        Ok(octarium_agent_protocol::CapturedHistorySource {
+        Ok(CapturedHistorySource {
             recorded_workspace: source.workspace,
             format_version: 1,
         })
@@ -400,12 +406,9 @@ impl AgentCatalog for ClaudeCatalog {
         workspace: &Path,
         identity: &NativeSessionIdentity,
         limits: HistoryOpenLimits,
-    ) -> Result<Box<dyn HistoryPageSource>, octarium_agent_protocol::HistoryPageError> {
-        let path = storage::identity_path(identity, workspace).map_err(|detail| {
-            octarium_agent_protocol::HistoryPageError::Catalog(AgentCatalogError::Corrupt {
-                detail,
-            })
-        })?;
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+        let path = storage::identity_path(identity, workspace)
+            .map_err(|detail| HistoryPageError::Catalog(AgentCatalogError::Corrupt { detail }))?;
         history_pages::open(&path, limits)
     }
 
@@ -418,7 +421,7 @@ impl AgentCatalog for ClaudeCatalog {
         _workspace: &Path,
         _identity: &NativeSessionIdentity,
         _limits: HistoryIndexLimits,
-    ) -> Result<Box<dyn HistoryPageSource>, octarium_agent_protocol::HistoryPageError> {
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         Err(AgentCatalogError::Unsupported.into())
     }
 

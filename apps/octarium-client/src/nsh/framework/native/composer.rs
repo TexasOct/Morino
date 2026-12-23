@@ -22,30 +22,36 @@ use objc2_foundation::{
     NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
     NSString,
 };
-use octarium_ui_sessions::composer::{
-    binding::Proposal,
-    protocol::{
-        AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
-        EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
-    },
-};
-
-use super::NativeView;
-
 /// The NSH component name views mount the composer host under. The feature
 /// crate declares the name it mounts; this module serves it.
-pub use octarium_ui_sessions::composer::NATIVE_COMPONENT as NAME;
+pub use octarium_ui_sessions::composer::NATIVE_COMPONENT;
+use octarium_ui_sessions::{
+    composer::{
+        binding::Proposal,
+        protocol::{
+            AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
+            EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
+        },
+    },
+    style::{
+        dimension::{COMPOSER_INSET_BOTTOM, COMPOSER_INSET_X},
+        typography::COMPOSER,
+    },
+};
+use serde_json::Value;
+
+use super::NativeView;
 
 mod placeholder;
 #[cfg(test)]
 mod tests;
 
-type Emit = dyn Fn(&str, serde_json::Value);
+type Emit = dyn Fn(&str, Value);
 
 struct Events(Box<Emit>);
 
 impl Events {
-    fn emit(&self, name: &str, value: serde_json::Value) {
+    fn emit(&self, name: &str, value: Value) {
         (self.0)(name, value);
     }
 }
@@ -797,13 +803,7 @@ fn configure_font(view: &NSTextView, font: &NSFont) {
         .defaultLineHeightForFont(font);
     let paragraph = NSMutableParagraphStyle::new();
     paragraph.setLineSpacing(
-        (font.pointSize()
-            * f64::from(
-                octarium_ui_kit::design::typography::COMPOSER.line_height
-                    / octarium_ui_kit::design::typography::COMPOSER.size,
-            )
-            - natural)
-            .max(0.0),
+        (font.pointSize() * f64::from(COMPOSER.line_height / COMPOSER.size) - natural).max(0.0),
     );
     view.setDefaultParagraphStyle(Some(&paragraph));
     // SAFETY: our retained plain-text storage, paragraph-style key and value.
@@ -838,15 +838,10 @@ pub(super) fn configure_text_view(view: &NSTextView) {
     view.setDrawsBackground(false);
     view.setTextColor(Some(&NSColor::textColor()));
     view.setInsertionPointColor(Some(&NSColor::textColor()));
-    configure_font(
-        view,
-        &NSFont::systemFontOfSize(f64::from(
-            octarium_ui_kit::design::typography::COMPOSER.size,
-        )),
-    );
+    configure_font(view, &NSFont::systemFontOfSize(f64::from(COMPOSER.size)));
     view.setTextContainerInset(NSSize::new(
-        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_X),
-        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_BOTTOM),
+        f64::from(COMPOSER_INSET_X),
+        f64::from(COMPOSER_INSET_BOTTOM),
     ));
     view.setVerticallyResizable(true);
     view.setHorizontallyResizable(false);
@@ -886,9 +881,7 @@ impl Host {
             quarantine: RefCell::new(None),
             pending: RefCell::new(None),
             font_family: RefCell::new(None),
-            font_size: Cell::new(f64::from(
-                octarium_ui_kit::design::typography::COMPOSER.size,
-            )),
+            font_size: Cell::new(f64::from(COMPOSER.size)),
             font_pending: Cell::new(false),
             placeholder: RefCell::default(),
             completion: RefCell::new(None),
@@ -919,7 +912,7 @@ impl NativeView for Host {
     fn view(&self) -> Retained<NSView> {
         Retained::from(&*self.scroller as &NSView)
     }
-    fn command(&mut self, name: &str, _args: &serde_json::Value) {
+    fn command(&mut self, name: &str, _args: &Value) {
         if name == "commitComposition" {
             if self.state.view.hasMarkedText() {
                 self.state.view.unmarkText();
@@ -935,18 +928,15 @@ impl NativeView for Host {
                 window.makeFirstResponder(Some(&self.state.view));
             }
             window.firstResponder().is_some_and(|responder| {
-                std::ptr::eq(
-                    &*responder,
-                    &*self.state.view as &objc2_app_kit::NSResponder,
-                )
+                std::ptr::eq(&*responder, &*self.state.view as &NSResponder)
             })
         });
         if focused && (!self.reported_focus || name == "restoreFocus") {
-            self.state.context.emit("focused", serde_json::Value::Null);
+            self.state.context.emit("focused", Value::Null);
         }
         self.reported_focus = focused;
     }
-    fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
         if name == "textColor"
             && let Some(color) = value.and_then(srgb)
         {
@@ -984,7 +974,7 @@ impl NativeView for Host {
             self.state.apply_font();
         }
         if name == "fontSize" {
-            let default = f64::from(octarium_ui_kit::design::typography::COMPOSER.size);
+            let default = f64::from(COMPOSER.size);
             self.state.font_size.set(
                 value
                     .and_then(|value| value.as_f64())
@@ -1003,7 +993,7 @@ impl NativeView for Host {
     }
 }
 
-fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
+fn srgb(value: &Value) -> Option<Retained<NSColor>> {
     let (rgb, alpha) = if let Some(rgb) = value.as_u64() {
         (rgb, 1.0)
     } else {
@@ -1022,7 +1012,7 @@ fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
 
 /// Build the same retained editor for an alternate desktop host. The caller
 /// mounts its NSView and routes events to its own NSH component context.
-pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeView> {
+pub fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<dyn NativeView> {
     Box::new(Host::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on main thread"),

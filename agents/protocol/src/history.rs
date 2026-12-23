@@ -5,7 +5,11 @@
 //! (oldest first within each page), including hidden/unknown records and branches.
 //! Parents may lie outside a page: pages are NOT `HistoryBatch` replacements and
 //! do not establish the active leaf, settings, ancestry, or execution authority.
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fmt::{Debug, Display, Formatter},
+    sync::Arc,
+};
 
 use octarium_domain::session::{
     history::{HistoryBatch, HistoryPageContinuity, SessionEntry},
@@ -145,8 +149,8 @@ pub struct HistoryContinuation {
     owner: Arc<()>,
     payload: Vec<u8>,
 }
-impl std::fmt::Debug for HistoryContinuation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for HistoryContinuation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str("HistoryContinuation(..)")
     }
 }
@@ -337,8 +341,8 @@ impl From<AgentCatalogError> for HistoryPageError {
         Self::Catalog(error)
     }
 }
-impl std::fmt::Display for HistoryPageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for HistoryPageError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Catalog(_) => "history source is not readable",
             Self::InvalidLimits => "history page limits are invalid",
@@ -352,8 +356,8 @@ impl std::fmt::Display for HistoryPageError {
         })
     }
 }
-impl std::error::Error for HistoryPageError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl Error for HistoryPageError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Catalog(error) => Some(error),
             _ => None,

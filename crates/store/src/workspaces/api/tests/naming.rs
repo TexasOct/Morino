@@ -1,103 +1,18 @@
 //! Durable naming fences and strict legacy backend upgrade through real readers.
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, Barrier},
+};
+
+use octarium_api::{
+    BackendId, ErrorCode,
+    commands::CommandResult,
+    identity::{SessionKey, WorkspaceKey},
+};
 use octarium_domain::workspace::WorkspaceNameProvenance;
 
 use super::*;
-use crate::persistence::{BackendStateV2, load_activation, read_generation};
-
-#[test]
-fn legacy_backend_reads_without_rewrite_then_cas_publishes_current_version_in_place() {
-    let dir = tempdir().unwrap();
-    let root = dir.path().join("project");
-    fs::create_dir(&root).unwrap();
-    let (adapter, paths) = open(dir.path(), "legacy-naming");
-    let workspace = register_project_with_workspace(&adapter, root, "Project", None);
-    let session = SessionId::new("retained");
-    let (_, epoch) = adapter
-        .bind_session_launch(&workspace.id, session.clone(), Some("pi"), "pi")
-        .unwrap();
-    adapter
-        .confirm_session_launch(
-            crate::persistence::SessionBinding::new(
-                session,
-                workspace.id.clone(),
-                AgentKey::new("pi"),
-                NativeSessionIdentity::new(
-                    SessionId::new("native-retained"),
-                    NativeSessionRef::file(dir.path().join("native.jsonl")),
-                ),
-            ),
-            epoch,
-        )
-        .unwrap();
-    let path = paths.backend_state_path("legacy-naming");
-    let original: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert!(!original.session_agents.is_empty());
-    assert!(!original.session_bindings.is_empty());
-    let mut old = serde_json::to_value(&original).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    old["version"] = 1.into();
-    old.as_object_mut().unwrap().remove("provisioning");
-    old.as_object_mut().unwrap().remove("provisioningDispatch");
-    old.as_object_mut().unwrap().remove("workspaceNaming");
-    let old_bytes = serde_json::to_vec_pretty(&old).unwrap();
-    fs::write(&path, &old_bytes).unwrap();
-    let activation_before = fs::read(paths.activation_path()).unwrap();
-    let client_before = fs::read(paths.client_state_path("legacy-naming")).unwrap();
-    drop(adapter);
-
-    let activation = load_activation(&paths).unwrap().unwrap();
-    let projected = read_generation(&paths, &activation).unwrap();
-    assert_eq!(projected.backend_state.workspaces, original.workspaces);
-    assert_eq!(projected.backend_state.revision, original.revision);
-    assert_eq!(
-        projected.backend_state.session_epochs,
-        original.session_epochs
-    );
-    let reopened =
-        WorkspaceRegistryAdapter::open_published(paths.clone(), "legacy-naming", backend_id())
-            .unwrap();
-    let naming = reopened.workspace_naming(&workspace.id).unwrap();
-    assert_eq!(naming.provenance, WorkspaceNameProvenance::LegacyPreserved);
-    assert_eq!(naming.revision, 0);
-    assert!(naming.auto_name_settled);
-    assert_eq!(fs::read(&path).unwrap(), old_bytes);
-    reopened
-        .rename_workspace(&workspace.id, naming.revision, "Renamed".into())
-        .unwrap();
-    let written: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written.version, crate::persistence::BACKEND_STATE_VERSION);
-    assert_eq!(written.revision, original.revision + 1);
-    assert_eq!(written.workspaces[&workspace.id].name, "Renamed");
-    assert_eq!(
-        written.workspaces[&workspace.id].session_ids,
-        original.workspaces[&workspace.id].session_ids
-    );
-    assert_eq!(written.session_epochs, original.session_epochs);
-    assert_eq!(written.session_agents, original.session_agents);
-    assert_eq!(written.session_bindings, original.session_bindings);
-    assert_eq!(
-        fs::read(paths.activation_path()).unwrap(),
-        activation_before
-    );
-    assert_eq!(
-        fs::read(paths.client_state_path("legacy-naming")).unwrap(),
-        client_before
-    );
-    drop(reopened);
-    let restored =
-        WorkspaceRegistryAdapter::open_published(paths, "legacy-naming", backend_id()).unwrap();
-    assert_eq!(
-        restored.workspace_naming(&workspace.id).unwrap().provenance,
-        WorkspaceNameProvenance::User
-    );
-    assert_eq!(
-        restored.registered(&workspace.id).unwrap().0.name,
-        "Renamed"
-    );
-}
 
 #[test]
 fn independent_adapters_reread_membership_and_stale_name_cas_writes_nothing() {
@@ -117,13 +32,12 @@ fn independent_adapters_reread_membership_and_stale_name_cas_writes_nothing() {
     first
         .rename_workspace(&workspace.id, naming.revision, "Accepted".into())
         .unwrap();
-    let path = paths.backend_state_path("two-adapters");
-    let before = fs::read(&path).unwrap();
+    let before = shard_bytes(&paths, "two-adapters");
     let error = second
         .rename_workspace(&workspace.id, naming.revision, "Stale".into())
         .unwrap_err();
-    assert_eq!(error.code, octarium_api::ErrorCode::StaleRevision);
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(error.code, ErrorCode::StaleRevision);
+    assert_eq!(shard_bytes(&paths, "two-adapters"), before);
     let current =
         WorkspaceRegistryAdapter::open_published(paths, "two-adapters", backend_id()).unwrap();
     assert_eq!(
@@ -151,12 +65,12 @@ fn simultaneous_name_cas_has_one_durable_winner() {
         WorkspaceRegistryAdapter::open_published(paths.clone(), "rename-race", backend_id())
             .unwrap();
     let naming = first.workspace_naming(&workspace.id).unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let workers = [first, second]
         .into_iter()
         .zip(["Alpha", "Beta"])
         .map(|(adapter, name)| {
-            let barrier = std::sync::Arc::clone(&barrier);
+            let barrier = Arc::clone(&barrier);
             let id = workspace.id.clone();
             let revision = naming.revision;
             std::thread::spawn(move || {
@@ -175,7 +89,7 @@ fn simultaneous_name_cas_has_one_durable_winner() {
             .iter()
             .filter(|result| result
                 .as_ref()
-                .is_err_and(|error| error.code == octarium_api::ErrorCode::StaleRevision))
+                .is_err_and(|error| error.code == ErrorCode::StaleRevision))
             .count(),
         1
     );
@@ -190,16 +104,12 @@ fn simultaneous_name_cas_has_one_durable_winner() {
     );
 }
 
-use octarium_api::identity::{SessionKey, WorkspaceKey};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::persistence::{AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome};
 
-fn placeholder(
-    adapter: &WorkspaceRegistryAdapter,
-    root: std::path::PathBuf,
-) -> WorkspaceDefinition {
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
+fn placeholder(adapter: &WorkspaceRegistryAdapter, root: PathBuf) -> WorkspaceDefinition {
+    let CommandResult::ProjectRegistered(project) = adapter
         .register_project(root, "Project".into(), None)
         .unwrap()
     else {
@@ -258,7 +168,7 @@ fn placeholder_allocation_uses_default_name_with_distinct_ids() {
     adapter.register_workspace(manual.clone()).unwrap();
     let other =
         WorkspaceRegistryAdapter::open_published(paths.clone(), "allocate", backend_id()).unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let workers = [adapter.clone(), other]
         .into_iter()
         .map(|adapter| {
@@ -276,7 +186,7 @@ fn placeholder_allocation_uses_default_name_with_distinct_ids() {
         .collect::<Vec<_>>();
     let names: Vec<_> = created.iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, ["New workspace", "New workspace"]);
-    let ids: std::collections::HashSet<_> = created
+    let ids: HashSet<_> = created
         .iter()
         .map(|w| w.id.clone())
         .chain([first.id.clone(), manual.id])
@@ -377,19 +287,16 @@ fn empty_foreign_nonmember_and_membership_aba_publish_nothing() {
         match kind {
             "image-only" => invalid.text.clear(),
             "whitespace" => invalid.text = "\n\t\0  ".into(),
-            "foreign-backend" => {
-                invalid.workspace.backend = octarium_api::BackendId::parse("foreign").unwrap()
-            }
+            "foreign-backend" => invalid.workspace.backend = BackendId::parse("foreign").unwrap(),
             "foreign-session-backend" => {
-                invalid.session.workspace.backend =
-                    octarium_api::BackendId::parse("foreign").unwrap()
+                invalid.session.workspace.backend = BackendId::parse("foreign").unwrap()
             }
             "foreign-workspace" => invalid.session.workspace.workspace = WorkspaceId::new(),
             "nonmember" => invalid.session.session = SessionId::new("absent"),
             "epoch" => invalid.membership_epoch += 1,
             _ => unreachable!(),
         }
-        let before = fs::read(paths.backend_state_path("qualified")).unwrap();
+        let before = shard_bytes(&paths, "qualified");
         let outcome = adapter
             .apply_accepted_workspace_user_text(&invalid)
             .unwrap();
@@ -401,10 +308,7 @@ fn empty_foreign_nonmember_and_membership_aba_publish_nothing() {
                 WorkspaceAutoNameOutcome::SkippedStaleMembership
             }
         );
-        assert_eq!(
-            fs::read(paths.backend_state_path("qualified")).unwrap(),
-            before
-        );
+        assert_eq!(shard_bytes(&paths, "qualified"), before);
     }
     let mut current = adapter.registered(&workspace.id).unwrap().0;
     current.session_ids.clear();
@@ -412,15 +316,12 @@ fn empty_foreign_nonmember_and_membership_aba_publish_nothing() {
     adapter
         .assign_session(&workspace.id, event.session.session.clone())
         .unwrap();
-    let before = fs::read(paths.backend_state_path("qualified")).unwrap();
+    let before = shard_bytes(&paths, "qualified");
     assert_eq!(
         adapter.apply_accepted_workspace_user_text(&event).unwrap(),
         WorkspaceAutoNameOutcome::SkippedStaleMembership
     );
-    assert_eq!(
-        fs::read(paths.backend_state_path("qualified")).unwrap(),
-        before
-    );
+    assert_eq!(shard_bytes(&paths, "qualified"), before);
 }
 
 #[test]
@@ -430,13 +331,12 @@ fn first_admitted_text_once_survives_restart_and_preserves_membership() {
     let workspace = placeholder(&adapter, dir.path().join("project"));
     let first = accepted(&adapter, &workspace, "first", "Winner");
     let second = accepted(&adapter, &workspace, "second", "Loser");
-    let path = paths.backend_state_path("one-shot");
-    let before: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let before = read_state(&paths, "one-shot");
     assert_eq!(
         applied_name(adapter.apply_accepted_workspace_user_text(&first).unwrap()),
         "Winner"
     );
-    let committed: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let committed = read_state(&paths, "one-shot");
     assert_eq!(committed.revision, before.revision + 1);
     assert_eq!(
         committed.workspace_naming[&workspace.id].revision,
@@ -451,14 +351,14 @@ fn first_admitted_text_once_survives_restart_and_preserves_membership() {
     assert_eq!(committed.session_bindings, before.session_bindings);
     drop(adapter);
     let restored =
-        WorkspaceRegistryAdapter::open_published(paths, "one-shot", backend_id()).unwrap();
+        WorkspaceRegistryAdapter::open_published(paths.clone(), "one-shot", backend_id()).unwrap();
     for event in [first, second] {
-        let bytes = fs::read(&path).unwrap();
+        let bytes = shard_bytes(&paths, "one-shot");
         assert_eq!(
             restored.apply_accepted_workspace_user_text(&event).unwrap(),
             WorkspaceAutoNameOutcome::SkippedSettled
         );
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(shard_bytes(&paths, "one-shot"), bytes);
     }
 }
 
@@ -489,7 +389,7 @@ fn auto_and_user_rename_fences_both_orderings_and_legacy_stays_closed() {
                     .rename_workspace(&workspace.id, fence.revision, "User".into())
                     .unwrap_err()
                     .code,
-                octarium_api::ErrorCode::StaleRevision
+                ErrorCode::StaleRevision
             );
             let fresh = adapter.workspace_naming(&workspace.id).unwrap();
             adapter
@@ -512,26 +412,12 @@ fn auto_and_user_rename_fences_both_orderings_and_legacy_stays_closed() {
     let workspace =
         register_project_with_workspace(&adapter, dir.path().join("project"), "Project", None);
     let event = accepted(&adapter, &workspace, "member", "Must not rename");
-    let path = paths.backend_state_path("closed");
-    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    state["version"] = 1.into();
-    state
-        .as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    state.as_object_mut().unwrap().remove("workspaceNaming");
-    state.as_object_mut().unwrap().remove("provisioning");
-    state
-        .as_object_mut()
-        .unwrap()
-        .remove("provisioningDispatch");
-    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
-    let before = fs::read(&path).unwrap();
+    let before = shard_bytes(&paths, "closed");
     assert_eq!(
         adapter.apply_accepted_workspace_user_text(&event).unwrap(),
         WorkspaceAutoNameOutcome::SkippedSettled
     );
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(shard_bytes(&paths, "closed"), before);
 }
 
 #[test]
@@ -545,7 +431,7 @@ fn simultaneous_accepted_text_has_one_winner_and_user_auto_race_never_overwrites
         let second =
             WorkspaceRegistryAdapter::open_published(paths.clone(), "auto-race", backend_id())
                 .unwrap();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let barrier = Arc::new(Barrier::new(2));
         let workers = [first, second]
             .into_iter()
             .enumerate()
@@ -603,7 +489,7 @@ fn simultaneous_accepted_text_has_one_winner_and_user_auto_race_never_overwrites
         } else {
             assert_eq!(
                 results[1].as_ref().unwrap_err().code,
-                octarium_api::ErrorCode::StaleRevision
+                ErrorCode::StaleRevision
             );
             assert_eq!(
                 restored.workspace_naming(&workspace.id).unwrap().provenance,
@@ -665,9 +551,7 @@ fn prepend_space_tail_trimming_preserves_whole_source_grapheme_prefix() {
             "must retain only whole source graphemes"
         );
         assert!(name.len() <= 256);
-        let committed: BackendStateV2 =
-            serde_json::from_slice(&fs::read(paths.backend_state_path("grapheme-tail")).unwrap())
-                .unwrap();
+        let committed = read_state(&paths, "grapheme-tail");
         assert_eq!(committed.workspace_naming[&workspace.id], naming);
         assert_eq!(committed.workspaces[&workspace.id].name, name);
     }

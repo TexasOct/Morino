@@ -1,9 +1,10 @@
 //! Unified badges, pills, chips, status dots, and host identity dots.
 
+use nsh_core::prelude::*;
+
 use crate::style::{
     self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography, weight,
 };
-use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BadgeTone {
@@ -21,16 +22,6 @@ fn tone_bg(tone: BadgeTone) -> AdaptiveColor {
         BadgeTone::Success => style::color(ColorRole::SuccessSurface).into(),
         BadgeTone::Warning => style::color(ColorRole::Overlay).into(),
         BadgeTone::Danger => style::color(ColorRole::DangerSurface).into(),
-    }
-}
-
-fn tone_border(tone: BadgeTone) -> AdaptiveColor {
-    match tone {
-        BadgeTone::Neutral => style::surface_border(),
-        BadgeTone::Accent => style::selection_border().into(),
-        BadgeTone::Success => style::tint(ColorRole::Success, 0.28).into(),
-        BadgeTone::Warning => style::tint(ColorRole::Warning, 0.28).into(),
-        BadgeTone::Danger => style::tint(ColorRole::Danger, 0.25).into(),
     }
 }
 
@@ -55,8 +46,6 @@ pub fn chip(tone: BadgeTone) -> View {
         .py(px(space::XXS))
         .rounded(px(shape::CONTROL))
         .bg(tone_bg(tone))
-        .border(px(dimension::BORDER))
-        .border_color(tone_border(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -82,14 +71,6 @@ fn context_chip_with_tone(
                 style::selection_surface().into()
             } else {
                 style::wash_surface()
-            }
-        })
-        .border(px(dimension::BORDER))
-        .border_color(move || -> AdaptiveColor {
-            if accent {
-                style::selection_border().into()
-            } else {
-                style::line_border()
             }
         })
         .label(move || SharedString::from(title()))
@@ -128,38 +109,6 @@ pub fn context_chip_accent(
     title: impl Fn() -> String + 'static,
 ) -> View {
     context_chip_with_tone(icon_name, test_id, label, title, ColorRole::Link, true)
-}
-
-/// Borderless tinted reference badge with leading semantic icon (`git-branch`, `cloud`, `tag`).
-pub fn ref_pill(
-    icon_name: &'static str,
-    label: impl Fn() -> String + 'static,
-    role: impl Fn() -> ColorRole + Copy + 'static,
-) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .h(px(20.0))
-        .px(px(6.0))
-        .gap(px(4.0))
-        .rounded(px(shape::CODE))
-        .bg(move || style::tint(role(), 0.16))
-        .text_color(move || style::color(role()))
-        .child(
-            style::icon(icon_name)
-                .size(px(12.0))
-                .flex_none()
-                .text_color(move || style::color(role()))
-                .accessibility_elements_hidden(true),
-        )
-        .child(
-            text(label)
-                .modern_type(typography::SECONDARY)
-                .font_weight(weight::STRONG)
-                .tabular_nums()
-                .truncate(),
-        )
 }
 
 fn author_initials(name: &str) -> String {
@@ -209,23 +158,6 @@ pub fn initials_avatar(name: impl Fn() -> String + Copy + 'static, size: f32) ->
         )
 }
 
-/// A chip whose surface, border and ink carry a caller's identity colour,
-/// such as a Git branch lane or a workspace accent. Layout matches `chip`.
-pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .gap(px(space::XXS))
-        .px(px(space::XS))
-        .py(px(space::XXS))
-        .rounded(px(shape::CONTROL))
-        .bg(move || style::tint(role(), 0.14))
-        .border(px(dimension::BORDER))
-        .border_color(move || style::tint(role(), 0.36))
-        .text_color(move || style::color(role()))
-}
-
 /// Small colour dot that marks an identity inside a chip or list row.
 pub fn dot(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
     view()
@@ -246,8 +178,6 @@ pub fn pill(tone: BadgeTone) -> View {
         .py(px(space::XS))
         .rounded_full()
         .bg(tone_bg(tone))
-        .border(px(dimension::BORDER))
-        .border_color(tone_border(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -305,7 +235,7 @@ pub fn connection_dot(online: impl Fn() -> bool + Copy + 'static) -> View {
         })
 }
 
-/// Unified host identity indicator dot (filled when active, hollow ring when inactive).
+/// Unified host identity indicator dot (dimmed when inactive).
 pub fn host_dot(
     index: impl Fn() -> usize + Copy + 'static,
     active: impl Fn() -> bool + Copy + 'static,
@@ -314,13 +244,6 @@ pub fn host_dot(
         .flex_none()
         .size(px(dimension::STATUS_DOT))
         .rounded_full()
-        .border(px(1.25))
-        .border_color(move || style::host_dot_color(index()))
-        .bg(move || {
-            if active() {
-                style::host_dot_color(index())
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
+        .bg(move || style::host_dot_color(index()))
+        .opacity(move || if active() { 1.0 } else { 0.4_f32 })
 }

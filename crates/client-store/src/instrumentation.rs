@@ -41,8 +41,9 @@ const FIELDS: &[FieldSpec] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::INVENTORY;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(INVENTORY).unwrap();
     }
 }

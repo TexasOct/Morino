@@ -1,6 +1,13 @@
 //! Native rich-document preparation. The parser remains NSH's, with only the
 //! application's source-preserving literal/reference compensation intercepted.
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use nsh_base::text_view::{
     Block, Document, Inline, MarkdownOptions, MarkdownPlugin, MarkdownPlugins, ParseContext,
@@ -10,12 +17,16 @@ use nsh_core::{element::open_url, prelude::*};
 use octarium_sync::PoisonExt;
 use octarium_ui_kit::file_links::{FileOpenHost, LinkTarget, classify_link, resolve_file_at_base};
 
-use super::{Definitions, Node, SourceContext, html_literals, references};
+use super::{
+    Definitions, DocumentUpdates, Node, SourceContext, html_literals,
+    references::{self, flow::ReferenceBlock},
+};
+use crate::TextDocument;
 
 #[derive(Clone)]
 enum MappedBlock {
     Literal(html_literals::LiteralBlock),
-    Reference(references::flow::ReferenceBlock),
+    Reference(ReferenceBlock),
 }
 impl MappedBlock {
     fn native_block(&self) -> Block {
@@ -24,7 +35,7 @@ impl MappedBlock {
             Self::Reference(b) => b.native_block(),
         }
     }
-    fn source_range(&self, range: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    fn source_range(&self, range: Range<usize>) -> Option<Range<usize>> {
         match self {
             Self::Literal(b) => b.source_range(range),
             Self::Reference(b) => b.source_range(range),
@@ -34,7 +45,7 @@ impl MappedBlock {
 
 #[derive(Clone)]
 struct MappedEntry {
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     node: Node,
     block: MappedBlock,
     alert: Option<(Node, MappedBlock)>,
@@ -46,9 +57,9 @@ struct SourceOffsets {
     original: Vec<usize>,
 }
 impl SourceOffsets {
-    fn normalize_text(source: &str) -> std::borrow::Cow<'_, str> {
+    fn normalize_text(source: &str) -> Cow<'_, str> {
         if !source.contains('\r') {
-            return std::borrow::Cow::Borrowed(source);
+            return Cow::Borrowed(source);
         }
         let mut normalized = String::with_capacity(source.len());
         let mut chars = source.char_indices().peekable();
@@ -62,7 +73,7 @@ impl SourceOffsets {
                 normalized.push(ch);
             }
         }
-        std::borrow::Cow::Owned(normalized)
+        Cow::Owned(normalized)
     }
     fn normalize(source: &str) -> (String, Self) {
         let mut normalized = String::with_capacity(source.len());
@@ -84,7 +95,7 @@ impl SourceOffsets {
         }
         (normalized, Self { original })
     }
-    fn range(&self, range: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    fn range(&self, range: Range<usize>) -> Option<Range<usize>> {
         Some(*self.original.get(range.start)?..*self.original.get(range.end)?)
     }
 }
@@ -166,7 +177,7 @@ fn alert_paragraph(node: &Node, source: &str) -> Option<(Node, Node)> {
 /// `Block` clone. Cache entries are shared by `Arc` only so re-indexing or
 /// rebuilding the retained list does not clone the whole payload again.
 pub(super) struct RetainedBlock {
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     node: Node,
     block: Block,
 }
@@ -276,8 +287,8 @@ impl PreparedMarkdown {
     pub fn mapped_source_range(
         &self,
         block_start: usize,
-        selected: std::ops::Range<usize>,
-    ) -> Option<std::ops::Range<usize>> {
+        selected: Range<usize>,
+    ) -> Option<Range<usize>> {
         let offsets = self.offsets.as_ref()?;
         let entry = self
             .mapped
@@ -314,10 +325,7 @@ pub fn prepare(source: SharedString) -> PreparedMarkdown {
 
 /// Context contributes only typed definitions, never visible prose or Copy
 /// bytes. The retained source and exported source ranges address the fragment.
-pub fn prepare_fragment(
-    source: SharedString,
-    context: &super::DocumentUpdates,
-) -> PreparedMarkdown {
+pub fn prepare_fragment(source: SharedString, context: &DocumentUpdates) -> PreparedMarkdown {
     prepare_input(
         source.clone(),
         context.fragment_with_definitions(&source),
@@ -435,7 +443,7 @@ fn prepare_input(
     options.constructs.math_flow = true;
     let root = ::markdown::to_mdast(&normalized, &options).ok();
     let definitions = definitions.unwrap_or_else(|| {
-        std::sync::Arc::new(std::sync::Mutex::new(
+        Arc::new(Mutex::new(
             root.as_ref()
                 .map(|root| super::definitions_from_root(root, &normalized))
                 .unwrap_or_default(),
@@ -577,7 +585,7 @@ pub fn render_shared(
     source: SharedString,
     host: Option<FileOpenHost>,
 ) -> AnyElement {
-    crate::TextDocument::new(key, source).render_markdown(host)
+    TextDocument::new(key, source).render_markdown(host)
 }
 
 /// Route the classified link target. Native report mode prevents a second

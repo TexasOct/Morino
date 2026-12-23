@@ -1,8 +1,9 @@
 //! Sanitized catalog diagnostics. Only static message identifiers are retained.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Mutex};
 
 use octarium_domain::settings::locale::SupportedLocale;
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiagnosticKind {
@@ -21,15 +22,15 @@ pub struct Diagnostic {
 }
 
 pub struct Diagnostics {
-    logger: Option<octarium_logging::Logger>,
+    logger: Option<Logger>,
     seen: HashSet<Diagnostic>,
     entries: Vec<Diagnostic>,
 }
 
-static LOGGER: std::sync::Mutex<Option<octarium_logging::Logger>> = std::sync::Mutex::new(None);
+static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 /// Replace the clone-only handle for subsequently constructed catalogs.
 /// Existing instances retain their handle. None disables future capture; no initialization occurs.
-pub fn install_logger(logger: Option<octarium_logging::Logger>) {
+pub fn install_logger(logger: Option<Logger>) {
     *LOGGER.lock().unwrap_or_else(|p| p.into_inner()) = logger;
 }
 impl Default for Diagnostics {
@@ -37,19 +38,16 @@ impl Default for Diagnostics {
         Self::with_logger(LOGGER.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 }
-pub static DIAGNOSTIC: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+pub static DIAGNOSTIC: EventSpec = EventSpec::new(
     "octarium::ui::i18n",
-    octarium_logging::Level::Warn,
+    Level::Warn,
     "i18n.diagnostic",
     "Localization fallback diagnostic",
     &[
-        octarium_logging::FieldSpec::new(
-            "locale",
-            octarium_logging::FieldKind::Label(&["en_us", "zh_cn"]),
-        ),
-        octarium_logging::FieldSpec::new(
+        FieldSpec::new("locale", FieldKind::Label(&["en_us", "zh_cn"])),
+        FieldSpec::new(
             "kind",
-            octarium_logging::FieldKind::Label(&[
+            FieldKind::Label(&[
                 "parse",
                 "add_resource",
                 "missing_key",
@@ -57,13 +55,13 @@ pub static DIAGNOSTIC: octarium_logging::EventSpec = octarium_logging::EventSpec
                 "time_zone",
             ]),
         ),
-        octarium_logging::FieldSpec::new("key_ref", octarium_logging::FieldKind::Reference),
+        FieldSpec::new("key_ref", FieldKind::Reference),
     ],
 )
 .with_advisory_limit();
-pub static INVENTORY: &[&octarium_logging::EventSpec] = &[&DIAGNOSTIC];
+pub static INVENTORY: &[&EventSpec] = &[&DIAGNOSTIC];
 impl Diagnostics {
-    pub fn with_logger(logger: Option<octarium_logging::Logger>) -> Self {
+    pub fn with_logger(logger: Option<Logger>) -> Self {
         Self {
             logger,
             seen: HashSet::new(),
@@ -74,7 +72,7 @@ impl Diagnostics {
         let entry = Diagnostic { locale, key, kind };
         if self.seen.insert(entry.clone()) {
             if let Some(logger) = &self.logger {
-                logger.emit(&DIAGNOSTIC, &octarium_logging::LogContext::new(), |f| {
+                logger.emit(&DIAGNOSTIC, &LogContext::new(), |f| {
                     f.label(
                         "locale",
                         match locale {
@@ -92,9 +90,7 @@ impl Diagnostics {
                             DiagnosticKind::TimeZone => "time_zone",
                         },
                     );
-                    if let Some(reference) =
-                        logger.reference(octarium_logging::IdentityKind::Operation, None, key)
-                    {
+                    if let Some(reference) = logger.reference(IdentityKind::Operation, None, key) {
                         f.reference("key_ref", &reference);
                     }
                 });
@@ -110,6 +106,9 @@ impl Diagnostics {
 
 #[cfg(test)]
 mod tests {
+    use octarium_logging::LoggingOptions;
+    use serde_json::Value;
+
     use super::*;
     #[test]
     fn absent_injection_preserves_entries_without_initializing_a_writer() {
@@ -129,7 +128,7 @@ mod tests {
     fn injected_diagnostic_dedup_and_privacy() {
         let root = tempfile::tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),
@@ -162,7 +161,7 @@ mod tests {
                     count += text
                         .lines()
                         .filter(|line| {
-                            serde_json::from_str::<serde_json::Value>(line).unwrap()["event"]
+                            serde_json::from_str::<Value>(line).unwrap()["event"]
                                 == "i18n.diagnostic"
                         })
                         .count();

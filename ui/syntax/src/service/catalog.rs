@@ -4,7 +4,7 @@ use std::{ops::Range, path::Path, sync::Arc};
 
 use super::acceptance::{AcceptedHighlight, SyntaxGeneration};
 use crate::{
-    highlight::Highlight,
+    highlight::{Highlight, Rgba},
     registry::{LanguageInfo, ResourceStatus, Snapshot, ThemeInfo},
 };
 
@@ -75,22 +75,16 @@ impl CatalogSnapshot {
     /// The accepted theme's canvas color, resolved with the same missing-ID
     /// fallback as token projection. Read-only previews need an honest light or
     /// dark canvas even when the surrounding application has the opposite mode.
-    pub fn theme_background(
-        &self,
-        appearance: &SyntaxAppearance,
-    ) -> Option<crate::highlight::Rgba> {
+    pub fn theme_background(&self, appearance: &SyntaxAppearance) -> Option<Rgba> {
         let (theme, _) = self
             .snapshot
             .theme(appearance.dark, appearance.theme.as_deref());
-        theme
-            .settings
-            .background
-            .map(|color| crate::highlight::Rgba {
-                r: color.r,
-                g: color.g,
-                b: color.b,
-                a: color.a,
-            })
+        theme.settings.background.map(|color| Rgba {
+            r: color.r,
+            g: color.g,
+            b: color.b,
+            a: color.a,
+        })
     }
 
     /// Theme projection only; the caller must have validated the acceptance

@@ -1,4 +1,16 @@
-use octarium_api::{CommandResult, SessionKey};
+use std::{sync::atomic::AtomicUsize, time::Instant};
+
+use octarium_agent_protocol::{ModelIdentity, ThinkingLevel};
+use octarium_api::{
+    CommandResult, RequestHandle, SessionKey,
+    commands::SessionOpenSource,
+    events::{BackendEvent, SubscriptionPoll},
+    identity::ResourceKey,
+    requests::{RequestPhase, RetainedOutcome},
+};
+use octarium_domain::{DiagnosticOrigin, RuntimeState};
+use octarium_pi::protocol::PiEvent;
+use octarium_sessions::service::START_TIMEOUT;
 
 use super::*;
 
@@ -19,7 +31,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -62,9 +74,9 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .get_mut(&key.session)
         .unwrap()
         .apply_session_event(
-            (crate::pi::protocol::PiEvent::Diagnostic {
+            (PiEvent::Diagnostic {
                 message: "source advanced after close preparation".into(),
-                origin: crate::domain::DiagnosticOrigin::Unspecified,
+                origin: DiagnosticOrigin::Unspecified,
             })
             .into(),
         );
@@ -75,9 +87,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     // The existing preparation guard precedes all warm attachment effects.
     assert_eq!(old_error.code, ErrorCode::Busy);
     assert_eq!(old_error.detail, "session is prepared for release");
-    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-        prompt_outcome(&mut h, &old_id)
-    else {
+    let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, &old_id) else {
         panic!("retained prepared outcome")
     };
     assert_eq!(retained, old_error);
@@ -95,11 +105,9 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     assert_eq!(stale_error.detail, "session source or revision changed");
     assert_eq!(
         stale_error.resource.as_deref(),
-        Some(&octarium_api::identity::ResourceKey::Session(key.clone()))
+        Some(&ResourceKey::Session(key.clone()))
     );
-    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-        prompt_outcome(&mut h, stale.id())
-    else {
+    let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, stale.id()) else {
         panic!("retained stale refusal")
     };
     assert_eq!(retained, stale_error);
@@ -204,7 +212,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -241,9 +249,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     assert!(
         matches!(old.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error == old_error)
     );
-    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-        prompt_outcome(&mut h, &old_id)
-    else {
+    let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, &old_id) else {
         panic!("immutable old outcome")
     };
     assert_eq!(retained, old_error);
@@ -326,7 +332,7 @@ fn warm_tree(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     entries
 }
 
-fn admit(h: &mut Harness, key: &SessionKey) -> octarium_api::RequestHandle<CommandResult> {
+fn admit(h: &mut Harness, key: &SessionKey) -> RequestHandle<CommandResult> {
     let request = h
         .backend
         .command(Command::EnsureSessionRuntime {
@@ -347,7 +353,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
         })),
         None,
     );
-    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
     h.worker.state.services.offline_reader = Arc::new(move |_| {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -360,7 +366,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::SavedFile(path.clone()),
+            source: SessionOpenSource::SavedFile(path.clone()),
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -378,9 +384,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     for request in [&first, &second] {
         assert!(matches!(
             prompt_outcome(&mut h, request.id()),
-            octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
-            )
+            RetainedOutcome::Pending(RequestPhase::Executing)
         ));
     }
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -414,18 +418,18 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     );
     assert_eq!(
         public_snapshot(&mut h, &key).summary.runtime_state,
-        crate::domain::RuntimeState::Starting
+        RuntimeState::Starting
     );
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]
             .settings
             .recorded,
         Some(RecordedSelection {
-            model: Some(octarium_agent_protocol::ModelIdentity {
+            model: Some(ModelIdentity {
                 provider: "p".into(),
                 id: "a".into()
             }),
-            thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+            thinking: Some(ThinkingLevel::High),
             preceding_model_change: None,
             has_messages: true,
             options: Vec::new(),
@@ -461,9 +465,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
             h.worker.state.services.runtime.start_attempt(&key.session),
             h.worker.inner.prompt_opening_guard(&key.session)
         );
-        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
-            prompt_outcome(&mut h, request.id())
-        else {
+        let RetainedOutcome::Command(Ok(value)) = prompt_outcome(&mut h, request.id()) else {
             panic!("retained original success")
         };
         assert!(
@@ -473,11 +475,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     let starts = h.trace.lock().unwrap().starts.clone();
     let expected = RecordedSelection {
-        model: Some(octarium_agent_protocol::ModelIdentity {
+        model: Some(ModelIdentity {
             provider: "p".into(),
             id: "a".into(),
         }),
-        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+        thinking: Some(ThinkingLevel::High),
         preceding_model_change: None,
         has_messages: false,
         options: Vec::new(),
@@ -494,10 +496,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     );
     let snapshot = public_snapshot(&mut h, &key);
     assert_eq!(snapshot.generation, Some(lease.generation));
-    assert_eq!(
-        snapshot.summary.runtime_state,
-        crate::domain::RuntimeState::Starting
-    );
+    assert_eq!(snapshot.summary.runtime_state, RuntimeState::Starting);
     assert!(snapshot.settings.confirmed.is_none());
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(warm_tree(h._dir.path()), root_before);
@@ -522,7 +521,7 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -584,9 +583,7 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
         };
         assert_eq!(error.code, ErrorCode::WorkerFailed);
         assert_eq!(error.detail, message);
-        let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-            prompt_outcome(&mut h, request.id())
-        else {
+        let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, request.id()) else {
             panic!("retained original failure")
         };
         assert_eq!(retained, error);
@@ -598,7 +595,7 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
     assert_eq!(after.generation, None);
     assert_eq!(
         after.summary.runtime_state,
-        crate::domain::RuntimeState::Crashed {
+        RuntimeState::Crashed {
             reason: message.into()
         }
     );
@@ -648,21 +645,18 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
     let mut crashed = 0;
     loop {
         let event = match events.subscription.try_poll().unwrap() {
-            octarium_api::events::SubscriptionPoll::Event(event) => event,
-            octarium_api::events::SubscriptionPoll::Empty => break,
+            SubscriptionPoll::Event(event) => event,
+            SubscriptionPoll::Empty => break,
             other => panic!("unexpected event stream termination: {other:?}"),
         };
         match event.value {
-            octarium_api::events::BackendEvent::Diagnostic { resource, error } => {
-                assert_eq!(
-                    resource,
-                    octarium_api::identity::ResourceKey::Session(key.clone())
-                );
+            BackendEvent::Diagnostic { resource, error } => {
+                assert_eq!(resource, ResourceKey::Session(key.clone()));
                 assert_eq!(error.code, ErrorCode::WorkerFailed);
                 assert_eq!(error.detail, message);
                 diagnostics += 1;
             }
-            octarium_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == message) =>
+            BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, RuntimeState::Crashed { reason } if reason == message) =>
             {
                 assert_eq!(snapshot.key, key);
                 crashed += 1;
@@ -704,7 +698,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -731,9 +725,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, &original_id),
-        octarium_api::requests::RetainedOutcome::Pending(
-            octarium_api::requests::RequestPhase::Executing
-        )
+        RetainedOutcome::Pending(RequestPhase::Executing)
     ));
     assert!(
         h.worker
@@ -745,12 +737,12 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     );
     assert_eq!(
         public_snapshot(&mut h, &key).summary.runtime_state,
-        crate::domain::RuntimeState::Starting
+        RuntimeState::Starting
     );
     let held: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
     assert!(!held.is_empty());
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
-    let admitted_at = std::time::Instant::now();
+    let admitted_at = Instant::now();
     h.worker
         .state
         .services
@@ -760,18 +752,18 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
     assert!(h.worker.state.services.runtime.is_starting(&key.session));
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
-    h.worker.state.services.runtime.tick_startups(
-        admitted_at + crate::sessions::service::START_TIMEOUT + Duration::from_secs(1),
-    );
+    h.worker
+        .state
+        .services
+        .runtime
+        .tick_startups(admitted_at + START_TIMEOUT + Duration::from_secs(1));
     h.worker.inner.pump();
     let RequestPoll::Ready(Err(error)) = request.try_poll().unwrap() else {
         panic!("original timeout")
     };
     assert_eq!(error.code, ErrorCode::WorkerFailed);
     assert_eq!(error.detail, "Agent session startup timed out");
-    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-        prompt_outcome(&mut h, &original_id)
-    else {
+    let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, &original_id) else {
         panic!("retained timeout")
     };
     assert_eq!(retained, error);
@@ -818,9 +810,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert!(
         matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(actual)) if actual == error)
     );
-    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
-        prompt_outcome(&mut h, &original_id)
-    else {
+    let RetainedOutcome::Command(Err(retained)) = prompt_outcome(&mut h, &original_id) else {
         panic!("immutable timeout")
     };
     assert_eq!(retained, error);
@@ -828,7 +818,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert_eq!(after.generation, None);
     assert_eq!(
         after.summary.runtime_state,
-        crate::domain::RuntimeState::Crashed {
+        RuntimeState::Crashed {
             reason: error.detail.clone()
         }
     );
@@ -877,20 +867,17 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     let mut observed = (0, 0);
     loop {
         match events.subscription.try_poll().unwrap() {
-            octarium_api::events::SubscriptionPoll::Empty => break,
-            octarium_api::events::SubscriptionPoll::Event(event) => match event.value {
-                octarium_api::events::BackendEvent::Diagnostic {
+            SubscriptionPoll::Empty => break,
+            SubscriptionPoll::Event(event) => match event.value {
+                BackendEvent::Diagnostic {
                     resource,
                     error: diagnostic,
                 } => {
-                    assert_eq!(
-                        resource,
-                        octarium_api::identity::ResourceKey::Session(key.clone())
-                    );
+                    assert_eq!(resource, ResourceKey::Session(key.clone()));
                     assert_eq!(diagnostic, error);
                     observed.1 += 1;
                 }
-                octarium_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == &error.detail) =>
+                BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, RuntimeState::Crashed { reason } if reason == &error.detail) =>
                 {
                     observed.0 += 1;
                 }

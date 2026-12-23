@@ -1,36 +1,36 @@
 //! Real Unix listener, grant redemption, binary stream and consumer credit.
 #![cfg(unix)]
-use std::sync::Arc;
-
-use octarium_api::ErrorCode;
-use octarium_protocol::OUTPUT_WINDOW_BYTES;
-use octarium_ui_terminal::binding::BindingOwner as _;
-use octarium_ui_terminal::daemon::test_support::OutputEvent;
-use octarium_ui_terminal::{
-    daemon::test_support::{self, OutputProbe},
-    pty::Pty,
-};
-use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
-
-use octarium_ui_terminal::daemon::{PtyOpener, RemotePty};
-use octarium_wire::pty::WirePtySize as PtySize;
-
-use octarium_client::RemoteClient;
-
-#[path = "pty/closed.rs"]
-mod closed;
 use std::{
+    fs::Permissions,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_protocol::ClientIdentity;
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+use octarium_api::ErrorCode;
+use octarium_client::{ClientControl, LocalDaemon, RemoteClient, RemoteWorkspace};
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use octarium_protocol::{ClientIdentity, OUTPUT_WINDOW_BYTES};
+use octarium_ui_terminal::{
+    binding::BindingOwner as _,
+    daemon::{
+        PtyOpener, RemotePty,
+        test_support::{self, OutputEvent, OutputProbe},
+    },
+    pty::Pty,
+};
+use octarium_wire::{
+    catalog::WireWorkspaceDefinition,
+    ids::WirePath,
+    pty::{WireProgramState, WirePtyOutputAttach, WirePtySize, WirePtyStatus},
+};
 
-use octarium_client::{LocalDaemon, RemoteWorkspace};
+#[path = "pty/closed.rs"]
+mod closed;
+
+use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_service_tests::process::SpawnedDaemon;
 
 struct Fixture {
@@ -60,7 +60,7 @@ impl Fixture {
         // Explicit override: these tests must never discover an installed agent.
         let fake_pi = directory.path().join("fake-pi");
         std::fs::write(&fake_pi, script).unwrap();
-        std::fs::set_permissions(&fake_pi, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&fake_pi, Permissions::from_mode(0o700)).unwrap();
         let daemon = Self::start_daemon(directory.path(), osc_resume);
         let daemon = SpawnedDaemon::from_local(daemon);
         let control = daemon.control();
@@ -89,7 +89,7 @@ impl Fixture {
             _directory: directory,
         }
     }
-    fn start_daemon(dir: &std::path::Path, osc_resume: bool) -> LocalDaemon {
+    fn start_daemon(dir: &Path, osc_resume: bool) -> LocalDaemon {
         let program = std::env::var_os("MORINO_TEST_DAEMON")
             .expect("run through scripts/test_client_daemon.py -- <test command>");
         LocalDaemon::start_with_environment(
@@ -116,7 +116,7 @@ impl Fixture {
         self.workspace
             .pty_opener()
             .open_terminal(
-                PtySize {
+                WirePtySize {
                     rows: 24,
                     columns: 80,
                     pixel_width: 640,
@@ -166,7 +166,7 @@ fn osc_7501_status_survives_a_second_attachment_without_replay() {
         };
         attached.parsed(output.next).unwrap();
         output.program_status.is_some_and(|report| {
-            report.state == octarium_wire::pty::WireProgramState::Working
+            report.state == WireProgramState::Working
                 && report.app.as_deref() == Some("fixture")
                 && report.progress == Some(42)
         })
@@ -193,14 +193,14 @@ fn fresh_profile_runs_once_and_returns_to_the_same_terminal() {
     let opener = fixture.workspace.pty_opener();
     let terminal = opener
         .open_agent(
-            PtySize {
+            WirePtySize {
                 rows: 24,
                 columns: 80,
                 pixel_width: 640,
                 pixel_height: 480,
             },
             &WorkspaceTerminalId::new(),
-            octarium_domain::workspace::TerminalAgentKind::Pi,
+            TerminalAgentKind::Pi,
             None,
         )
         .unwrap();
@@ -225,8 +225,7 @@ fn ordinary_terminal_clears_an_agent_report_when_its_foreground_job_returns() {
         };
         terminal.parsed(output.next).unwrap();
         output.program_status.is_some_and(|report| {
-            report.app.as_deref() == Some("pi")
-                && report.state == octarium_wire::pty::WireProgramState::Done
+            report.app.as_deref() == Some("pi") && report.state == WireProgramState::Done
         })
     });
     terminal.write(b"return\n").unwrap();
@@ -241,7 +240,7 @@ fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
     let unix = fixture._daemon.control();
     let service = unix.daemon_service_id().unwrap();
     assert!(unix.local_tls_settings(&service, Some(true)).unwrap());
-    let tls = octarium_client::ClientControl::connect_local_tls(
+    let tls = ClientControl::connect_local_tls(
         fixture._directory.path().join("d.sock"),
         "encrypted-pty-test",
         "test",
@@ -253,7 +252,7 @@ fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
     let pty = workspace
         .pty_opener()
         .open_terminal(
-            PtySize {
+            WirePtySize {
                 rows: 24,
                 columns: 80,
                 pixel_width: 640,
@@ -284,7 +283,7 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
         .workspace
         .pty_opener()
         .open_terminal(
-            PtySize {
+            WirePtySize {
                 rows: 24,
                 columns: 80,
                 pixel_width: 640,
@@ -294,7 +293,11 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
         )
         .unwrap();
     let id = remote.id();
-    remote.write(b"stty -echo; MORINO_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n").unwrap();
+    remote
+        .write(
+            b"stty -echo; MORINO_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n",
+        )
+        .unwrap();
     pull_until(&remote, b"__OLD_READY__");
     let key = fixture.workspace.key().clone();
     fixture
@@ -314,7 +317,7 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
     let restored = next
         .pty_opener()
         .open_terminal(
-            PtySize {
+            WirePtySize {
                 rows: 30,
                 columns: 100,
                 pixel_width: 800,
@@ -346,8 +349,6 @@ fn osc_7577_restores_authenticated_pi_selection_after_restart() {
 }
 
 fn assert_pi_resume_after_restart(osc_resume: bool) {
-    use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_domain::workspace::TerminalAgentRestore;
     let Fixture {
         workspace,
         mut _daemon,
@@ -391,7 +392,7 @@ for line in sys.stdin:
     );
     let logical = WorkspaceTerminalId::new();
     let kind = TerminalAgentKind::Pi;
-    let size = PtySize {
+    let size = WirePtySize {
         rows: 24,
         columns: 80,
         pixel_width: 640,
@@ -408,13 +409,13 @@ for line in sys.stdin:
     wait(|| {
         let output = remote.read(0).unwrap();
         match output.status {
-            octarium_wire::pty::WirePtyStatus::Exited { code } if code != 0 => {
+            WirePtyStatus::Exited { code } if code != 0 => {
                 panic!(
                     "fixture exited with {code}: {}",
                     String::from_utf8_lossy(&output.bytes)
                 );
             }
-            octarium_wire::pty::WirePtyStatus::Failed { detail } => {
+            WirePtyStatus::Failed { detail } => {
                 panic!("fixture failed: {detail}")
             }
             _ => output.bytes.windows(9).any(|bytes| bytes == b"__READY__"),
@@ -481,10 +482,10 @@ for line in sys.stdin:
         .open_agent(size, &logical, kind, Some(&saved))
         .unwrap();
     wait(|| match restored.read(0).unwrap().status {
-        octarium_wire::pty::WirePtyStatus::Failed { detail } => {
+        WirePtyStatus::Failed { detail } => {
             panic!("restoration failed: {detail}")
         }
-        octarium_wire::pty::WirePtyStatus::Starting => false,
+        WirePtyStatus::Starting => false,
         _ => true,
     });
     pull_until(&restored, b"__READY__");
@@ -510,13 +511,11 @@ for line in sys.stdin:
 
 #[test]
 fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss() {
-    use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_domain::workspace::TerminalAgentRestore;
     let fixture = Fixture::new();
     let logical = WorkspaceTerminalId::new();
     let kind = TerminalAgentKind::Pi;
     let saved = TerminalAgentRestore::new(kind);
-    let size = PtySize {
+    let size = WirePtySize {
         rows: 24,
         columns: 80,
         pixel_width: 640,
@@ -529,7 +528,7 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
             .err()
             .unwrap()
             .code,
-        octarium_api::ErrorCode::NotFound
+        ErrorCode::NotFound
     );
     let runs = fixture._directory.path().join("fake-pi.runs");
     assert!(
@@ -575,7 +574,7 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
             .err()
             .unwrap()
             .code,
-        octarium_api::ErrorCode::NotFound
+        ErrorCode::NotFound
     );
 }
 
@@ -814,8 +813,6 @@ time.sleep(30)
 
 #[test]
 fn osc_7577_restores_a_policy_validated_command_for_any_profile() {
-    use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_domain::workspace::TerminalAgentRestore;
     let Fixture {
         workspace,
         mut _daemon,
@@ -824,12 +821,12 @@ fn osc_7577_restores_a_policy_validated_command_for_any_profile() {
     std::fs::write(_directory.path().join("fake-kilo"), kilo_script()).unwrap();
     std::fs::set_permissions(
         _directory.path().join("fake-kilo"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        PermissionsExt::from_mode(0o700),
     )
     .unwrap();
     let logical = WorkspaceTerminalId::new();
     let kind = TerminalAgentKind::Kilo;
-    let size = PtySize {
+    let size = WirePtySize {
         rows: 24,
         columns: 80,
         pixel_width: 640,

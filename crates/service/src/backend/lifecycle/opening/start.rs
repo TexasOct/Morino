@@ -3,21 +3,26 @@
 //! Intake defers work that the retained source cannot answer yet and registers the opening
 //! exactly once; nothing here fabricates a completion for a superseded opening.
 
+use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
+
+use octarium_agent_protocol::{AgentRuntimeHost, ModelCatalogReader, SavedSession};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
+    backend::HistoryPageOwner,
+    files::{MAX_WORKSPACE_FILE_SEARCH_LIMIT, MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES},
     identity::{SessionKey, WorkspaceKey},
     requests::{RequestPhase, RetainedOutcome},
+    snapshots::ReadingWindow,
 };
+use octarium_sessions::{SettingsFailureKind, SettingsStage};
 
 use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
-use crate::backend::QueryCompletion;
-use crate::backend::history::pages::PageAnchor;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::sessions::SettingsFailureKind;
-use crate::sessions::SettingsStage;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::backend::{
+    LocalBackendWorker, QueryCompletion, history::pages::PageAnchor,
+    queue::completion::CommandCompletion,
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn complete_opening_command(
         &mut self,
         completion: CommandCompletion,
@@ -43,12 +48,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn merge_catalog_sessions(
         &mut self,
-        sessions: Vec<octarium_agent_protocol::SavedSession>,
+        sessions: Vec<SavedSession>,
     ) -> Result<(), BackendError> {
         // Stage provenance only. Enumeration is not durable ownership and may
         // contain more candidates than the workspace can retain.
         let mut staged = self.state.sessions.opening.discovered.clone();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let mut published = Vec::with_capacity(sessions.len());
         for mut saved in sessions {
             if let Some(binding) = &saved.binding {
@@ -101,8 +106,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .registry
                 .session_title(&saved.summary.id)?
             {
-                saved.summary.name_display = Some(std::sync::Arc::from(
-                    crate::domain::session::catalog::display_title(&title),
+                saved.summary.name_display = Some(Arc::from(
+                    octarium_domain::session::catalog::display_title(&title),
                 ));
                 saved.summary.name = Some(title);
             }
@@ -231,7 +236,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn defer_opening_query(
         &mut self,
         query: &Query,
-        owner: Option<octarium_api::backend::HistoryPageOwner>,
+        owner: Option<HistoryPageOwner>,
         completion: QueryCompletion,
     ) -> bool {
         match query {
@@ -299,13 +304,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let result = (|| {
                     self.validate_workspace(workspace)?;
                     self.state.services.files.validate_scope(workspace)?;
-                    if query.len() > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                    if query.len() > MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
                         return Err(BackendError::new(
                             ErrorCode::InvalidInput,
                             "search query exceeds byte limit",
                         ));
                     }
-                    if *limit == 0 || *limit > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                    if *limit == 0 || *limit > MAX_WORKSPACE_FILE_SEARCH_LIMIT {
                         return Err(BackendError::new(
                             ErrorCode::InvalidInput,
                             "search limit out of bounds",
@@ -545,6 +550,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(&key.session)
                 .expect("resource")
                 .adopt_native_session_id(native_session_id);
+            self.invalidate_read_registry_cache();
         }
         self.state.sessions.opening.sessions.insert(
             key.session.clone(),
@@ -660,12 +666,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ) {
                         Ok(Some(tail)) if !tail.entries.is_empty() => {
                             let omitted = tail.omitted_entries;
-                            let reading_window = (omitted > 0).then_some(
-                                octarium_api::snapshots::ReadingWindow {
-                                    timeline_start: omitted as u64,
-                                    omitted_entries: omitted as u64,
-                                },
-                            );
+                            let reading_window = (omitted > 0).then_some(ReadingWindow {
+                                timeline_start: omitted as u64,
+                                omitted_entries: omitted as u64,
+                            });
                             let meta_epoch = tail.meta.epoch;
                             match catalog.retained_history(&tail.entries, tail.meta.leaf_id) {
                                 Ok(batch) if !batch.entries.is_empty() => {
@@ -729,11 +733,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .runtime
                 .session_catalog(&key.session)
                 .map_err(|error| session_error(key, ErrorCode::Unsupported, error.to_string()))?;
-            std::sync::Arc::new(move |workspace: &std::path::Path| {
+            Arc::new(move |workspace: &Path| {
                 catalog
                     .model_catalog(workspace)
                     .map_err(|error| error.to_string())
-            }) as octarium_agent_protocol::ModelCatalogReader
+            }) as ModelCatalogReader
         } else {
             self.state.services.offline_reader.clone()
         };
@@ -759,7 +763,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .expect("resource");
         opening.catalog_context = resource
             .settings
-            .begin(SettingsStage::Loading, std::time::Instant::now());
+            .begin(SettingsStage::Loading, Instant::now());
         resource.settings.catalog_loading = true;
         resource.settings.catalog_error = None;
         self.state

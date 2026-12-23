@@ -7,8 +7,14 @@
 //! serialized bytes into [`ChunkFrame`] values, and the receiver reassembles by
 //! target. Chunks from different requests and subscriptions may interleave;
 //! each target has independent ordering, total-length, and deadline checks.
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::{Display, Formatter},
+    iter::FusedIterator,
+    time::{Duration, Instant},
+};
 mod codec;
-use std::collections::HashMap;
 
 pub use codec::{CHUNK_BACKEND_BYTES, decode_chunk, encode_chunk};
 use serde::{Deserialize, Serialize};
@@ -29,7 +35,7 @@ pub const MAX_CHUNKED_BYTES: u64 = 80 * 1024 * 1024;
 pub const MAX_CHUNKS: u32 = 4096;
 
 /// Longest a partial object may wait for its remaining chunks.
-pub const CHUNK_REASSEMBLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub const CHUNK_REASSEMBLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Aggregate memory reserved by partial objects on one connection. One
 /// object may use the full chunked-object ceiling, but a burst cannot reserve
@@ -98,8 +104,8 @@ pub enum ChunkError {
     Memory,
 }
 
-impl std::fmt::Display for ChunkError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ChunkError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::IndexOutOfRange { index, total } => {
                 write!(formatter, "chunk index {index} is outside total {total}")
@@ -130,7 +136,7 @@ impl std::fmt::Display for ChunkError {
     }
 }
 
-impl std::error::Error for ChunkError {}
+impl Error for ChunkError {}
 
 /// Validate the frame envelope before accepting any data bytes.
 pub fn validate_frame(frame: &ChunkFrame) -> Result<(), ChunkError> {
@@ -178,8 +184,7 @@ pub fn split_borrowed<'a>(
     target: &'a ChunkTarget,
     transfer: u64,
     bytes: &'a [u8],
-) -> Result<impl ExactSizeIterator<Item = ChunkFrameRef<'a>> + std::iter::FusedIterator, ChunkError>
-{
+) -> Result<impl ExactSizeIterator<Item = ChunkFrameRef<'a>> + FusedIterator, ChunkError> {
     if bytes.len() as u64 > MAX_CHUNKED_BYTES {
         return Err(ChunkError::Oversized {
             total_bytes: bytes.len() as u64,
@@ -226,7 +231,7 @@ struct Partial {
     total_bytes: u64,
     next: u32,
     bytes: Vec<u8>,
-    deadline: std::time::Instant,
+    deadline: Instant,
 }
 
 /// Receiver-side bounded reassembly. One assembler belongs to one connection
@@ -235,25 +240,21 @@ struct Partial {
 pub struct ChunkAssembler {
     partial: HashMap<(ChunkTarget, u64), Partial>,
     max_objects: usize,
-    timeout: std::time::Duration,
+    timeout: Duration,
     max_bytes: u64,
     max_object_bytes: u64,
     reserved_bytes: u64,
-    next_deadline_check: std::time::Instant,
+    next_deadline_check: Instant,
 }
 
 impl ChunkAssembler {
-    pub fn new(max_objects: usize, timeout: std::time::Duration) -> Self {
+    pub fn new(max_objects: usize, timeout: Duration) -> Self {
         Self::with_limits(max_objects, timeout, MAX_PARTIAL_BYTES)
     }
 
     /// Honor the object ceiling agreed during the connection handshake while
     /// retaining the bounded aggregate reservation across interleaved targets.
-    pub fn for_connection(
-        max_objects: usize,
-        timeout: std::time::Duration,
-        limits: &Limits,
-    ) -> Self {
+    pub fn for_connection(max_objects: usize, timeout: Duration, limits: &Limits) -> Self {
         let mut assembler = Self::new(max_objects, timeout);
         assembler.max_object_bytes = u64::from(limits.max_chunked_bytes).min(MAX_CHUNKED_BYTES);
         assembler
@@ -262,7 +263,7 @@ impl ChunkAssembler {
     /// Construct an assembler with an explicit aggregate byte budget. The
     /// production paths use [`MAX_PARTIAL_BYTES`]; tests use smaller budgets to
     /// prove the reservation is released without allocating megabytes.
-    pub fn with_limits(max_objects: usize, timeout: std::time::Duration, max_bytes: u64) -> Self {
+    pub fn with_limits(max_objects: usize, timeout: Duration, max_bytes: u64) -> Self {
         Self {
             partial: HashMap::new(),
             max_objects,
@@ -270,7 +271,7 @@ impl ChunkAssembler {
             max_bytes,
             max_object_bytes: MAX_CHUNKED_BYTES,
             reserved_bytes: 0,
-            next_deadline_check: std::time::Instant::now(),
+            next_deadline_check: Instant::now(),
         }
     }
 
@@ -282,11 +283,11 @@ impl ChunkAssembler {
     /// Drop expired transfers. Returns the targets that were abandoned so the
     /// caller can turn a result into an unknown outcome or an event into a
     /// resync barrier.
-    pub fn expire(&mut self, now: std::time::Instant) -> Vec<ChunkTarget> {
+    pub fn expire(&mut self, now: Instant) -> Vec<ChunkTarget> {
         if now < self.next_deadline_check {
             return Vec::new();
         }
-        self.next_deadline_check = now + std::time::Duration::from_millis(50);
+        self.next_deadline_check = now + Duration::from_millis(50);
         let expired: Vec<_> = self
             .partial
             .iter()
@@ -322,7 +323,7 @@ impl ChunkAssembler {
     pub fn push(
         &mut self,
         frame: ChunkFrame,
-        now: std::time::Instant,
+        now: Instant,
     ) -> Result<Option<Reassembled>, ChunkError> {
         validate_frame(&frame)?;
         if frame.total_bytes > self.max_object_bytes {

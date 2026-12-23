@@ -1,24 +1,39 @@
 use std::{
-    collections::{HashMap, VecDeque},
-    num::NonZeroUsize,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    collections::{HashMap, HashSet, VecDeque},
+    num::{NonZeroU64, NonZeroUsize},
+    ops::{Deref, DerefMut},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+    time::Instant,
 };
 
+use octarium_agent_protocol::{AgentProfile, Capability};
 use octarium_api::{
-    Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
-    ErrorCode, Query, QueryResult, SnapshotSubscription,
+    self as api, Backend, BackendError, BackendHandle, BackendSnapshot, Cancellation, Capabilities,
+    Command, CommandResult, ErrorCode, PermissionDecisionOwner, Query, QueryResult,
+    QueueRecoveryConsumer, QueueRecoveryOwner, SessionCloseOwner, SnapshotSubscription,
+    backend::HistoryPageOwner,
     events::{BackendEvent, EventHub},
     identity::{BackendId, RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey},
+    observe::summary::ResidentSubscription,
     requests::RequestQueue,
+    snapshots::{SessionDetailSubscription, ViewportSource},
 };
+use octarium_domain::session::{
+    permission::{PermissionConsumer, PermissionConsumerGuard},
+    subagents::{
+        SubagentInspectionRequest, SubagentInspectionTarget,
+        observation::{ObservationSteerRequest, ObservationTarget},
+    },
+};
+use octarium_sessions::{agents::SessionAgentDirectory, resource::ViewportCustody};
 
 use super::{
     CommandRequest, OwnedQuery, QueryCompletion, QueryRequest, lifecycle, provisioning, queue,
     session, summaries, terminal,
 };
-use crate::OUTCOME_CAPACITY;
-use crate::SUBSCRIPTION_CAPACITY;
-use crate::backend::queue::completion::CommandCompletion;
+use crate::{
+    OUTCOME_CAPACITY, SUBSCRIPTION_CAPACITY, backend::queue::completion::CommandCompletion,
+};
 
 /// Read-only identity shared with every clone of the handle.
 pub(crate) struct ServiceIdentity {
@@ -29,14 +44,14 @@ pub(crate) struct ServiceIdentity {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 pub(crate) struct Inner {
-    pub(super) permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    pub(super) permission_consumer: PermissionConsumer,
     pub(super) terminal_ingress: terminal::Sender,
     pub(super) reserved_ingress: provisioning::Sender,
     pub(super) terminal_sequence: AtomicU64,
-    pub(super) agents: Option<Arc<dyn octarium_sessions::agents::SessionAgentDirectory>>,
+    pub(super) agents: Option<Arc<dyn SessionAgentDirectory>>,
     pub(super) workspace: WorkspaceKey,
-    pub(super) profile: Option<Arc<dyn octarium_agent_protocol::AgentProfile>>,
-    pub(super) command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
+    pub(super) profile: Option<Arc<dyn AgentProfile>>,
+    pub(super) command_started: Arc<Mutex<HashMap<RequestId, Instant>>>,
     pub(super) identity: ServiceIdentity,
     pub(super) requests: RequestQueue<Command, CommandResult>,
     pub(super) query_queue: RequestQueue<OwnedQuery, QueryResult>,
@@ -50,7 +65,7 @@ pub(crate) struct Inner {
 #[derive(Default)]
 pub(super) struct QueryCompletions {
     pub(super) active: HashMap<RequestId, QueryCompletion>,
-    terminal: std::collections::HashSet<RequestId>,
+    terminal: HashSet<RequestId>,
     order: VecDeque<RequestId>,
 }
 
@@ -82,18 +97,18 @@ pub(super) struct Published {
 #[derive(Clone)]
 pub(super) struct DetailSource {
     pub(super) membership: u64,
-    pub(super) publication: std::num::NonZeroU64,
-    pub(super) custody: Option<octarium_sessions::resource::ViewportCustody>,
+    pub(super) publication: NonZeroU64,
+    pub(super) custody: Option<ViewportCustody>,
 }
 
-impl std::ops::Deref for Published {
+impl Deref for Published {
     type Target = BackendSnapshot;
     fn deref(&self) -> &Self::Target {
         &self.snapshot
     }
 }
 
-impl std::ops::DerefMut for Published {
+impl DerefMut for Published {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.snapshot
     }
@@ -127,14 +142,14 @@ impl LocalBackend {
 
     pub(in crate::backend) fn lock_command_completions(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<RequestId, CommandCompletion>> {
+    ) -> MutexGuard<'_, HashMap<RequestId, CommandCompletion>> {
         self.inner
             .command_completions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock_query_completions(&self) -> std::sync::MutexGuard<'_, QueryCompletions> {
+    fn lock_query_completions(&self) -> MutexGuard<'_, QueryCompletions> {
         self.inner
             .query_completions
             .lock()
@@ -146,9 +161,9 @@ impl Backend for LocalBackend {
     fn new_subagent_inspection_for(
         &self,
         owner: &SessionKey,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<SubagentInspectionRequest, BackendError> {
         if owner.workspace != self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::WrongBackend,
@@ -160,11 +175,7 @@ impl Backend for LocalBackend {
         };
         directory
             .profile(&owner.session)
-            .filter(|profile| {
-                profile
-                    .capabilities()
-                    .supports(octarium_agent_protocol::Capability::SubagentControl)
-            })
+            .filter(|profile| profile.capabilities().supports(Capability::SubagentControl))
             .ok_or_else(|| {
                 BackendError::new(
                     ErrorCode::Unsupported,
@@ -177,12 +188,9 @@ impl Backend for LocalBackend {
     fn new_subagent_steering_for(
         &self,
         owner: &SessionKey,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<
-        octarium_domain::session::subagents::observation::ObservationSteerRequest,
-        BackendError,
-    > {
+    ) -> Result<ObservationSteerRequest, BackendError> {
         if owner.workspace != self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::WrongBackend,
@@ -194,11 +202,7 @@ impl Backend for LocalBackend {
         };
         directory
             .profile(&owner.session)
-            .filter(|profile| {
-                profile
-                    .capabilities()
-                    .supports(octarium_agent_protocol::Capability::SubagentControl)
-            })
+            .filter(|profile| profile.capabilities().supports(Capability::SubagentControl))
             .ok_or_else(|| {
                 BackendError::new(
                     ErrorCode::Unsupported,
@@ -210,17 +214,13 @@ impl Backend for LocalBackend {
     }
     fn new_subagent_inspection(
         &self,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<SubagentInspectionRequest, BackendError> {
         self.inner
             .profile
             .as_ref()
-            .filter(|profile| {
-                profile
-                    .capabilities()
-                    .supports(octarium_agent_protocol::Capability::SubagentControl)
-            })
+            .filter(|profile| profile.capabilities().supports(Capability::SubagentControl))
             .ok_or_else(|| {
                 BackendError::new(
                     ErrorCode::Unsupported,
@@ -233,20 +233,13 @@ impl Backend for LocalBackend {
 
     fn new_subagent_steering(
         &self,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<
-        octarium_domain::session::subagents::observation::ObservationSteerRequest,
-        BackendError,
-    > {
+    ) -> Result<ObservationSteerRequest, BackendError> {
         self.inner
             .profile
             .as_ref()
-            .filter(|profile| {
-                profile
-                    .capabilities()
-                    .supports(octarium_agent_protocol::Capability::SubagentControl)
-            })
+            .filter(|profile| profile.capabilities().supports(Capability::SubagentControl))
             .ok_or_else(|| {
                 BackendError::new(
                     ErrorCode::Unsupported,
@@ -260,7 +253,7 @@ impl Backend for LocalBackend {
     fn permission_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
+    ) -> Result<PermissionConsumerGuard, BackendError> {
         if workspace != &self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::Rejected,
@@ -281,8 +274,8 @@ impl Backend for LocalBackend {
 
     fn resident_summaries(
         &self,
-        wake: Option<octarium_api::Wake>,
-    ) -> Result<octarium_api::observe::summary::ResidentSubscription, BackendError> {
+        wake: Option<api::Wake>,
+    ) -> Result<ResidentSubscription, BackendError> {
         self.inner.summaries.subscribe(wake)
     }
     fn capabilities(&self) -> Capabilities {
@@ -306,7 +299,7 @@ impl Backend for LocalBackend {
     fn session_close_command(
         &self,
         command: Command,
-        owner: octarium_api::SessionCloseOwner,
+        owner: SessionCloseOwner,
     ) -> Result<CommandRequest, BackendError> {
         if !lifecycle::is_session_close(&command) {
             return Err(BackendError::new(
@@ -323,7 +316,7 @@ impl Backend for LocalBackend {
     fn permission_decision_command(
         &self,
         command: Command,
-        owner: octarium_api::PermissionDecisionOwner,
+        owner: PermissionDecisionOwner,
     ) -> Result<CommandRequest, BackendError> {
         if !matches!(&command, Command::DecidePermission { .. }) {
             return Err(BackendError::new(
@@ -339,16 +332,24 @@ impl Backend for LocalBackend {
     fn queue_recovery_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+    ) -> Result<QueueRecoveryConsumer, BackendError> {
         self.new_queue_recovery_consumer(workspace)
     }
 
     fn queue_recovery_command(
         &self,
         command: Command,
-        owner: octarium_api::QueueRecoveryOwner,
+        owner: QueueRecoveryOwner,
     ) -> Result<CommandRequest, BackendError> {
         self.admit_queue_recovery(command, owner)
+    }
+
+    fn queue_control_command(
+        &self,
+        command: Command,
+        preferred_recovery: Option<QueueRecoveryOwner>,
+    ) -> Result<CommandRequest, BackendError> {
+        self.admit_owned_command(command, None, None, preferred_recovery)
     }
 
     fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
@@ -358,7 +359,7 @@ impl Backend for LocalBackend {
     fn history_page_query(
         &self,
         query: Query,
-        owner: octarium_api::backend::HistoryPageOwner,
+        owner: HistoryPageOwner,
     ) -> Result<QueryRequest, BackendError> {
         if !matches!(
             query,
@@ -375,8 +376,8 @@ impl Backend for LocalBackend {
         &self,
         session: &SessionKey,
         membership_epoch: u64,
-        wake: Option<octarium_api::events::Wake>,
-    ) -> Result<octarium_api::snapshots::SessionDetailSubscription, BackendError> {
+        wake: Option<api::events::Wake>,
+    ) -> Result<SessionDetailSubscription, BackendError> {
         let admission = self
             .inner
             .admission
@@ -416,7 +417,7 @@ impl Backend for LocalBackend {
             },
         )?;
         let (snapshot, publication) = bootstrap.snapshot?;
-        Ok(octarium_api::snapshots::SessionDetailSubscription {
+        Ok(SessionDetailSubscription {
             snapshot,
             publication,
             cursor: bootstrap.cursor,
@@ -428,7 +429,7 @@ impl Backend for LocalBackend {
         &self,
         session: &SessionKey,
         membership_epoch: u64,
-        source: &octarium_api::snapshots::ViewportSource,
+        source: &ViewportSource,
         validated: &mut dyn FnMut(),
     ) -> Result<bool, BackendError> {
         if source.service != self.inner.identity.service {
@@ -458,7 +459,7 @@ impl Backend for LocalBackend {
     fn snapshot_subscribe(
         &self,
         _resources: Vec<ResourceKey>,
-        wake: Option<octarium_api::events::Wake>,
+        wake: Option<api::events::Wake>,
     ) -> Result<SnapshotSubscription, BackendError> {
         let admission = self
             .inner
@@ -480,7 +481,7 @@ impl Backend for LocalBackend {
         })
     }
 
-    fn cancel(&self, request: &RequestId) -> Result<octarium_api::Cancellation, BackendError> {
+    fn cancel(&self, request: &RequestId) -> Result<Cancellation, BackendError> {
         self.inner.identity.service.validate_request(request)?;
         if let Some(completion) = self.lock_command_completions().get(request).cloned() {
             return completion.cancel();
@@ -488,7 +489,7 @@ impl Backend for LocalBackend {
         let completion = {
             let queries = self.lock_query_completions();
             if queries.terminal.contains(request) {
-                return Ok(octarium_api::Cancellation::AlreadyCompleted);
+                return Ok(Cancellation::AlreadyCompleted);
             }
             queries.active.get(request).cloned()
         };
@@ -505,20 +506,20 @@ impl Backend for LocalBackend {
 /// Allocates a fresh service identity for one backend lifetime; see
 /// [`octarium_api::identity::allocate_service_id`].
 pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
-    octarium_api::identity::allocate_service_id_or_panic(backend_id)
+    api::identity::allocate_service_id_or_panic(backend_id)
 }
 
 /// Fallible form used by the backend host, the git controller and desktop
 /// startup, which must surface a structured error instead of panicking.
 pub fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
-    octarium_api::identity::allocate_service_id(backend_id)
+    api::identity::allocate_service_id(backend_id)
 }
 
 impl LocalBackend {
     fn admit_query(
         &self,
         query: Query,
-        owner: Option<octarium_api::backend::HistoryPageOwner>,
+        owner: Option<HistoryPageOwner>,
     ) -> Result<QueryRequest, BackendError> {
         let mut admission = self
             .inner

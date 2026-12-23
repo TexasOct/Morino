@@ -5,10 +5,13 @@ use std::{
 };
 
 use octarium_api::{
-    BackendId, QueueRecoveryConsumer, ServiceId, SessionKey, identity::RuntimeLease,
+    BackendId, QueueRecoveryConsumer, RequestId, ServiceId, SessionKey,
+    commands::QueueRecoveryKey,
+    identity::RuntimeLease,
+    requests::{RequestQueue, RequestReceiver},
 };
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_transport::{Transport, TransportError};
+use octarium_transport::{Session, Transport, TransportError, UnixTransport};
 use octarium_wire::{
     ids::WireWorkspaceKey,
     lifecycle::{
@@ -36,24 +39,16 @@ fn scope() -> WorkspaceKey {
     }
 }
 
-type CommandChannel<F> = (
-    F,
-    octarium_api::requests::RequestReceiver<QueuedCommand, CommandResult>,
-);
+type CommandChannel<F> = (F, RequestReceiver<QueuedCommand, CommandResult>);
 
 fn commands() -> CommandChannel<
     impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError> + Clone,
 > {
-    let (queue, receiver) =
-        octarium_api::requests::RequestQueue::bounded(service(), NonZeroUsize::new(1).unwrap());
+    let (queue, receiver) = RequestQueue::bounded(service(), NonZeroUsize::new(1).unwrap());
     (move |command| queue.submit(command), receiver)
 }
 
-fn grant(
-    lane: &mut octarium_transport::UnixTransport,
-    session: &octarium_transport::Session,
-    id: u64,
-) {
+fn grant(lane: &mut UnixTransport, session: &Session, id: u64) {
     let acquire = request(lane, session);
     assert_eq!(acquire.name.as_str(), OPERATION_RECOVERY_ACQUIRE);
     reply(
@@ -70,8 +65,8 @@ fn grant(
 fn claim_command(scope: &WorkspaceKey) -> Command {
     let service = service();
     Command::ClaimQueueRecovery {
-        key: octarium_api::commands::QueueRecoveryKey {
-            operation: octarium_api::RequestId {
+        key: QueueRecoveryKey {
+            operation: RequestId {
                 service: service.clone(),
                 sequence: 5,
             },

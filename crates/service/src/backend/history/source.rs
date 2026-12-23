@@ -4,13 +4,12 @@
 //! retained resource owner, and the history-source marker. It synthesizes no
 //! IDs, serializes nothing, and holds no runtime authority.
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::SessionId;
+use octarium_sessions::resource::{HistorySource, RetainedOwner};
 
 use crate::LocalBackendWorker;
-use crate::domain::SessionId;
-use crate::sessions::resource::HistorySource;
-use crate::sessions::resource::RetainedOwner;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 /// Exact admission identity captured before a history command is sent.
 pub(in crate::backend) struct HistoryReadSource {
@@ -19,7 +18,7 @@ pub(in crate::backend) struct HistoryReadSource {
     pub(in crate::backend) source: HistorySource,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Captures the current runtime lease and retained resource identity.
     /// Admission validity is checked separately by the shared fence.
     pub(in crate::backend) fn capture_history_read_source(

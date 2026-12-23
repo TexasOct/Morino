@@ -48,10 +48,6 @@ pub enum Shortcut {
     TreeConfirm,
 }
 
-/// Fixed, locale-independent names of the workspace creation commands.
-pub const AGENT_LABEL: &str = "Agent";
-pub const TERMINAL_LABEL: &str = "Terminal";
-
 /// Context shared by retained text participants and their scoped select-all.
 pub const RETAINED_TEXT_CONTEXT: &str = "SessionDetailText";
 /// Context of the terminal's application commands, never ordinary PTY bytes.

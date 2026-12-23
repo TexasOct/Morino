@@ -1,8 +1,16 @@
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use nsh_core::{ApproxTextEngine, Core, MountItem, Points, element::Root};
+use octarium_api::commands::ModelChoice;
+use octarium_i18n::I18n;
+use octarium_ui_kit::style::MobileSurface;
 
 use super::*;
+use crate::style::typography::PICKER_DETAIL;
 
 mod initial_layout;
 mod search;
@@ -13,57 +21,65 @@ thread_local! {
 
 #[component]
 fn GeometryFixture() -> impl IntoElement {
-    view().w(px(dimension::COMPOSER_THINKING_POPUP)).child(
-        picker_row(true)
-            .role(Some(AccessibilityRole::MenuItemRadio))
-            .checked(Some(true))
-            .accessibility_label("thinking row")
-            .child(
-                view()
-                    .label("content")
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                        text("High reasoning")
-                            .truncate()
-                            .modern_type(typography::PICKER_OPTION),
-                    ),
-            ),
-    )
+    provide_context(MobileSurface(computed(|| false)));
+    view()
+        .w(px(crate::style::dimension::COMPOSER_THINKING_POPUP))
+        .child(
+            picker_row(true)
+                .role(Some(AccessibilityRole::MenuItemRadio))
+                .checked(Some(true))
+                .accessibility_label("thinking row")
+                .child(
+                    view()
+                        .label("content")
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            text("High reasoning")
+                                .truncate()
+                                .modern_type(typography::PICKER_OPTION),
+                        ),
+                ),
+        )
 }
 #[component]
 fn ModelGeometryFixture() -> impl IntoElement {
-    view().w(px(dimension::COMPOSER_PICKER_POPUP)).child(
-        picker_row(true)
-            .role(Some(AccessibilityRole::MenuItemRadio))
-            .checked(Some(true))
-            .accessibility_label("model row")
-            .child(
-                view()
-                    .label("model content")
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .gap(px(2.25))
-                    .child(
-                        text("Long model title that cannot grow the popup beyond its viewport")
-                            .truncate()
-                            .modern_type(typography::PICKER_OPTION),
-                    )
-                    .child(
-                        text("Long description from the actual advertised choice")
-                            .truncate()
-                            .modern_type(typography::PICKER_DETAIL),
-                    ),
-            ),
-    )
+    view()
+        .w(px(crate::style::dimension::COMPOSER_PICKER_POPUP))
+        .child(
+            picker_row(true)
+                .role(Some(AccessibilityRole::MenuItemRadio))
+                .checked(Some(true))
+                .accessibility_label("model row")
+                .child(
+                    view()
+                        .label("model content")
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.25))
+                        .child(
+                            text("Long model title that cannot grow the popup beyond its viewport")
+                                .truncate()
+                                .modern_type(typography::PICKER_OPTION),
+                        )
+                        .child(
+                            text("Long description from the actual advertised choice")
+                                .truncate()
+                                .modern_type(PICKER_DETAIL),
+                        ),
+                ),
+        )
 }
 #[test]
 fn two_line_model_uses_bounded_content_not_a_stacked_indicator() {
     let mut core = Core::new(
         ApproxTextEngine,
-        nsh_core::Size::new(Points(dimension::COMPOSER_PICKER_POPUP), Points(500.0)),
+        nsh_core::Size::new(
+            Points(crate::style::dimension::COMPOSER_PICKER_POPUP),
+            Points(500.0),
+        ),
     );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<ModelGeometryFixture>(|| ()));
@@ -95,8 +111,8 @@ fn two_line_model_uses_bounded_content_not_a_stacked_indicator() {
 #[test]
 fn picker_rows_grow_with_the_window_and_stop_at_the_popup_cap() {
     let inset = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
-    let cap = dimension::COMPOSER_POPUP_MAX_HEIGHT - inset;
-    let short = 300.0 * dimension::COMPOSER_POPUP_HEIGHT_FRACTION - inset;
+    let cap = crate::style::dimension::COMPOSER_POPUP_MAX_HEIGHT - inset;
+    let short = 300.0 * crate::style::dimension::COMPOSER_POPUP_HEIGHT_FRACTION - inset;
     assert!(
         (picker_list_max_height(Some(300.0)) - short).abs() < 0.01,
         "a short window takes its fraction, not the cap: {}",
@@ -213,9 +229,7 @@ fn agent_choices_carry_their_brand_mark_and_others_do_not() {
     let model = SettingChoice::new(
         "model-a",
         "Model A",
-        SettingAction::Settings(SettingsIntent::Model(
-            octarium_api::commands::ModelChoice::new("codex", "model-a"),
-        )),
+        SettingAction::Settings(SettingsIntent::Model(ModelChoice::new("codex", "model-a"))),
     );
     assert_eq!(
         ComposerPickerOption::setting(&model, || true, || {}).mark,
@@ -225,7 +239,7 @@ fn agent_choices_carry_their_brand_mark_and_others_do_not() {
 
 #[test]
 fn a_picker_keeps_its_width_when_the_host_reports_a_runner_window() {
-    let wide = dimension::COMPOSER_PICKER_POPUP;
+    let wide = crate::style::dimension::COMPOSER_PICKER_POPUP;
     // The GPUI Fast host reports its invisible 1 × 1 point runner window, and
     // reports nothing at all before that lays out.
     assert_eq!(picker_popup_max_width(ComposerPickerKind::Model, 1.0), wide);
@@ -243,19 +257,19 @@ fn a_picker_keeps_its_width_when_the_host_reports_a_runner_window() {
 
 #[test]
 fn the_agent_menu_is_a_third_narrower_than_the_model_menu() {
-    let wide = dimension::COMPOSER_PICKER_POPUP;
-    assert!((dimension::COMPOSER_AGENT_PICKER_POPUP - wide * 2.0 / 3.0).abs() < 1.0);
+    let wide = crate::style::dimension::COMPOSER_PICKER_POPUP;
+    assert!((crate::style::dimension::COMPOSER_AGENT_PICKER_POPUP - wide * 2.0 / 3.0).abs() < 1.0);
     assert_eq!(
         picker_popup_width(ComposerPickerKind::Agent),
-        dimension::COMPOSER_AGENT_PICKER_POPUP
+        crate::style::dimension::COMPOSER_AGENT_PICKER_POPUP
     );
     assert_eq!(
         picker_popup_width(ComposerPickerKind::Model),
-        dimension::COMPOSER_PICKER_POPUP
+        crate::style::dimension::COMPOSER_PICKER_POPUP
     );
     assert_eq!(
         picker_popup_width(ComposerPickerKind::Thinking),
-        dimension::COMPOSER_THINKING_POPUP
+        crate::style::dimension::COMPOSER_THINKING_POPUP
     );
 }
 
@@ -290,9 +304,9 @@ fn KeyboardMenuFixture() -> impl IntoElement {
 struct MenuHarness {
     core: Core<ApproxTextEngine>,
     labels: HashMap<String, nsh_core::NodeId>,
-    scrolls: std::collections::HashSet<nsh_core::NodeId>,
+    scrolls: HashSet<nsh_core::NodeId>,
     texts: HashMap<nsh_core::NodeId, String>,
-    inputs: std::collections::HashSet<nsh_core::NodeId>,
+    inputs: HashSet<nsh_core::NodeId>,
     roles: HashMap<nsh_core::NodeId, AccessibilityRole>,
     styles: HashMap<nsh_core::NodeId, nsh_core::ViewStyle>,
     parents: HashMap<nsh_core::NodeId, nsh_core::NodeId>,
@@ -495,7 +509,7 @@ fn a_single_choice_fits_its_natural_menu_viewport_without_overflow() {
     let row = app.core.measure(item).expect("single choice layout");
     for viewport in &app.scrolls {
         let bounds = app.core.measure(*viewport).expect("menu viewport layout");
-        assert!(bounds.frame.size.width.0 <= dimension::COMPOSER_PICKER_POPUP);
+        assert!(bounds.frame.size.width.0 <= crate::style::dimension::COMPOSER_PICKER_POPUP);
         assert!(
             row.page.x.0 >= bounds.page.x.0 - 0.6
                 && row.page.x.0 + row.frame.size.width.0
@@ -535,8 +549,8 @@ fn keyboard_reveals_every_advertised_choice_inside_the_actual_menu_viewport() {
             let bounds = app.core.measure(*viewport).unwrap();
             assert!(
                 bounds.frame.size.height.0
-                    <= dimension::COMPOSER_POPUP_MAX_HEIGHT
-                        .min(height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION)
+                    <= crate::style::dimension::COMPOSER_POPUP_MAX_HEIGHT
+                        .min(height * crate::style::dimension::COMPOSER_POPUP_HEIGHT_FRACTION)
                         + 1.0,
                 "popup height stays bounded: {bounds:?}"
             );
@@ -595,10 +609,17 @@ fn keyboard_choice_closes_the_menu_and_restores_its_trigger() {
 
 #[test]
 fn thinking_indicator_and_label_share_one_bounded_row() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(dimension::COMPOSER_THINKING_POPUP), Points(500.0)),
+    let size = nsh_core::Size::new(
+        Points(crate::style::dimension::COMPOSER_THINKING_POPUP),
+        Points(500.0),
     );
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<GeometryFixture>(|| ()));
     let mut labels = HashMap::new();
@@ -641,15 +662,13 @@ fn thinking_indicator_and_label_share_one_bounded_row() {
 #[component]
 fn PillPickerFixture() -> impl IntoElement {
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-            Default::default(),
-        ))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().child(composer_pill_picker(
         || ComposerPickerKind::Agent,
         copy.read_only(),
-        ComposerPickerSearch::new(),
+        PickerSearch::new(),
         || false,
         || "Agent pill".into(),
         || "codex".into(),
@@ -734,16 +753,16 @@ fn bottom_composer_picker_opens_above_its_trigger() {
                             .label("bottom picker trigger")
                             .child(text("Agent")),
                     )
-                    .child(picker_list(false).child(
-                        scrolling_rows(
+                    .child(
+                        picker_list(false).child(scrolling_rows(
                             view().flex_col().w_full().min_w(px(0.0)).child(
                                 picker_row(false)
                                     .accessibility_label("above choice")
                                     .on_select(|| {})
                                     .child(text("Codex")),
                             ),
-                        ),
-                    )),
+                        )),
+                    ),
             )
     }
 
@@ -758,7 +777,8 @@ fn bottom_composer_picker_opens_above_its_trigger() {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<BottomPickerFixture>(|| ()));
     let mut labels = HashMap::new();
-    let drain = |core: &mut Core<ApproxTextEngine>, labels: &mut HashMap<String, nsh_core::NodeId>| {
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 labels: &mut HashMap<String, nsh_core::NodeId>| {
         for _ in 0..16 {
             let mut events = Vec::new();
             core.take_events(&mut events);

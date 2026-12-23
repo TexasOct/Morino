@@ -1,8 +1,13 @@
 //! Sidebar unified search input and cross-workspace result projection.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 use nsh_core::prelude::*;
+use octarium_api::BackendId;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
@@ -16,7 +21,7 @@ use octarium_ui_kit::{
 use octarium_ui_surface::plugin::{GuardKind, GuardLease, SearchEntry};
 
 use super::{
-    model::{Row, Target},
+    model::{NavigatorTarget, Row},
     rows::directory_empty,
     tr,
 };
@@ -97,7 +102,7 @@ pub(super) fn search_bar(
 
     let input_ref = element_ref();
     let focus_seq = state.sidebar_search_focus_seq;
-    let last_focus_seq = std::cell::Cell::new(focus_seq.get_untracked());
+    let last_focus_seq = Cell::new(focus_seq.get_untracked());
     effect(move || {
         let next = focus_seq.get();
         if next != last_focus_seq.replace(next) {
@@ -121,7 +126,11 @@ pub(super) fn search_bar(
                 focused.set(false);
                 composing.set(false);
             })
-            .modern_type(typography::WORKSPACE),
+            .modern_type(typography::WORKSPACE)
+            .style_when(
+                move || compact.get(),
+                |s| s.modern_type(typography::MOBILE_UI),
+            ),
     );
 
     view()
@@ -132,21 +141,18 @@ pub(super) fn search_bar(
         .min_h(px(dimension::CONTROL_HEIGHT))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(|| px(style::mobile_touch_target()))
+                    .px(px(space::MD))
+                    .gap(px(space::SM + 2.0))
+            },
         )
         .px(px(space::SM))
-        .rounded(px(shape::PICKER_SEARCH))
+        .adaptive_rounded(shape::PICKER_SEARCH, shape::MOBILE_INPUT)
         .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .style_when(
-            move || focused.get(),
-            |s| s.border_color(style::selection_border()),
-        )
+        .style_when(move || focused.get(), |s| s.bg(style::focus_surface()))
         .child(
-            style::icon("search")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
+            style::adaptive_icon("search", dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
                 .flex_none()
                 .text_color(style::color(ColorRole::Muted))
                 .accessibility_elements_hidden(true),
@@ -160,7 +166,7 @@ pub(super) fn search_results(
     rows: Memo<Vec<Row>>,
     state: ShellState,
     copy: Locale,
-    on_pick_project: Rc<dyn Fn(ProjectId)>,
+    on_pick_project: Rc<dyn Fn(Option<BackendId>, ProjectId)>,
 ) -> AnyElement {
     let compact = state.compact;
     let workspace_matches = computed(move || {
@@ -181,6 +187,10 @@ pub(super) fn search_results(
         .flex_1()
         .min_w(px(0.0))
         .gap(px(space::XS))
+        .style_when(
+            move || compact.get(),
+            |s| s.gap(px(space::MOBILE_SECTION_GAP)),
+        )
         .child(when(
             move || no_matches.get(),
             move || {
@@ -203,6 +213,7 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
+                    .style_when(move || compact.get(), |s| s.gap(px(space::MOBILE_LIST_GAP)))
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupWorkspaces)
                     }))
@@ -222,11 +233,14 @@ pub(super) fn search_results(
                             let on_pick_project = on_pick_project.clone();
                             workspace_result_row(row, copy, compact, move || {
                                 match &captured.target {
-                                    Target::Project(id) => {
-                                        on_pick_project(id.clone());
+                                    NavigatorTarget::Project(id) => {
+                                        on_pick_project(
+                                            captured.service.as_ref().map(|s| s.backend.clone()),
+                                            id.clone(),
+                                        );
                                         query.set(String::new());
                                     }
-                                    Target::Workspace(_, key) => {
+                                    NavigatorTarget::Workspace(_, key) => {
                                         ws_state.select_workspace(key.clone());
                                         query.set(String::new());
                                     }
@@ -245,6 +259,7 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
+                    .style_when(move || compact.get(), |s| s.gap(px(space::MOBILE_LIST_GAP)))
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupSessions)
                     }))
@@ -290,7 +305,7 @@ fn workspace_result_row(
             let mut parts = Vec::new();
             if let Some(project) = &summary.project {
                 parts.push(project.clone());
-            } else if matches!(row.target, Target::Workspace(..))
+            } else if matches!(row.target, NavigatorTarget::Workspace(..))
                 && !summary.project_title.is_empty()
             {
                 parts.push(summary.project_title.clone());
@@ -314,8 +329,8 @@ fn workspace_result_row(
         })
     });
     let icon_name = row.with_untracked(|r| match r.target {
-        Target::Project(_) => "folder",
-        Target::Workspace(_, _) => "layers",
+        NavigatorTarget::Project(_) => "folder",
+        NavigatorTarget::Workspace(_, _) => "layers",
     });
 
     nsh_base::button()
@@ -325,16 +340,20 @@ fn workspace_result_row(
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::MOBILE_ROW_INSET_X))
+                    .py(px(space::MOBILE_ROW_INSET_Y))
+                    .gap(px(space::MOBILE_ROW_TEXT_GAP))
+                    .modern_type(typography::MOBILE_UI)
+            },
         )
         .flex_col()
         .items_start()
         .gap(px(2.0))
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
-        .rounded(px(shape::WORKSPACE_ROW))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
+        .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
@@ -354,11 +373,15 @@ fn workspace_result_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
+                .style_when(move || compact.get(), |s| s.gap(px(space::SM)))
                 .child(
-                    style::icon(icon_name)
-                        .size(px(dimension::COMPACT_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted)),
+                    style::adaptive_icon(
+                        icon_name,
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted)),
                 )
                 .child(
                     text(move || row.with(|r| r.title.clone()))
@@ -375,6 +398,10 @@ fn workspace_result_row(
                     .min_w(px(0.0))
                     .truncate()
                     .modern_type(typography::WORKSPACE_METADATA)
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.modern_type(typography::MOBILE_META),
+                    )
                     .text_color(style::color(ColorRole::Muted))
             },
         ))
@@ -395,16 +422,20 @@ fn session_result_row(
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::MOBILE_ROW_INSET_X))
+                    .py(px(space::MOBILE_ROW_INSET_Y))
+                    .gap(px(space::MOBILE_ROW_TEXT_GAP))
+                    .modern_type(typography::MOBILE_UI)
+            },
         )
         .flex_col()
         .items_start()
         .gap(px(2.0))
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
-        .rounded(px(shape::WORKSPACE_ROW))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
+        .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
@@ -424,15 +455,19 @@ fn session_result_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
+                .style_when(move || compact.get(), |s| s.gap(px(space::SM)))
                 .child(when(
                     move || has_status.get(),
                     move || view().flex_none().child(style::status_light(status)),
                 ))
                 .child(
-                    style::icon(icon_name)
-                        .size(px(dimension::COMPACT_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted)),
+                    style::adaptive_icon(
+                        icon_name,
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted)),
                 )
                 .child(
                     text(move || entry.get().title)
@@ -449,6 +484,10 @@ fn session_result_row(
                     .min_w(px(0.0))
                     .truncate()
                     .modern_type(typography::WORKSPACE_METADATA)
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.modern_type(typography::MOBILE_META),
+                    )
                     .text_color(style::color(ColorRole::Muted))
             },
         ))
@@ -456,7 +495,7 @@ fn session_result_row(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use octarium_api::{BackendId, ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
@@ -477,7 +516,7 @@ mod tests {
         worktree_path: &str,
     ) -> Row {
         let backend_id = BackendId::parse(backend).unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new(project_path)).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new(project_path)).unwrap();
         let key = WorkspaceKey {
             backend: backend_id.clone(),
             workspace: WorkspaceId::parse(ws_id).unwrap(),
@@ -488,7 +527,7 @@ mod tests {
                 epoch: 1,
             }),
             request: 1,
-            target: Target::Workspace(project, key),
+            target: NavigatorTarget::Workspace(project, key),
             occurrence: 0,
             title: ws_title.into(),
             diagnostic: None,

@@ -4,9 +4,13 @@
 //! Every call may block and runs on the editor's I/O thread, never the actor
 //! or UI thread. Draft recovery is not here: the editor consults the existing
 //! `FilesClientPersistence` before it asks for source text.
+use octarium_api::{BackendId, WorkspaceKey, files::SaveTarget};
 use octarium_domain::{
-    files::{EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest},
-    workspace::WorkspaceFileId,
+    files::{
+        EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest,
+        FileSaveTarget,
+    },
+    workspace::{WorkspaceFileId, WorkspaceId},
 };
 
 pub trait SourceFiles: Send + Sync {
@@ -29,8 +33,6 @@ pub trait SourceFiles: Send + Sync {
 
 use std::sync::Arc;
 
-use octarium_api::{WorkspaceKey, files::SaveTarget};
-use octarium_domain::files::FileSaveTarget;
 use octarium_ui_core::ipc::request::Requests;
 
 use crate::file_access::{AccessError, FileAccess, LoadedText};
@@ -47,15 +49,10 @@ pub struct CapturedSource {
 
 /// Register persisted identity lookup on the daemon selected by the host.
 pub fn register_file_identity(
-    backend: octarium_api::BackendId,
+    backend: BackendId,
     capture: impl Fn(&WorkspaceKey) -> Result<CapturedSource, String> + Send + Sync + 'static,
-) -> impl Fn(
-    &octarium_domain::workspace::WorkspaceId,
-    &WorkspaceFileId,
-) -> Result<WorkspaceFileId, String>
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(&WorkspaceId, &WorkspaceFileId) -> Result<WorkspaceFileId, String> + Send + Sync + 'static
+{
     move |workspace, file| {
         let key = WorkspaceKey {
             backend: backend.clone(),

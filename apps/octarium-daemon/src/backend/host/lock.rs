@@ -22,13 +22,12 @@ pub struct StoreLock {
 }
 
 impl StoreLock {
-    /// Takes the store lock without waiting. The parent directory is created
-    /// first because the metadata file may not exist on the first run.
-    pub fn acquire(metadata_path: &Path) -> Result<Self> {
-        let parent = metadata_path.parent().unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)
-            .with_context(|| format!("creating the metadata directory {}", parent.display()))?;
-        let path = parent.join(LOCK_FILE);
+    /// Takes the store lock without waiting. The store directory is created
+    /// first because it may not exist on the first run.
+    pub fn acquire(data_dir: &Path) -> Result<Self> {
+        fs::create_dir_all(data_dir)
+            .with_context(|| format!("creating the data directory {}", data_dir.display()))?;
+        let path = data_dir.join(LOCK_FILE);
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -53,7 +52,7 @@ impl StoreLock {
             bail!(
                 "another octarium-daemon already owns the store at {} ({error}); \
                  stop it before starting a second daemon",
-                metadata_path.display()
+                data_dir.display()
             );
         }
         let named = fs::symlink_metadata(&path)?;

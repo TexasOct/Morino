@@ -4,8 +4,9 @@ use std::{
     sync::Arc,
 };
 
-use octarium_protocol::ClientIdentity;
-use octarium_transport::{TransportError, connect_unix};
+use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_protocol::{ClientIdentity, Hello};
+use octarium_transport::{TransportError, UnixOutputConnector, connect_unix};
 
 use crate::ipc::{
     BusinessConnection, BusinessConnector, ClientControl, RemoteClient, RemoteError,
@@ -17,7 +18,7 @@ pub fn hello_for_socket(
     socket: &Path,
     client_name: &str,
     client_version: &str,
-) -> Result<octarium_protocol::Hello, RemoteError> {
+) -> Result<Hello, RemoteError> {
     let credential = octarium_bootstrap::read_token(socket).map_err(|error| {
         RemoteError::Unauthorized(format!(
             "cannot read the daemon token beside {}: {error}; start the daemon or remove a stale socket",
@@ -37,7 +38,7 @@ pub(crate) fn connect_local_at(
     let transport =
         connect_unix(socket).map_err(|e| RemoteError::Transport(TransportError::Io(e)))?;
     let hello = hello_for_socket(socket, &identity.name, &identity.version)?;
-    let output = Arc::new(octarium_transport::UnixOutputConnector::new(
+    let output = Arc::new(UnixOutputConnector::new(
         socket.to_path_buf(),
         hello.credential.clone().unwrap_or_default(),
     ));
@@ -45,8 +46,8 @@ pub(crate) fn connect_local_at(
     if let Some(expected) = expected_backend
         && client.server().backend_id != expected
     {
-        return Err(RemoteError::Operation(octarium_api::BackendError::new(
-            octarium_api::ErrorCode::WrongBackend,
+        return Err(RemoteError::Operation(BackendError::new(
+            ErrorCode::WrongBackend,
             format!(
                 "local endpoint {} is backend {}, expected {expected}",
                 socket.display(),
@@ -113,7 +114,7 @@ impl RemoteWorkspace {
     /// Acquire the exact registered identity using the local native adapter.
     pub fn open_key(
         socket: impl AsRef<Path>,
-        key: octarium_api::WorkspaceKey,
+        key: WorkspaceKey,
         identity: ClientIdentity,
     ) -> Result<Self, RemoteError> {
         Self::open_key_with_connector(

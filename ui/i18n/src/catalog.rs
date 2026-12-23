@@ -7,7 +7,7 @@ use octarium_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
 
 use super::{
-    diagnostics::{DiagnosticKind, Diagnostics},
+    diagnostics::{Diagnostic, DiagnosticKind, Diagnostics},
     message::{MessageId, UiText, UiValue},
 };
 
@@ -69,7 +69,7 @@ impl Catalog {
         }
     }
 
-    pub fn diagnostics(&self) -> &[super::diagnostics::Diagnostic] {
+    pub fn diagnostics(&self) -> &[Diagnostic] {
         self.diagnostics.entries()
     }
 

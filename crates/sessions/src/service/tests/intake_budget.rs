@@ -1,10 +1,14 @@
 //! Exact intake receipts paired with the Sessions UI projection successors.
-use std::time::Instant;
+use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use super::*;
+use octarium_agent_protocol::{AgentEnvelope, AgentObservation};
+use octarium_domain::DiagnosticOrigin;
+use octarium_pi::protocol::{DecodedRecord, PiEvent};
+
+use super::{super::DrainResult, *};
 use crate::service::EVENT_QUOTA;
 
-fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::AtomicUsize>) {
+fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<AtomicUsize>) {
     let id = SessionId::new("budget");
     h.open(&id.0);
     let generation = h.run_start(&id);
@@ -12,28 +16,26 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
     h.run_jobs();
     h.service.drain(Duration::from_secs(1));
     assert!(h.service.take_events().is_empty());
-    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wakes = Arc::new(AtomicUsize::new(0));
     let counter = wakes.clone();
     h.service.set_worker_wake(Arc::new(move || {
         counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }));
     let events: Vec<_> = (0..total)
         .map(|index| RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: id.clone(),
             generation,
-            kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(
-                crate::pi::protocol::PiEvent::Diagnostic {
-                    message: format!("batch {index}"),
-                    origin: crate::domain::DiagnosticOrigin::Unspecified,
-                },
-            ))),
+            kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::Diagnostic {
+                message: format!("batch {index}"),
+                origin: DiagnosticOrigin::Unspecified,
+            }))),
         })
         .collect();
     let expected = events
         .iter()
         .cloned()
-        .map(octarium_agent_protocol::AgentEnvelope::from)
+        .map(AgentEnvelope::from)
         .map(|event| format!("{event:?}"))
         .collect();
     h.service.test_runtime().lock().unwrap().queue_poll(events);
@@ -43,7 +45,7 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
     (expected, wakes)
 }
 
-fn first(h: &mut Harness) -> super::super::DrainResult {
+fn first(h: &mut Harness) -> DrainResult {
     let start = Instant::now();
     let mut reads = 0;
     h.service.drain_with_clock(Duration::from_millis(4), || {

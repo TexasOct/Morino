@@ -3,6 +3,7 @@
 //! Queries never fabricate a result: a retained history error, a superseded cursor and a missing
 //! runtime each map onto their typed API refusal.
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, ErrorCode,
     identity::{SessionKey, WorkspaceKey},
@@ -11,9 +12,8 @@ use octarium_api::{
 };
 
 use crate::backend::LocalBackendWorker;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     // ---- Queries ----------------------------------------------------------
 
     pub(in crate::backend) fn discover_sessions(

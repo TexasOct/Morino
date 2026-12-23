@@ -6,9 +6,10 @@
 use std::{collections::HashMap, fmt, io, path::PathBuf};
 
 use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
+use octarium_bootstrap::remote::{RemoteEndpoint, ServerPin};
 use serde::{Deserialize, Serialize};
 
-use crate::ClientControl;
+use crate::{ClientControl, RemoteError, management::LocalProfile};
 
 pub(crate) mod credentials;
 pub(crate) mod dial;
@@ -78,7 +79,7 @@ impl ProfileEndpoint {
             }
             "tcp" | "morino" => {
                 let (host, port) = parse_host_port(rest)?;
-                let remote = octarium_bootstrap::remote::RemoteEndpoint::new(&host, port)
+                let remote = RemoteEndpoint::new(&host, port)
                     .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
                 Ok(Self::Url {
                     url: format!("{scheme}://{}", remote.authority()),
@@ -144,7 +145,7 @@ impl ProfileEndpoint {
             } => {
                 validate_remote_host(host, *port)?;
                 if let Some(pin) = server_pin {
-                    octarium_bootstrap::remote::ServerPin::from_hex(pin)
+                    ServerPin::from_hex(pin)
                         .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
                 }
             }
@@ -185,7 +186,7 @@ fn validate_remote_host(host: &str, port: u16) -> Result<(), ProfileError> {
             "remote host must be a host name or IP, not a URL or credential",
         ));
     }
-    octarium_bootstrap::remote::RemoteEndpoint::new(host, port)
+    RemoteEndpoint::new(host, port)
         .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
     Ok(())
 }
@@ -330,7 +331,7 @@ pub enum ProfileError {
     Unsupported,
     WrongBackend,
     DuplicateBackend,
-    Connection(crate::RemoteError),
+    Connection(RemoteError),
 }
 impl fmt::Display for ProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -392,10 +393,7 @@ impl ProfileStore {
     }
     /// Resolve only a previously verified registration. `check` must establish
     /// and persist first trust before a profile may become a desktop authority.
-    pub fn local_profile(
-        &self,
-        id: &ProfileId,
-    ) -> Result<crate::management::LocalProfile, ProfileError> {
+    pub fn local_profile(&self, id: &ProfileId) -> Result<LocalProfile, ProfileError> {
         let catalog = self.load()?;
         let record = catalog.get(id).ok_or(ProfileError::NotFound)?;
         let ProfileEndpoint::Unix { socket } = &record.configuration.endpoint else {
@@ -407,7 +405,7 @@ impl ProfileStore {
             .ok_or(ProfileError::Invalid(
                 "registration has not been verified; run daemons check ID first",
             ))?;
-        Ok(crate::management::LocalProfile::attach(socket).with_expected_backend(backend.as_str()))
+        Ok(LocalProfile::attach(socket).with_expected_backend(backend.as_str()))
     }
     pub fn edit(
         &self,

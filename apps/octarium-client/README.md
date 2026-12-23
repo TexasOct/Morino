@@ -18,7 +18,7 @@ crate; its graph excludes the backend execution crates.
 | [`composition/`](src/composition.rs) | L5 plugin-catalog installation (`plugins.rs`), connection draft service adapters (`services.rs`), and business-agnostic `RpcRouter` + `WorkspaceRequestLane` bridge (`daemon_bridge.rs`) |
 | [`persistence/`](src/persistence.rs) | client-local bootstrap and persistence: Schema V2 `SurfaceLayoutStore` (`layout.rs`) and local preferences/syntax/draft adapters (`preferences.rs`) |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
-| `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
+| `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), `observe.surface`/`surface.mutate.v1` (`surface.rs`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
 | `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection.rs`) over [`octarium-ui-core`](../../ui/core/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
@@ -47,10 +47,12 @@ crate; its graph excludes the backend execution crates.
   mobile client can attach to an endpoint but never starts, supervises or stops a daemon. Every
   process-lifecycle path (`managed_profile_from_environment`, the managed connector, the tray and
   quit flow) is desktop-only, and `management.rs` keeps only the attach-only types.
-- The iOS shell starts into the style preview: no endpoint is configured on the device, so the
-  sidebar, pages, settings and composer render from local state. `MORINO_IOS_OFFLINE_PREVIEW=0`
-  dials the attach-only profile instead, and `MORINO_IOS_PREVIEW_DRAFT=1` opens a local draft on
-  launch for composer screenshots. The AppKit native editor is macOS-only; the iOS composer is
+- Simulator iOS builds start into the style preview so the sidebar, pages, settings and composer
+  render from local state (`MORINO_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead).
+  Physical iOS builds start in online attach mode so launches from the home screen can pair and
+  connect to remote daemons (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into offline preview).
+  `MORINO_IOS_PREVIEW_DRAFT=1` opens a local draft on launch for composer screenshots. The AppKit
+  native editor is macOS-only; the iOS composer is
   NSH's own multiline input behind the same adoption binding (`octarium-ui-sessions`
   `composer/view/source_editor.rs`).
 

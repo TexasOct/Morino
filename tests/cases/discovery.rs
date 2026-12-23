@@ -1,33 +1,49 @@
 //! Discovery and observation use one real daemon connection throughout.
+use std::{
+    num::NonZeroU64,
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle, RequestPoll, SessionKey,
+    WorkspaceKey,
+    commands::PromptMode,
+    observe::summary::{Activity, reduce_activity},
+    snapshots::ViewportSource,
+};
+use octarium_client::{
+    LocalDaemon, MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteWorkspace,
+    service_tests::{ClientDraftPersistenceHost, Connection, SessionDetail},
+};
 use octarium_protocol::ClientIdentity;
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
-
-use std::{thread, time::Duration};
-
-use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle};
-use octarium_client::service_tests::{ClientDraftPersistenceHost, Connection, SessionDetail};
-use octarium_client::{LocalDaemon, MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteWorkspace};
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_core::ipc::async_runtime;
+use octarium_ui_sessions::runtime::SessionsHandle;
+use octarium_wire::{
+    catalog::WireWorkspaceDefinition,
+    ids::{WirePath, WireWorkspaceKey},
+    lifecycle::WireSubscriptionResource,
+    observe::{OPERATION_VERIFY_VIEWPORT_SOURCE, WireVerifyViewportSource},
+};
 
 fn assert_background_activity_row(
     snapshot: octarium_ui_workspace::snapshot::Snapshot,
-    key: &octarium_api::WorkspaceKey,
+    key: &WorkspaceKey,
 ) {
     let activity = snapshot
         .member_activity
         .get(key)
         .expect("background workspace in activity snapshot");
     assert!(
-        activity.running > 0
-            || activity.activity == octarium_api::observe::summary::Activity::Active,
+        activity.running > 0 || activity.activity == Activity::Active,
         "a live turn keeps the workspace active whether it streams or waits"
     );
 }
 
 #[test]
 fn unix_daemon_browser_links_sync_and_survive_restart() {
-    use octarium_api::workspace::BrowserLinksAction as Action;
+    use octarium_api::workspace::BrowserLinksAction;
     use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 
     let dir = tempfile::Builder::new()
@@ -41,8 +57,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     let start = || {
         SpawnedDaemon::from_local(
             LocalDaemon::start_with_environment(
-                std::env::var_os("MORINO_TEST_DAEMON")
-                    .expect("use scripts/test_client_daemon.py"),
+                std::env::var_os("MORINO_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
                 &socket,
                 root.join("data"),
                 None,
@@ -83,18 +98,18 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     let call = |lane: &RemoteWorkspace, action| {
         async_runtime::block_on(async move {
             tokio::time::timeout(
-                std::time::Duration::from_secs(8),
+                Duration::from_secs(8),
                 octarium_ui_browser::ipc::browser_links(lane.requests(), lane.key(), action),
             )
             .await
             .unwrap()
         })
     };
-    assert!(call(&b, Action::List).unwrap().is_empty());
+    assert!(call(&b, BrowserLinksAction::List).unwrap().is_empty());
     let id = BrowserTabId::new();
     let shared = call(
         &a,
-        Action::Share {
+        BrowserLinksAction::Share {
             id: id.clone(),
             expected_revision: None,
             url: BrowserUrl::parse("https://example.com/docs?token=private#draft").unwrap(),
@@ -103,7 +118,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     .unwrap();
     assert_eq!(shared.len(), 1);
     assert_eq!(shared[0].url.as_str(), "https://example.com/docs");
-    assert_eq!(call(&b, Action::List).unwrap(), shared);
+    assert_eq!(call(&b, BrowserLinksAction::List).unwrap(), shared);
 
     let before = a.daemon_service_id().unwrap();
     drop((a, b));
@@ -113,24 +128,24 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     let after = a.daemon_service_id().unwrap();
     assert_eq!(before.backend, after.backend);
     assert_ne!(before.epoch, after.epoch);
-    assert_eq!(call(&b, Action::List).unwrap(), shared);
+    assert_eq!(call(&b, BrowserLinksAction::List).unwrap(), shared);
 
     let revision = shared[0].revision;
     assert!(
         call(
             &b,
-            Action::Remove {
+            BrowserLinksAction::Remove {
                 id: id.clone(),
                 expected_revision: revision - 1
             }
         )
         .is_err()
     );
-    assert_eq!(call(&a, Action::List).unwrap(), shared);
+    assert_eq!(call(&a, BrowserLinksAction::List).unwrap(), shared);
     assert!(
         call(
             &b,
-            Action::Remove {
+            BrowserLinksAction::Remove {
                 id,
                 expected_revision: revision
             }
@@ -138,20 +153,20 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
         .unwrap()
         .is_empty()
     );
-    assert!(call(&a, Action::List).unwrap().is_empty());
+    assert!(call(&a, BrowserLinksAction::List).unwrap().is_empty());
 }
 
 #[track_caller]
 fn complete<T: Clone>(request: RequestHandle<T>) -> T {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match request.try_poll() {
-            Ok(octarium_api::RequestPoll::Ready(result)) => return result.unwrap(),
-            Ok(octarium_api::RequestPoll::Pending) => {}
+            Ok(RequestPoll::Ready(result)) => return result.unwrap(),
+            Ok(RequestPoll::Pending) => {}
             // The receipt mutex can be held by its original completion worker.
             // Observe the SAME receipt again; never resubmit the operation or
             // retry a terminal Ready(Err(Busy)) result.
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+            Err(error) if error.code == ErrorCode::Busy => {}
             Err(error) => panic!("original receipt observation failed: {error}"),
         }
         assert!(std::time::Instant::now() < deadline, "request deadline");
@@ -170,15 +185,10 @@ fn unix_daemon_reports_running_session_in_background_workspace_sidebar() {
 }
 
 fn background_activity(streaming: bool) {
-    use octarium_api::{
-        commands::PromptMode,
-        observe::summary::{Activity, reduce_activity},
-    };
+    use octarium_ui_workspace::workspace::Members;
     use octarium_wire::catalog::{
         OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult,
     };
-
-    use octarium_ui_workspace::workspace::Members;
 
     let directory = tempfile::Builder::new()
         .prefix("members-")
@@ -237,7 +247,7 @@ fn background_activity(streaming: bool) {
         .register_members(&control.daemon_service_id().unwrap())
         .unwrap();
     let wait_for_activity = |members: &mut Members, wanted| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(inventory) = members.poll().expect("live member subscription")
                 && let Some(row) = inventory.workspaces.iter().find(|row| row.workspace == key)
@@ -320,7 +330,7 @@ fn background_activity(streaming: bool) {
         )
         .unwrap();
     let wait_model = |predicate: &dyn Fn(&octarium_ui_workspace::snapshot::Snapshot) -> bool| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if let Some(model) = window.take() {
                 assert!(model.error.is_none(), "worker failed: {:?}", model.error);
@@ -337,10 +347,8 @@ fn background_activity(streaming: bool) {
     };
     wait_model(&|model| model.connected && model.workspaces.iter().any(|row| row.key == key));
     let a = window.select(key.clone()).unwrap();
-    let sessions = window
-        .feature::<octarium_ui_sessions::runtime::SessionsHandle>()
-        .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let sessions = window.feature::<SessionsHandle>().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let scoped = sessions.take_for_snapshot();
         if scoped.scope.request == a && scoped.value.sessions.iter().any(|row| row.key == session) {
@@ -417,8 +425,6 @@ fn background_activity(streaming: bool) {
 /// The exact detail readers share one socket and source hub, not one cursor.
 #[test]
 fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
-    use std::{num::NonZeroU64, time::Instant};
-
     use octarium_api::observe::{CloseReason, ResyncReason, Status};
 
     fn wait_for(detail: &mut SessionDetail, wanted: Option<&str>) {
@@ -500,7 +506,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
     let a_key = create();
     let b_key = create();
     let limit = NonZeroU64::new(3).unwrap();
-    let rename = |key: &octarium_api::SessionKey, name: &str| {
+    let rename = |key: &SessionKey, name: &str| {
         complete(
             backend
                 .command(Command::SetSessionTitle {
@@ -598,16 +604,15 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
             .verify_viewport_source(&a_key, &original_a_source)
             .unwrap()
     );
-    let check = |key: &octarium_api::SessionKey,
-                 source: &octarium_api::snapshots::ViewportSource| {
-        serde_json::to_value(octarium_wire::observe::WireVerifyViewportSource {
+    let check = |key: &SessionKey, source: &ViewportSource| {
+        serde_json::to_value(WireVerifyViewportSource {
             session: key.into(),
             service: (&source.service).into(),
             publication: source.publication,
         })
         .unwrap()
     };
-    let operation = octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE;
+    let operation = OPERATION_VERIFY_VIEWPORT_SOURCE;
     let request = lane.reserve_request().unwrap();
     let args = check(&a_key, &latest_a_source);
     assert!(
@@ -686,9 +691,6 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
 
 #[test]
 fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
-    use std::time::Instant;
-
-    use octarium_api::commands::PromptMode;
     use octarium_domain::session::{message::ContentBlock, projection::StreamingBlock};
     use octarium_wire::lifecycle::WireSubscribeResult;
 
@@ -760,7 +762,7 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
             .unwrap(),
     );
     let mut detail = workspace
-        .observe_session_detail(key.clone(), std::num::NonZeroU64::new(300).unwrap())
+        .observe_session_detail(key.clone(), NonZeroU64::new(300).unwrap())
         .unwrap();
     complete(
         backend
@@ -897,7 +899,7 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
             panic!("discovered commands")
         };
         assert!(commands.is_empty());
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let cached = backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
             if cached
@@ -942,13 +944,11 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
     assert!(workspace.invalidation().is_none());
 }
 
-fn all_subscription_resources(
-    workspace: &octarium_wire::ids::WireWorkspaceKey,
-) -> Vec<octarium_wire::lifecycle::WireSubscriptionResource> {
+fn all_subscription_resources(workspace: &WireWorkspaceKey) -> Vec<WireSubscriptionResource> {
     vec![
-        octarium_wire::lifecycle::WireSubscriptionResource::Registry,
-        octarium_wire::lifecycle::WireSubscriptionResource::TerminalAgents,
-        octarium_wire::lifecycle::WireSubscriptionResource::QueueRecoveries,
-        octarium_wire::lifecycle::WireSubscriptionResource::Workspace(workspace.clone()),
+        WireSubscriptionResource::Registry,
+        WireSubscriptionResource::TerminalAgents,
+        WireSubscriptionResource::QueueRecoveries,
+        WireSubscriptionResource::Workspace(workspace.clone()),
     ]
 }

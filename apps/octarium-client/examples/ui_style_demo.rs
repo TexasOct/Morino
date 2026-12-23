@@ -9,6 +9,8 @@
 //! is created. Everything lives in an isolated temporary directory and is
 //! removed when the client window exits.
 use std::{
+    error::Error,
+    fs::Permissions,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread,
@@ -17,9 +19,7 @@ use std::{
 
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
-    RequestPoll,
-    commands::PromptMode,
-    snapshots::SessionSnapshot,
+    RequestPoll, SessionKey, commands::PromptMode, snapshots::SessionSnapshot,
 };
 use octarium_client::{ClientControl, LocalDaemon, RemoteWorkspace};
 use octarium_protocol::ClientIdentity;
@@ -68,7 +68,7 @@ fn query(backend: &BackendHandle, query: Query) -> QueryResult {
     }
 }
 
-fn snapshot(backend: &BackendHandle, session: &octarium_api::SessionKey) -> SessionSnapshot {
+fn snapshot(backend: &BackendHandle, session: &SessionKey) -> SessionSnapshot {
     let QueryResult::Session(snapshot) = query(
         backend,
         Query::Session {
@@ -82,7 +82,7 @@ fn snapshot(backend: &BackendHandle, session: &octarium_api::SessionKey) -> Sess
 
 fn wait_for(
     backend: &BackendHandle,
-    session: &octarium_api::SessionKey,
+    session: &SessionKey,
     predicate: impl Fn(&SessionSnapshot) -> bool,
 ) -> SessionSnapshot {
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -118,7 +118,7 @@ fn main() {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run() -> Result<(), Box<dyn Error>> {
     if std::env::args().any(|argument| argument == "--dialogs") {
         return run_dialogs();
     }
@@ -149,7 +149,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             demo_app_server.display()
         ),
     )?;
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700))?;
     let daemon_bin = binary("morino-daemon");
     let client_bin = binary("morino");
     let home = directory.path().to_string_lossy().into_owned();
@@ -186,7 +186,7 @@ fn seed_and_launch(
     directory: &Path,
     home: &str,
     serve_only: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn Error>> {
     let control: &ClientControl = daemon.control();
     control.register_project(root, "UI 样式演示", None)?;
     control.select_project_agent(root, "codex")?;
@@ -254,13 +254,12 @@ fn seed_and_launch(
                 else {
                     return false;
                 };
-                message.role == MessageRole::User
-                    && message.blocks.iter().any(|block| {
-                        matches!(
-                            block,
-                            ContentBlock::Text(text) if text == "当前回合进行中：可在队列上试验立即插队发送"
-                        )
-                    })
+                message.role == MessageRole::User && message.blocks.iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Text(text) if text == "当前回合进行中：可在队列上试验立即插队发送"
+                )
+            })
             })
     });
     for text in [
@@ -320,7 +319,7 @@ fn seed_and_launch(
     Ok(())
 }
 
-fn run_dialogs() -> Result<(), Box<dyn std::error::Error>> {
+fn run_dialogs() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::Builder::new()
         .prefix("morino-dialogs-demo-")
         .tempdir_in("/tmp")?;
@@ -338,10 +337,7 @@ fn run_dialogs() -> Result<(), Box<dyn std::error::Error>> {
         None,
         "ui-dialogs-demo-seed",
         "0.1",
-        &[
-            ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
-            ("HOME", &home),
-        ],
+        &[("MORINO_DAEMON_FIXTURE_AGENT", "1"), ("HOME", &home)],
     )?;
     let result = seed_dialogs_and_launch(
         &daemon,
@@ -364,7 +360,7 @@ fn seed_dialogs_and_launch(
     directory: &Path,
     home: &str,
     serve_only: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn Error>> {
     let control: &ClientControl = daemon.control();
     control.register_project(root, "UI 对话框演示", None)?;
     control.select_project_agent(root, "fixture")?;

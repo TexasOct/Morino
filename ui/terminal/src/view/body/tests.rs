@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::SystemTime,
 };
 
 use nsh_core::{
@@ -16,7 +19,7 @@ use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 use super::{actions::*, *};
 use crate::{
     controller::{TerminalController, TerminalScope},
-    pty::{Pty, PtyOpen},
+    pty::{Pty, PtyOpen, PtyRead, PtyStatus},
     runtime::TerminalSize,
     view::page::TerminalPageCopy,
 };
@@ -255,7 +258,7 @@ fn RemovePollingLeafFixture() -> impl IntoElement {
 
 #[test]
 fn unmount_cancels_terminal_polling_without_closing_the_pty() {
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
     let (leaf, gate) = running_leaf();
     let controller = leaf.controller.clone();
@@ -546,14 +549,14 @@ fn external_confirmation_preserves_composition_generation_and_retirement_guards(
 // A real worker/runtime, but an in-memory PTY. No daemon, process, or GUI.
 #[derive(Default)]
 struct CloseGate {
-    result: std::sync::Mutex<Option<Result<(), String>>>,
-    wake: std::sync::Condvar,
+    result: Mutex<Option<Result<(), String>>>,
+    wake: Condvar,
     calls: AtomicUsize,
-    output: std::sync::Mutex<Vec<u8>>,
-    writes: std::sync::Mutex<Vec<Vec<u8>>>,
-    write_failure: std::sync::Mutex<Option<String>>,
-    writing: std::sync::atomic::AtomicBool,
-    write_blocked: std::sync::Mutex<bool>,
+    output: Mutex<Vec<u8>>,
+    writes: Mutex<Vec<Vec<u8>>>,
+    write_failure: Mutex<Option<String>>,
+    writing: AtomicBool,
+    write_blocked: Mutex<bool>,
 }
 impl CloseGate {
     fn release(&self, result: Result<(), String>) {
@@ -569,15 +572,15 @@ impl Pty for GatedPty {
     fn mapped_cursor(&self) -> u64 {
         0
     }
-    fn read(&self, cursor: u64) -> Result<crate::pty::PtyRead, String> {
+    fn read(&self, cursor: u64) -> Result<PtyRead, String> {
         let bytes: Vec<u8> = self.0.output.lock().unwrap().drain(..).collect();
         let next = cursor + bytes.len() as u64;
-        Ok(crate::pty::PtyRead {
+        Ok(PtyRead {
             bytes,
             next,
             gap: false,
             replay_prelude: vec![],
-            status: crate::pty::PtyStatus::Running,
+            status: PtyStatus::Running,
             program_status: None,
             agent: None,
         })
@@ -1098,8 +1101,9 @@ fn idle_hide_show_and_fast_toggle_force_fresh_frame_without_input_or_new_bytes()
 
 #[test]
 fn local_clear_keeps_pty_modes_and_output_without_writing_to_the_pty() {
-    use crate::controller::OperationId;
     use alacritty_terminal::term::TermMode;
+
+    use crate::controller::OperationId;
 
     let (leaf, gate) = running_leaf();
     let controller = &leaf.controller;
@@ -1692,8 +1696,9 @@ fn retiring_owner_detaches_without_close_and_old_callbacks_cannot_reenter() {
 
 #[test]
 fn returning_from_settings_only_restores_the_selected_grid_once() {
-    use crate::view::TerminalFocus;
     use nsh_core::element::JsEvent;
+
+    use crate::view::PanelFocus;
     thread_local! {
         static SHOW: Cell<bool> = const { Cell::new(true) };
         static ENTERED: Cell<usize> = const { Cell::new(0) };
@@ -1705,7 +1710,7 @@ fn returning_from_settings_only_restores_the_selected_grid_once() {
         cleanup(move || t.cancel());
         let pane = |selected: bool| {
             let (leaf, _gate) = running_leaf();
-            let target = TerminalFocus::new(move || visible.get() && selected);
+            let target = PanelFocus::new(move || visible.get() && selected);
             let leaf = leaf
                 .with_visibility(move || visible.get())
                 .with_focus(target.clone());
@@ -1726,7 +1731,7 @@ fn returning_from_settings_only_restores_the_selected_grid_once() {
             .child(pane(true))
     }
     let mut requests = Vec::new();
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
     let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(800.), px(400.)));
     core.set_components(nsh_base::registry());

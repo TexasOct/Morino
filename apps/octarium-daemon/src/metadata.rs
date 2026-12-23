@@ -1,6 +1,7 @@
 //! Best-effort process-start display metadata, never backend identity.
 //! gethostname(3) may omit its NUL on truncation; never publish that prefix.
 
+use octarium_protocol::ServerIdentity;
 pub(super) fn hostname() -> Option<String> {
     let mut bytes = [0_u8; 256];
     // SAFETY: the buffer is writable for exactly the supplied byte length.
@@ -14,7 +15,7 @@ fn decode_hostname(result: libc::c_int, bytes: &[u8]) -> Option<String> {
     }
     let end = bytes.iter().position(|byte| *byte == 0)?;
     let name = std::str::from_utf8(&bytes[..end]).ok()?.to_owned();
-    octarium_protocol::ServerIdentity::validate_hostname(&name).ok()?;
+    ServerIdentity::validate_hostname(&name).ok()?;
     Some(name)
 }
 

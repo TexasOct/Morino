@@ -1,10 +1,16 @@
 //! Sidebar facts from the authorized membership stream; not session detail.
-use std::{collections::HashSet, num::NonZeroU64};
+use std::{
+    collections::{HashMap, HashSet},
+    num::NonZeroU64,
+};
 
 use serde::{Deserialize, Serialize};
 
 use super::ObservationError;
-use crate::identity::{BackendId, SessionKey, WorkspaceKey, is_durable_session_id};
+use crate::{
+    events::Bootstrap,
+    identity::{BackendId, SessionKey, WorkspaceKey, is_durable_session_id},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,8 +71,7 @@ pub enum ResidentChange {
     Withdraw(SessionKey),
 }
 
-pub type ResidentSubscription =
-    crate::events::Bootstrap<std::collections::HashMap<SessionKey, MemberSummary>, ResidentChange>;
+pub type ResidentSubscription = Bootstrap<HashMap<SessionKey, MemberSummary>, ResidentChange>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceMembers {

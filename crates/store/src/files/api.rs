@@ -10,13 +10,13 @@ use std::{collections::HashMap, sync::Mutex};
 
 use octarium_api::{
     error::{BackendError, ErrorCode},
-    files::{
-        DirectoryEntry, EditableText as ApiEditableText, Preview, SaveTarget, WorkspaceFileMatch,
-    },
-    identity::{FileKey, WorkspaceKey},
+    files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch},
+    identity::{FileKey, ResourceKey, WorkspaceKey},
 };
-use octarium_domain::files::{FileFingerprint as ApiFingerprint, FileOperationError};
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{
+    files::{FileFingerprint, FileOperationError},
+    workspace::WorkspaceFileId,
+};
 use octarium_sync::PoisonExt;
 
 use super::service::{PreviewState, WorkspaceError, WorkspaceService};
@@ -165,15 +165,13 @@ impl FileServiceAdapter {
             | PreviewState::Denied { .. }
             | PreviewState::Unreadable { .. } => {
                 let mut error = BackendError::new(ErrorCode::ReadFailed, "file is not previewable");
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::File(
-                    key.clone(),
-                )));
+                error.resource = Some(Box::new(ResourceKey::File(key.clone())));
                 return Err(error);
             }
         })
     }
 
-    pub fn load(&self, key: &FileKey, generation: u64) -> Result<ApiEditableText, BackendError> {
+    pub fn load(&self, key: &FileKey, generation: u64) -> Result<EditableText, BackendError> {
         self.validate(&key.workspace)?;
         let loaded = self
             .service
@@ -185,7 +183,7 @@ impl FileServiceAdapter {
                 "file generation changed before load completed",
             ));
         }
-        Ok(ApiEditableText {
+        Ok(EditableText {
             file: self.key(&loaded.file_id),
             text: loaded.text,
             fingerprint: loaded.fingerprint,
@@ -194,7 +192,7 @@ impl FileServiceAdapter {
         })
     }
 
-    pub fn stat(&self, key: &FileKey, generation: u64) -> Result<ApiFingerprint, BackendError> {
+    pub fn stat(&self, key: &FileKey, generation: u64) -> Result<FileFingerprint, BackendError> {
         self.validate(&key.workspace)?;
         if generation != self.generation_of(&key.file) {
             return Err(BackendError::new(
@@ -215,7 +213,7 @@ impl FileServiceAdapter {
         generation: u64,
         text: &str,
         target: &SaveTarget,
-    ) -> Result<ApiFingerprint, BackendError> {
+    ) -> Result<FileFingerprint, BackendError> {
         self.validate(&key.workspace)?;
         if generation != self.generation_of(&key.file) {
             return Err(BackendError::new(
@@ -253,9 +251,7 @@ pub fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> B
         WorkspaceError::Unreadable(reason) => (ErrorCode::ReadFailed, reason),
     };
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
-        workspace.clone(),
-    )));
+    error.resource = Some(Box::new(ResourceKey::Workspace(workspace.clone())));
     error
 }
 
@@ -312,9 +308,7 @@ pub fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> Ba
             BackendError::new(ErrorCode::WriteFailed, reason)
         }
     };
-    mapped.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
-        workspace.clone(),
-    )));
+    mapped.resource = Some(Box::new(ResourceKey::Workspace(workspace.clone())));
     mapped
 }
 
@@ -322,12 +316,12 @@ pub fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> Ba
 mod tests {
     //! Isolated tests for the contained file API adapter.
 
-    use std::fs;
+    use std::{fs, path::Path};
 
     use octarium_api::{
         BackendId,
         error::ErrorCode,
-        files::SaveTarget,
+        files::{Preview, SaveTarget},
         identity::{FileKey, WorkspaceKey},
     };
     use octarium_domain::{
@@ -339,7 +333,7 @@ mod tests {
     use super::FileServiceAdapter;
     use crate::files::service::WorkspaceService;
 
-    fn adapter(root: &std::path::Path) -> (FileServiceAdapter, WorkspaceKey) {
+    fn adapter(root: &Path) -> (FileServiceAdapter, WorkspaceKey) {
         let workspace_id = WorkspaceId::parse("ws-one").unwrap();
         let service = WorkspaceService::for_workspace(root, workspace_id.clone()).unwrap();
         let key = WorkspaceKey {
@@ -399,15 +393,15 @@ mod tests {
         };
         assert!(matches!(
             adapter.preview(&key("text.txt")).unwrap(),
-            octarium_api::files::Preview::Text { .. }
+            Preview::Text { .. }
         ));
         assert!(matches!(
             adapter.preview(&key("binary.bin")).unwrap(),
-            octarium_api::files::Preview::Binary { .. }
+            Preview::Binary { .. }
         ));
         assert!(matches!(
             adapter.preview(&key("large.txt")).unwrap(),
-            octarium_api::files::Preview::Oversized { .. }
+            Preview::Oversized { .. }
         ));
         let missing = adapter.preview(&key("missing.txt")).unwrap_err();
         assert_eq!(missing.code, ErrorCode::ReadFailed);

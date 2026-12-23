@@ -1,4 +1,6 @@
 //! Source-byte heading destinations; native scrolling remains the host's.
+use std::collections::HashMap;
+
 use super::{Node, inline_label};
 
 pub fn decode_fragment(fragment: &str) -> Option<String> {
@@ -17,8 +19,8 @@ pub fn decode_fragment(fragment: &str) -> Option<String> {
     (!decoded.chars().any(char::is_control)).then_some(decoded)
 }
 
-pub fn destinations(source: &str) -> std::collections::HashMap<String, usize> {
-    fn collect(node: &Node, out: &mut std::collections::HashMap<String, usize>) {
+pub fn destinations(source: &str) -> HashMap<String, usize> {
+    fn collect(node: &Node, out: &mut HashMap<String, usize>) {
         if let Node::Heading(_) = node {
             let slug = inline_label(node)
                 .to_lowercase()
@@ -52,7 +54,7 @@ pub fn destinations(source: &str) -> std::collections::HashMap<String, usize> {
             }
         }
     }
-    let mut out = std::collections::HashMap::new();
+    let mut out = HashMap::new();
     if let Ok(root) = ::markdown::to_mdast(source, &::markdown::ParseOptions::gfm()) {
         collect(&root, &mut out);
     }

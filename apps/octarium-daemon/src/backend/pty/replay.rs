@@ -25,7 +25,7 @@ struct Protocol {
     dcs: bool,
 }
 
-fn sanitize_title(raw: &str) -> String {
+pub(super) fn sanitize_title(raw: &str) -> String {
     let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
     let trimmed = cleaned.trim();
     if trimmed.len() <= MAX_TITLE_BYTES {

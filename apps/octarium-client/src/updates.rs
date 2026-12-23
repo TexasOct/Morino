@@ -1,4 +1,6 @@
 //! App self-update service powered by `nsh-updater`.
+#[cfg(target_os = "ios")]
+use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::{
     fs::{self, File},
@@ -9,8 +11,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-#[cfg(target_os = "ios")]
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use semver::Version;
@@ -63,6 +63,12 @@ pub(crate) enum CheckError {
     Storage,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Status {
     Disabled,
@@ -70,7 +76,7 @@ pub(crate) enum Status {
     Checking,
     UpToDate,
     Available(Candidate),
-    Downloading(Candidate),
+    Downloading(Candidate, DownloadProgress),
     Ready(Candidate),
     #[allow(dead_code)]
     Opening(Candidate),
@@ -89,15 +95,22 @@ pub(crate) struct Snapshot {
 #[cfg(target_os = "macos")]
 type TransportFetch = dyn Fn(&str, usize) -> Result<Vec<u8>, CheckError> + Send + Sync;
 #[cfg(target_os = "macos")]
-type ArchiveDownload =
-    dyn Fn(&str, &Path, &str, Option<u64>, &AtomicBool) -> Result<(), transport::DownloadError>
-        + Send
-        + Sync;
+type ProgressSink<'a> = &'a (dyn Fn(DownloadProgress) + Sync);
 #[cfg(target_os = "macos")]
-type PatchFetch =
-    dyn Fn(&str, &str, u64, &AtomicBool) -> Result<Vec<u8>, transport::DownloadError>
-        + Send
-        + Sync;
+type ArchiveDownload = dyn Fn(
+        &str,
+        &Path,
+        &str,
+        Option<u64>,
+        &AtomicBool,
+        ProgressSink<'_>,
+    ) -> Result<(), transport::DownloadError>
+    + Send
+    + Sync;
+#[cfg(target_os = "macos")]
+type PatchFetch = dyn Fn(&str, &str, u64, &AtomicBool, ProgressSink<'_>) -> Result<Vec<u8>, transport::DownloadError>
+    + Send
+    + Sync;
 
 #[cfg(target_os = "macos")]
 struct RuntimeConfig {
@@ -110,7 +123,8 @@ struct RuntimeConfig {
     fetch: Box<TransportFetch>,
     download_file: Box<ArchiveDownload>,
     fetch_patch: Box<PatchFetch>,
-    installation: Box<dyn Fn(&str, &[u8]) -> Option<nsh_updater::install::Installation> + Send + Sync>,
+    installation:
+        Box<dyn Fn(&str, &[u8]) -> Option<nsh_updater::install::Installation> + Send + Sync>,
     now: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
 }
 
@@ -222,7 +236,7 @@ impl Updates {
                 if snapshot.nightly_channel == Some(nightly)
                     || matches!(
                         snapshot.status,
-                        Status::Checking | Status::Downloading(_) | Status::Opening(_)
+                        Status::Checking | Status::Downloading(..) | Status::Opening(_)
                     )
                 {
                     return false;
@@ -328,9 +342,13 @@ impl Updates {
             admission.cancel = Some(cancel.clone());
             admission.downloaded = None;
             let downloads_dir = runtime.downloads_dir.clone();
-            self.0
-                .snapshot
-                .send_modify(|s| s.status = Status::Downloading(candidate.clone()));
+            let initial_progress = DownloadProgress {
+                downloaded: 0,
+                total: candidate.available.size.filter(|&n| n > 0),
+            };
+            self.0.snapshot.send_modify(|s| {
+                s.status = Status::Downloading(candidate.clone(), initial_progress)
+            });
             drop(admission);
 
             let service = self.clone();
@@ -354,12 +372,12 @@ impl Updates {
         #[cfg(target_os = "macos")]
         {
             let mut admission = self.0.admission.lock().unwrap();
-            if matches!(&self.0.snapshot.borrow().status, Status::Downloading(c) if c.id == id) {
+            if matches!(&self.0.snapshot.borrow().status, Status::Downloading(c, _) if c.id == id) {
                 if let Some(flag) = admission.cancel.take() {
                     flag.store(true, Ordering::Release);
                 }
                 self.0.snapshot.send_modify(|s| {
-                    if let Status::Downloading(c) = &s.status
+                    if let Status::Downloading(c, _) = &s.status
                         && c.id == id
                     {
                         s.status = Status::Available(c.clone());
@@ -443,7 +461,7 @@ impl Updates {
         let snapshot = self.0.snapshot.borrow();
         if matches!(
             snapshot.status,
-            Status::Checking | Status::Downloading(_) | Status::Opening(_)
+            Status::Checking | Status::Downloading(..) | Status::Opening(_)
         ) || (!manual
             && (!snapshot.automatic
                 || matches!(&snapshot.status, Status::Ready(_))
@@ -469,15 +487,14 @@ impl Updates {
         true
     }
 
-    fn active_check_config(&self, nightly: bool) -> Result<nsh_updater::Config, CheckError> {
-        let runtime = self.0.runtime.as_ref().ok_or(CheckError::Invalid)?;
+    fn active_check_config(
+        base: &nsh_updater::Config,
+        nightly: bool,
+    ) -> Result<nsh_updater::Config, CheckError> {
         let mut cfg = if nightly {
-            runtime
-                .base
-                .channel("nightly")
-                .map_err(|_| CheckError::Invalid)?
+            base.channel("nightly").map_err(|_| CheckError::Invalid)?
         } else {
-            runtime.base.clone()
+            base.clone()
         };
         // A stable build (`0.1.0` without prerelease) has higher SemVer precedence
         // than `0.1.0-nightly.<stamp>`; overriding comparison baseline lets users
@@ -490,7 +507,7 @@ impl Updates {
 
     fn fetch(&self, nightly: bool) -> Result<(Option<Candidate>, DateTime<Utc>), CheckError> {
         let runtime = self.0.runtime.as_ref().ok_or(CheckError::Invalid)?;
-        let cfg = self.active_check_config(nightly)?;
+        let cfg = Self::active_check_config(&runtime.base, nightly)?;
         let manifest_url = cfg.manifest_url();
         let manifest_bytes = (runtime.fetch)(&manifest_url, transport::MAX_MANIFEST_BYTES)?;
         let sig_bytes = match cfg.signature_url() {
@@ -558,6 +575,20 @@ impl Updates {
             .as_ref()
             .ok_or(transport::DownloadError::Failed)?;
 
+        let candidate_id = candidate.id;
+        let report = |progress: DownloadProgress| {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            self.0.snapshot.send_modify(|s| {
+                if let Status::Downloading(c, current) = &mut s.status
+                    && c.id == candidate_id
+                {
+                    *current = progress;
+                }
+            });
+        };
+
         // Try zstd delta patch first if the installed app matches `delta.base`.
         if let Some(delta) = &candidate.available.delta
             && let Some(install) = (runtime.installation)(&runtime.base.id, &runtime.raw_bytes)
@@ -566,10 +597,11 @@ impl Updates {
             if let Ok(base_hash) = install.delta_base(&mut base_tar)
                 && base_hash.eq_ignore_ascii_case(&delta.base)
                 && let Ok(patch_bytes) =
-                    (runtime.fetch_patch)(&delta.url, &delta.sha256, delta.size, cancel)
+                    (runtime.fetch_patch)(&delta.url, &delta.sha256, delta.size, cancel, &report)
             {
                 let tar_path = downloads_dir.join(format!("{}.tar", hex_id(&candidate.id)));
-                if let Ok(()) = apply_delta_to_file(&base_tar, &patch_bytes, &tar_path, &delta.result)
+                if let Ok(()) =
+                    apply_delta_to_file(&base_tar, &patch_bytes, &tar_path, &delta.result)
                 {
                     return Ok(tar_path);
                 }
@@ -582,6 +614,10 @@ impl Updates {
             .sha256
             .as_deref()
             .ok_or(transport::DownloadError::Failed)?;
+        report(DownloadProgress {
+            downloaded: 0,
+            total: candidate.available.size.filter(|&n| n > 0),
+        });
         let dest = downloads_dir.join(format!("{}.tar.gz", hex_id(&candidate.id)));
         (runtime.download_file)(
             &candidate.available.url,
@@ -589,6 +625,7 @@ impl Updates {
             sha256,
             candidate.available.size,
             cancel,
+            &report,
         )?;
         Ok(dest)
     }
@@ -614,21 +651,21 @@ impl Updates {
             Ok(Ok(path)) => {
                 admission.downloaded = Some((candidate.id, path));
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::Ready(candidate);
                     }
                 });
             }
             Ok(Err(transport::DownloadError::Cancelled)) => {
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::Available(candidate);
                     }
                 });
             }
             Ok(Err(_)) | Err(_) => {
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::DownloadFailed(candidate);
                     }
                 });
@@ -646,9 +683,15 @@ fn apply_delta_to_file(
 ) -> Result<(), transport::DownloadError> {
     let parent = dest.parent().ok_or(transport::DownloadError::Failed)?;
     fs::create_dir_all(parent).map_err(|_| transport::DownloadError::Failed)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| transport::DownloadError::Failed)?;
-    nsh_updater::delta::apply(base_tar, std::io::Cursor::new(patch_bytes), &mut temp, expected_result)
-        .map_err(|_| transport::DownloadError::Failed)?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| transport::DownloadError::Failed)?;
+    nsh_updater::delta::apply(
+        base_tar,
+        std::io::Cursor::new(patch_bytes),
+        &mut temp,
+        expected_result,
+    )
+    .map_err(|_| transport::DownloadError::Failed)?;
     temp.as_file()
         .sync_all()
         .map_err(|_| transport::DownloadError::Failed)?;
@@ -671,7 +714,9 @@ fn verify_with_keys(
 ) -> Result<Option<nsh_updater::Available>, CheckError> {
     match cfg.check(manifest, signature, platform) {
         Ok(avail) => Ok(avail),
-        Err(nsh_updater::Error::Manifest(msg)) if msg.contains("publicKey") || msg.contains("signature") => {
+        Err(nsh_updater::Error::Manifest(msg))
+            if msg.contains("publicKey") || msg.contains("signature") =>
+        {
             for key in extra_keys {
                 let mut alt = cfg.clone();
                 alt.public_key = Some(key.clone());
@@ -694,7 +739,9 @@ fn verify_with_keys(
 #[cfg(target_os = "macos")]
 fn map_updater_error(error: &nsh_updater::Error) -> CheckError {
     match error {
-        nsh_updater::Error::Manifest(msg) if msg.contains("publicKey") || msg.contains("signature") => {
+        nsh_updater::Error::Manifest(msg)
+            if msg.contains("publicKey") || msg.contains("signature") =>
+        {
             CheckError::Signature
         }
         nsh_updater::Error::Manifest(_)
@@ -740,7 +787,10 @@ fn release_page_url(archive_url: &str) -> Option<Url> {
         && let Some((tag, _)) = tail.split_once('/')
         && !tag.is_empty()
     {
-        return Url::parse(&format!("https://github.com/{GITHUB_REPO}/releases/tag/{tag}")).ok();
+        return Url::parse(&format!(
+            "https://github.com/{GITHUB_REPO}/releases/tag/{tag}"
+        ))
+        .ok();
     }
     Url::parse(&format!("https://github.com/{GITHUB_REPO}/releases")).ok()
 }
@@ -749,7 +799,12 @@ fn release_page_url(archive_url: &str) -> Option<Url> {
 fn bundled_config_bytes() -> Option<Vec<u8>> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let contents = exe.parent()?.parent()?;
-    fs::read(contents.join("Resources/nsh/assets").join(nsh_updater::CONFIG_ASSET)).ok()
+    fs::read(
+        contents
+            .join("Resources/nsh/assets")
+            .join(nsh_updater::CONFIG_ASSET),
+    )
+    .ok()
 }
 
 #[cfg(target_os = "macos")]

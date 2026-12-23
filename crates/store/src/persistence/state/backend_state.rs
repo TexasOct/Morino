@@ -4,16 +4,33 @@
 //! revision. Appearance, ordering, selection, dock snapshots and drafts belong
 //! to a client document, never here.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt::{Display, Formatter},
+    path::Path,
+};
 
-use octarium_api::{BackendId, MessageKey};
-use octarium_domain::workspace::{
-    ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
-    WorkspaceNaming,
+use octarium_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, ThinkingLevel};
+use octarium_api::{
+    BackendId, MessageKey,
+    workspace::provisioning::{
+        WorkspaceDispatchArmed, WorkspaceNativeAckReceipt, WorkspaceReservationRecord,
+    },
+};
+use octarium_client_store::{RegistryProjection, state::RegistryView};
+use octarium_domain::{
+    SessionId,
+    session::settings::SessionOptionChange,
+    workspace::{
+        MAX_SHARED_BROWSER_LINKS, MAX_SHARED_BROWSER_LINKS_TOTAL, ProjectId, ProjectMetadata,
+        SharedBrowserLink, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
+        WorkspaceNaming,
+    },
 };
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::metadata::validation::{
+use crate::persistence::validation::{
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_SESSIONS_PER_WORKSPACE,
     MAX_WORKSPACES, valid_project_root, valid_session_identity, valid_text,
 };
@@ -44,10 +61,10 @@ pub const BACKEND_STATE_VERSION: u32 = 8;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionComposerSettings {
-    pub model: Option<octarium_agent_protocol::ModelIdentity>,
-    pub thinking: Option<octarium_agent_protocol::ThinkingLevel>,
+    pub model: Option<ModelIdentity>,
+    pub thinking: Option<ThinkingLevel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
+    pub options: Vec<SessionOptionChange>,
 }
 
 /// Durable association. Workspace membership remains the source of authority.
@@ -55,18 +72,18 @@ pub struct SessionComposerSettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SessionBinding {
-    pub session_id: octarium_domain::SessionId,
+    pub session_id: SessionId,
     pub workspace_id: WorkspaceId,
-    pub agent: octarium_agent_protocol::AgentKey,
-    pub native: octarium_agent_protocol::NativeSessionIdentity,
+    pub agent: AgentKey,
+    pub native: NativeSessionIdentity,
 }
 
 impl SessionBinding {
     pub fn new(
-        session_id: octarium_domain::SessionId,
+        session_id: SessionId,
         workspace_id: WorkspaceId,
-        agent: octarium_agent_protocol::AgentKey,
-        native: octarium_agent_protocol::NativeSessionIdentity,
+        agent: AgentKey,
+        native: NativeSessionIdentity,
     ) -> Self {
         Self {
             session_id,
@@ -80,7 +97,7 @@ impl SessionBinding {
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackendStateV7 {
+pub struct BackendState {
     pub version: u32,
     pub generation: String,
     pub backend_id: BackendId,
@@ -90,13 +107,13 @@ pub struct BackendStateV7 {
     /// Membership incarnation. Changes only when a local resource is admitted,
     /// moved or re-admitted, never for unrelated registry writes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_epochs: HashMap<octarium_domain::SessionId, u64>,
+    pub session_epochs: HashMap<SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_projects: HashSet<ProjectId>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub browser_links: HashMap<WorkspaceId, Vec<octarium_domain::workspace::SharedBrowserLink>>,
+    pub browser_links: HashMap<WorkspaceId, Vec<SharedBrowserLink>>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_workspaces: HashSet<WorkspaceId>,
     /// Required in v2: missing metadata must not silently reopen automatic naming.
@@ -107,36 +124,32 @@ pub struct BackendStateV7 {
     /// Durable adapter ownership. Missing legacy entries resolve through the
     /// explicitly injected legacy implementation, never today's project default.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_agents: HashMap<octarium_domain::SessionId, String>,
+    pub session_agents: HashMap<SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_bindings: HashMap<octarium_domain::SessionId, SessionBinding>,
+    pub session_bindings: HashMap<SessionId, SessionBinding>,
     /// Client read positions validated against the exact current membership
     /// incarnation and native binding. Pruned when that authority changes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_read_cursors: HashMap<octarium_domain::SessionId, MessageKey>,
+    pub session_read_cursors: HashMap<SessionId, MessageKey>,
     /// User-owned display titles, independent of the native adapter.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_titles: HashMap<octarium_domain::SessionId, String>,
+    pub session_titles: HashMap<SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_composer: HashMap<octarium_domain::SessionId, SessionComposerSettings>,
+    pub session_composer: HashMap<SessionId, SessionComposerSettings>,
+    /// Authoritative set of currently open sessions owned by workspaces in
+    /// this backend. Explicit session close removes an id here while keeping
+    /// workspace membership; workspace release leaves this set untouched.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub open_sessions: HashSet<SessionId>,
     /// Required in v3; absence must not erase unresolved originals.
-    pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
+    pub provisioning: Vec<WorkspaceReservationRecord>,
     /// Required in v4. Historical dispatch consumption must never default away.
-    pub provisioning_dispatch: Vec<octarium_api::workspace::provisioning::WorkspaceDispatchArmed>,
+    pub provisioning_dispatch: Vec<WorkspaceDispatchArmed>,
     /// Required in v5. Positive native acknowledgements are immutable history.
-    pub provisioning_native_acks:
-        Vec<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt>,
+    pub provisioning_native_acks: Vec<WorkspaceNativeAckReceipt>,
 }
 
-/// Deprecated historical spelling retained for source compatibility only.
-/// These alias the canonical document and serialize the current version.
-pub type BackendStateV2 = BackendStateV7;
-pub type BackendStateV3 = BackendStateV7;
-pub type BackendStateV4 = BackendStateV7;
-pub type BackendStateV5 = BackendStateV7;
-pub type BackendStateV6 = BackendStateV7;
-
-impl BackendStateV7 {
+impl BackendState {
     pub fn new(generation: String, backend_id: BackendId) -> Self {
         Self {
             version: BACKEND_STATE_VERSION,
@@ -157,6 +170,7 @@ impl BackendStateV7 {
             session_read_cursors: HashMap::new(),
             session_titles: HashMap::new(),
             session_composer: HashMap::new(),
+            open_sessions: HashSet::new(),
             provisioning: Vec::new(),
             provisioning_dispatch: Vec::new(),
             provisioning_native_acks: Vec::new(),
@@ -182,15 +196,14 @@ impl BackendStateV7 {
         if self.projects.len() > MAX_PROJECTS || self.workspaces.len() > MAX_WORKSPACES {
             return Err(BackendStateError::TooManyWorkspaces);
         }
-        if self.browser_links.values().map(Vec::len).sum::<usize>()
-            > octarium_domain::workspace::MAX_SHARED_BROWSER_LINKS_TOTAL
+        if self.browser_links.values().map(Vec::len).sum::<usize>() > MAX_SHARED_BROWSER_LINKS_TOTAL
         {
             return Err(BackendStateError::InvalidBrowserLinks);
         }
         for (workspace, links) in &self.browser_links {
             let mut ids = HashSet::new();
             if !self.workspaces.contains_key(workspace)
-                || links.len() > octarium_domain::workspace::MAX_SHARED_BROWSER_LINKS
+                || links.len() > MAX_SHARED_BROWSER_LINKS
                 || links.iter().any(|link| {
                     link.revision == 0 || link.revision > self.revision || !ids.insert(&link.id)
                 })
@@ -302,6 +315,9 @@ impl BackendStateV7 {
         {
             return Err(BackendStateError::InvalidSessionBinding);
         }
+        if self.open_sessions.iter().any(|id| !owners.contains(id)) {
+            return Err(BackendStateError::InvalidSessionId);
+        }
         self.validate_provisioning()?;
         Ok(())
     }
@@ -336,7 +352,7 @@ impl BackendStateV7 {
     /// Exact owner/epoch/native authority is checked by [`Self::validate`].
     pub(crate) fn set_session_title(
         &mut self,
-        id: &octarium_domain::SessionId,
+        id: &SessionId,
         name: Option<String>,
     ) -> Result<bool, BackendStateError> {
         if !self.session_epochs.contains_key(id)
@@ -362,7 +378,7 @@ impl BackendStateV7 {
 
     pub fn set_session_read_cursor(
         &mut self,
-        session: octarium_domain::SessionId,
+        session: SessionId,
         cursor: MessageKey,
     ) -> Result<u64, BackendStateError> {
         validate_session_read_cursor(self, &session, &cursor)?;
@@ -448,6 +464,9 @@ impl BackendStateV7 {
         candidate
             .session_epochs
             .retain(|session, _| sessions.contains(session));
+        candidate
+            .open_sessions
+            .retain(|session| sessions.contains(session));
         for session in &sessions {
             if self.session_owner(session) != candidate.session_owner(session)
                 || self.session_agents.get(session) != candidate.session_agents.get(session)
@@ -545,8 +564,8 @@ impl BackendStateV7 {
         if self.revision != expected_revision {
             return Err(BackendStateError::StaleRegistryRevision);
         }
-        let name = crate::persistence::metadata::validation::normalized_name(name)
-            .map_err(|_| BackendStateError::InvalidProject)?;
+        let name = crate::persistence::validation::normalized_name(name)
+            .ok_or(BackendStateError::InvalidProject)?;
         self.mutate(|candidate| {
             let project = candidate
                 .projects
@@ -722,18 +741,6 @@ impl BackendStateV7 {
         })
     }
 
-    /// Read-only legacy/snapshot projections do not carry automatic naming authority.
-    /// Existing v2 metadata is retained; new rows are conservatively settled.
-    pub fn preserve_legacy_workspace_names(&mut self) {
-        self.workspace_naming
-            .retain(|id, _| self.workspaces.contains_key(id));
-        for id in self.workspaces.keys() {
-            self.workspace_naming
-                .entry(id.clone())
-                .or_insert_with(WorkspaceNaming::legacy_preserved);
-        }
-    }
-
     pub fn remove_workspace(&mut self, id: &WorkspaceId) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if candidate.workspaces.remove(id).is_none() {
@@ -746,7 +753,7 @@ impl BackendStateV7 {
     pub fn assign_session(
         &mut self,
         id: &WorkspaceId,
-        session: octarium_domain::SessionId,
+        session: SessionId,
     ) -> Result<(), BackendStateError> {
         let workspace = self
             .workspaces
@@ -761,7 +768,7 @@ impl BackendStateV7 {
     pub(crate) fn retain_native_session_member(
         &mut self,
         id: &WorkspaceId,
-        session: octarium_domain::SessionId,
+        session: SessionId,
     ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if !valid_session_identity(&session) {
@@ -787,7 +794,7 @@ impl BackendStateV7 {
     }
 
     /// The owning workspace of a session, independent of any open tab.
-    pub fn session_owner(&self, id: &octarium_domain::SessionId) -> Option<&WorkspaceId> {
+    pub fn session_owner(&self, id: &SessionId) -> Option<&WorkspaceId> {
         self.workspaces
             .iter()
             .find_map(|(key, w)| w.session_ids.contains(id).then_some(key))
@@ -795,7 +802,7 @@ impl BackendStateV7 {
 
     /// Look up the registered project for a workspace root, matching the
     /// canonical persisted identity used by the v3 reader.
-    pub fn workspace_for_root(&self, root: &std::path::Path) -> Option<&WorkspaceDefinition> {
+    pub fn workspace_for_root(&self, root: &Path) -> Option<&WorkspaceDefinition> {
         let project = ProjectId::from_persisted_path(root).ok()?;
         self.workspaces
             .values()
@@ -828,10 +835,10 @@ impl BackendStateV7 {
         if self.projects.contains_key(&project.id) {
             return self.require_active_project(&project.id);
         }
-        project.display_name = crate::persistence::metadata::validation::normalized_name(
-            std::mem::take(&mut project.display_name),
-        )
-        .map_err(|_| BackendStateError::InvalidProject)?;
+        project.display_name = crate::persistence::validation::normalized_name(std::mem::take(
+            &mut project.display_name,
+        ))
+        .ok_or(BackendStateError::InvalidProject)?;
         if self.projects.len() >= MAX_PROJECTS {
             return Err(BackendStateError::TooManyWorkspaces);
         }
@@ -848,8 +855,8 @@ impl BackendStateV7 {
         display_name: String,
         description: Option<String>,
     ) -> Result<(), BackendStateError> {
-        let display_name = crate::persistence::metadata::validation::normalized_name(display_name)
-            .map_err(|_| BackendStateError::InvalidProject)?;
+        let display_name = crate::persistence::validation::normalized_name(display_name)
+            .ok_or(BackendStateError::InvalidProject)?;
         if description.as_ref().is_some_and(|value| {
             value.len() > MAX_DESCRIPTION_BYTES || value.chars().any(char::is_control)
         }) {
@@ -872,8 +879,8 @@ fn valid_session_title(title: &str) -> bool {
 }
 
 fn validate_session_read_cursor(
-    state: &BackendStateV4,
-    session: &octarium_domain::SessionId,
+    state: &BackendState,
+    session: &SessionId,
     cursor: &MessageKey,
 ) -> Result<(), BackendStateError> {
     let epoch_valid =
@@ -893,7 +900,7 @@ fn validate_session_read_cursor(
     Ok(())
 }
 
-fn validate_session_read_cursors(state: &BackendStateV4) -> Result<(), BackendStateError> {
+fn validate_session_read_cursors(state: &BackendState) -> Result<(), BackendStateError> {
     for (session, cursor) in &state.session_read_cursors {
         validate_session_read_cursor(state, session, cursor)?;
     }
@@ -901,10 +908,10 @@ fn validate_session_read_cursors(state: &BackendStateV4) -> Result<(), BackendSt
 }
 
 /// Native bindings cannot create membership or broaden workspace authority.
-fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateError> {
+fn validate_session_bindings(state: &BackendState) -> Result<(), BackendStateError> {
     use octarium_agent_protocol::NativeSessionRef;
 
-    let valid_path = |path: &std::path::Path| {
+    let valid_path = |path: &Path| {
         path.is_absolute()
             && !path.as_os_str().as_encoded_bytes().contains(&0)
             && !path.components().any(|part| {
@@ -942,7 +949,7 @@ fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateE
     Ok(())
 }
 
-impl octarium_client_store::state::RegistryView for BackendStateV2 {
+impl RegistryView for BackendState {
     fn backend_id(&self) -> &BackendId {
         &self.backend_id
     }
@@ -956,12 +963,10 @@ impl octarium_client_store::state::RegistryView for BackendStateV2 {
     }
 }
 
-impl BackendStateV2 {
-    pub fn to_registry_projection(&self) -> octarium_client_store::RegistryProjection {
-        let mut projection = octarium_client_store::RegistryProjection::new(
-            self.generation.clone(),
-            self.backend_id.clone(),
-        );
+impl BackendState {
+    pub fn to_registry_projection(&self) -> RegistryProjection {
+        let mut projection =
+            RegistryProjection::new(self.generation.clone(), self.backend_id.clone());
         projection.revision = self.revision;
         projection.projects = self.projects.clone();
         projection.workspaces = self.workspaces.clone();
@@ -1005,10 +1010,10 @@ pub enum BackendStateError {
     WorkspaceRootMismatch,
 }
 
-impl std::fmt::Display for BackendStateError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for BackendStateError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
-impl std::error::Error for BackendStateError {}
+impl Error for BackendStateError {}

@@ -5,12 +5,15 @@
 //! window. It names no feature: a terminal or an editor maps its own
 //! resources onto these keys.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::BTreeMap,
+    fmt::{Debug, Formatter},
+    rc::Rc,
+};
 
 use crate::{
     frame::state::{FrameState, LeafId, SplitAxis},
-    plugin::InstanceKey,
-    plugin::ResourceKey,
+    plugin::{InstanceKey, ResourceKey},
 };
 
 /// A rectangle in logical points.
@@ -115,8 +118,8 @@ impl PartialEq for Placements {
     }
 }
 
-impl std::fmt::Debug for Placements {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Placements {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Placements")
             .field("resources", &self.resources)

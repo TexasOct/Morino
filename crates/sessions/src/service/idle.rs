@@ -5,12 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::ExitReason;
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::SessionId;
 
-use super::{IdleRelease, RuntimeAdapter, RuntimeService};
-use crate::{domain::SessionId, runtime::RuntimeStatus};
+use super::{AgentRuntimeHost, IdleRelease, RuntimeService};
+use crate::runtime::AgentStatus;
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     fn settled_work_pending(&self, id: &SessionId) -> bool {
         self.sessions.get(id).is_none_or(|owned| {
             owned.has_active_work
@@ -145,20 +147,20 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         })?;
         match runtime.status(id) {
-            RuntimeStatus::Running { generation } if generation == lease.generation => {}
-            RuntimeStatus::Running { .. } => {
+            AgentStatus::Running { generation } if generation == lease.generation => {}
+            AgentStatus::Running { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "settled generation was replaced",
                 ));
             }
-            RuntimeStatus::Stopping { .. } => {
+            AgentStatus::Stopping { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::Stopping,
                     "settled runtime is stopping",
                 ));
             }
-            RuntimeStatus::NotRunning => {
+            AgentStatus::NotRunning => {
                 return Err(BackendError::new(
                     ErrorCode::NotRunning,
                     "settled runtime disappeared",
@@ -167,7 +169,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let owned = self.sessions.get_mut(id).expect("retained lease");
         owned.host.idle_release_generation = Some(lease.generation);
-        owned.pending_exit_reason = Some(octarium_agent_protocol::ExitReason::IdleRetirement);
+        owned.pending_exit_reason = Some(ExitReason::IdleRetirement);
         drop(runtime);
         self.stop_generation(id.clone(), lease.generation);
         Ok(Some(IdleRelease {

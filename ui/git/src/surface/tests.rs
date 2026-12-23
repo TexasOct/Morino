@@ -1,18 +1,36 @@
-use std::{cell::RefCell, rc::Rc};
-
-use nsh_core::prelude::{IntoElement, ReadSignal, SignalEquals, computed, signal_with};
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
-use octarium_i18n::I18n;
-use octarium_ui_surface::{
-    frame::close::CloseKind,
-    plugin::{
-        FontTokens, HostBridge, HostDependencies, HostSnapshot, MountMode, PluginRegistry,
-        SurfaceSlot,
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
+use nsh_core::prelude::{IntoElement, ReadSignal, SignalEquals, computed, signal_with};
+use octarium_api::{
+    BackendId, ServiceId, WorkspaceKey,
+    git::{GitCommit, GitCommitTarget, GitHead, GitPathStatus, GitRepository, GitStatus},
+    observe::resources::GitOverview,
+};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, SurfaceUpdates},
+    worker::{RuntimeEnv, WorkerPlugin},
+};
+use octarium_ui_surface::{
+    frame::close::CloseKind,
+    plugin::{
+        DemandLedger, FontTokens, HostBridge, HostDependencies, HostSnapshot, LinkPhase, MountMode,
+        PluginRegistry, ResourceKey, ServiceContainer, SurfaceSlot, WorkerRegistry, start_workers,
+    },
+};
+use tokio::sync::Notify;
+
 use super::{GIT_DRAWER_KIND, GIT_KIND, GitPlugin};
+use crate::view::git::Submit;
 
 fn snapshot() -> HostSnapshot {
     let locale: ReadSignal<Rc<RefCell<I18n>>> = signal_with(
@@ -25,7 +43,7 @@ fn snapshot() -> HostSnapshot {
         compact: computed(|| false),
         single_pane: computed(|| false),
         connected: computed(|| true),
-        link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
+        link_phase: computed(|| LinkPhase::Connected),
         visible: computed(|| true),
         focused: computed(|| true),
         window_foreground: computed(|| true),
@@ -78,18 +96,12 @@ fn the_git_plugin_registers_the_drawer_and_the_tiling_pane() {
     let key = serde_json::to_string(&workspace).unwrap();
     let provider = registry.provider(GIT_KIND).unwrap();
     assert_eq!(
-        provider.merge_key(&octarium_ui_surface::plugin::ResourceKey::new(
-            "git",
-            key.clone()
-        )),
+        provider.merge_key(&ResourceKey::new("git", key.clone())),
         Some(key.clone())
     );
 
     let host = host();
-    let instance = provider.instantiate(
-        octarium_ui_surface::plugin::ResourceKey::new("git", key),
-        host,
-    );
+    let instance = provider.instantiate(ResourceKey::new("git", key), host);
     let presentation = instance
         .tab_presentation()
         .expect("tiling tab presentation");
@@ -109,10 +121,7 @@ fn GitHarness() -> impl IntoElement {
     let mut registry = PluginRegistry::new();
     registry.install(&GitPlugin::new()).unwrap();
     let provider = registry.provider(GIT_KIND).unwrap();
-    let instance = provider.instantiate(
-        octarium_ui_surface::plugin::ResourceKey::new("git", key),
-        host(),
-    );
+    let instance = provider.instantiate(ResourceKey::new("git", key), host());
     instance.mount()
 }
 
@@ -175,11 +184,6 @@ fn git_state_clear_view_preserves_summaries() {
 
 #[test]
 fn summary_for_prefers_live_overview_over_cached_summary() {
-    use octarium_api::{
-        git::{GitHead, GitRepository, GitStatus},
-        observe::resources::GitOverview,
-    };
-
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
 
@@ -239,18 +243,6 @@ fn summary_for_prefers_live_overview_over_cached_summary() {
 
 #[test]
 fn git_worker_registers_state_and_tracks_overview_demand() {
-    use octarium_ui_core::runtime::{
-        scope::{ScopeStamp, SurfaceUpdates},
-        worker::{RuntimeEnv, WorkerPlugin},
-    };
-    use octarium_ui_surface::plugin::{
-        DemandLedger, ServiceContainer, WorkerRegistry, start_workers,
-    };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64},
-    };
-
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
 
@@ -269,8 +261,8 @@ fn git_worker_registers_state_and_tracks_overview_demand() {
     let env = Rc::new(RuntimeEnv {
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
         client_directory: std::env::temp_dir(),
     });
     let (kept, started_plugins) =
@@ -281,10 +273,10 @@ fn git_worker_registers_state_and_tracks_overview_demand() {
     let mut deps = HostDependencies::new(Rc::new(|_| {}));
     deps.demands = demands.clone();
     let host = HostBridge::new(snapshot(), deps);
-    let _drawer = registry.provider(GIT_DRAWER_KIND).unwrap().instantiate(
-        octarium_ui_surface::plugin::ResourceKey::new(GIT_DRAWER_KIND, "drawer"),
-        host,
-    );
+    let _drawer = registry
+        .provider(GIT_DRAWER_KIND)
+        .unwrap()
+        .instantiate(ResourceKey::new(GIT_DRAWER_KIND, "drawer"), host);
     assert!(
         demands
             .snapshot()
@@ -295,21 +287,11 @@ fn git_worker_registers_state_and_tracks_overview_demand() {
     for (_, handle) in kept {
         handle.shutdown();
     }
-    env.stop.store(true, std::sync::atomic::Ordering::Release);
+    env.stop.store(true, Ordering::Release);
 }
 
 #[test]
 fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
-    use octarium_api::ServiceId;
-    use octarium_ui_core::runtime::{scope::ScopeStamp, worker::RuntimeEnv};
-    use std::{
-        collections::HashMap,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, AtomicU64},
-        },
-    };
-
     use super::worker::GitBinding;
     use crate::{
         plugin::{GitHandle, GitPublication},
@@ -322,8 +304,8 @@ fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
     let env = RuntimeEnv {
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
-        worker_notify: Arc::new(tokio::sync::Notify::new()),
-        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
         client_directory: std::env::temp_dir(),
     };
     let handle = GitHandle::for_test(env);
@@ -464,7 +446,6 @@ fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
 #[test]
 fn git_overview_demand_survives_tab_hide_and_drops_on_close() {
     use nsh_core::prelude::signal;
-    use octarium_ui_surface::plugin::{DemandLedger, ResourceKey};
 
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
@@ -525,8 +506,8 @@ fn test_workspace(backend: &str) -> WorkspaceKey {
     }
 }
 
-fn test_repository() -> octarium_api::git::GitRepository {
-    octarium_api::git::GitRepository {
+fn test_repository() -> GitRepository {
+    GitRepository {
         common_directory: "/repo/.git".into(),
         git_directory: "/repo/.git".into(),
         worktree_root: "/repo".into(),
@@ -534,11 +515,10 @@ fn test_repository() -> octarium_api::git::GitRepository {
     }
 }
 
-fn test_target(workspace: &WorkspaceKey) -> octarium_api::git::GitCommitTarget {
-    use octarium_api::git::{GitCommit, GitCommitTarget, GitRepository};
+fn test_target(workspace: &WorkspaceKey) -> GitCommitTarget {
     let _ = test_repository();
     GitCommitTarget {
-        service: octarium_api::ServiceId {
+        service: ServiceId {
             backend: workspace.backend.clone(),
             epoch: 1,
         },
@@ -562,8 +542,7 @@ fn test_target(workspace: &WorkspaceKey) -> octarium_api::git::GitCommitTarget {
 
 #[test]
 fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
-    use crate::pane::GitPaneView;
-    use crate::reader::GitScope;
+    use crate::{pane::GitPaneView, reader::GitScope};
 
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
@@ -649,8 +628,6 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
         prelude::*,
     };
-    use octarium_api::git::{GitHead, GitPathStatus, GitRepository, GitStatus};
-    use octarium_i18n::{I18n, message::MessageId};
     use octarium_ui_kit::style;
 
     use crate::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
@@ -675,15 +652,13 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
         let intents = OBSERVED_INTENTS.with(|slot| slot.borrow().clone().unwrap());
         let (ws_main, ws_wt) = STEP_WORKSPACES.with(|slot| slot.borrow().clone().unwrap());
         let copy = signal_with(
-            Rc::new(RefCell::new(I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         )
         .read_only();
         let view_sig = signal(GitView::default());
         let model = Prop::bind(move || view_sig.get());
-        let submit: crate::view::git::Submit = Rc::new(move |intent| {
+        let submit: Submit = Rc::new(move |intent| {
             intents.borrow_mut().push(intent);
             Ok(())
         });
@@ -788,13 +763,11 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<GitDrawerHarness>(|| ()));
 
-    let mut texts: std::collections::HashMap<nsh_core::NodeId, String> =
-        std::collections::HashMap::new();
-    let mut labels: std::collections::HashMap<String, nsh_core::NodeId> =
-        std::collections::HashMap::new();
+    let mut texts: HashMap<nsh_core::NodeId, String> = HashMap::new();
+    let mut labels: HashMap<String, nsh_core::NodeId> = HashMap::new();
     let drain = |core: &mut Core<ApproxTextEngine>,
-                 texts: &mut std::collections::HashMap<nsh_core::NodeId, String>,
-                 labels: &mut std::collections::HashMap<String, nsh_core::NodeId>| {
+                 texts: &mut HashMap<nsh_core::NodeId, String>,
+                 labels: &mut HashMap<String, nsh_core::NodeId>| {
         for _ in 0..8 {
             core.run_component_tasks();
             let Some(batch) = core.commit() else { continue };
@@ -851,7 +824,7 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
     );
 
     // 3. Explicit feedback for loading / absent / failed states.
-    let en = |id| I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs).tr(id, &[]);
+    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
 
     assert!(core.component_event(
         labels["Step Loading"],

@@ -1,21 +1,35 @@
 //! Queue custody: physical phases, dispatch authority, detached receipts and projections.
 
-use std::{collections::HashMap, sync::TryLockError, time::Instant};
-
-use octarium_agent_protocol::{PromptDelivery, SessionIntent};
-use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::session::{DraftMode, presentation::ComposerMode};
-
-use super::{DetachedQueueReceipts, ProducerState, RuntimeAdapter, RuntimeService};
-use crate::{
-    domain::SessionId,
-    runtime::{
-        RuntimeCommandError, RuntimeStatus,
-        host::{AcceptedPrompt, PendingCommand},
-    },
+use std::{
+    collections::HashMap,
+    sync::{MutexGuard, TryLockError},
+    time::Instant,
 };
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+use octarium_agent_protocol::{
+    AgentResponse, PromptDelivery, QueueDispatchPolicy, Receipt, SessionIntent,
+};
+use octarium_api::{
+    BackendError, ErrorCode, RequestId,
+    commands::PromptMode,
+    identity::{QueueItemId, RuntimeLease, SessionKey},
+    snapshots::QueueItemSnapshot,
+};
+use octarium_domain::{
+    SessionId,
+    session::{DraftMode, presentation::ComposerMode},
+};
+use octarium_telemetry::CANCEL_REQUESTED;
+
+use super::{
+    AgentRuntimeHost, CaptureAttemptError, DetachedQueueReceipts, ProducerState, RuntimeService,
+};
+use crate::runtime::{
+    AgentCommandError, AgentStatus,
+    host::{AcceptedPrompt, PendingCommand},
+};
+
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Accepted-command receipt for a correlated request id, if still pending.
     pub fn queue_response_matches(
         &self,
@@ -38,7 +52,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         request: &str,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) -> bool {
         self.sessions
             .get(id)
@@ -48,7 +62,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    fn resume_response_is_conclusive(response: &octarium_agent_protocol::AgentResponse) -> bool {
+    fn resume_response_is_conclusive(response: &AgentResponse) -> bool {
         !matches!(
             response.payload,
             octarium_agent_protocol::ResponsePayload::UnknownOutcome
@@ -69,14 +83,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     ) -> Result<(), BackendError> {
         self.try_send_queue_phase(lease, abort, deadline)
             .map_err(|error| match error {
-                super::CaptureAttemptError::MutexWouldBlock => {
+                CaptureAttemptError::MutexWouldBlock => {
                     BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
                 }
-                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                CaptureAttemptError::Draining { .. } => BackendError::new(
                     ErrorCode::Stopping,
                     "runtime exit is draining terminal events",
                 ),
-                super::CaptureAttemptError::Refused(error) => error,
+                CaptureAttemptError::Refused(error) => error,
             })
     }
 
@@ -85,7 +99,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         lease: &RuntimeLease,
         abort: bool,
         deadline: Instant,
-    ) -> Result<(), super::CaptureAttemptError> {
+    ) -> Result<(), CaptureAttemptError> {
         self.try_send_queue_effect(lease, abort, false, deadline)
     }
 
@@ -106,14 +120,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     ) -> Result<(), BackendError> {
         self.try_send_queue_effect(lease, abort, resume, deadline)
             .map_err(|error| match error {
-                super::CaptureAttemptError::MutexWouldBlock => {
+                CaptureAttemptError::MutexWouldBlock => {
                     BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
                 }
-                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                CaptureAttemptError::Draining { .. } => BackendError::new(
                     ErrorCode::Stopping,
                     "runtime exit is draining terminal events",
                 ),
-                super::CaptureAttemptError::Refused(error) => error,
+                CaptureAttemptError::Refused(error) => error,
             })
     }
 
@@ -123,7 +137,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         abort: bool,
         resume: bool,
         deadline: Instant,
-    ) -> Result<(), super::CaptureAttemptError> {
+    ) -> Result<(), CaptureAttemptError> {
         self.validate_lease(lease)?;
         let id = &lease.session.session;
         if Instant::now() >= deadline {
@@ -193,7 +207,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let mut runtime = match self.runtime.try_lock() {
                 Ok(runtime) => runtime,
                 Err(TryLockError::WouldBlock) => {
-                    return Err(super::CaptureAttemptError::MutexWouldBlock);
+                    return Err(CaptureAttemptError::MutexWouldBlock);
                 }
                 Err(TryLockError::Poisoned(_)) => {
                     return Err(BackendError::new(
@@ -204,24 +218,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
             };
             match runtime.status(id) {
-                RuntimeStatus::Running { generation } if generation == lease.generation => {}
-                status @ (RuntimeStatus::Stopping { .. } | RuntimeStatus::NotRunning)
+                AgentStatus::Running { generation } if generation == lease.generation => {}
+                status @ (AgentStatus::Stopping { .. } | AgentStatus::NotRunning)
                     if self.has_pending_exit_for(id, lease.generation)
                         || runtime.has_pending_exit(id, lease.generation) =>
                 {
-                    return Err(super::CaptureAttemptError::Draining {
+                    return Err(CaptureAttemptError::Draining {
                         generation: lease.generation,
                         status,
                     });
                 }
-                RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
+                AgentStatus::Running { .. } | AgentStatus::Stopping { .. } => {
                     return Err(BackendError::new(
                         ErrorCode::StaleGeneration,
                         "actual runtime generation changed or is stopping",
                     )
                     .into());
                 }
-                RuntimeStatus::NotRunning => {
+                AgentStatus::NotRunning => {
                     return Err(
                         BackendError::new(ErrorCode::NotRunning, "runtime disappeared").into(),
                     );
@@ -252,8 +266,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         "exact response custody is unavailable",
                     )
                 })?;
-                if custody.dispatch_policy(id, lease.generation)
-                    == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
+                if custody.dispatch_policy(id, lease.generation) == QueueDispatchPolicy::HostManaged
                 {
                     Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
                         BackendError::new(
@@ -297,13 +310,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .map(|receipt| receipt.0)
                 .map_err(|error| {
                     let code = match error {
-                        RuntimeCommandError::NotRunning { .. }
-                        | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
-                        RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
-                        RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                        RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
-                        RuntimeCommandError::InvalidCommand
-                        | RuntimeCommandError::Rejected { .. } => ErrorCode::InvalidInput,
+                        AgentCommandError::NotRunning { .. }
+                        | AgentCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                        AgentCommandError::Stopping { .. } => ErrorCode::Stopping,
+                        AgentCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                        AgentCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                        AgentCommandError::InvalidCommand | AgentCommandError::Rejected { .. } => {
+                            ErrorCode::InvalidInput
+                        }
                     };
                     BackendError::new(code, format!("{error:?}"))
                 })?
@@ -315,9 +329,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .find(|(_, candidate, until)| candidate == lease && *until == deadline)
                 .map(|(request, _, _)| request);
             let context = operation
-                .map(|operation| crate::instrumentation::request_context(logger, operation))
+                .map(|operation| octarium_telemetry::request_context(logger, operation))
                 .unwrap_or_else(|| {
-                    crate::instrumentation::service_context(
+                    octarium_telemetry::service_context(
                         logger,
                         &self.service,
                         Some(&lease.session.workspace),
@@ -325,7 +339,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     )
                 })
                 .with_generation(lease.generation);
-            logger.emit(&crate::instrumentation::CANCEL_REQUESTED, &context, |f| {
+            logger.emit(&CANCEL_REQUESTED, &context, |f| {
                 f.label(
                     "origin",
                     if needs_custody {
@@ -380,14 +394,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     ) -> Result<(), BackendError> {
         self.try_send_initial_abort(lease, deadline)
             .map_err(|error| match error {
-                super::CaptureAttemptError::MutexWouldBlock => {
+                CaptureAttemptError::MutexWouldBlock => {
                     BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
                 }
-                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                CaptureAttemptError::Draining { .. } => BackendError::new(
                     ErrorCode::Stopping,
                     "runtime exit is draining terminal events",
                 ),
-                super::CaptureAttemptError::Refused(error) => error,
+                CaptureAttemptError::Refused(error) => error,
             })
     }
 
@@ -395,7 +409,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         lease: &RuntimeLease,
         deadline: Instant,
-    ) -> Result<(), super::CaptureAttemptError> {
+    ) -> Result<(), CaptureAttemptError> {
         self.validate_lease(lease)?;
         if self.queue_control_pending(&lease.session.session) {
             return Err(BackendError::new(
@@ -421,7 +435,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn detach_queue_receipts(
         &mut self,
         lease: &RuntimeLease,
-        operation: octarium_api::RequestId,
+        operation: RequestId,
         deadline: Instant,
     ) -> bool {
         if self
@@ -472,7 +486,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn own_queue_control(
         &mut self,
-        operation: octarium_api::RequestId,
+        operation: RequestId,
         lease: RuntimeLease,
         deadline: Instant,
     ) {
@@ -484,7 +498,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// The successor has its own original deadline, but no send authority yet.
     pub fn protect_queue_successor(
         &mut self,
-        operation: octarium_api::RequestId,
+        operation: RequestId,
         lease: &RuntimeLease,
         deadline: Instant,
     ) -> Result<(), BackendError> {
@@ -500,7 +514,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
             })?;
-            if !matches!(runtime.status(id), RuntimeStatus::Running { generation } if generation == lease.generation)
+            if !matches!(runtime.status(id), AgentStatus::Running { generation } if generation == lease.generation)
             {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
@@ -513,9 +527,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "exact response custody is unavailable",
                 )
             })?;
-            if custody.dispatch_policy(id, lease.generation)
-                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
-            {
+            if custody.dispatch_policy(id, lease.generation) == QueueDispatchPolicy::HostManaged {
                 Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
                     BackendError::new(
                         ErrorCode::Backpressure,
@@ -595,9 +607,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Called only after Backend has consumed the entire extracted event batch.
     /// Reader join in the supervisor alone is insufficient: every registered
     /// producer and all captured/deferred poll batches must have been claimed.
-    pub(super) fn queue_drain_accounting_guard(
-        &self,
-    ) -> Option<std::sync::MutexGuard<'_, ProducerState>> {
+    pub(super) fn queue_drain_accounting_guard(&self) -> Option<MutexGuard<'_, ProducerState>> {
         if !self.deferred_starts.is_empty()
             || !self.deferred_stops.is_empty()
             || !self.unsubmitted_stops.is_empty()
@@ -618,7 +628,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Some(producers)
     }
 
-    pub fn completed_queue_drains(&self) -> Vec<(octarium_api::RequestId, RuntimeLease)> {
+    pub fn completed_queue_drains(&self) -> Vec<(RequestId, RuntimeLease)> {
         let Some(_producers) = self.queue_drain_accounting_guard() else {
             return Vec::new();
         };
@@ -638,11 +648,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .collect()
     }
 
-    pub fn finish_queue_drain(
-        &mut self,
-        operation: &octarium_api::RequestId,
-        lease: &RuntimeLease,
-    ) {
+    pub fn finish_queue_drain(&mut self, operation: &RequestId, lease: &RuntimeLease) {
         let Some(index) = self
             .queue_physical
             .iter()
@@ -661,8 +667,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: &octarium_agent_protocol::AgentResponse,
-    ) -> Option<(octarium_api::RequestId, RuntimeLease, PendingCommand)> {
+        response: &AgentResponse,
+    ) -> Option<(RequestId, RuntimeLease, PendingCommand)> {
         let request = response.id.as_deref()?;
         let index = self.queue_physical.iter().position(|p| {
             &p.lease.session.session == id
@@ -696,10 +702,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Transfer that already-consumed receipt and proof before terminal cleanup.
     pub fn retain_correlated_queue_response(
         &mut self,
-        operation: octarium_api::RequestId,
+        operation: RequestId,
         lease: RuntimeLease,
         receipt: PendingCommand,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) {
         let request = response.id.clone().expect("actually correlated response");
         self.queue_physical.push(DetachedQueueReceipts {
@@ -710,10 +716,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         });
     }
 
-    fn captured_queue_proof(
-        kind: &str,
-        response: &octarium_agent_protocol::AgentResponse,
-    ) -> Box<[u8]> {
+    fn captured_queue_proof(kind: &str, response: &AgentResponse) -> Box<[u8]> {
         let clear = if kind == "clear_queue" && response.success {
             let decoded = response.cleared();
             Some(serde_json::json!({"steering":decoded.steering,"followUp":decoded.follow_up}))
@@ -728,9 +731,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn finish_detached_queue_response(
         &mut self,
-        operation: &octarium_api::RequestId,
+        operation: &RequestId,
         lease: &RuntimeLease,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) {
         let Some(request) = response.id.as_deref() else {
             return;
@@ -773,11 +776,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub fn queue_projection(
-        &self,
-        key: &octarium_api::identity::SessionKey,
-        busy: bool,
-    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
+    pub fn queue_projection(&self, key: &SessionKey, busy: bool) -> Vec<QueueItemSnapshot> {
         let Some(lease) = self.lease(&key.session) else {
             return Vec::new();
         };
@@ -801,16 +800,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         ordered
             .into_iter()
             .filter_map(|p| {
-                Some(octarium_api::snapshots::QueueItemSnapshot {
-                    item: octarium_api::identity::QueueItemId::new(
+                Some(QueueItemSnapshot {
+                    item: QueueItemId::new(
                         lease.clone(),
                         *owned.host.queue_ids.get(&p.request_id)?,
                     ),
                     mode: match p.slot {
-                        octarium_domain::session::DraftMode::Steer => {
-                            octarium_api::commands::PromptMode::Steer
-                        }
-                        _ => octarium_api::commands::PromptMode::FollowUp,
+                        DraftMode::Steer => PromptMode::Steer,
+                        _ => PromptMode::FollowUp,
                     },
                     text: p.text.clone(),
                     image_count: p.images.len(),
@@ -826,10 +823,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .is_some_and(|o| !o.host.pending.values().any(|p| p.kind == "prompt"))
     }
 
-    pub fn queue_inventory(
-        &self,
-        lease: &RuntimeLease,
-    ) -> Vec<(octarium_api::identity::QueueItemId, AcceptedPrompt)> {
+    pub fn queue_inventory(&self, lease: &RuntimeLease) -> Vec<(QueueItemId, AcceptedPrompt)> {
         let Some(owned) = self.sessions.get(&lease.session.session) else {
             return Vec::new();
         };
@@ -840,10 +834,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .filter(|p| p.queued)
             .filter_map(|p| {
                 Some((
-                    octarium_api::identity::QueueItemId::new(
-                        lease.clone(),
-                        *owned.host.queue_ids.get(&p.request_id)?,
-                    ),
+                    QueueItemId::new(lease.clone(), *owned.host.queue_ids.get(&p.request_id)?),
                     p.clone(),
                 ))
             })
@@ -856,7 +847,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         lease: &RuntimeLease,
         payload: &AcceptedPrompt,
-        item_id: &octarium_api::identity::QueueItemId,
+        item_id: &QueueItemId,
         deadline: Instant,
     ) -> Result<(), BackendError> {
         self.validate_queue_lifecycle(lease)?;
@@ -876,7 +867,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let command = SessionIntent::Prompt {
             text: payload.text.trim().to_owned(),
             images: payload.images.clone(),
-            delivery: if payload.slot == octarium_domain::session::DraftMode::Steer {
+            delivery: if payload.slot == DraftMode::Steer {
                 PromptDelivery::Steer
             } else {
                 PromptDelivery::FollowUp
@@ -910,7 +901,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
             })?;
-            if !matches!(runtime.status(id), RuntimeStatus::Running { generation } if generation == lease.generation)
+            if !matches!(runtime.status(id), AgentStatus::Running { generation } if generation == lease.generation)
             {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
@@ -923,8 +914,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "queue replay response custody is unavailable",
                 )
             })?;
-            let host_managed = custody.dispatch_policy(id, lease.generation)
-                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged;
+            let host_managed =
+                custody.dispatch_policy(id, lease.generation) == QueueDispatchPolicy::HostManaged;
             if host_managed
                 && !self
                     .queue_dispatch_holds
@@ -940,7 +931,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 custody.replay(
                     id,
                     lease.generation,
-                    &octarium_agent_protocol::Receipt::new(&payload.request_id),
+                    &Receipt::new(&payload.request_id),
                     command,
                 )
             } else {
@@ -948,7 +939,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             };
             sent.map(|receipt| receipt.0).map_err(|error| {
                 BackendError::new(
-                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                    if matches!(error, AgentCommandError::Unsupported { .. }) {
                         ErrorCode::Unsupported
                     } else {
                         ErrorCode::Rejected
@@ -968,7 +959,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             payload.text.clone(),
             payload.images.clone(),
             true,
-            if payload.slot == octarium_domain::session::DraftMode::Steer {
+            if payload.slot == DraftMode::Steer {
                 ComposerMode::Steer
             } else {
                 ComposerMode::FollowUp
@@ -1007,8 +998,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             && let Ok(mut runtime) = self.runtime.try_lock()
             && runtime.status(id).generation() == Some(generation)
             && let Some(port) = runtime.queue_custody()
-            && port.dispatch_policy(id, generation)
-                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
+            && port.dispatch_policy(id, generation) == QueueDispatchPolicy::HostManaged
             && let Some(gate) = port.dispatch_gate(id, generation)
         {
             owned.queue_dispatch_gate = Some((generation, gate));

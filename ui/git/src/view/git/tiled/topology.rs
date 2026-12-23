@@ -1,22 +1,33 @@
 //! The branch tree and its immutable merge-base comparisons.
-use std::rc::Rc;
+use std::{f32::consts::TAU, rc::Rc};
 
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_api::git::{
     GitBranchNode, GitBranchTopology, GitCommit, GitCommitTarget, GitGraphCursor, GitGraphFilter,
     GitGraphPage, GitGraphQuery, GitObservation, GitRepository,
 };
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::badge::BadgeTone;
-use octarium_ui_kit::button::{ButtonSize, ButtonTone, button};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::{
+    self as ui_kit,
+    badge::BadgeTone,
+    button::{ButtonSize, ButtonTone, button},
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{CARD, CONTROL},
+        space,
+        typography::{CODE, HEADING, TAB},
+    },
+};
+use octarium_ui_surface::frame::SplitterLayout;
 
 use super::{
     GitCopy, GitTile, TileControls, branch_name, head, icon_action, labels, read_button, tr,
 };
 use crate::{
     pane::{GitPaneBinding, GitPaneView},
-    reader::GitAction,
+    reader::{GitAction, GitView},
+    style::dimension::GIT_TOOLBAR_ICON,
 };
 
 /// The branch rail starts at this width and never shrinks below the minimum
@@ -133,15 +144,13 @@ fn status(node: &GitBranchNode, baseline: bool) -> (MessageId, BadgeTone) {
 fn surface() -> View {
     view()
         .min_w(px(0.0))
-        .rounded(px(style::shape::CARD))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
+        .rounded(px(CARD))
         .bg(style::wash_surface())
 }
 
 fn heading(copy: GitCopy, id: MessageId) -> impl IntoElement {
     text(move || tr(copy, id))
-        .modern_type(style::typography::TAB)
+        .modern_type(TAB)
         .text_color(style::color(ColorRole::Text))
 }
 
@@ -204,7 +213,7 @@ fn timeline_items(
     (items, next)
 }
 
-fn chain_row(reference: String, role: ColorRole) -> nsh_base::ButtonElement {
+fn chain_row(reference: String, role: ColorRole) -> ButtonElement {
     button(ButtonTone::Ghost, ButtonSize::Compact)
         .w(auto())
         .min_w(px(0.0))
@@ -216,7 +225,7 @@ fn chain_row(reference: String, role: ColorRole) -> nsh_base::ButtonElement {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn panel(
-    model: Prop<crate::reader::GitView>,
+    model: Prop<GitView>,
     blocked: Memo<bool>,
     tile: Memo<Option<GitTile>>,
     visible: Memo<bool>,
@@ -277,7 +286,7 @@ pub(super) fn panel(
             };
             let rail = (available * pane.state().topology_rail_ratio.unwrap_or(default))
                 .clamp(min, available - min);
-            octarium_ui_surface::frame::SplitterLayout {
+            SplitterLayout {
                 bounds: if vertical {
                     [0., rail, size.width.0, seam]
                 } else {
@@ -447,7 +456,7 @@ pub(super) fn panel(
                 )
             });
             if rows.is_empty() {
-                return Some(octarium_ui_kit::surface::empty_state(
+                return Some(ui_kit::surface::empty_state(
                     "git-branch",
                     move || tr(copy, MessageId::GitTopologyTitle),
                     move || tr(copy, MessageId::GitTopologyDescription),
@@ -492,13 +501,6 @@ pub(super) fn panel(
                             style::wash_surface()
                         }
                     })
-                    .border_color(move || -> AdaptiveColor {
-                        if chosen.get() {
-                            style::tint(role, 0.58).into()
-                        } else {
-                            style::line_border()
-                        }
-                    })
                     // A tinted edge marks the open branch without changing the
                     // card's geometry; the dot and rail carry the same colour.
                     .child(when(
@@ -520,13 +522,13 @@ pub(super) fn panel(
                             .items_center()
                             .gap(px(space::XS))
                             .min_w(px(0.0))
-                            .child(octarium_ui_kit::badge::dot(move || role))
+                            .child(ui_kit::badge::dot(move || role))
                             .child(
                                 text(branch_name(&reference))
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .modern_type(style::typography::CODE)
+                                    .modern_type(CODE)
                                     .font_family("monospace")
                                     .text_color(style::color(ColorRole::Text)),
                             )
@@ -623,7 +625,7 @@ pub(super) fn panel(
                             )
                             .child(
                                 text(oid)
-                                    .modern_type(style::typography::CODE)
+                                    .modern_type(CODE)
                                     .font_family("monospace")
                                     .tabular_nums()
                                     .text_color(style::color(ColorRole::Muted)),
@@ -642,7 +644,7 @@ pub(super) fn panel(
                             )
                             .child(
                                 text(base)
-                                    .modern_type(style::typography::CODE)
+                                    .modern_type(CODE)
                                     .font_family("monospace")
                                     .tabular_nums()
                                     .text_color(style::color(ColorRole::Muted)),
@@ -668,7 +670,7 @@ pub(super) fn panel(
                 }
                 if let Some(worktree) = worktree {
                     footer = footer.child(
-                        octarium_ui_kit::badge::chip(BadgeTone::Neutral)
+                        ui_kit::badge::chip(BadgeTone::Neutral)
                             .min_w(px(0.0))
                             .child(
                                 style::icon("worktree")
@@ -689,7 +691,7 @@ pub(super) fn panel(
                             read_button()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .rounded(px(style::shape::CARD))
+                                .rounded(px(CARD))
                                 .p(px(space::XXS))
                                 .justify_start()
                                 .accessibility_label({
@@ -867,12 +869,12 @@ pub(super) fn panel(
                                 .flex_wrap()
                                 .items_center()
                                 .gap(px(space::SM))
-                                .child(octarium_ui_kit::badge::dot(move || role))
+                                .child(ui_kit::badge::dot(move || role))
                                 .child(
                                     text(name)
                                         .min_w(px(0.0))
                                         .truncate()
-                                        .modern_type(style::typography::HEADING)
+                                        .modern_type(HEADING)
                                         .text_color(style::color(ColorRole::Text)),
                                 )
                                 .child(when(
@@ -887,7 +889,7 @@ pub(super) fn panel(
                                 .child(labels::status_chip(move || tr(copy, state), tone)),
                         )
                         .child(style::toolbar_copy_action(
-                            dimension::GIT_TOOLBAR_ICON,
+                            GIT_TOOLBAR_ICON,
                             move || tr(copy, MessageId::GitCopyBranch),
                             move || {
                                 drop(nsh_core::element::set_clipboard_text(copy_name.clone()));
@@ -935,7 +937,7 @@ pub(super) fn panel(
                             .items_center()
                             .gap(px(space::SM))
                             .min_w(px(0.0))
-                            .child(octarium_ui_kit::badge::icon_circle(
+                            .child(ui_kit::badge::icon_circle(
                                 "git-branch",
                                 BadgeTone::Neutral,
                                 dimension::COMPACT_CONTROL_HEIGHT,
@@ -959,7 +961,7 @@ pub(super) fn panel(
                                             )
                                             .child(
                                                 text(oid)
-                                                    .modern_type(style::typography::CODE)
+                                                    .modern_type(CODE)
                                                     .font_family("monospace")
                                                     .tabular_nums()
                                                     .text_color(style::color(ColorRole::Text)),
@@ -1020,9 +1022,7 @@ pub(super) fn panel(
                         .px(px(space::SM))
                         .py(px(space::XS))
                         .bg(style::wash_surface())
-                        .rounded(px(style::shape::CONTROL))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::line_border())
+                        .rounded(px(CONTROL))
                         .child(
                             style::icon("worktree")
                                 .flex_none()
@@ -1125,7 +1125,7 @@ pub(super) fn panel(
                             .flex_row()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitLoadingOlder))
                                     .modern_secondary(),
@@ -1161,7 +1161,7 @@ pub(super) fn panel(
                             .flex_row()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitLoadingOlder))
                                     .modern_secondary(),
@@ -1183,8 +1183,6 @@ pub(super) fn panel(
                                 .items_center()
                                 .h(px(42.))
                                 .px(px(space::MD))
-                                .border_b(px(dimension::BORDER))
-                                .border_color(style::line_border())
                                 .child(
                                     text(branch_name(&node.branch.reference))
                                         .truncate()
@@ -1271,21 +1269,11 @@ pub(super) fn panel(
                         .top(px(0.0))
                         .style_when(
                             move || !wide.get(),
-                            |s| {
-                                s.border_r(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .bottom(px(0.))
-                                    .w(move || px(split.get().bounds[0]))
-                            },
+                            |s| s.bottom(px(0.)).w(move || px(split.get().bounds[0])),
                         )
                         .style_when(
                             move || wide.get(),
-                            |s| {
-                                s.border_b(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .right(px(0.))
-                                    .h(move || px(split.get().bounds[1]))
-                            },
+                            |s| s.right(px(0.)).h(move || px(split.get().bounds[1])),
                         )
                         .overflow_hidden()
                         .flex_col()
@@ -1305,7 +1293,7 @@ pub(super) fn panel(
                                     .px(px(space::MD))
                                     .child(
                                         text(move || tr(copy, MessageId::GitLocalBranches))
-                                            .modern_type(style::typography::TAB)
+                                            .modern_type(TAB)
                                             .flex_1(),
                                     )
                                     .child(
@@ -1317,10 +1305,9 @@ pub(super) fn panel(
                         .child(when(
                             move || limited.get(),
                             move || {
-                                octarium_ui_kit::surface::pane_notice(
-                                    ColorRole::Warning,
-                                    move || tr(copy, MessageId::GitTopologyLimited),
-                                )
+                                ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+                                    tr(copy, MessageId::GitTopologyLimited)
+                                })
                             },
                         ))
                         .child(
@@ -1331,7 +1318,7 @@ pub(super) fn panel(
                                 .child(when(
                                     move || waiting_rail.get(),
                                     move || {
-                                        octarium_ui_kit::surface::loading_state(move || {
+                                        ui_kit::surface::loading_state(move || {
                                             tr(copy, MessageId::GitLoading)
                                         })
                                     },
@@ -1369,7 +1356,7 @@ pub(super) fn panel(
                                 .child(when(
                                     move || waiting.get(),
                                     move || {
-                                        octarium_ui_kit::surface::loading_state(move || {
+                                        ui_kit::surface::loading_state(move || {
                                             tr(copy, MessageId::GitLoading)
                                         })
                                     },
@@ -1529,20 +1516,11 @@ fn branch_map(
                             }
                             paint = paint.line_to(end, y(i)).stroke();
                             for &(t, merge) in dots {
-                                paint = paint.begin_path().arc(
-                                    x(t),
-                                    y(i),
-                                    4.,
-                                    0.,
-                                    std::f32::consts::TAU,
-                                );
+                                paint = paint.begin_path().arc(x(t), y(i), 4., 0., TAU);
                                 paint = if merge { paint.stroke() } else { paint.fill() };
                             }
                             if selected.get() {
-                                paint = paint
-                                    .begin_path()
-                                    .arc(end, y(i), 7., 0., std::f32::consts::TAU)
-                                    .stroke();
+                                paint = paint.begin_path().arc(end, y(i), 7., 0., TAU).stroke();
                             }
                         }
                         paint
@@ -1565,8 +1543,6 @@ fn rail_heading(
         .flex_none()
         .gap(px(space::XXS))
         .p(px(space::MD))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(
             view()
                 .flex_row()
@@ -1578,7 +1554,7 @@ fn rail_heading(
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .modern_type(style::typography::TAB)
+                        .modern_type(TAB)
                         .text_color(style::color(ColorRole::Text)),
                 )
                 .child(when(
@@ -1589,7 +1565,7 @@ fn rail_heading(
                             .flex_none()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitTopologySyncing))
                                     .modern_secondary(),
@@ -1616,7 +1592,7 @@ fn section(copy: GitCopy, title: MessageId, body: View) -> View {
         .child(body)
 }
 
-fn jump_row() -> nsh_base::ButtonElement {
+fn jump_row() -> ButtonElement {
     read_button()
         .min_w(px(0.0))
         .justify_start()
@@ -1641,12 +1617,12 @@ fn inline_branch(label: String, role: ColorRole) -> View {
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .gap(px(space::XXS))
-        .child(octarium_ui_kit::badge::dot(move || role))
+        .child(ui_kit::badge::dot(move || role))
         .child(
             text(label)
                 .min_w(px(0.0))
                 .truncate()
-                .modern_type(style::typography::CODE)
+                .modern_type(CODE)
                 .font_family("monospace")
                 .text_color(style::color(role)),
         )
@@ -1710,7 +1686,7 @@ fn divergence_metric(
                 )
                 .child(
                     text(count.to_string())
-                        .modern_type(style::typography::CODE)
+                        .modern_type(CODE)
                         .tabular_nums()
                         .text_color(style::color(tone)),
                 ),
@@ -1863,7 +1839,7 @@ fn timeline_row(
         .child(
             jump_row()
                 .flex_1()
-                .rounded(px(style::shape::CONTROL))
+                .rounded(px(CONTROL))
                 .style_when(move || fork, |s| s.bg(style::tile_surface()))
                 .on_press(move || open(target.clone()))
                 .child(

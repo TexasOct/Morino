@@ -1,16 +1,26 @@
 //! Onboarding body for a workspace root that is not yet a usable repository.
 //! Actions here are the only place the Git pane writes; every one is a single
 //! explicit intent owned by the reader.
-use nsh_core::element::SubmitBehavior;
-use nsh_core::prelude::*;
+use std::path::{Path, PathBuf};
+
+use nsh_core::{element::SubmitBehavior, prelude::*};
 use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::{
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone},
+    style::{
+        self, ColorRole, ModernStyled, dimension, shape::CONTROL, space,
+        typography::AGENT_DETAIL_HEADING, weight::EMPHASIS,
+    },
+};
 
 use super::{GitCopy, GitView, Submit, tr};
-use crate::reader::{GitAction, GitIntent, GitPresence};
-use crate::setup::{SetupStep, commit_paths};
-use crate::view::git::GitWorkspaceOpen;
+use crate::{
+    reader::{GitAction, GitIntent, GitPresence},
+    setup::{SetupStep, commit_paths},
+    view::git::WorkspaceOpen,
+};
 
 /// Panel-local drafts. They live with the mounted pane, not in the reader: a
 /// half-typed branch name is presentation state, not repository state.
@@ -51,27 +61,24 @@ impl Drafts {
     /// probe that reports the same fallback.
     /// Sibling destination for a linked worktree. Derived from the repository
     /// root the pane already shows; never invented when the root is unknown.
-    pub fn seed_worktree(&self, root: &std::path::Path) {
+    pub fn seed_worktree(&self, root: &Path) {
         if !self.worktree_path.get().is_empty() {
             return;
         }
-        let name = root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("worktree");
+        let root_text = root.to_string_lossy();
+        let (parent, leaf) = octarium_paths::remote::remote_parent_and_name(&root_text);
+        let name = leaf.as_deref().unwrap_or("worktree");
         let branch = self.worktree_branch.get_untracked().trim().to_owned();
         let suffix = if branch.is_empty() {
             "wt".to_owned()
         } else {
             branch.clone()
         };
-        if let Some(parent) = root.parent() {
-            self.worktree_path.set(
-                parent
-                    .join(format!("{name}-{suffix}"))
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+        if let Some(parent) = parent {
+            self.worktree_path.set(octarium_paths::remote::remote_join(
+                &parent,
+                &format!("{name}-{suffix}"),
+            ));
         }
         if branch.is_empty() {
             self.worktree_branch.set(format!("{name}-wt"));
@@ -112,7 +119,7 @@ pub(super) fn body(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
-    open: Option<GitWorkspaceOpen>,
+    open: Option<WorkspaceOpen>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -123,8 +130,8 @@ pub(super) fn body(
         .pb(px(space::MD))
         .child(
             text(move || heading(&model, &requested, copy))
-                .modern_type(style::typography::AGENT_DETAIL_HEADING)
-                .font_weight(style::weight::EMPHASIS)
+                .modern_type(AGENT_DETAIL_HEADING)
+                .font_weight(EMPHASIS)
                 .text_color(style::color(ColorRole::Text))
                 .w_full(),
         )
@@ -203,7 +210,7 @@ fn card(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
-    open: Option<GitWorkspaceOpen>,
+    open: Option<WorkspaceOpen>,
 ) -> impl IntoElement {
     let init_drafts = drafts.clone();
     let init_submit = submit.clone();
@@ -256,27 +263,24 @@ fn card(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        octarium_ui_kit::button::button(
-                            octarium_ui_kit::button::ButtonTone::Primary,
-                            octarium_ui_kit::button::ButtonSize::Default,
-                        )
-                        .accessibility_label(move || {
-                            Some(tr(copy, MessageId::GitSetupCreate).into())
-                        })
-                        .disabled(move || model.with(|m| m.loading))
-                        .on_press(move || {
-                            let branch = drafts.branch_or_default();
-                            if branch.is_empty() {
-                                return;
-                            }
-                            admit(&model, &submit, || {
-                                GitAction::Init(GitInitRequest {
-                                    initial_branch: branch.clone(),
-                                    identity: drafts.identity(),
-                                })
-                            });
-                        })
-                        .child(text(move || tr(copy, MessageId::GitSetupCreate))),
+                        ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::GitSetupCreate).into())
+                            })
+                            .disabled(move || model.with(|m| m.loading))
+                            .on_press(move || {
+                                let branch = drafts.branch_or_default();
+                                if branch.is_empty() {
+                                    return;
+                                }
+                                admit(&model, &submit, || {
+                                    GitAction::Init(GitInitRequest {
+                                        initial_branch: branch.clone(),
+                                        identity: drafts.identity(),
+                                    })
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupCreate))),
                     )
                     .into_element()
             },
@@ -302,25 +306,22 @@ fn card(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        octarium_ui_kit::button::button(
-                            octarium_ui_kit::button::ButtonTone::Primary,
-                            octarium_ui_kit::button::ButtonSize::Default,
-                        )
-                        .accessibility_label(move || {
-                            Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
-                        })
-                        .disabled(move || model.with(|m| m.loading))
-                        .on_press(move || {
-                            let Some(identity) = drafts.identity() else {
-                                return;
-                            };
-                            admit(&model, &submit, || {
-                                GitAction::Mutate(GitMutation::SetIdentity {
-                                    identity: identity.clone(),
-                                })
-                            });
-                        })
-                        .child(text(move || tr(copy, MessageId::GitSetupSaveIdentity))),
+                        ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
+                            })
+                            .disabled(move || model.with(|m| m.loading))
+                            .on_press(move || {
+                                let Some(identity) = drafts.identity() else {
+                                    return;
+                                };
+                                admit(&model, &submit, || {
+                                    GitAction::Mutate(GitMutation::SetIdentity {
+                                        identity: identity.clone(),
+                                    })
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupSaveIdentity))),
                     )
                     .into_element()
             },
@@ -352,34 +353,31 @@ fn card(
                         .modern_secondary(),
                     )
                     .child(
-                        octarium_ui_kit::button::button(
-                            octarium_ui_kit::button::ButtonTone::Primary,
-                            octarium_ui_kit::button::ButtonSize::Default,
-                        )
-                        .accessibility_label(move || {
-                            Some(tr(copy, MessageId::GitSetupCommitNow).into())
-                        })
-                        .disabled(move || {
-                            model.with(|m| {
-                                m.loading
-                                    || m.status()
-                                        .is_none_or(|status| commit_paths(status).is_empty())
+                        ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::GitSetupCommitNow).into())
                             })
-                        })
-                        .on_press(move || {
-                            let paths = model.with_untracked(|m| {
-                                m.status().map(commit_paths).unwrap_or_default()
-                            });
-                            if paths.is_empty() {
-                                return;
-                            }
-                            let message = drafts.message();
-                            admit(&model, &submit, || GitAction::FirstCommit {
-                                paths: paths.clone(),
-                                message: message.clone(),
-                            });
-                        })
-                        .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
+                            .disabled(move || {
+                                model.with(|m| {
+                                    m.loading
+                                        || m.status()
+                                            .is_none_or(|status| commit_paths(status).is_empty())
+                                })
+                            })
+                            .on_press(move || {
+                                let paths = model.with_untracked(|m| {
+                                    m.status().map(commit_paths).unwrap_or_default()
+                                });
+                                if paths.is_empty() {
+                                    return;
+                                }
+                                let message = drafts.message();
+                                admit(&model, &submit, || GitAction::FirstCommit {
+                                    paths: paths.clone(),
+                                    message: message.clone(),
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
                     )
                     .into_element()
             },
@@ -410,61 +408,62 @@ fn card(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Primary,
-                                    octarium_ui_kit::button::ButtonSize::Default,
-                                )
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitSetupWorktreeCreate).into())
-                                })
-                                .disabled({
-                                    let drafts = drafts.clone();
-                                    move || {
-                                        model.with(|m| m.loading)
-                                            || drafts.worktree_path.get().trim().is_empty()
-                                            || drafts.worktree_branch.get().trim().is_empty()
-                                    }
-                                })
-                                .on_press(move || {
-                                    let path =
-                                        drafts.worktree_path.get_untracked().trim().to_owned();
-                                    let branch =
-                                        drafts.worktree_branch.get_untracked().trim().to_owned();
-                                    if path.is_empty() || branch.is_empty() {
-                                        return;
-                                    }
-                                    admit(&model, &submit, || {
-                                        GitAction::Mutate(GitMutation::AddWorktree {
-                                            path: std::path::PathBuf::from(path.clone()),
-                                            checkout: GitWorktreeCheckout::NewBranch {
-                                                name: branch.clone(),
-                                                start_point: None,
-                                            },
-                                        })
-                                    });
-                                })
-                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
+                                ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::GitSetupWorktreeCreate).into())
+                                    })
+                                    .disabled({
+                                        let drafts = drafts.clone();
+                                        move || {
+                                            model.with(|m| m.loading)
+                                                || drafts.worktree_path.get().trim().is_empty()
+                                                || drafts.worktree_branch.get().trim().is_empty()
+                                        }
+                                    })
+                                    .on_press(move || {
+                                        let path =
+                                            drafts.worktree_path.get_untracked().trim().to_owned();
+                                        let branch = drafts
+                                            .worktree_branch
+                                            .get_untracked()
+                                            .trim()
+                                            .to_owned();
+                                        if path.is_empty() || branch.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddWorktree {
+                                                path: PathBuf::from(path.clone()),
+                                                checkout: GitWorktreeCheckout::NewBranch {
+                                                    name: branch.clone(),
+                                                    start_point: None,
+                                                },
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || {
+                                        tr(copy, MessageId::GitSetupWorktreeCreate)
+                                    })),
                             )
                             .child(
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Ghost,
-                                    octarium_ui_kit::button::ButtonSize::Default,
-                                )
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitSetupWorktreeLater).into())
-                                })
-                                .on_press(move || {
-                                    // A form the toolbar opened closes by itself;
-                                    // only the onboarding prompt records a dismissal.
-                                    if requested.get_untracked().is_some() {
-                                        requested.set(None);
-                                    } else {
-                                        admit(&model, &later, || {
-                                            GitAction::DismissSetup(SetupStep::Worktree)
-                                        });
-                                    }
-                                })
-                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
+                                ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::GitSetupWorktreeLater).into())
+                                    })
+                                    .on_press(move || {
+                                        // A form the toolbar opened closes by itself;
+                                        // only the onboarding prompt records a dismissal.
+                                        if requested.get_untracked().is_some() {
+                                            requested.set(None);
+                                        } else {
+                                            admit(&model, &later, || {
+                                                GitAction::DismissSetup(SetupStep::Worktree)
+                                            });
+                                        }
+                                    })
+                                    .child(text(move || {
+                                        tr(copy, MessageId::GitSetupWorktreeLater)
+                                    })),
                             ),
                     )
                     .into_element()
@@ -492,30 +491,27 @@ fn card(
                         move || {
                             let open = open.clone();
                             let submit = submit.clone();
-                            octarium_ui_kit::button::button(
-                                octarium_ui_kit::button::ButtonTone::Primary,
-                                octarium_ui_kit::button::ButtonSize::Default,
-                            )
-                            .accessibility_label(move || {
-                                Some(tr(copy, MessageId::GitSetupWorktreeOpen).into())
-                            })
-                            .on_press(move || {
-                                let Some(path) = worktree_path(&model) else {
-                                    return;
-                                };
-                                if let Some(open) = &open
-                                    && let Err(error) = (open.0)(path)
-                                {
-                                    let _ = submit(GitIntent {
-                                        scope: model
-                                            .with_untracked(|m| m.scope.clone())
-                                            .expect("pane scope"),
-                                        generation: model.with_untracked(|m| m.generation),
-                                        action: GitAction::ReportSetupRefusal(error),
-                                    });
-                                }
-                            })
-                            .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
+                            ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                                .accessibility_label(move || {
+                                    Some(tr(copy, MessageId::GitSetupWorktreeOpen).into())
+                                })
+                                .on_press(move || {
+                                    let Some(path) = worktree_path(&model) else {
+                                        return;
+                                    };
+                                    if let Some(open) = &open
+                                        && let Err(error) = (open.0)(path)
+                                    {
+                                        let _ = submit(GitIntent {
+                                            scope: model
+                                                .with_untracked(|m| m.scope.clone())
+                                                .expect("pane scope"),
+                                            generation: model.with_untracked(|m| m.generation),
+                                            action: GitAction::ReportSetupRefusal(error),
+                                        });
+                                    }
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
                         },
                     ))
                     .into_element()
@@ -547,53 +543,48 @@ fn card(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Primary,
-                                    octarium_ui_kit::button::ButtonSize::Default,
-                                )
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitSetupRemoteAdd).into())
-                                })
-                                .disabled({
-                                    let drafts = drafts.clone();
-                                    move || {
-                                        model.with(|m| m.loading)
-                                            || drafts.remote_url.get().trim().is_empty()
-                                    }
-                                })
-                                .on_press(move || {
-                                    let name = drafts.remote_name_or_default();
-                                    let url = drafts.remote_url.get_untracked().trim().to_owned();
-                                    if url.is_empty() {
-                                        return;
-                                    }
-                                    admit(&model, &submit, || {
-                                        GitAction::Mutate(GitMutation::AddRemote {
-                                            name: name.clone(),
-                                            url: url.clone(),
-                                        })
-                                    });
-                                })
-                                .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
+                                ui_kit::button::button(ButtonTone::Primary, ButtonSize::Default)
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::GitSetupRemoteAdd).into())
+                                    })
+                                    .disabled({
+                                        let drafts = drafts.clone();
+                                        move || {
+                                            model.with(|m| m.loading)
+                                                || drafts.remote_url.get().trim().is_empty()
+                                        }
+                                    })
+                                    .on_press(move || {
+                                        let name = drafts.remote_name_or_default();
+                                        let url =
+                                            drafts.remote_url.get_untracked().trim().to_owned();
+                                        if url.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddRemote {
+                                                name: name.clone(),
+                                                url: url.clone(),
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
                             )
                             .child(
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Ghost,
-                                    octarium_ui_kit::button::ButtonSize::Default,
-                                )
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitSetupLater).into())
-                                })
-                                .on_press(move || {
-                                    if requested.get_untracked().is_some() {
-                                        requested.set(None);
-                                    } else {
-                                        admit(&model, &later, || {
-                                            GitAction::DismissSetup(SetupStep::Remote)
-                                        });
-                                    }
-                                })
-                                .child(text(move || tr(copy, MessageId::GitSetupLater))),
+                                ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::GitSetupLater).into())
+                                    })
+                                    .on_press(move || {
+                                        if requested.get_untracked().is_some() {
+                                            requested.set(None);
+                                        } else {
+                                            admit(&model, &later, || {
+                                                GitAction::DismissSetup(SetupStep::Remote)
+                                            });
+                                        }
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupLater))),
                             ),
                     )
                     .into_element()
@@ -613,13 +604,12 @@ fn card(
             move || {
                 let submit = tool_submit.clone();
                 card_frame(copy).child(
-                    octarium_ui_kit::button::button(
-                        octarium_ui_kit::button::ButtonTone::Ghost,
-                        octarium_ui_kit::button::ButtonSize::Default,
-                    )
-                    .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
-                    .on_press(move || admit(&model, &submit, || GitAction::Probe))
-                    .child(text(move || tr(copy, MessageId::GitSetupRetry))),
+                    ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitSetupRetry).into())
+                        })
+                        .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                        .child(text(move || tr(copy, MessageId::GitSetupRetry))),
                 )
             },
         ))
@@ -634,7 +624,7 @@ fn card_frame(copy: GitCopy) -> View {
 }
 
 /// The linked worktree this pane created, from the last observation.
-fn worktree_path(model: &Prop<GitView>) -> Option<std::path::PathBuf> {
+fn worktree_path(model: &Prop<GitView>) -> Option<PathBuf> {
     model.with_untracked(|m| {
         m.snapshot.as_ref().and_then(|snapshot| {
             snapshot
@@ -680,10 +670,8 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
                 view()
                     .w_full()
                     .p(px(space::SM))
-                    .rounded(px(style::shape::CONTROL))
+                    .rounded(px(CONTROL))
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .child(
                         text(move || {
                             let detail = model.with(|m| m.diagnostic.clone());
@@ -702,13 +690,10 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
             move || model.with(|m| matches!(m.presence, GitPresence::Failed)),
             move || {
                 let submit = submit.clone();
-                octarium_ui_kit::button::button(
-                    octarium_ui_kit::button::ButtonTone::Ghost,
-                    octarium_ui_kit::button::ButtonSize::Default,
-                )
-                .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
-                .on_press(move || admit(&model, &submit, || GitAction::Probe))
-                .child(text(move || tr(copy, MessageId::GitSetupRetry)))
+                ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
+                    .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
+                    .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                    .child(text(move || tr(copy, MessageId::GitSetupRetry)))
             },
         ))
 }

@@ -5,19 +5,7 @@
 //! execution seam, the [`service::RuntimeService`] scheduling authority, and the
 //! session logging inventory in `octarium-telemetry`.
 
-use octarium_domain as domain;
-#[cfg(test)]
-use octarium_pi as pi;
-#[cfg(test)]
-use octarium_store::workspaces;
-
-/// The crate's own root, so test modules written for `crate::sessions::…`
-/// resolve unchanged now that the cluster is its own crate.
-#[cfg(test)]
-pub(crate) use crate as sessions;
-
 pub mod agents;
-pub(crate) use octarium_telemetry as instrumentation;
 pub mod resource;
 pub mod runtime;
 pub mod service;

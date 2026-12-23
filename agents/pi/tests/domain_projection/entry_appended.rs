@@ -1,6 +1,6 @@
 use octarium_domain::{
-    ConversationState, HistoryApplyMode, TimelineItem,
-    session::{conversation::ConversationPhase, message::MessageRole},
+    ActivityState, ConversationSnapshot, ConversationState, HistoryApplyMode, TimelineItem,
+    session::{conversation::ConversationPhase, history::HistoryRaw, message::MessageRole},
 };
 use octarium_pi::{
     history::entry::decode_history_batch,
@@ -197,7 +197,7 @@ fn entry_appended_context_edits_are_context_metadata_not_history_deletion() {
     assert_eq!(messages(&state), ["original history"]);
     assert_eq!(
         state.hidden_history_entries.as_slice(),
-        [octarium_domain::session::history::HistoryRaw::from(edit)]
+        [HistoryRaw::from(edit)]
     );
     assert_eq!(state.history_entries.len(), 2);
     assert_eq!(state.phase, ConversationPhase::Settled);
@@ -235,7 +235,7 @@ fn entry_appended_pending_survives_snapshot_adoption_and_stale_full_history() {
         assert_eq!(state.last_entry_id.as_deref(), Some("newer"));
         assert_eq!(state.history_entries.len(), 2);
         assert!(
-            octarium_domain::ConversationSnapshot::from(&state)
+            ConversationSnapshot::from(&state)
                 .pending_appended_entries
                 .is_empty()
         );
@@ -386,9 +386,9 @@ fn entry_appended_full_history_settles_existing_plain_tool_observation() {
         assert_eq!(
             state.activities["call"].state,
             if error {
-                octarium_domain::ActivityState::Failed
+                ActivityState::Failed
             } else {
-                octarium_domain::ActivityState::Succeeded
+                ActivityState::Succeeded
             }
         );
     }

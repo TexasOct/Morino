@@ -11,7 +11,7 @@ use octarium_domain::{
 };
 use octarium_pi::{
     history::entry::decode_history_batch,
-    protocol::{DecodedRecord, decode_record},
+    protocol::{DecodedRecord, PiEvent, decode_record},
 };
 use serde_json::{Value, json};
 
@@ -150,7 +150,7 @@ fn recorded_response_ids_are_late_opaque_facts_not_native_entry_ids() {
         let DecodedRecord::Event(decoded) = decode_record(event.clone()) else {
             panic!("message end")
         };
-        let octarium_pi::protocol::PiEvent::MessageEnd { message } = *decoded else {
+        let PiEvent::MessageEnd { message } = *decoded else {
             panic!("message end")
         };
         assert_eq!(message.role, MessageRole::Assistant);

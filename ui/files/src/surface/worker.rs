@@ -8,38 +8,48 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{BackendError, ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-use octarium_ui_core::runtime::{
-    scope::{ScopeStamp, SurfaceUpdates},
-    worker::{RuntimeEnv, WorkerPlugin},
+use octarium_i18n::message::UiText;
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        scope::{ScopeStamp, SurfaceUpdates},
+        worker::{RuntimeEnv, WorkerPlugin},
+    },
 };
 use octarium_ui_surface::plugin::{
     GuardKind, GuardSnapshot, HandedOffWorker, TabInlineEditor, Worker, WorkerCx, WorkerHandle,
     WorkerRegistry,
 };
+use tokio::task::JoinHandle;
 
+use super::{FileTreePreferencesService, FilesPlugin};
 use crate::{
+    FilesTreePath, TreeProjectionItem, TreeProjectionKey,
     browser::{FilesIntent, FilesScope, FilesView},
     create::{
+        Naming,
         coordinator::RootTicket,
-        window::{Observation, Registration, Tick},
+        window::{Observation, Registration, Start, Tick},
     },
     editor::Editor,
     mutate::{MutationTarget, TreeMutation},
     plugin::{FilesHandle, FilesPublications},
     runtime::{DraftPersistenceHost, FileCreateCapture, FilesWorkspaceOwner},
-    view::files::{
-        CreateTarget, FileCopy, InlineRename, ResourceMutators,
-        form::{
-            DeleteForm, FileMutation, FormActions, MutationConfirmation, MutationFields,
-            MutationObservation, MutationRegistration, MutationStart, NameFields, RenameForm,
-            RenameSurface, delete_form, register_mutations, rename_form,
+    view::{
+        FilesFeedback,
+        editor::DocumentLineJump,
+        files::{
+            CreateTarget, FileCopy, InlineCreate, InlineRename, ResourceMutators,
+            form::{
+                DeleteForm, FileMutation, FormActions, MutationConfirmation, MutationFields,
+                MutationObservation, MutationRegistration, MutationStart, NameFields, RenameForm,
+                RenameSurface, delete_form, register_mutations, rename_form,
+            },
         },
     },
 };
-
-use super::FilesPlugin;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<FilesBinding>>>;
 
@@ -54,16 +64,13 @@ pub(super) trait FilesBackend: 'static {
     ) -> Result<RootTicket, BackendError>;
     fn withdraw_file_create(&self);
     fn publications(&self) -> FilesPublications;
-    fn image_requests(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>>;
+    fn image_requests(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>>;
     fn mutate(
         &self,
         target: MutationTarget,
         service: ServiceId,
         mutation: TreeMutation,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>;
+    ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError>;
 }
 
 impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
@@ -95,10 +102,7 @@ impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
         FilesHandle::publications(self)
     }
 
-    fn image_requests(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+    fn image_requests(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
         FilesHandle::image_requests(self, workspace)
     }
 
@@ -107,7 +111,7 @@ impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
         target: MutationTarget,
         service: ServiceId,
         mutation: TreeMutation,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+    ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
         FilesHandle::mutate(self, target, service, mutation)
     }
 }
@@ -118,7 +122,7 @@ pub(super) struct FilesBinding {
     pub view: Signal<FilesView>,
     pub editor_error: Signal<Option<String>>,
     pub dirty_files: Signal<HashMap<(WorkspaceKey, WorkspaceFileId), bool>>,
-    pub line_jump: Signal<Option<crate::view::editor::DocumentLineJump>>,
+    pub line_jump: Signal<Option<DocumentLineJump>>,
     pub create: Registration,
     pub mutations: MutationRegistration,
     editor_versions: RefCell<HashMap<WorkspaceKey, (Editor, u64)>>,
@@ -143,10 +147,7 @@ impl FilesBinding {
         self.backend.as_ref()?.editor(workspace)
     }
 
-    pub(super) fn image_requests(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+    pub(super) fn image_requests(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
         self.backend.as_ref()?.image_requests(workspace)
     }
 
@@ -164,7 +165,7 @@ impl FilesBinding {
     ) -> Result<RootTicket, BackendError> {
         let Some(backend) = &self.backend else {
             return Err(BackendError::new(
-                octarium_api::ErrorCode::WorkerFailed,
+                ErrorCode::WorkerFailed,
                 "Files worker unavailable",
             ));
         };
@@ -293,12 +294,9 @@ impl FilesBinding {
         }
     }
 
-    pub(super) fn inline_create(
-        self: &Rc<Self>,
-        copy: FileCopy,
-    ) -> crate::view::files::InlineCreate {
+    pub(super) fn inline_create(self: &Rc<Self>, copy: FileCopy) -> InlineCreate {
         let state = self.clone();
-        crate::view::files::InlineCreate(Rc::new(move |anchor| {
+        InlineCreate(Rc::new(move |anchor| {
             let files = state.create.active();
             let form_state = state.clone();
             let check_state = state.clone();
@@ -316,15 +314,15 @@ impl FilesBinding {
                                     return scope == row_scope && key == row_key;
                                 }
                                 fn contains(
-                                    item: &crate::TreeProjectionItem,
-                                    key: &crate::TreeProjectionKey,
+                                    item: &TreeProjectionItem,
+                                    key: &TreeProjectionKey,
                                 ) -> bool {
                                     &item.key == key
                                         || (item.expanded
                                             && item.children.iter().any(|c| contains(c, key)))
                                 }
                                 let files_view = check_state.view.get_untracked();
-                                *key == crate::TreeProjectionKey::Node(crate::FilesTreePath::Root)
+                                *key == TreeProjectionKey::Node(FilesTreePath::Root)
                                     || files_view.scope.as_ref() != Some(scope)
                                     || files_view.tree.as_ref().is_none_or(|root| {
                                         !root.children.iter().any(|item| contains(item, key))
@@ -366,7 +364,7 @@ impl FilesBinding {
         action: MutationStart,
         trigger: ElementRef,
         blocked: bool,
-    ) -> Result<(), octarium_i18n::message::UiText> {
+    ) -> Result<(), UiText> {
         self.mutations.open(
             action,
             || blocked,
@@ -420,7 +418,7 @@ impl FilesBinding {
 
     pub(super) fn inline_rename(self: &Rc<Self>, copy: FileCopy) -> InlineRename {
         let active_signal = self.mutations.active();
-        let active = Rc::new(move |scope: &FilesScope, key: &crate::TreeProjectionKey| {
+        let active = Rc::new(move |scope: &FilesScope, key: &TreeProjectionKey| {
             active_signal.with(|mutation| {
                 matches!(
                     mutation.as_ref(),
@@ -434,7 +432,7 @@ impl FilesBinding {
         });
         let slot_state = self.clone();
         let slot = Rc::new(
-            move |scope: FilesScope, key: crate::TreeProjectionKey, depth: usize| {
+            move |scope: FilesScope, key: TreeProjectionKey, depth: usize| {
                 let current = slot_state.mutations.active();
                 let form_state = slot_state.clone();
                 each(
@@ -468,7 +466,7 @@ impl FilesBinding {
     pub(super) fn tab_inline_rename(
         self: &Rc<Self>,
         workspace: WorkspaceKey,
-        file: octarium_domain::workspace::WorkspaceFileId,
+        file: WorkspaceFileId,
         copy: FileCopy,
     ) -> TabInlineEditor {
         let active_signal = self.mutations.active();
@@ -604,14 +602,14 @@ impl FilesBinding {
 
 fn create_form_view(
     state: &Rc<FilesBinding>,
-    file: crate::create::Naming,
+    file: Naming,
     depth: usize,
     copy: FileCopy,
 ) -> impl IntoElement {
     use crate::view::files::form::{CreateForm, FormActions, NameFields, create_form};
     file.mount();
     let observed = file.clone();
-    let feedback = use_context::<crate::view::FilesFeedback>();
+    let feedback = use_context::<FilesFeedback>();
     let last = RefCell::new(None);
     effect(move || {
         let next = observed.feedback(copy);
@@ -661,18 +659,16 @@ pub(super) fn start_create(
     target: CreateTarget,
     trigger: ElementRef,
     blocked: bool,
-) -> Result<(), octarium_i18n::message::UiText> {
+) -> Result<(), UiText> {
     let observation = state.create_observation();
     let Some(service) = observation.service.clone() else {
-        return Err(octarium_i18n::message::UiText::verbatim(
-            "The workspace service is unavailable",
-        ));
+        return Err(UiText::verbatim("The workspace service is unavailable"));
     };
     let capture = FileCreateCapture {
         scope: target.scope.clone(),
         service: service.clone(),
     };
-    let admitted = (state.create.admit)(crate::create::window::Start {
+    let admitted = (state.create.admit)(Start {
         scope: target.scope.clone(),
         service,
         target,
@@ -680,11 +676,11 @@ pub(super) fn start_create(
         connection_available: state.backend.is_some(),
         observation,
     })
-    .map_err(|error| octarium_i18n::message::UiText::verbatim(error.to_string()))?;
+    .map_err(|error| UiText::verbatim(error.to_string()))?;
     (state.create.start)(admitted, Rc::new(move || trigger.focus()), &mut |parent| {
         state.prepare_file_directory(capture.clone(), parent)
     })
-    .map_err(|error| octarium_i18n::message::UiText::verbatim(error.to_string()))
+    .map_err(|error| UiText::verbatim(error.to_string()))
 }
 
 pub(super) fn shared_state(slot: &SharedState) -> Rc<FilesBinding> {
@@ -722,7 +718,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> Worker for FilesWorker<
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
         let (handle, feature) = crate::plugin::build::<O, H>(env, self.host);
-        if let Some(preferences) = cx.services.service::<super::FileTreePreferencesService>() {
+        if let Some(preferences) = cx.services.service::<FileTreePreferencesService>() {
             handle.install_preferences(preferences.0.clone());
         }
         let state = FilesBinding::new(Some(Rc::new(handle)));

@@ -1,10 +1,13 @@
 //! Panel identity and payload validation; no recursive layout state lives here.
-use std::fmt;
+use std::{error::Error, fmt};
 
 use serde_json::Value;
 
-use super::browser::{BrowserTabId, BrowserUrl};
-use super::identity::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
+use super::{
+    AgentIdentity, TerminalAgentRestore,
+    browser::{BrowserTabId, BrowserUrl},
+    identity::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId},
+};
 use crate::session::identity::SessionId;
 
 mod payload_wire;
@@ -33,7 +36,7 @@ pub enum WorkspacePanelPayload {
     SubagentsBrowser,
     Agent {
         session_id: SessionId,
-        identity: super::AgentIdentity,
+        identity: AgentIdentity,
     },
     File(WorkspaceFileId),
     Git,
@@ -44,7 +47,7 @@ pub enum WorkspacePanelPayload {
     Terminal(WorkspaceTerminalId),
     ManagedTerminal {
         id: WorkspaceTerminalId,
-        restore: super::TerminalAgentRestore,
+        restore: TerminalAgentRestore,
     },
 }
 
@@ -145,7 +148,7 @@ impl fmt::Display for PanelPayloadError {
     }
 }
 
-impl std::error::Error for PanelPayloadError {}
+impl Error for PanelPayloadError {}
 
 pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
     let wire = match payload {
@@ -239,7 +242,7 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
             {
                 return Err(PanelPayloadError::InvalidAgentIdentity);
             }
-            let identity: super::AgentIdentity = serde_json::from_value(identity)
+            let identity: AgentIdentity = serde_json::from_value(identity)
                 .map_err(|_| PanelPayloadError::InvalidAgentIdentity)?;
             Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Agent {
                 session_id: SessionId::new(session_id),
@@ -307,7 +310,7 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
                 WorkspaceTerminalId::parse(id).map_err(|_| PanelPayloadError::InvalidTerminalId)?;
             let payload = match managed {
                 Some(value) => {
-                    let restore: super::TerminalAgentRestore = serde_json::from_value(value)
+                    let restore: TerminalAgentRestore = serde_json::from_value(value)
                         .map_err(|_| PanelPayloadError::InvalidTerminalRestore)?;
                     if !restore.valid() {
                         return Err(PanelPayloadError::InvalidTerminalRestore);

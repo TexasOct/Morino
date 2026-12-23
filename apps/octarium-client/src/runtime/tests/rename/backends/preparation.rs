@@ -6,7 +6,10 @@ use octarium_protocol::{
     decode_payload, deserialize, encode,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
-use octarium_wire::catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities};
+use octarium_wire::{
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
+};
 
 use super::*;
 
@@ -41,10 +44,7 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
                 hostname: None,
             },
             Limits::default(),
-            WireSchemaRange::new(
-                octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-                octarium_wire::WIRE_SCHEMA_VERSION,
-            ),
+            WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
             |hello| hello.check(),
         )
         .unwrap();
@@ -57,7 +57,7 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
         let response = OperationResult {
             id: request.id,
             outcome: completed(WireBootstrap {
-                schema: octarium_wire::WIRE_SCHEMA_VERSION,
+                schema: WIRE_SCHEMA_VERSION,
                 service: WireServiceId {
                     backend: WireBackendId {
                         value: "settings-import".into(),
@@ -65,6 +65,8 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
                     epoch: 7,
                 },
                 capabilities: WireCapabilities::catalog(),
+                can_manage_host: true,
+                can_manage_pairing: true,
             }),
         };
         lane.send(

@@ -1,25 +1,21 @@
 //! Typed control adapters exercised over the authenticated production connector.
 
+use std::path::Path;
+
+use octarium_api::{BackendId, ServiceId};
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use octarium_wire::ids::WirePath;
+
 use crate::ipc::fixtures::ScriptedControl;
 
-fn artifact() -> (
-    octarium_api::BackendId,
-    octarium_wire::registry::WireClientImport,
-) {
-    let backend = octarium_api::BackendId::parse("settings-import").unwrap();
-    let artifact = octarium_wire::registry::WireClientImport {
-        schema: octarium_wire::WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
-    (backend, artifact)
+fn backend() -> BackendId {
+    BackendId::parse("settings-import").unwrap()
 }
 
 #[test]
 fn typed_control_decodes_registry_identity_and_registration() {
-    let (backend, artifact) = artifact();
-    let peer = ScriptedControl::empty(artifact);
+    let backend = backend();
+    let peer = ScriptedControl::empty();
     let service = peer.control.daemon_service_id().unwrap();
     assert_eq!(service.backend, backend);
     assert_eq!(service.epoch, 7);
@@ -34,14 +30,14 @@ fn typed_control_decodes_registry_identity_and_registration() {
     assert_eq!(project.display_name, "Registered");
     assert_eq!(project.description.as_deref(), Some("Description"));
     assert_eq!(project.id.as_path(), root.path());
-    let definition = octarium_domain::workspace::WorkspaceDefinition {
-        id: octarium_domain::workspace::WorkspaceId::new(),
+    let definition = WorkspaceDefinition {
+        id: WorkspaceId::new(),
         project_id: project.id,
         checkout: None,
         name: "First workspace".into(),
         session_ids: vec![],
     };
-    let stale = octarium_api::ServiceId {
+    let stale = ServiceId {
         epoch: service.epoch + 1,
         ..service
     };
@@ -82,9 +78,8 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
 
     let root = tempfile::tempdir().unwrap();
     for invalid in [false, true] {
-        let (_, artifact) = artifact();
         let project = if invalid {
-            std::path::Path::new("relative-project")
+            Path::new("relative-project")
         } else {
             root.path()
         };
@@ -93,14 +88,14 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
             selected_agent: "pi".into(),
             settings: WireSettingsSnapshot {
                 agent: Some("pi".into()),
-                project: Some(octarium_wire::ids::WirePath::from_path(project).unwrap()),
+                project: Some(WirePath::from_path(project).unwrap()),
                 ..WireSettingsSnapshot::default()
             },
         };
         let body = serde_json::to_value(&response).unwrap();
         let reads = Arc::new(AtomicUsize::new(0));
         let observed = reads.clone();
-        let peer = ScriptedControl::with_registry(artifact, move |request| {
+        let peer = ScriptedControl::with_registry(move |request| {
             if request.name.as_str() != OPERATION_PROJECT_SETTINGS {
                 return None;
             }
@@ -132,22 +127,20 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
 
 #[test]
 fn typed_control_retains_optional_server_hostname_not_backend_identity() {
-    let (backend, artifact) = artifact();
-    let peer = ScriptedControl::with_hostname(artifact.clone(), Some("fixture-daemon-host".into()));
+    let backend = backend();
+    let peer = ScriptedControl::with_hostname(Some("fixture-daemon-host".into()));
     assert_eq!(peer.control.server_hostname(), Some("fixture-daemon-host"));
     assert_eq!(peer.control.daemon_service_id().unwrap().backend, backend);
-    let legacy = ScriptedControl::with_hostname(artifact, None);
+    let legacy = ScriptedControl::with_hostname(None);
     assert_eq!(legacy.control.server_hostname(), None);
     assert_eq!(legacy.control.daemon_service_id().unwrap().backend, backend);
 }
 
 #[test]
 fn hostname_snapshot_tracks_admitted_lane_without_rebinding_original_custody() {
-    let (_, artifact) = artifact();
-    let original = ScriptedControl::with_hostname(artifact.clone(), Some("original-host".into()));
-    let replacement =
-        ScriptedControl::with_hostname(artifact.clone(), Some("replacement-host".into()));
-    let unknown = ScriptedControl::with_hostname(artifact, None);
+    let original = ScriptedControl::with_hostname(Some("original-host".into()));
+    let replacement = ScriptedControl::with_hostname(Some("replacement-host".into()));
+    let unknown = ScriptedControl::with_hostname(None);
     let control = &original.control;
     assert_eq!(
         control.server_hostname_snapshot(),
@@ -177,29 +170,12 @@ fn hostname_snapshot_tracks_admitted_lane_without_rebinding_original_custody() {
 }
 
 #[test]
-fn typed_control_fetches_opaque_client_import() {
-    let (backend, mut artifact) = artifact();
-    artifact.bytes = b"not a JSON document".to_vec();
-    let peer = ScriptedControl::empty(artifact);
-    assert_eq!(
-        peer.control.client_import(&backend).unwrap(),
-        b"not a JSON document"
-    );
-    let foreign = octarium_api::BackendId::parse("foreign").unwrap();
-    assert!(peer.control.client_import(&foreign).is_err());
-}
-
-#[test]
 fn typed_control_refuses_invalid_domain_registry_values() {
-    let (_, artifact) = artifact();
-    let peer = ScriptedControl::new(
-        artifact,
-        serde_json::json!({
-            "projects": [{"id": "relative-forged-project", "display_name": "Invalid"}],
-            "workspaces": [],
-            "workspace_naming": {},
-        }),
-    );
+    let peer = ScriptedControl::new(serde_json::json!({
+        "projects": [{"id": "relative-forged-project", "display_name": "Invalid"}],
+        "workspaces": [],
+        "workspace_naming": {},
+    }));
     let registry_error = peer
         .control
         .registry()

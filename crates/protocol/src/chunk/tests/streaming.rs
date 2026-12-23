@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{request, *};
 use crate::{
     chunk::codec::{decode_chunk, encode_chunk},
@@ -57,7 +59,7 @@ fn a_partial_borrowed_transfer_roundtrips_through_the_existing_assembler() {
     let target = ChunkTarget::Event(9);
     let bytes = vec![255; 3 * CHUNK_BYTES + 7];
     let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     let mut fragments = split_borrowed(&target, 4, &bytes).expect("fragments");
     let first = fragments.next().expect("first fragment");
     assert_eq!(first.data.as_ptr(), bytes.as_ptr());

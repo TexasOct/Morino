@@ -1,12 +1,14 @@
 //! Typed canonical tool payloads use literal documents; prose keeps Markdown.
-use octarium_domain::settings::locale::SupportedLocale;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+use octarium_domain::{
+    ActivityState, ConversationPhase, TimelineItem,
+    session::message::{ContentBlock, NormalizedMessage},
+    settings::locale::SupportedLocale,
+};
 
 use super::*;
 use crate::{
-    domain::{
-        ActivityState, ConversationPhase, TimelineItem,
-        session::message::{ContentBlock, NormalizedMessage},
-    },
     input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
 };
@@ -55,7 +57,7 @@ fn canonical(locale: SupportedLocale) -> Vec<TranscriptRow> {
         TimelineItem::Message(terminal),
     ];
     let mut p = Presentation::default();
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     p.update_read(
         TranscriptRead::new(
             &timeline,
@@ -106,7 +108,7 @@ fn Literal(props: LiteralProps, _: Scope<NoEvent>) -> impl IntoElement {
     });
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(locale))),
+        Rc::new(RefCell::new(I18n::new(locale))),
         SignalEquals::Never,
     );
     view()
@@ -232,7 +234,7 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             } else {
                 nsh_core::platform::Appearance::Light
             });
-            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+            let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
             core.set_clipboard(Some(clipboard.clone()));
             core.mount_root(&Root::new::<Literal>(move || LiteralProps {
                 child,
@@ -289,10 +291,13 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 .expect("one full literal text node, no Markdown AST layout")
                 .0;
             for span in &m.texts[&literal].spans {
-                assert_eq!(span.style.font_size.0, typography::TOOL_COMMAND.size);
+                assert_eq!(
+                    span.style.font_size.0,
+                    crate::style::typography::TOOL_COMMAND.size
+                );
                 assert_eq!(
                     span.style.line_height.0,
-                    typography::TOOL_COMMAND.line_height
+                    crate::style::typography::TOOL_COMMAND.line_height
                 );
             }
             assert_eq!(effective_fill(&m, literal), color(ColorRole::Pane, dark));

@@ -12,6 +12,8 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | --- | --- | --- | --- |
 | 理解进程、分层、依赖方向 | [架构总览](architecture/README.md) | 根 `Cargo.toml`、各 crate `lib.rs` | `cargo metadata` |
 | 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/octarium-daemon`、`apps/octarium-client/src/ipc` | `cargo nextest run -p octarium-daemon` |
+| 改息屏、休眠、长失焦、移动端后台/切网同步与断流自愈 | [息屏与休眠同步韧性方案](sync-resilience-plan.md) | `ui/core`、`crates/transport`、`apps/octarium-client`、`ui/git`、`ui/files`、`ui/terminal`、`ui/sessions`、`ui/browser` | 方案内 P0/P1 验证矩阵 |
+| 改多端标签同步、聚焦恢复与按端型隔离的布局/排序 | [多端标签与布局同步计划](multi-client-tab-sync-plan.md) | `crates/domain`、`crates/store`、`crates/wire`、`apps/octarium-daemon`、`ui/surface`、`ui/sessions`、`ui/terminal`、`ui/files`、`ui/browser`、`ui/git`、`apps/octarium-client` | 计划内验证矩阵 |
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
 | 执行会话加载、历史分页与实时流重构 | [会话读取与实时流计划](session-reading-plan.md) · [会话](business/sessions.md#历史读取) | `crates/domain`、`crates/api`、`crates/wire`、`crates/service`、`ui/sessions`、`ui/message` | 计划内验证矩阵 |
@@ -24,6 +26,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
 | 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/surface`、功能 crate | 文档中的模块与原生宿主验证 |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/kit`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
+| 设计或实现用户级业务通知、系统通知与 Toast 分流 | [通知系统方案](notification-system-plan.md) | 方案内列出的 daemon / 客户端 owner | 方案内验证矩阵 |
 | 执行 Dia 桌面改造 | [美术与工作区布局计划](dia-redesign-plan.md) | 按计划分阶段派工 | 先验收美术，再验收布局与恢复 |
 
 ## 目录

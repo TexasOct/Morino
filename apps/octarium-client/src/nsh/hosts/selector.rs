@@ -1,38 +1,23 @@
 //! Sidebar host filter pill, host menu projection, and connect/retry actions.
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::mpsc::{Receiver, TryRecvError},
-};
+use std::rc::Rc;
 
+use nsh_base::{MenuEvent, MenuItemElement};
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
     badge::{connection_dot, host_dot},
     button::{ButtonSize, ButtonTone, button},
     menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
-    row::section_heading,
-};
-use octarium_ui_kit::{
-    design::FeedbackLevel,
     occlusion::menu,
+    row::section_heading,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
-use octarium_ui_surface::plugin::{
-    GuardKind, LinkPhase, RequestFailureKind, classify_error_text, failure_to_ui_text,
-    format_user_error_text, is_major_unrecoverable_failure,
-};
-use octarium_ui_workspace::hosts::{
-    HostConnectionPhase, HostMenuAction as HostAction, host_menu_entries, profile_action,
-};
+use octarium_ui_surface::plugin::GuardKind;
+use octarium_ui_workspace::hosts::{HostConnectionPhase, host_menu_entries};
 
 use super::{editor::localize, manager::HostManager};
-use crate::{
-    daemon::ProfileId,
-    nsh::{app::Locale, shell::ShellState},
-    runtime::DAEMON_DISCONNECTED,
-};
+use crate::nsh::{app::Locale, shell::ShellState};
 
 fn host_menu_row(
     icon: impl IntoElement,
@@ -40,7 +25,7 @@ fn host_menu_row(
     subtitle: impl Into<SharedString>,
     count: usize,
     selected: impl Fn() -> bool + 'static,
-) -> nsh_base::MenuItemElement {
+) -> MenuItemElement {
     let title = title.into();
     let subtitle = subtitle.into();
     let selected = Rc::new(selected);
@@ -106,48 +91,6 @@ pub(in crate::nsh) fn host_menu_pill(
             || guard_snapshot.get().is_active(GuardKind::ModalConfirm)
             || guard_snapshot.get().is_active(GuardKind::NavigationBlock)
     });
-    let connection = state.link.connection.clone();
-    let notifications = state.notifications;
-    let report_error = move |message: String| {
-        notifications.try_publish_at(
-            format_user_error_text(&message, LinkPhase::Disconnected),
-            FeedbackLevel::Error,
-        );
-    };
-    let replies = stored(RefCell::new(
-        Vec::<(ProfileId, Receiver<Result<(), String>>)>::new(),
-    ));
-    if connection.is_some() {
-        set_interval(std::time::Duration::from_millis(100), move || {
-            replies.with(|replies| {
-                replies
-                    .borrow_mut()
-                    .retain(|(profile_id, reply)| match reply.try_recv() {
-                        Ok(Ok(())) | Err(TryRecvError::Disconnected) => false,
-                        Ok(Err(error)) => {
-                            let reconnecting = model.with_untracked(|m| {
-                                m.daemons
-                                    .iter()
-                                    .find(|row| row.id.as_ref() == Some(profile_id))
-                                    .is_some_and(|row| row.reconnect.active)
-                            });
-                            let kind = classify_error_text(&error, LinkPhase::Disconnected);
-                            if error != DAEMON_DISCONNECTED
-                                && kind != RequestFailureKind::Cancelled
-                                && (!reconnecting || is_major_unrecoverable_failure(&kind))
-                            {
-                                notifications.try_publish_at(
-                                    failure_to_ui_text(&kind),
-                                    FeedbackLevel::Error,
-                                );
-                            }
-                            false
-                        }
-                        Err(TryRecvError::Empty) => true,
-                    });
-            });
-        });
-    }
     let hostname = move || {
         let selected = host_filter.get();
         model.with(|m| {
@@ -235,8 +178,8 @@ pub(in crate::nsh) fn host_menu_pill(
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(16.0))
-                            .h(px(16.0))
+                        s.w(px(dimension::MOBILE_ICON_SM))
+                            .h(px(dimension::MOBILE_ICON_SM))
                             .text_color(style::color(ColorRole::Muted))
                     },
                 ),
@@ -244,8 +187,8 @@ pub(in crate::nsh) fn host_menu_pill(
     let host_menu_height = signal(None::<f32>);
     let host_menu = menu()
         .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 open.set(*next && !blocked.get_untracked());
             }
         })
@@ -303,7 +246,6 @@ pub(in crate::nsh) fn host_menu_pill(
                             entry.verified,
                             entry.observation_unavailable,
                             entry.activity_stale,
-                            entry.action,
                             entry.workspaces,
                         )
                     },
@@ -328,7 +270,7 @@ pub(in crate::nsh) fn host_menu_pill(
                             format!("{role_text} · {status_text}")
                         };
                         let dot = host_dot(move || idx, move || online);
-                        let filter = host_menu_row(
+                        host_menu_row(
                             dot,
                             entry.name.clone(),
                             subtitle,
@@ -344,46 +286,7 @@ pub(in crate::nsh) fn host_menu_pill(
                             if let Some(current) = current {
                                 host_filter.set(Some(current.key));
                             }
-                        });
-                        let mut group = view().flex_col().child(filter);
-                        if let (Some(action), Some(connection)) = (entry.action, connection.clone())
-                        {
-                            let (icon, label) = match action {
-                                HostAction::Connect => ("link", MessageId::NavigatorHostConnect),
-                                HostAction::Retry => ("refresh-cw", MessageId::NavigatorHostRetry),
-                            };
-                            let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
-                            group = group.child(
-                                menu_item(Some(icon), label, None)
-                                    .disabled(move || blocked.get())
-                                    .disabled_style(|s| s.opacity(1.0))
-                                    .on_select(move || {
-                                        if blocked.get() {
-                                            return;
-                                        }
-                                        let id = model.with_untracked(|m| {
-                                            let row = m
-                                                .daemons
-                                                .iter()
-                                                .find(|row| row.key == entry.key)?;
-                                            (profile_action(row) == Some(action))
-                                                .then(|| row.id.clone())
-                                                .flatten()
-                                        });
-                                        let Some(id) = id else { return };
-                                        replies.with(|replies| {
-                                            let mut replies = replies.borrow_mut();
-                                            if !replies.iter().any(|(pending, _)| pending == &id) {
-                                                match connection.connect_daemon(id.clone()) {
-                                                    Ok(reply) => replies.push((id, reply)),
-                                                    Err(error) => report_error(error),
-                                                }
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        group
+                        })
                     },
                 ))
                 .child(menu_separator())

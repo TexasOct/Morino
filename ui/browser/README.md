@@ -10,7 +10,7 @@ desktop host's embedded Chromium.
 | --- | --- |
 | `src/lib.rs` | crate boundary and module declarations |
 | `src/surface.rs` | `BrowserPlugin`, `PanelProvider`/`PanelInstance` registration, window URL integration and tests |
-| `src/window.rs` | `BrowserWindowState` (`urls` map), `BrowserScope`, and the narrow `BrowserApi` host port |
+| `src/window.rs` | `BrowserWindowState` (`urls`, `titles`, `remote_loads` and local navigation callback), `BrowserScope`, and the narrow `BrowserApi` host port |
 | `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
 | `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `octarium-ui-core::ipc` |
 | `src/view.rs` | shared view context: `ChromiumHost`, `BrowserFeedback`, `CHROMIUM_COMPONENT` |
@@ -34,7 +34,7 @@ element, engine switch, or fallback path.
   `load`, `back`, `forward`, `reload`, `stop`, `devTools`. The host emits native
   events that the plugin decodes in `view/surface.rs`: `navigation`, `loaded`,
   `address`, `title`, `popup`, `error`, `unavailable`, `focused`.
-- **Navigation state.** `loaded` and `address` update the address bar and the
+- **Navigation state.** Successful loads and same-document address changes update the address bar and the
   saved window URL; `title` feeds the tab title with `tab::title` as fallback;
   `popup` opens a new Dock browser tab through `BrowserApi::open_browser_at`
   for HTTP(S) and blank targets while the host suppresses native CEF popup
@@ -46,7 +46,8 @@ element, engine switch, or fallback path.
   not in layout state and not on the daemon.
 - **Lifecycle.** Browser tabs are client-owned (`tab::REQUIRES_BACKEND ==
   false`) and open no daemon stream or `FeatureRuntime`. Closing a tab removes
-  its saved URL. Switching tabs or panes remounts the page from the saved
+  its saved URL. With `workspace.surface_sync.v1`, the daemon synchronizes tab
+  lifecycle, URL and title across clients. Remote loads suppress duplicate URL updates. Switching tabs or panes remounts the page from the saved
   address; the CEF host persists the profile across launches.
 - **Links overlay.** Workspace shared links use the daemon RPC through
   `BrowserApi` and `BrowserFeedback`; refreshing the dialog never navigates the

@@ -1,11 +1,21 @@
 //! Original rename request identity remains independent of later accepted work.
+use octarium_agent_protocol::AgentObservation;
+use octarium_api::{
+    CommandResult, SessionKey,
+    commands::{SessionOpenSource, ThinkingChoice},
+    events::{BackendEvent, SubscriptionPoll},
+    requests::RetainedOutcome,
+};
+use octarium_domain::workspace::WorkspaceDefinition;
+use octarium_pi::process::RuntimeEventKind;
+
 use super::*;
 
 mod ack;
 mod capture;
 mod continuation;
 
-pub(super) fn rename_command(h: &Harness, key: &octarium_api::SessionKey, name: String) -> Command {
+pub(super) fn rename_command(h: &Harness, key: &SessionKey, name: String) -> Command {
     let snapshot = h
         .worker
         .session_snapshot(key)
@@ -18,7 +28,7 @@ pub(super) fn rename_command(h: &Harness, key: &octarium_api::SessionKey, name: 
     }
 }
 
-pub(super) fn rename_ack(h: &mut Harness, key: &octarium_api::SessionKey) {
+pub(super) fn rename_ack(h: &mut Harness, key: &SessionKey) {
     let generation = h.worker.attached_generation(key).unwrap();
     let receipt = h.issued("set_session_name");
     rename_response(
@@ -33,7 +43,7 @@ pub(super) fn rename_ack(h: &mut Harness, key: &octarium_api::SessionKey) {
 
 fn rename_response(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     generation: u64,
     receipt: Option<&str>,
     verb: Option<&str>,
@@ -50,10 +60,10 @@ fn rename_response(
         raw["error"] = "rename denied exactly".into();
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -82,7 +92,7 @@ fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
     fs::create_dir(&foreign_root).unwrap();
     fs::write(foreign_root.join("source.txt"), b"foreign exact source\n").unwrap();
     fs::write(h.project_root.join("source.txt"), b"local exact source\n").unwrap();
-    let octarium_api::CommandResult::ProjectRegistered(project) = h
+    let CommandResult::ProjectRegistered(project) = h
         .worker
         .state
         .services
@@ -97,7 +107,7 @@ fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
         .state
         .services
         .registry
-        .register_workspace(crate::domain::workspace::WorkspaceDefinition {
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id,
             checkout: None,
@@ -198,10 +208,10 @@ fn title_accepts_starting_and_attached_but_rejects_closed() {
     );
     apply_title(&mut h, &key, "Running title");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
             serde_json::json!({"type":"session_info_changed","name":"native title"}),
         )),
     });
@@ -217,7 +227,7 @@ fn title_accepts_starting_and_attached_but_rejects_closed() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("real close preparation")
@@ -283,7 +293,7 @@ fn title_accepts_starting_and_attached_but_rejects_closed() {
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::NotOpen)
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::NotOpen)
     );
     assert!(!h.worker.state.sessions.contains(&key.session));
     assert_eq!(h.trace.lock().unwrap().commands, commands);
@@ -305,7 +315,7 @@ fn title_accepts_starting_and_attached_but_rejects_closed() {
     assert!(!temp.exists());
 }
 
-fn register_title_member(h: &Harness, key: &octarium_api::SessionKey) {
+fn register_title_member(h: &Harness, key: &SessionKey) {
     h.worker
         .state
         .services
@@ -319,7 +329,7 @@ fn register_title_member(h: &Harness, key: &octarium_api::SessionKey) {
         .unwrap();
 }
 
-fn apply_title(h: &mut Harness, key: &octarium_api::SessionKey, name: &str) {
+fn apply_title(h: &mut Harness, key: &SessionKey, name: &str) {
     let request = h
         .backend
         .command(Command::SetSessionTitle {
@@ -329,17 +339,12 @@ fn apply_title(h: &mut Harness, key: &octarium_api::SessionKey, name: &str) {
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { revision })) if revision > 0)
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::Applied { revision })) if revision > 0)
     );
     assert_eq!(public_snapshot(h, key).summary.name.as_deref(), Some(name));
 }
 
-fn refused_title(
-    h: &mut Harness,
-    target: octarium_api::SessionKey,
-    retained: &octarium_api::SessionKey,
-    code: ErrorCode,
-) {
+fn refused_title(h: &mut Harness, target: SessionKey, retained: &SessionKey, code: ErrorCode) {
     let before = public_snapshot(h, retained);
     let commands = h.trace.lock().unwrap().commands.clone();
     let starts = h.trace.lock().unwrap().start_calls;
@@ -375,7 +380,7 @@ fn refused_title(
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == code)
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(RetainedOutcome::Command(Err(error))))) if error.code == code)
     );
     assert_eq!(request.id(), &id);
     let after = public_snapshot(h, retained);
@@ -436,7 +441,7 @@ fn title_checks_scope_but_allows_close_preparations() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("real session preparation")
@@ -482,7 +487,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -506,7 +511,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
     );
     assert_eq!(
         initial.settings.local.as_ref().unwrap().thinking,
-        Some(octarium_api::commands::ThinkingChoice("high".into()))
+        Some(ThinkingChoice("high".into()))
     );
     assert_eq!(
         initial
@@ -539,7 +544,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         h.worker.run_once();
         assert!(matches!(
             handle.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
         ));
         assert_eq!(handle.id(), &id);
         let snapshot = public_snapshot(&mut h, &key);
@@ -553,13 +558,11 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         assert_eq!(snapshot.settings.levels, initial.settings.levels);
         assert_eq!(snapshot.settings.context, initial.settings.context);
         let mut observed = false;
-        while let octarium_api::events::SubscriptionPoll::Event(event) =
-            bootstrap.subscription.try_poll().unwrap()
-        {
+        while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
             assert_eq!(event.cursor.service, cursor.service);
             assert_eq!(event.cursor.revision, cursor.revision + 1);
             cursor = event.cursor;
-            if let octarium_api::events::BackendEvent::SessionChanged(value) = event.value {
+            if let BackendEvent::SessionChanged(value) = event.value {
                 assert_eq!(value.key, key);
                 assert_eq!(value.summary.name.as_deref(), expected);
                 observed = true;
@@ -573,9 +576,9 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         h.worker.run_once();
         assert!(matches!(
             outcome.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                octarium_api::requests::RetainedOutcome::Command(Ok(_))
-            )))
+            RequestPoll::Ready(Ok(QueryResult::RequestOutcome(RetainedOutcome::Command(
+                Ok(_)
+            ))))
         ));
         assert_eq!(h.trace.lock().unwrap().commands, commands);
         assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -632,7 +635,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -662,7 +665,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     rename_ack(&mut h, &key);
     assert!(matches!(
         slot.as_ref().unwrap().try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     assert_eq!(h.command_count("set_session_name"), 1);
     let newer = h
@@ -680,7 +683,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     assert_ne!(newer.id(), &version);
     assert!(matches!(
         slot.as_ref().unwrap().try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     assert_eq!(
         public_snapshot(&mut h, &key).summary.name.as_deref(),

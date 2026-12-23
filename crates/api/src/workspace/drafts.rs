@@ -1,12 +1,16 @@
 //! Client-only pre-workspace custody. No daemon resource exists by implication.
-use std::{future::Future, pin::Pin};
+use std::{
+    fmt::{Debug, Formatter},
+    future::Future,
+    pin::Pin,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_domain::{
-    session::{identity::SessionId, prompt::PromptImage},
+    session::{identity::SessionId, prompt::PromptImage, settings::SessionOptionChange},
     workspace::{ProjectId, TerminalAgentKind, WorkspaceId},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     error::{BackendError, ErrorCode},
@@ -31,8 +35,8 @@ pub struct WorkspaceDraftPayload {
     pub text: String,
     pub attachments: Vec<WorkspaceDraftAttachment>,
 }
-impl std::fmt::Debug for WorkspaceDraftPayload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for WorkspaceDraftPayload {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkspaceDraftPayload")
             .field("text_bytes", &self.text.len())
             .field("attachments", &self.attachments.len())
@@ -174,7 +178,7 @@ pub struct WorkspaceDraftSettings {
     pub model: Option<WorkspaceDraftModel>,
     pub thinking: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
+    pub options: Vec<SessionOptionChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,27 +290,27 @@ pub struct WorkspaceDraft {
     pub source_unchanged: bool,
     pub settled: Vec<SettledWorkspaceDraft>,
 }
-fn required_acceptance<'de, D: serde::Deserializer<'de>>(
+fn required_acceptance<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftAcceptance>, D::Error> {
     Option::deserialize(deserializer)
 }
-fn required_reservation<'de, D: serde::Deserializer<'de>>(
+fn required_reservation<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftReservation>, D::Error> {
     Option::deserialize(deserializer)
 }
-fn required_execution<'de, D: serde::Deserializer<'de>>(
+fn required_execution<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftExecution>, D::Error> {
     Option::deserialize(deserializer)
 }
-fn required_provisioning<'de, D: serde::Deserializer<'de>>(
+fn required_provisioning<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftProposal>, D::Error> {
     Option::deserialize(deserializer)
 }
-fn required_intent<'de, D: serde::Deserializer<'de>>(
+fn required_intent<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftIntent>, D::Error> {
     Option::deserialize(deserializer)
@@ -347,18 +351,19 @@ impl WorkspaceDraft {
             if proposal.operation != intent.operation {
                 return Err(invalid("workspace draft proposal changed its original"));
             }
-            crate::workspace::provisioning::validate_original(intent, &proposal.session)?;
-        }
-        if let Some(reservation) = &self.reservation {
-            let intent = self
-                .intent
-                .as_ref()
-                .ok_or_else(|| invalid("client reservation has no frozen original"))?;
-            let proposal = self
-                .provisioning
-                .as_ref()
-                .ok_or_else(|| invalid("client reservation has no proposal"))?;
-            reservation.validate_against(intent, proposal)?;
+            crate::workspace::provisioning::validate_reservation_identity(
+                &intent.target,
+                &proposal.session,
+            )?;
+            if let Some(reservation) = &self.reservation {
+                reservation.validate_destination(intent, proposal)?;
+            }
+        } else if self.reservation.is_some() {
+            return Err(invalid(if self.intent.is_none() {
+                "client reservation has no frozen original"
+            } else {
+                "client reservation has no proposal"
+            }));
         }
         if let Some(execution) = &self.execution {
             let reservation = self

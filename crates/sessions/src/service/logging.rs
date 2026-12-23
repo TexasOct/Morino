@@ -1,8 +1,16 @@
 //! Diagnostic snapshots and lifecycle log emission for the scheduling authority.
 
-use super::{ExecutionFeedback, RuntimeAdapter, RuntimeService, StartAttemptFailure};
+use octarium_agent_protocol::ExitReason;
+use octarium_domain::SessionId;
+use octarium_logging::{DiagnosticScope, EventSpec, IdentityKind};
+use octarium_telemetry::{
+    DISPOSITION, SESSION_OWNER_SNAPSHOT, SESSION_QUEUE_SNAPSHOT, START_COMPLETED, START_FAILED,
+    STOP_COMPLETED, STOP_FAILED,
+};
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+use super::{AgentRuntimeHost, ExecutionFeedback, RuntimeService, StartAttemptFailure};
+
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     pub(super) fn log_diagnostic_snapshot(&mut self) {
         let Some(logger) = &self.logger else {
             return;
@@ -12,9 +20,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return;
         };
         if observation.generation() == self.last_diagnostic_generation
-            || !status
-                .scopes()
-                .contains(&octarium_logging::DiagnosticScope::Sessions)
+            || !status.scopes().contains(&DiagnosticScope::Sessions)
         {
             return;
         }
@@ -23,8 +29,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return;
         }
         logger.emit(
-            &crate::instrumentation::SESSION_OWNER_SNAPSHOT,
-            &observation.with_context(crate::instrumentation::service_context(
+            &SESSION_OWNER_SNAPSHOT,
+            &observation.with_context(octarium_telemetry::service_context(
                 logger,
                 &self.service,
                 None,
@@ -58,17 +64,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 break;
             }
             logger.emit(
-                &crate::instrumentation::SESSION_QUEUE_SNAPSHOT,
-                &observation.with_context(crate::instrumentation::service_context(
+                &SESSION_QUEUE_SNAPSHOT,
+                &observation.with_context(octarium_telemetry::service_context(
                     logger,
                     &self.service,
                     None,
                     None,
                 )),
                 |f| {
-                    if let Some(reference) =
-                        logger.reference(octarium_logging::IdentityKind::Session, None, &id.0)
-                    {
+                    if let Some(reference) = logger.reference(IdentityKind::Session, None, &id.0) {
                         f.reference("session_ref", &reference);
                     }
                     if let Some(generation) = owned.generation {
@@ -91,7 +95,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(super) fn log_lifecycle(&mut self) {
-        use crate::instrumentation as log;
         for (id, owned) in &mut self.sessions {
             if let Some(attempt) = &mut owned.start_attempt
                 && !attempt.logged
@@ -100,11 +103,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 attempt.logged = true;
                 if let Some(logger) = &self.logger {
                     let spec = match result {
-                        Ok(_) => &log::START_COMPLETED,
-                        Err(StartAttemptFailure::Retired) => &log::DISPOSITION,
-                        Err(_) => &log::START_FAILED,
+                        Ok(_) => &START_COMPLETED,
+                        Err(StartAttemptFailure::Retired) => &DISPOSITION,
+                        Err(_) => &START_FAILED,
                     };
-                    let context = log::start_context(
+                    let context = octarium_telemetry::start_context(
                         logger,
                         &self.service,
                         &owned.workspace,
@@ -164,17 +167,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 if let Some(logger) = &self.logger {
                     logger.emit(
                         if result.is_ok() {
-                            &log::STOP_COMPLETED
+                            &STOP_COMPLETED
                         } else {
-                            &log::STOP_FAILED
+                            &STOP_FAILED
                         },
-                        &log::service_context(logger, &self.service, None, Some(&id.0))
-                            .with_generation(*generation),
+                        &octarium_telemetry::service_context(
+                            logger,
+                            &self.service,
+                            None,
+                            Some(&id.0),
+                        )
+                        .with_generation(*generation),
                         |f| {
                             f.label("outcome", stop.outcome);
                             f.label(
                                 "reason",
-                                result.as_ref().err().map(log::reason).unwrap_or("none"),
+                                result
+                                    .as_ref()
+                                    .err()
+                                    .map(octarium_telemetry::reason)
+                                    .unwrap_or("none"),
                             );
                             f.unsigned(
                                 "duration_ms",
@@ -187,16 +199,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(super) fn agent_key_label(&self, id: &crate::domain::SessionId) -> &'static str {
+    pub(super) fn agent_key_label(&self, id: &SessionId) -> &'static str {
         self.session_profile(id)
-            .map(|profile| crate::instrumentation::agent_key_label(profile.identity().key.as_str()))
+            .map(|profile| octarium_telemetry::agent_key_label(profile.identity().key.as_str()))
             .unwrap_or("other")
     }
 
-    pub(super) fn exit_reason_label(
-        reason: Option<octarium_agent_protocol::ExitReason>,
-    ) -> &'static str {
-        use octarium_agent_protocol::ExitReason;
+    pub(super) fn exit_reason_label(reason: Option<ExitReason>) -> &'static str {
         match reason {
             None => "none",
             Some(ExitReason::ExplicitStop) => "explicit_stop",
@@ -220,8 +229,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_runtime_lifecycle(
         &self,
-        spec: &'static octarium_logging::EventSpec,
-        id: &crate::domain::SessionId,
+        spec: &'static EventSpec,
+        id: &SessionId,
         expected_generation: Option<u64>,
         observed_generation: Option<u64>,
         runtime_status: &'static str,
@@ -235,7 +244,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let agent_key = self.agent_key_label(id);
         let workspace = self.sessions.get(id).map(|owned| &owned.workspace);
         let mut context =
-            crate::instrumentation::service_context(logger, &self.service, workspace, Some(&id.0));
+            octarium_telemetry::service_context(logger, &self.service, workspace, Some(&id.0));
         if let Some(gen_id) = observed_generation.or(expected_generation) {
             context = context.with_generation(gen_id);
         }

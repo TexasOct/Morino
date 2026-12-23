@@ -1,4 +1,8 @@
 //! Correlated mutation acknowledgement is not effective-selection evidence.
+use std::{fs::Permissions, panic::AssertUnwindSafe, path::Path};
+
+use octarium_domain::session::settings::SessionOptionChange;
+
 use super::*;
 
 fn response(host: &mut CodexHost, wake: &mpsc::Receiver<()>, receipt: &str) -> Vec<AgentEnvelope> {
@@ -206,8 +210,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
     let home = root.path().join("codex-home");
     let evidence = root.path().join("requests.jsonl");
     let launcher = root.path().join("codex-local-settings");
-    let provider =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
+    let provider = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
     let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     std::fs::write(
@@ -221,7 +224,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     let mut host =
         CodexHost::new(CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(20)));
     let (tx, wake) = mpsc::channel();
@@ -229,7 +232,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
         let _ = tx.send(());
     })));
     let session = SessionId::new("installed-settings");
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let started = host
             .start(AgentLaunchRequest::new(session.clone(), root.path()))
             .unwrap();
@@ -267,10 +270,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
             )
             .unwrap();
         assert_success(&response(&mut host, &wake, same.as_str()), same.as_str());
-        let change = octarium_domain::session::settings::SessionOptionChange::new(
-            "permissionMode",
-            "readOnly",
-        );
+        let change = SessionOptionChange::new("permissionMode", "readOnly");
         let receipt = host
             .send(&session, SessionIntent::SetOption(change))
             .unwrap();
@@ -541,7 +541,6 @@ fn normal_mode_accepts_legitimate_policy_updates_during_settings_change() {
 
 #[test]
 fn permission_modes_require_matching_native_policy_and_preserve_model_choices() {
-    use octarium_domain::session::settings::SessionOptionChange;
     for mode in [
         "settings-ack-first",
         "settings-mismatch",

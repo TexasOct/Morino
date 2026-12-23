@@ -1,12 +1,16 @@
 //! Mailbox command routing between `Connection` and `DaemonPool`.
 
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::{
+    sync::mpsc::{self, Receiver, SyncSender},
+    time::Instant,
+};
+
+use octarium_api::BackendId;
 
 use crate::{
-    daemon::{ProfileDraft, ProfileId},
+    daemon::{ProfileCatalog, ProfileDraft, ProfileId},
     runtime::{PaneIntent, Worker, connection::Connection},
 };
-use octarium_api::BackendId;
 
 pub(super) type DialReply = SyncSender<Result<(), String>>;
 
@@ -31,15 +35,16 @@ pub(in crate::runtime) enum Command {
         id: ProfileId,
     },
     ProbeOffline,
+    PlatformSignal(octarium_ui_core::runtime::activity::PlatformSignal),
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
     LoadProfiles {
-        result: SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
+        result: SyncSender<Result<ProfileCatalog, String>>,
     },
     EditProfiles {
         revision: u64,
         change: ProfileChange,
-        result: SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
+        result: SyncSender<Result<ProfileCatalog, String>>,
     },
 }
 
@@ -73,8 +78,12 @@ fn mailbox_command(command: Command) -> PaneIntent {
 
 impl Worker {
     fn dispatch_daemon_command(&mut self, command: Command) {
+        if let Command::PlatformSignal(signal) = command {
+            self.handle_platform_signal(signal);
+            return;
+        }
         if matches!(&command, Command::ProbeOffline) {
-            let now = std::time::Instant::now();
+            let now = Instant::now();
             if !self.model.connected
                 && (self.reconnect.next_at.is_some() || self.reconnect.exhausted)
             {
@@ -122,7 +131,7 @@ impl Connection {
 
     pub(crate) fn load_daemon_profiles(
         &self,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+    ) -> Result<Receiver<Result<ProfileCatalog, String>>, String> {
         self.daemon_profiles(|result| Command::LoadProfiles { result })
     }
 
@@ -130,7 +139,7 @@ impl Connection {
         &self,
         revision: u64,
         change: ProfileChange,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+    ) -> Result<Receiver<Result<ProfileCatalog, String>>, String> {
         self.daemon_profiles(|result| Command::EditProfiles {
             revision,
             change,
@@ -140,8 +149,8 @@ impl Connection {
 
     fn daemon_profiles(
         &self,
-        command: impl FnOnce(SyncSender<Result<crate::daemon::ProfileCatalog, String>>) -> Command,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        command: impl FnOnce(SyncSender<Result<ProfileCatalog, String>>) -> Command,
+    ) -> Result<Receiver<Result<ProfileCatalog, String>>, String> {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.panes
             .try_send(mailbox_command(command(sender)))
@@ -153,7 +162,7 @@ impl Connection {
     /// Connect a registered daemon profile inside the worker without touching UI threads.
     pub(crate) fn connect_daemon(
         &self,
-        id: crate::daemon::ProfileId,
+        id: ProfileId,
     ) -> Result<Receiver<Result<(), String>>, String> {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.panes
@@ -183,7 +192,7 @@ impl Connection {
     #[cfg(feature = "service-tests")]
     pub(crate) fn add_daemon_url(
         &self,
-        id: crate::daemon::ProfileId,
+        id: ProfileId,
         label: String,
         url: String,
     ) -> Result<Receiver<Result<(), String>>, String> {
@@ -200,7 +209,7 @@ impl Connection {
         Ok(receiver)
     }
 
-    pub(crate) fn disconnect_daemon(&self, id: crate::daemon::ProfileId) -> Result<(), String> {
+    pub(crate) fn disconnect_daemon(&self, id: ProfileId) -> Result<(), String> {
         self.panes
             .try_send(mailbox_command(Command::Disconnect { id }))
             .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
@@ -212,6 +221,19 @@ impl Connection {
         if self
             .panes
             .try_send(mailbox_command(Command::ProbeOffline))
+            .is_ok()
+        {
+            self.wake_worker();
+        }
+    }
+
+    pub(crate) fn send_platform_signal(
+        &self,
+        signal: octarium_ui_core::runtime::activity::PlatformSignal,
+    ) {
+        if self
+            .panes
+            .try_send(mailbox_command(Command::PlatformSignal(signal)))
             .is_ok()
         {
             self.wake_worker();

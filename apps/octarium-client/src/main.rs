@@ -20,9 +20,10 @@
 //! state.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+use std::process::ExitCode;
 #[cfg(all(target_os = "macos", not(any(feature = "appkit", feature = "gpui"))))]
 compile_error!("enable a client host feature: `appkit` (default) or `gpui`");
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     octarium_client::nsh::run()
 }

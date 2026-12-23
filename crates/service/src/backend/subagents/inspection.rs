@@ -1,24 +1,33 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentResponse as RpcResponse, SessionIntent};
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, SessionIntent, SubagentAction};
 use octarium_api::{
-    BackendError, CommandResult, ErrorCode,
+    BackendError, CommandResult, ErrorCode, QueryResult, RequestId, SessionKey,
     identity::RuntimeLease,
+    queries::SessionCommand,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::session::subagents::{
-    SubagentInspectionRequest,
-    observation::{
-        ObservationNode, ObservationNodeKind, ObservationSteerRequest, ObservationTarget,
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        presentation::ClosePhase,
+        subagents::{
+            SubagentInspectionRequest,
+            observation::{
+                ObservationFreshness, ObservationNode, ObservationNodeKind,
+                ObservationSteerRequest, ObservationTarget,
+            },
+        },
     },
 };
+use octarium_sessions::{
+    resource::RetainedOwner,
+    service::{InspectionAttemptError, InspectionTransport},
+};
 
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::InspectionAttemptError;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::session::presentation::ClosePhase;
+use crate::backend::{LocalBackendWorker, QueryCompletion, queue::completion::CommandCompletion};
 
 pub(in crate::backend) struct PendingInspection {
     lease: RuntimeLease,
@@ -53,15 +62,11 @@ enum HiddenSubagentRequest {
     Steering(ObservationSteerRequest),
 }
 impl HiddenSubagentRequest {
-    fn action(&self) -> octarium_agent_protocol::SubagentAction {
+    fn action(&self) -> SubagentAction {
         match self {
-            Self::Rediscovery(_) => octarium_agent_protocol::SubagentAction::Refresh,
-            Self::Inspection(request) => {
-                octarium_agent_protocol::SubagentAction::Inspect(request.clone())
-            }
-            Self::Steering(request) => {
-                octarium_agent_protocol::SubagentAction::Steer(request.clone())
-            }
+            Self::Rediscovery(_) => SubagentAction::Refresh,
+            Self::Inspection(request) => SubagentAction::Inspect(request.clone()),
+            Self::Steering(request) => SubagentAction::Steer(request.clone()),
         }
     }
     fn request_id(&self) -> &str {
@@ -73,7 +78,7 @@ impl HiddenSubagentRequest {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn validate_child_inspection(
         &self,
         lease: &RuntimeLease,
@@ -197,7 +202,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             node.kind == ObservationNodeKind::Agent
                                 && node.controls.as_ref().is_some_and(|controls| controls.steer)
                                 && matches!(node.state, octarium_domain::session::subagents::SubagentState::Running | octarium_domain::session::subagents::SubagentState::Queued)
-                                && node.freshness == Some(octarium_domain::session::subagents::observation::ObservationFreshness::Live)
+                                && node.freshness == Some(ObservationFreshness::Live)
                         }))
                 });
             return if available {
@@ -390,7 +395,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )?;
                 }
                 let command = if discovery {
-                    crate::sessions::service::InspectionTransport::DiscoverSubagents
+                    InspectionTransport::DiscoverSubagents
                 } else {
                     pending.request.action().into()
                 };
@@ -449,7 +454,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &RpcResponse,
+        response: &AgentResponse,
     ) {
         let Some(key) = self
             .state
@@ -506,12 +511,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        event: &octarium_domain::session::event::SessionEvent,
+        event: &SessionEvent,
     ) {
         use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
-        let octarium_domain::session::event::SessionEvent::Subagents(SubagentEvent::Observation(
-            ObservationEvent::Snapshot(snapshot),
-        )) = event
+        let SessionEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(
+            snapshot,
+        ))) = event
         else {
             return;
         };
@@ -638,7 +643,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn pending_inspection_outcome(
         &self,
-        request: &octarium_api::RequestId,
+        request: &RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .interaction
@@ -653,7 +658,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 pub(in crate::backend) struct PendingCommandDiscovery {
     inventory_version: u64,
     lease: RuntimeLease,
-    owner: crate::sessions::resource::RetainedOwner,
+    owner: RetainedOwner,
     receipt: Option<String>,
     deadline: Instant,
     completion: DiscoveryCompletion,
@@ -662,17 +667,17 @@ pub(in crate::backend) struct PendingCommandDiscovery {
 enum DiscoveryCompletion {
     Query {
         catalog: bool,
-        completion: crate::backend::QueryCompletion,
+        completion: QueryCompletion,
     },
     Command(CommandCompletion),
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_command_discovery(
         &mut self,
-        key: octarium_api::SessionKey,
+        key: SessionKey,
         catalog: bool,
-        completion: crate::backend::QueryCompletion,
+        completion: QueryCompletion,
     ) {
         let lease = self.validate_session(&key).and_then(|()| {
             self.state
@@ -826,7 +831,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &RpcResponse,
+        response: &AgentResponse,
     ) {
         if response.command.as_deref() != Some("get_commands") {
             return;
@@ -904,7 +909,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .clone();
             Ok(commands
                 .into_iter()
-                .map(|command| octarium_api::queries::SessionCommand {
+                .map(|command| SessionCommand {
                     name: command.name,
                     description: command.description,
                     input_hint: command.input_hint,
@@ -981,7 +986,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         completion: DiscoveryCompletion,
         lease: RuntimeLease,
-        result: Result<Vec<octarium_api::queries::SessionCommand>, BackendError>,
+        result: Result<Vec<SessionCommand>, BackendError>,
     ) {
         match completion {
             DiscoveryCompletion::Query {
@@ -990,9 +995,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             } => {
                 let _ = completion.complete(result.map(|commands| {
                     if catalog {
-                        octarium_api::QueryResult::SessionCommandCatalog(commands)
+                        QueryResult::SessionCommandCatalog(commands)
                     } else {
-                        octarium_api::QueryResult::SessionCommands(
+                        QueryResult::SessionCommands(
                             commands.into_iter().map(|command| command.name).collect(),
                         )
                     }
@@ -1012,7 +1017,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn pending_command_discovery_outcome(
         &self,
-        request: &octarium_api::RequestId,
+        request: &RequestId,
     ) -> Option<RetainedOutcome> {
         self.state.interaction.command_discoveries.iter().any(|pending| {
             matches!(&pending.completion, DiscoveryCompletion::Command(completion) if completion.id() == request)

@@ -11,8 +11,14 @@ use octarium_protocol::{Limits, OperationRequest};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
+    files::OPERATION_FILES_TREE,
     lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
+    observe::{
+        OPERATION_OBSERVE_GIT_OVERVIEW, OPERATION_OBSERVE_MEMBERS, OPERATION_OBSERVE_SESSION_DETAIL,
+    },
+    surface::OPERATION_OBSERVE_SURFACE,
 };
+use tokio::sync::Notify;
 
 use crate::{backend::state::DaemonState, ipc::control::writer::Writer};
 
@@ -21,6 +27,7 @@ mod git_overview;
 mod members;
 mod session_detail;
 mod subscription;
+mod surface;
 pub(crate) mod task;
 
 #[cfg(test)]
@@ -32,7 +39,7 @@ const MAX_SUBSCRIPTIONS: usize = 32;
 struct SubscriptionHandle {
     stop: Arc<AtomicBool>,
     files: Option<files_tree::InterestMailbox>,
-    wake: Option<Arc<tokio::sync::Notify>>,
+    wake: Option<Arc<Notify>>,
     members: bool,
 }
 
@@ -105,19 +112,23 @@ impl StreamRegistry {
                 }
                 None
             }
-            octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL => {
+            OPERATION_OBSERVE_SESSION_DETAIL => {
                 session_detail::open(state, origin, request, writer, self);
                 None
             }
-            octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
+            OPERATION_OBSERVE_MEMBERS => {
                 members::open(state, request, writer, self);
                 None
             }
-            octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW => {
+            OPERATION_OBSERVE_GIT_OVERVIEW => {
                 git_overview::open(state, origin, request, writer, self);
                 None
             }
-            octarium_wire::files::OPERATION_FILES_TREE => {
+            OPERATION_OBSERVE_SURFACE => {
+                surface::open(state, request, writer, self);
+                None
+            }
+            OPERATION_FILES_TREE => {
                 files_tree::route(state, origin, request, writer, self);
                 None
             }
@@ -242,7 +253,7 @@ impl StreamRegistry {
 
     // Register the same coalescing wake the task uses for source changes. A
     // stale subscription can never change its replacement's wake or ownership.
-    fn wake_on_stop(&self, id: u64, stop: &Arc<AtomicBool>, wake: Arc<tokio::sync::Notify>) {
+    fn wake_on_stop(&self, id: u64, stop: &Arc<AtomicBool>, wake: Arc<Notify>) {
         let mut slots = self.0.lock_or_recover();
         if let Some(handle) = slots
             .get_mut(&id)

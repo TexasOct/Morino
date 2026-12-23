@@ -1,13 +1,26 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    mpsc,
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 
-use agent_client_protocol::{self as acp, AcpAgentConfig, schema::ProtocolVersion, v1::schema::*};
+use agent_client_protocol::{
+    AcpAgentConfig, ByteStreams, Client, schema::ProtocolVersion, v1::schema::*,
+};
+use octarium_agent_protocol::process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta};
+use octarium_domain::session::permission::PermissionDecision;
+use tokio::sync::Notify;
 
-use crate::connection::{
-    ConfigurationError, EVENT_BYTES, Event, EventWake, MAX_UPDATE_BYTES, Queued, SessionOptions,
+use crate::{
+    connection::{
+        ConfigurationError, EVENT_BYTES, Event, EventWake, MAX_UPDATE_BYTES, Queued, SessionOptions,
+    },
+    permissions::{CAPACITY, Permissions, Registered},
+    process::Process,
+    storage::ReplayCapture,
 };
 
 pub(crate) enum Command {
@@ -27,7 +40,7 @@ pub(crate) enum Command {
     DecidePermission {
         id: u64,
         request: String,
-        decision: octarium_domain::session::permission::PermissionDecision,
+        decision: PermissionDecision,
     },
     ApprovePendingPermissions,
 }
@@ -49,11 +62,11 @@ pub(crate) struct Shared {
     pub permission_slots: Arc<AtomicUsize>,
     pub order: Arc<AtomicU64>,
     pub event_lock: Arc<Mutex<()>>,
-    pub space_notify: Arc<tokio::sync::Notify>,
+    pub space_notify: Arc<Notify>,
 }
 
 impl Shared {
-    pub(crate) fn fail(&self, message: &str) -> acp::Error {
+    pub(crate) fn fail(&self, message: &str) -> agent_client_protocol::Error {
         if matches!(
             message,
             "ACP event queue is unavailable"
@@ -66,7 +79,7 @@ impl Shared {
             let _ = self.fatal.try_send(message.into());
         }
         self.space_notify.notify_waiters();
-        acp::Error::internal_error().data(message.to_owned())
+        agent_client_protocol::Error::internal_error().data(message.to_owned())
     }
     pub(crate) fn signal(&self) {
         let wake = self.wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -75,7 +88,11 @@ impl Shared {
         }
     }
 
-    pub(crate) fn emit(&self, event: Event, bytes: usize) -> Result<(), acp::Error> {
+    pub(crate) fn emit(
+        &self,
+        event: Event,
+        bytes: usize,
+    ) -> Result<(), agent_client_protocol::Error> {
         let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
         let order = self.order.fetch_add(1, Ordering::Relaxed);
         let permission_terminal = matches!(
@@ -83,7 +100,9 @@ impl Shared {
             Event::PermissionSettled { .. } | Event::PermissionDecisionFinished { .. }
         );
         if !permission_terminal && self.failed.load(Ordering::Acquire) {
-            return Err(acp::Error::internal_error().data("ACP connection is closing"));
+            return Err(
+                agent_client_protocol::Error::internal_error().data("ACP connection is closing")
+            );
         }
         let measured = match &event {
             Event::Update(_) => None,
@@ -151,7 +170,7 @@ impl Shared {
                 .permission_terminal
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if terminal.len() >= 2 * crate::permissions::CAPACITY + 2 {
+            if terminal.len() >= 2 * CAPACITY + 2 {
                 return Err(self.fail("ACP terminal capacity exceeded"));
             }
             terminal.push(Queued {
@@ -195,19 +214,20 @@ impl Shared {
         &self,
         mut event: Event,
         bytes: usize,
-        budget: std::time::Duration,
-    ) -> Result<(), acp::Error> {
+        budget: Duration,
+    ) -> Result<(), agent_client_protocol::Error> {
         if bytes > MAX_UPDATE_BYTES {
             return Err(self.fail("ACP update exceeds capacity"));
         }
-        let deadline = std::time::Instant::now() + budget;
+        let deadline = Instant::now() + budget;
         loop {
             let notified = self.space_notify.notified();
             tokio::pin!(notified);
             let reason = {
                 let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
                 if self.failed.load(Ordering::Acquire) {
-                    return Err(acp::Error::internal_error().data("ACP connection is closing"));
+                    return Err(agent_client_protocol::Error::internal_error()
+                        .data("ACP connection is closing"));
                 }
                 let previous = self.bytes.load(Ordering::Acquire);
                 if previous.saturating_add(bytes) > EVENT_BYTES {
@@ -239,7 +259,7 @@ impl Shared {
                     }
                 }
             };
-            if std::time::Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 return Err(self.fail(reason));
             }
             let woke = futures_lite::future::race(
@@ -257,7 +277,8 @@ impl Shared {
                 // One final check after timeout in case poll drained concurrently.
                 let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
                 if self.failed.load(Ordering::Acquire) {
-                    return Err(acp::Error::internal_error().data("ACP connection is closing"));
+                    return Err(agent_client_protocol::Error::internal_error()
+                        .data("ACP connection is closing"));
                 }
                 let previous = self.bytes.load(Ordering::Acquire);
                 if previous.saturating_add(bytes) <= EVENT_BYTES {
@@ -321,14 +342,14 @@ impl Cancellations {
     }
 }
 
-fn configuration_error(error: acp::Error) -> ConfigurationError {
+fn configuration_error(error: agent_client_protocol::Error) -> ConfigurationError {
     // The callback can also carry local transport/decoding failures. Do not
     // turn an internal/unknown error into proof that the setter had no effect.
     let code = error.code;
-    if code == acp::ErrorCode::METHOD_NOT_FOUND
-        || code == acp::ErrorCode::INVALID_PARAMS
-        || code == acp::ErrorCode::AUTH_REQUIRED
-        || code == acp::ErrorCode::RESOURCE_NOT_FOUND
+    if code == agent_client_protocol::ErrorCode::METHOD_NOT_FOUND
+        || code == agent_client_protocol::ErrorCode::INVALID_PARAMS
+        || code == agent_client_protocol::ErrorCode::AUTH_REQUIRED
+        || code == agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND
     {
         ConfigurationError::Rejected {
             code: code.into(),
@@ -341,10 +362,13 @@ fn configuration_error(error: acp::Error) -> ConfigurationError {
     }
 }
 
-fn classify_startup_error(error: &acp::Error, resuming: bool) -> StartupFailureKind {
-    if error.code == acp::ErrorCode::AUTH_REQUIRED {
+fn classify_startup_error(
+    error: &agent_client_protocol::Error,
+    resuming: bool,
+) -> StartupFailureKind {
+    if error.code == agent_client_protocol::ErrorCode::AUTH_REQUIRED {
         StartupFailureKind::AuthenticationRequired
-    } else if resuming && error.code == acp::ErrorCode::METHOD_NOT_FOUND {
+    } else if resuming && error.code == agent_client_protocol::ErrorCode::METHOD_NOT_FOUND {
         StartupFailureKind::ResumeUnsupported
     } else if resuming {
         StartupFailureKind::ResumeFailed
@@ -372,7 +396,7 @@ pub(crate) struct StartupFailure {
 type StartupResponse = (
     InitializeResponse,
     NewSessionResponse,
-    crate::storage::ReplayCapture,
+    ReplayCapture,
     bool,
     bool,
 );
@@ -385,7 +409,7 @@ pub(crate) struct DriverChannels {
     pub ready: mpsc::SyncSender<Result<StartupResponse, StartupFailure>>,
     pub shared: Shared,
     pub startup_activity_ms: Arc<AtomicU64>,
-    pub started_at: std::time::Instant,
+    pub started_at: Instant,
 }
 
 pub(crate) async fn run(
@@ -407,15 +431,12 @@ pub(crate) async fn run(
     // Replay precedes the load response and spills to storage, outside the live
     // queue budget. The response callback closes this receive-ordered frontier.
     let replay = Arc::new(Mutex::new(
-        options
-            .resume
-            .as_ref()
-            .map(|_| crate::storage::ReplayCapture::default()),
+        options.resume.as_ref().map(|_| ReplayCapture::default()),
     ));
     let replay_updates = replay.clone();
     let replay_complete = replay.clone();
     let permission_events = shared.clone();
-    let permissions = crate::permissions::Permissions::default();
+    let permissions = Permissions::default();
     let permission_requests = permissions.clone();
     let responding_consumer = options.permission_consumer.clone();
     let permission_session = Arc::new(Mutex::new(options.resume.clone()));
@@ -459,7 +480,7 @@ pub(crate) async fn run(
                     None
                 };
                 if let Some(adopted) = adopted {
-                    match crate::process::Process::from_adopted(adopted) {
+                    match Process::from_adopted(adopted) {
                         Ok((proc, stdin, stdout, stderr, meta)) => {
                             if let (Ok(init), Ok(session)) = (
                                 serde_json::from_value::<InitializeResponse>(
@@ -498,8 +519,8 @@ pub(crate) async fn run(
                         argv,
                         cwd: options.workspace.clone(),
                         env,
-                        meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
-                            schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                        meta: AgentHandoffMeta {
+                            schema: AGENT_HANDOFF_SCHEMA,
                             agent_key: agent_key_for_meta.clone(),
                             session_id: local_session_for_meta.clone(),
                             workspace: workspace_for_meta.clone(),
@@ -512,19 +533,19 @@ pub(crate) async fn run(
                         },
                     };
                     tokio::task::spawn_blocking(move || {
-                        crate::process::Process::spawn_supervised(host.as_ref(), spec)
+                        Process::spawn_supervised(host.as_ref(), spec)
                     })
                     .await
                     .map_err(std::io::Error::other)
                     .and_then(|res| res)
                 }
             } else {
-                crate::process::Process::spawn(&config)
+                Process::spawn(&config)
             }
         }
         #[cfg(not(unix))]
         {
-            crate::process::Process::spawn(&config)
+            Process::spawn(&config)
         }
     };
     let (process, stdin, stdout, mut stderr) = match spawned {
@@ -542,7 +563,7 @@ pub(crate) async fn run(
     let meta_process = Arc::clone(&process_slot);
     let close_process = Arc::clone(&process_slot);
     let physical_exit = shared.physical_exit.clone();
-    let driver = acp::Client
+    let driver = Client
         .v1()
         .name("morino")
         .on_receive_notification(
@@ -580,11 +601,11 @@ pub(crate) async fn run(
                     .emit_async(
                         Event::Update(Box::new(update)),
                         bytes,
-                        std::time::Duration::from_millis(500),
+                        Duration::from_millis(500),
                     )
                     .await
             },
-            acp::on_receive_notification!(),
+            agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_request(
             async move |request: RequestPermissionRequest, responder, cx| {
@@ -601,7 +622,7 @@ pub(crate) async fn run(
                 if permission_events.auto_approve.load(Ordering::Acquire)
                     && !permission_events.failed.load(Ordering::Acquire)
                     && let Some(option_id) =
-                        crate::permissions::Permissions::auto_approve_option(&request)
+                        Permissions::auto_approve_option(&request)
                 {
                     return responder.respond(RequestPermissionResponse::new(
                         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
@@ -609,7 +630,7 @@ pub(crate) async fn run(
                         )),
                     ));
                 }
-                let Some(crate::permissions::Registered {
+                let Some(Registered {
                     request,
                     cancellation,
                     done,
@@ -630,7 +651,7 @@ pub(crate) async fn run(
                 if let Err(error) = permission_events.emit(Event::PermissionRequested(request), 0) {
                     let _ = permission_requests.settle(
                         &token,
-                        octarium_domain::session::permission::PermissionDecision::Cancel,
+                        PermissionDecision::Cancel,
                         &permission_events,
                     );
                     return Err(error);
@@ -655,7 +676,7 @@ pub(crate) async fn run(
                             .await;
                             let _ = registry.settle(
                                 &token,
-                                octarium_domain::session::permission::PermissionDecision::Cancel,
+                                PermissionDecision::Cancel,
                                 &events,
                             );
                         },
@@ -664,10 +685,10 @@ pub(crate) async fn run(
                     Ok(())
                 })
             },
-            acp::on_receive_request!(),
+            agent_client_protocol::on_receive_request!(),
         )
-        .on_close(async |_cx| Err(acp::Error::internal_error().data("ACP agent closed its output")))
-        .connect_with(acp::ByteStreams::new(stdin, stdout), async move |cx| {
+        .on_close(async |_cx| Err(agent_client_protocol::Error::internal_error().data("ACP agent closed its output")))
+        .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
             let (initialized, response, history, resumed_without_replay, adopted_live_process) =
                 if let Some((adopted_init, adopted_session)) = adopted_state {
                     if let Ok(mut expected_guard) = expected.lock() {
@@ -680,7 +701,7 @@ pub(crate) async fn run(
                     (
                         adopted_init,
                         adopted_session,
-                        crate::storage::ReplayCapture::default(),
+                        ReplayCapture::default(),
                         true,
                         true,
                     )
@@ -708,7 +729,7 @@ pub(crate) async fn run(
                 },
                 async {
                     let _ = graceful_rx.recv().await;
-                    Err(acp::Error::internal_error().data("ACP connection stopped during startup"))
+                    Err(agent_client_protocol::Error::internal_error().data("ACP connection stopped during startup"))
                 },
             )
             .await?;
@@ -727,7 +748,7 @@ pub(crate) async fn run(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner()) =
                             Some(StartupFailureKind::ResumeUnsupported);
-                        return Err(acp::Error::internal_error()
+                        return Err(agent_client_protocol::Error::internal_error()
                             .data("ACP agent supports neither session/load nor session/resume"));
                     }
                     let mut load_outcome = if load_supported {
@@ -764,7 +785,7 @@ pub(crate) async fn run(
                             }
                             load_tx
                                 .try_send(result)
-                                .map_err(acp::Error::into_internal_error)
+                                .map_err(agent_client_protocol::Error::into_internal_error)
                         })?;
                         Some(
                             futures_lite::future::race(
@@ -772,11 +793,11 @@ pub(crate) async fn run(
                                     load_rx
                                         .recv()
                                         .await
-                                        .map_err(acp::Error::into_internal_error)
+                                        .map_err(agent_client_protocol::Error::into_internal_error)
                                 },
                                 async {
                                     let _ = graceful_rx.recv().await;
-                                    Err(acp::Error::internal_error()
+                                    Err(agent_client_protocol::Error::internal_error()
                                         .data("ACP connection stopped during startup"))
                                 },
                             )
@@ -787,7 +808,7 @@ pub(crate) async fn run(
                     };
                     let should_resume_fallback = matches!(
                         &load_outcome,
-                        Some(Err(err)) if resume_supported && err.code == acp::ErrorCode::METHOD_NOT_FOUND
+                        Some(Err(err)) if resume_supported && err.code == agent_client_protocol::ErrorCode::METHOD_NOT_FOUND
                     );
                     if load_outcome.is_none() || should_resume_fallback {
                         if should_resume_fallback {
@@ -814,7 +835,7 @@ pub(crate) async fn run(
                                     Some(response.session_id.clone());
                                 started
                                     .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                                Ok((response, crate::storage::ReplayCapture::default(), true))
+                                Ok((response, ReplayCapture::default(), true))
                             });
                             if let Err(ref error) = result {
                                 *resume_kind.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -822,7 +843,7 @@ pub(crate) async fn run(
                             }
                             resume_tx
                                 .try_send(result)
-                                .map_err(acp::Error::into_internal_error)
+                                .map_err(agent_client_protocol::Error::into_internal_error)
                         })?;
                         load_outcome = Some(
                             futures_lite::future::race(
@@ -830,11 +851,11 @@ pub(crate) async fn run(
                                     resume_rx
                                         .recv()
                                         .await
-                                        .map_err(acp::Error::into_internal_error)
+                                        .map_err(agent_client_protocol::Error::into_internal_error)
                                 },
                                 async {
                                     let _ = graceful_rx.recv().await;
-                                    Err(acp::Error::internal_error()
+                                    Err(agent_client_protocol::Error::internal_error()
                                         .data("ACP connection stopped during startup"))
                                 },
                             )
@@ -853,7 +874,7 @@ pub(crate) async fn run(
                                     Some(response.session_id.clone());
                                 started
                                     .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                                Ok((response, crate::storage::ReplayCapture::default(), false))
+                                Ok((response, ReplayCapture::default(), false))
                             });
                             if let Err(ref error) = result {
                                 *new_kind.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -861,18 +882,18 @@ pub(crate) async fn run(
                             }
                             session_tx
                                 .try_send(result)
-                                .map_err(acp::Error::into_internal_error)
+                                .map_err(agent_client_protocol::Error::into_internal_error)
                         })?;
                     futures_lite::future::race(
                         async {
                             session_rx
                                 .recv()
                                 .await
-                                .map_err(acp::Error::into_internal_error)
+                                .map_err(agent_client_protocol::Error::into_internal_error)
                         },
                         async {
                             let _ = graceful_rx.recv().await;
-                            Err(acp::Error::internal_error()
+                            Err(agent_client_protocol::Error::internal_error()
                                 .data("ACP connection stopped during startup"))
                         },
                     )
@@ -885,8 +906,8 @@ pub(crate) async fn run(
                     serde_json::to_value(&response),
                 )
             {
-                proc.update_meta(octarium_agent_protocol::process_host::AgentHandoffMeta {
-                    schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                proc.update_meta(AgentHandoffMeta {
+                    schema: AGENT_HANDOFF_SCHEMA,
                     agent_key: agent_key_for_meta.clone(),
                     session_id: local_session_for_meta.clone(),
                     workspace: workspace_for_meta.clone(),
@@ -913,7 +934,7 @@ pub(crate) async fn run(
                     resumed_without_replay,
                     adopted_live_process,
                 )))
-                .map_err(acp::Error::into_internal_error)?;
+                .map_err(agent_client_protocol::Error::into_internal_error)?;
             let mut cancellations = Cancellations::default();
             loop {
                 // One dispatcher preserves publication order across the two
@@ -931,7 +952,7 @@ pub(crate) async fn run(
                     let is_handoff = close_process
                         .lock()
                         .ok()
-                        .and_then(|guard| guard.as_ref().map(crate::process::Process::is_handoff))
+                        .and_then(|guard| guard.as_ref().map(Process::is_handoff))
                         .unwrap_or(false);
                     if supports_close && !is_handoff {
                         let _ = futures_lite::future::race(
@@ -942,7 +963,7 @@ pub(crate) async fn run(
                                     .await;
                             },
                             async {
-                                async_io::Timer::after(std::time::Duration::from_millis(500)).await;
+                                async_io::Timer::after(Duration::from_millis(500)).await;
                             },
                         )
                         .await;
@@ -989,7 +1010,7 @@ pub(crate) async fn run(
                                         .await;
                                 },
                                 async {
-                                    async_io::Timer::after(std::time::Duration::from_millis(500))
+                                    async_io::Timer::after(Duration::from_millis(500))
                                         .await;
                                 },
                             )
@@ -1008,7 +1029,7 @@ pub(crate) async fn run(
                                         .await;
                                 },
                                 async {
-                                    async_io::Timer::after(std::time::Duration::from_millis(500))
+                                    async_io::Timer::after(Duration::from_millis(500))
                                         .await;
                                 },
                             )
@@ -1121,7 +1142,7 @@ pub(crate) async fn run(
                 let _ = stopping.recv().await;
                 closing_permissions.cancel_all(&closing_events);
                 let _ = graceful_tx.try_send(());
-                async_io::Timer::after(std::time::Duration::from_millis(650)).await;
+                async_io::Timer::after(Duration::from_millis(650)).await;
                 Ok(())
             },
         ),

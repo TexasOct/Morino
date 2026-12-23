@@ -1,4 +1,4 @@
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{identity::RequestId, requests::RetainedOutcome};
 
 mod history;
@@ -23,7 +23,7 @@ pub(in crate::backend) use terminal::TerminalState;
 /// Mutable authoritative state, owned exclusively by the worker thread. Each
 /// field is a cohesive sub-state; no module outside `backend` can reach the
 /// maps directly.
-pub(crate) struct BackendState<A: RuntimeAdapter + 'static> {
+pub(crate) struct BackendState<A: AgentRuntimeHost + 'static> {
     pub(in crate::backend) services: ServicesState<A>,
     pub(in crate::backend) sessions: SessionsState,
     pub(in crate::backend) lifecycle: LifecycleState,
@@ -34,7 +34,7 @@ pub(crate) struct BackendState<A: RuntimeAdapter + 'static> {
     pub(in crate::backend) terminal: TerminalState,
 }
 
-impl<A: RuntimeAdapter + 'static> BackendState<A> {
+impl<A: AgentRuntimeHost + 'static> BackendState<A> {
     pub(super) fn retain(&mut self, id: RequestId, outcome: RetainedOutcome) {
         self.outcomes.retain(id, outcome);
     }

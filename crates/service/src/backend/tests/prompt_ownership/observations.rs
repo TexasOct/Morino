@@ -1,8 +1,15 @@
 //! Live observation provenance is not prompt-history authority.
-use octarium_domain::session::{
-    event::SessionEvent,
-    hook::{HookObservation, HookState},
-    message::ExtensionNotificationLevel,
+use octarium_agent_protocol::{
+    AgentEnvelope, AgentEvent, AgentObservation, HistoryAnchor, SessionIntent,
+};
+use octarium_domain::{
+    TimelineItem,
+    session::{
+        conversation::TimelineSource,
+        event::SessionEvent,
+        hook::{HookObservation, HookState},
+        message::ExtensionNotificationLevel,
+    },
 };
 
 use super::*;
@@ -43,13 +50,13 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                 let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
                 let sources = resource.transcript_revision().sources;
                 assert_eq!(
-                    resource.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                    resource.route_runtime_event(AgentEnvelope {
+                        observation: AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation,
-                        kind: octarium_agent_protocol::AgentEvent::Session(observation(kind)),
+                        kind: AgentEvent::Session(observation(kind)),
                     }),
-                    crate::sessions::resource::RoutedEvent::Applied
+                    octarium_sessions::resource::RoutedEvent::Applied
                 );
                 assert!(resource.transcript_revision().sources > sources);
             };
@@ -60,17 +67,17 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                 .worker
                 .send_history_read(
                     &key.session,
-                    octarium_agent_protocol::SessionIntent::ReadHistory {
-                        anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                    SessionIntent::ReadHistory {
+                        anchor: HistoryAnchor::Head,
                     },
                 )
                 .unwrap()
                 .expect("accepted history read");
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
                     serde_json::json!({
                         "type":"response", "id":request, "success":true,
                         "data":{"entries":[],"leafId":null}
@@ -101,9 +108,9 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                     .timeline
                     .iter()
                     .any(|row| match kind {
-                        0 => matches!(row, crate::domain::TimelineItem::Unknown(_)),
-                        1 => matches!(row, crate::domain::TimelineItem::Notification { .. }),
-                        _ => matches!(row, crate::domain::TimelineItem::Hook(_)),
+                        0 => matches!(row, TimelineItem::Unknown(_)),
+                        1 => matches!(row, TimelineItem::Notification { .. }),
+                        _ => matches!(row, TimelineItem::Hook(_)),
                     })
             );
             h.worker.inner.pump();
@@ -122,29 +129,27 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                 let key = open_and_attach(&mut h, "observation-source-fences");
                 let generation = h.worker.attached_generation(&key).unwrap();
                 let before = h.command_count("prompt");
-                h.trace.lock().unwrap().neutral_events.push(
-                    octarium_agent_protocol::AgentEnvelope {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
-                        session_id: key.session.clone(),
-                        generation: generation + u64::from(foreign),
-                        kind: octarium_agent_protocol::AgentEvent::Session(observation(kind)),
-                    },
-                );
+                h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+                    observation: AgentObservation::synthetic(),
+                    session_id: key.session.clone(),
+                    generation: generation + u64::from(foreign),
+                    kind: AgentEvent::Session(observation(kind)),
+                });
                 if history_changes {
                     let request = h
                         .worker
                         .send_history_read(
                             &key.session,
-                            octarium_agent_protocol::SessionIntent::ReadHistory {
-                                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                            SessionIntent::ReadHistory {
+                                anchor: HistoryAnchor::Head,
                             },
                         )
                         .unwrap()
                         .expect("accepted history read");
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                        observation: AgentObservation::synthetic(),
                         session_id: key.session.clone(), generation,
-                        kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
                             serde_json::json!({"type":"response", "id":request, "success":true,
                                 "data":{"entries":[{"type":"message","id":"advanced","parentId":null,
                                     "message":{"role":"user","content":"real changed history"}}],
@@ -175,13 +180,17 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                     h.command_count("prompt"),
                     before + usize::from(!history_changes)
                 );
-                let observations = h.worker.state.sessions.sessions[&key.session].conversation().timeline.iter().filter(|row|
-                    match kind {
-                        0 => matches!(row, crate::domain::TimelineItem::Unknown(item)
-                            if item.source == crate::domain::session::conversation::TimelineSource::Live),
-                        1 => matches!(row, crate::domain::TimelineItem::Notification { .. }),
-                        _ => matches!(row, crate::domain::TimelineItem::Hook(_)),
-                    }).count();
+                let observations = h.worker.state.sessions.sessions[&key.session]
+                    .conversation()
+                    .timeline
+                    .iter()
+                    .filter(|row| match kind {
+                        0 => matches!(row, TimelineItem::Unknown(item)
+                            if item.source == TimelineSource::Live),
+                        1 => matches!(row, TimelineItem::Notification { .. }),
+                        _ => matches!(row, TimelineItem::Hook(_)),
+                    })
+                    .count();
                 assert_eq!(observations, usize::from(!foreign));
                 h.worker.inner.pump();
                 h.drain_runtime();

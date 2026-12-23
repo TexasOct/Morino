@@ -20,6 +20,7 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
+import apple_icons
 import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,11 +145,17 @@ def collect_notices(stage, native=None, *, target=None):
     bundled.mkdir()
     for filename in ("README.md", "LICENSE-lezer-markdown", "LICENSE-lezer-common-highlight"):
         shutil.copy2(pi_markdown / filename, bundled / filename)
+    hack_font = ROOT / "assets/fonts/hack-nerd-font-mono"
+    font_notices = notices / "hack-nerd-font-mono"
+    font_notices.mkdir()
+    for filename in ("README.md", "LICENSE.md"):
+        shutil.copy2(hack_font / filename, font_notices / filename)
     (notices / "README.txt").write_text(
         "Cargo dependency graph inventory and available upstream notices, plus "
-        "the notices for the bundled Pi Markdown parser. The Cargo graph includes "
-        "workspace/development dependencies; not an exact binary SBOM. License "
-        "expressions are upstream metadata, not a legal redistribution approval.\n"
+        "the notices for the bundled Pi Markdown parser and Hack Nerd Font Mono. "
+        "The Cargo graph includes workspace/development dependencies; not an "
+        "exact binary SBOM. License expressions are upstream metadata, not a "
+        "legal redistribution approval.\n"
     )
 
 
@@ -379,6 +386,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     if not built_app.is_dir():
         raise RuntimeError("nsh package did not produce Morino.app")
     shutil.move(str(built_app), str(app))
+    apple_icons.install_macos_icon(app, run_cmd=run)
     entitlements = nsh_stage / "Morino.entitlements"
     entitlements_path = None
     if entitlements.is_file():

@@ -1,4 +1,18 @@
 //! The same registration seam used by Desktop, through the production Backend.
+use std::{
+    panic::AssertUnwindSafe,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
+    RequestPoll, SessionKey, WorkspaceKey,
+    commands::{
+        ModelChoice, PromptMode, SessionSettingsFence, SettingsChange, SettingsIntent,
+        ThinkingChoice,
+    },
+    snapshots::SettingsSnapshot,
+};
 #[path = "backend_registration/exit_window.rs"]
 mod exit_window;
 #[path = "backend_registration/history.rs"]
@@ -9,21 +23,17 @@ mod installed_config;
 mod queue;
 #[path = "backend_registration/settings.rs"]
 mod settings;
-use std::time::{Duration, Instant};
 
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
 use octarium_agent_protocol::{AgentKey, AgentRegistration, AgentRegistry};
-use octarium_api::{
-    Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
-};
 use octarium_domain::{
     ActivityKind, ActivityState, ConversationPhase,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
+use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
+use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 
 #[test]
 fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_before_send() {
@@ -55,7 +65,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                 );
             } else {
                 assert!(
-                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
+                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
                     "unsupported image: {result:?}"
                 );
                 let query = retry(|| {
@@ -106,7 +116,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
             });
             let result = oversized.wait_timeout(Duration::from_secs(5)).unwrap();
             assert!(
-                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
+                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
                 "oversized prompt: {result:?}"
             );
         });
@@ -180,7 +190,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let reply = retry(|| {
                 handle.command(Command::DecidePermission {
@@ -205,7 +215,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             loop {
                 let query = retry(|| {
@@ -252,16 +262,13 @@ fn installed_codex_acp_registration_delivers_the_first_backend_prompt() {
     );
 }
 
-fn with_workspace(
-    config: AcpAgentConfig,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
-) {
+fn with_workspace(config: AcpAgentConfig, test: impl FnOnce(&BackendHandle, &WorkspaceKey)) {
     with_workspace_registration(agent::registration(config), test);
 }
 
 fn with_workspace_registration(
     registration: AgentRegistration,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
+    test: impl FnOnce(&BackendHandle, &WorkspaceKey),
 ) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
@@ -269,38 +276,26 @@ fn with_workspace_registration(
     let root = root.canonicalize().unwrap();
     let project = ProjectId::from_persisted_path(&root).unwrap();
     let workspace = WorkspaceId::parse("acp-registration").unwrap();
-    let mut state = UiStateV3::default();
-    state.project_order.push(project.clone());
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "ACP registration".into(),
-            description: None,
-        },
-    );
-    state.workspace_order.push(workspace.clone());
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
+    let paths = SplitStorePaths::new(directory.path());
+    let adopted = activate(&paths).unwrap();
+    let registry = WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation.clone(),
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.clone(), "ACP registration".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
             checkout: None,
             name: "ACP".into(),
             session_ids: vec![],
-        },
-    );
-    state.snapshots.insert(
-        workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
-    );
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = activate_for_desktop(&store, &drafts).unwrap();
+        })
+        .unwrap();
     let workspace = WorkspaceKey {
         backend: adopted.backend_id,
         workspace,
@@ -310,14 +305,13 @@ fn with_workspace_registration(
     let dependencies =
         RuntimeDependencies::from_registry(registry, AgentKey::new(agent::KEY)).unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         None,
         dependencies,
     )
     .unwrap();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         test(&handle, &workspace);
     }));
@@ -328,16 +322,13 @@ fn with_workspace_registration(
     shutdown.unwrap();
 }
 
-fn with_session(
-    config: AcpAgentConfig,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
-) {
+fn with_session(config: AcpAgentConfig, test: impl FnOnce(&BackendHandle, &SessionKey)) {
     with_session_registration(agent::registration(config), test);
 }
 
 fn with_session_registration(
     registration: AgentRegistration,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
+    test: impl FnOnce(&BackendHandle, &SessionKey),
 ) {
     with_workspace_registration(registration, |handle, workspace| {
         let created = retry(|| {
@@ -413,10 +404,7 @@ fn assert_first_prompt(config: AcpAgentConfig, prompt: &str, marker: Option<&str
     });
 }
 
-fn read_settings(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> octarium_api::snapshots::SettingsSnapshot {
+fn read_settings(handle: &BackendHandle, session: &SessionKey) -> SettingsSnapshot {
     let query = retry(|| {
         handle.query(Query::Settings {
             session: session.clone(),
@@ -431,10 +419,10 @@ fn read_settings(
 }
 
 fn await_settings(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-    ready: impl Fn(&octarium_api::snapshots::SettingsSnapshot) -> bool,
-) -> octarium_api::snapshots::SettingsSnapshot {
+    handle: &BackendHandle,
+    session: &SessionKey,
+    ready: impl Fn(&SettingsSnapshot) -> bool,
+) -> SettingsSnapshot {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let settings = read_settings(handle, session);
@@ -451,9 +439,6 @@ fn await_settings(
 
 #[test]
 fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_mutation() {
-    use octarium_api::commands::{
-        ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
-    };
     let config = AcpAgentConfig::new("python3").args([
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "config-settings".into(),
@@ -504,7 +489,7 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
             })
         });
         assert!(
-            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
         );
         let changed = retry(|| {
             handle.command(Command::Settings {
@@ -548,7 +533,7 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
             })
         });
         assert!(
-            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
         );
         let fence = SessionSettingsFence::new(
             after.confirmed_lease.clone().unwrap(),
@@ -585,7 +570,6 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
 
 #[test]
 fn additional_session_options_are_live_fenced_mutations_not_offline_preferences() {
-    use octarium_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
     use octarium_domain::session::settings::SessionOptionChange;
     for (mode, id, value) in [
         ("options", "config:fast-key", "true"),
@@ -620,7 +604,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let invalid = retry(|| {
                 handle.command(Command::Settings {
@@ -635,7 +619,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let changed = retry(|| {
                 handle.command(Command::Settings {
@@ -675,7 +659,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let query = retry(|| {
                 handle.query(Query::Session {
@@ -692,12 +676,12 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
     }
 }
 
-fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy => {
                 assert!(Instant::now() < until, "Backend admission remained busy");
                 std::thread::sleep(Duration::from_millis(2));
             }

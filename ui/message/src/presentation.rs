@@ -1,27 +1,38 @@
 //! Cached source-to-display projection. Domain order remains untouched.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, hash_map::DefaultHasher},
+    fmt::{Debug, Write},
     hash::{Hash, Hasher},
+    ops::Range,
     sync::Arc,
+    time::Duration,
 };
 
-use octarium_domain::session::{
-    activity::{ActivityTiming, ObservedToolTiming},
-    projection::StreamingBlock,
-    provenance::BlockIdentity,
-    tool::{ToolCategory, ToolPresentation},
+use octarium_domain::{
+    ActivityKind, ActivityState, ConversationPhase, DiagnosticOrigin, MarkerKind, TimelineItem,
+    session::{
+        PromptFile,
+        activity::{ActivityTiming, ObservedToolTiming},
+        hook::HookState,
+        message::{
+            ContentBlock, ExtensionNotificationLevel, MessageDuration, MessageRole,
+            MessageVisibility, NormalizedMessage,
+        },
+        projection::StreamingBlock,
+        provenance::BlockIdentity,
+        tool::{TerminalOrigin, ToolCategory, ToolPresentation},
+    },
 };
+use octarium_i18n::format::SentAt;
+use serde_json::Value;
 
 use super::{
     content::{self, Content},
     tool_summary::{self, ToolSummary},
 };
 use crate::{
-    domain::{
-        ActivityKind, ActivityState, ConversationPhase, MarkerKind, TimelineItem,
-        session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
-    },
-    input::{StoredRevision, TranscriptRead},
+    content::ContentKind,
+    input::{LiveMessage, StoredRevision, TranscriptRead, TranscriptRevision},
 };
 
 #[cfg(test)]
@@ -84,22 +95,22 @@ pub enum InformationKind {
     Thinking,
     Compaction,
     Hook {
-        state: octarium_domain::session::hook::HookState,
+        state: HookState,
         live: bool,
     },
     HookRetention {
         omitted: u64,
     },
     Terminal,
-    Notice(crate::domain::session::message::ExtensionNotificationLevel),
-    SupervisorNotice(crate::domain::session::message::SupervisorNotice),
-    MessageNotice(crate::domain::session::message::MessageNotice),
+    Notice(ExtensionNotificationLevel),
+    SupervisorNotice(octarium_domain::session::message::SupervisorNotice),
+    MessageNotice(octarium_domain::session::message::MessageNotice),
     /// A failure record with its typed origin. The origin, not the message
     /// text, decides whether the row can offer a retry.
-    Diagnostic(crate::domain::DiagnosticOrigin),
+    Diagnostic(DiagnosticOrigin),
     /// Error metadata owned by an original message, including an empty failure.
     MessageError,
-    Marker(crate::domain::MarkerKind),
+    Marker(MarkerKind),
     Raw,
     Image,
     Message(MessageRole),
@@ -123,11 +134,9 @@ impl InformationKind {
                     | Self::Notice(_)
                     | Self::Diagnostic(_)
                     | Self::MessageError
-                    | Self::Compaction
                     | Self::Hook { .. }
                     | Self::ExecutionCode
                     | Self::CodePreview
-                    | Self::Message(MessageRole::CompactionSummary)
                     | Self::Raw
             )
     }
@@ -141,11 +150,11 @@ pub struct InformationModel {
     pub sections: Vec<DetailSection>,
     pub expandable: bool,
     pub error: bool,
-    pub state: Option<crate::domain::ActivityState>,
+    pub state: Option<ActivityState>,
     pub timing: Option<ActivityTiming>,
     /// Execution interval carried by this committed result, independent of
     /// transient activity and local observation sidecars.
-    pub execution_duration: Option<std::time::Duration>,
+    pub execution_duration: Option<Duration>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisplayBody {
@@ -154,7 +163,7 @@ pub enum DisplayBody {
         blocks: Vec<ProseBlock>,
     },
     Information(InformationModel),
-    WorkDuration(std::time::Duration),
+    WorkDuration(Duration),
     /// The retained live clock is rendered in this source-less stream footer.
     LiveWorkTimer,
     Placeholder,
@@ -175,7 +184,7 @@ pub struct ProseBlock {
     pub literal_json: bool,
     pub markdown_context: Option<Arc<str>>,
     pub image: Option<content::PreparedImage>,
-    pub file: Option<octarium_domain::session::PromptFile>,
+    pub file: Option<PromptFile>,
 }
 
 /// Classify prose blocks once, while the row is being projected.
@@ -185,7 +194,7 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
         .map(|block| match block {
             ContentBlock::Text(text) => ProseBlock {
                 markdown_context: None,
-                literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
+                literal_json: serde_json::from_str::<Value>(text).is_ok(),
                 text: Some(Arc::from(text.as_str())),
                 image: None,
                 file: None,
@@ -216,16 +225,14 @@ pub struct DisplayRow {
     /// Producer-reported send/result instant, or the canonical user entry's
     /// append instant when the producer omitted one; absent when no source
     /// authorizes a wall-clock time.
-    pub sent_at: Option<octarium_i18n::format::SentAt>,
+    pub sent_at: Option<SentAt>,
     pub key: DisplayKey,
     pub sources: Vec<SourceRef>,
     pub body: DisplayBody,
 }
 // Index once per observation, not once per row. Duplicate IDs fail closed even
 // when their timestamps agree; no observation order can select an authority.
-fn canonical_send_times(
-    read: TranscriptRead<'_>,
-) -> HashMap<&str, Option<octarium_i18n::format::SentAt>> {
+fn canonical_send_times(read: TranscriptRead<'_>) -> HashMap<&str, Option<SentAt>> {
     let mut times = HashMap::new();
     for entry in read.history_entries {
         let Some(id) = entry.id.as_deref().filter(|id| !id.is_empty()) else {
@@ -234,12 +241,7 @@ fn canonical_send_times(
         times
             .entry(id)
             .and_modify(|time| *time = None)
-            .or_insert_with(|| {
-                entry
-                    .timestamp
-                    .as_deref()
-                    .and_then(octarium_i18n::format::SentAt::parse)
-            });
+            .or_insert_with(|| entry.timestamp.as_deref().and_then(SentAt::parse));
     }
     times
 }
@@ -250,8 +252,8 @@ fn canonical_send_times(
 fn reported_sent_at(
     row: &DisplayRow,
     read: TranscriptRead<'_>,
-    times: &HashMap<&str, Option<octarium_i18n::format::SentAt>>,
-) -> Option<octarium_i18n::format::SentAt> {
+    times: &HashMap<&str, Option<SentAt>>,
+) -> Option<SentAt> {
     let is_user = matches!(
         &row.body,
         DisplayBody::Prose {
@@ -280,7 +282,7 @@ fn reported_sent_at(
     });
     if let Some(instant) = instants.next()
         && instants.all(|other| Some(other) == Some(instant))
-        && let Some(sent_at) = octarium_i18n::format::SentAt::from_millis(instant.as_millis())
+        && let Some(sent_at) = SentAt::from_millis(instant.as_millis())
     {
         return Some(sent_at);
     }
@@ -324,7 +326,7 @@ struct CachedItem {
 }
 
 struct ActivityCall {
-    arguments: Arc<serde_json::Value>,
+    arguments: Arc<Value>,
     atom: Atom,
 }
 
@@ -332,7 +334,7 @@ struct ExecutionProjection {
     original: DisplayRow,
     state: Option<ActivityState>,
     evidence: Vec<String>,
-    designation: Option<(String, Vec<std::ops::Range<usize>>)>,
+    designation: Option<(String, Vec<Range<usize>>)>,
     children: Vec<Atom>,
 }
 
@@ -345,12 +347,7 @@ struct ParkedStream {
     blocks: Vec<(usize, BlockIdentity, SourceKey, DisplayKey)>,
 }
 
-type ObservedToolIdentity = (
-    String,
-    ActivityKind,
-    Option<Arc<serde_json::Value>>,
-    Option<u64>,
-);
+type ObservedToolIdentity = (String, ActivityKind, Option<Arc<Value>>, Option<u64>);
 
 #[derive(Default)]
 #[non_exhaustive]
@@ -364,7 +361,7 @@ pub struct Presentation {
     source_revision: Option<StoredRevision>,
     stream_revision: Option<StoredRevision>,
     committed: Vec<CachedItem>,
-    live: Vec<(crate::input::LiveMessage, Vec<Atom>)>,
+    live: Vec<(LiveMessage, Vec<Atom>)>,
     stream: Vec<Atom>,
     activity_calls: HashMap<(String, String), ActivityCall>,
     stream_epoch: Option<(u64, Option<u64>)>,
@@ -374,13 +371,13 @@ pub struct Presentation {
     /// Current display indexes and their exact tool IDs. State-only events can
     /// refresh these headers without reformatting or rematching history.
     tool_rows: Vec<(usize, String, Option<ActivityState>, bool)>,
-    observed_tool_states: HashMap<String, (ActivityState, Option<std::time::Duration>)>,
+    observed_tool_states: HashMap<String, (ActivityState, Option<Duration>)>,
     observed_tool_identities: HashMap<String, ObservedToolIdentity>,
     // Only rows that currently consume activity partial output retain latest.
     // Topology rebuilds force refresh; state/phase changes re-evaluate membership.
     observed_tool_outputs: HashMap<String, (Option<Vec<ContentBlock>>, bool)>,
     observed_tool_presentations: HashMap<String, Option<ToolPresentation>>,
-    observed_tool_timings: std::collections::BTreeMap<String, ObservedToolTiming>,
+    observed_tool_timings: BTreeMap<String, ObservedToolTiming>,
     observed_phase: Option<ConversationPhase>,
     pub revision: u64,
     pub pending: bool,
@@ -393,7 +390,7 @@ pub struct Presentation {
     pub changed_rows: Option<Vec<usize>>,
     stream_topology: Vec<(Operation, BlockIdentity, DisplayKey, bool)>,
     stream_call_ids: Vec<String>,
-    projected_observation_order: Vec<(String, Option<u64>, std::collections::BTreeMap<usize, u64>)>,
+    projected_observation_order: Vec<(String, Option<u64>, BTreeMap<usize, u64>)>,
     projected_native_stream_order: HashMap<SourceKey, Option<u64>>,
     projected_placeholder: bool,
     pending_pairs: Vec<(DisplayRow, DisplayRow)>,
@@ -421,7 +418,7 @@ fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
 // Source identity can be learned when a live message becomes committed. It
 // must not reset the row's reading state, but two known different IDs remain
 // distinct even when their source/presentation payloads are equal.
-fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + PartialEq + '_ {
+fn message_content(message: &NormalizedMessage) -> impl Debug + PartialEq + '_ {
     (
         (
             (
@@ -474,11 +471,11 @@ fn fingerprint(item: &TimelineItem) -> u64 {
     #[cfg(test)]
     tests::FINGERPRINT_CALLS.with(|calls| calls.set(calls.get() + 1));
 
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut hash = DefaultHasher::new();
     // Stream Debug directly into the hasher: constructing a String here used
     // to duplicate entire tool payloads (including base64) just to match rows.
-    struct Fingerprint<'a>(&'a mut std::collections::hash_map::DefaultHasher);
-    impl std::fmt::Write for Fingerprint<'_> {
+    struct Fingerprint<'a>(&'a mut DefaultHasher);
+    impl Write for Fingerprint<'_> {
         fn write_str(&mut self, text: &str) -> std::fmt::Result {
             self.0.write(text.as_bytes());
             Ok(())
@@ -543,10 +540,10 @@ impl Presentation {
             // This neutral object is inspectable metadata, not command output.
             // Do not interpret process handles as OS PIDs or polls as waiting.
             let origin = terminal.origin.map(|origin| match origin {
-                crate::domain::session::tool::TerminalOrigin::Agent => "agent",
-                crate::domain::session::tool::TerminalOrigin::UserShell => "user-shell",
-                crate::domain::session::tool::TerminalOrigin::Startup => "startup",
-                crate::domain::session::tool::TerminalOrigin::Interaction => "interaction",
+                TerminalOrigin::Agent => "agent",
+                TerminalOrigin::UserShell => "user-shell",
+                TerminalOrigin::Startup => "startup",
+                TerminalOrigin::Interaction => "interaction",
             });
             let metadata = serde_json::json!({
                 "processHandle": terminal.process_id,
@@ -582,7 +579,7 @@ impl Presentation {
             // replacement for opaque arguments or their original source spelling.
             input
                 .contents
-                .retain(|content| content.kind != crate::content::ContentKind::Terminal);
+                .retain(|content| content.kind != ContentKind::Terminal);
             input.contents.insert(0, Content::terminal(command));
         }
     }
@@ -830,7 +827,7 @@ impl Presentation {
                 sources: atom.row.sources.clone(),
                 contents,
             });
-            info.expandable = true;
+            info.expandable = info.kind.supports_disclosure();
             atom.visible = true;
         } else {
             atoms.push(self.atom(
@@ -999,9 +996,11 @@ impl Presentation {
                     let state = message.state;
                     info.state = state;
                     info.execution_duration = match message.reported_duration {
-                        Some(crate::domain::session::message::MessageDuration::ToolExecution(
-                            elapsed,
-                        )) if message.role == MessageRole::ToolResult => Some(elapsed),
+                        Some(MessageDuration::ToolExecution(elapsed))
+                            if message.role == MessageRole::ToolResult =>
+                        {
+                            Some(elapsed)
+                        }
                         _ => None,
                     };
                     info.timing = info
@@ -1340,7 +1339,7 @@ impl Presentation {
                     true,
                 );
                 if let DisplayBody::Information(info) = &mut body {
-                    info.error = hook.state == octarium_domain::session::hook::HookState::Failed;
+                    info.error = hook.state == HookState::Failed;
                     info.execution_duration = hook.duration;
                     info.sections.push(DetailSection {
                         kind: SectionKind::Source,
@@ -1963,7 +1962,7 @@ impl Presentation {
                             .values()
                             .map(StreamingBlock::to_content_block)
                             .collect(),
-                        serde_json::Value::Null,
+                        Value::Null,
                     );
                     message.tool_call_id = active.tool_call_id.clone();
                     message.tool_name = active.tool_name.clone();
@@ -2130,7 +2129,7 @@ impl Presentation {
         let previous_source_revision = self.source_revision.clone();
         if let (
             Some(StoredRevision::Child { identity: old, .. }),
-            crate::input::TranscriptRevision::Child { identity, .. },
+            TranscriptRevision::Child { identity, .. },
         ) = (&previous_source_revision, conversation.sources)
             && old.as_ref() != identity
         {
@@ -2993,7 +2992,7 @@ impl Presentation {
             // A Markdown fence (including an unfinished stream) is prose unless
             // adapter ranges or exact invocation evidence designate this slice.
             ranges.sort_by_key(|range| range.start);
-            let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+            let mut merged: Vec<Range<usize>> = Vec::new();
             for range in ranges {
                 if let Some(previous) = merged.last_mut()
                     && range.start < previous.end

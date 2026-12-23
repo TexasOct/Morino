@@ -9,6 +9,7 @@ mod pool;
 mod registry_cache;
 mod secondary;
 
+pub(super) use commands::Command;
 pub(crate) use commands::ProfileChange;
 pub(super) use pool::DaemonPool;
 

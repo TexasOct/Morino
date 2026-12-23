@@ -1,13 +1,14 @@
-use super::*;
-
 use alacritty_terminal::vte::ansi::Processor;
+
+use super::*;
+use crate::images::Store;
 
 mod output;
 
 fn events() -> TerminalEvents {
     TerminalEvents {
         state: Arc::new(State {
-            images: Arc::new(crate::images::Store::default()),
+            images: Arc::new(Store::default()),
             #[cfg(target_os = "macos")]
             termini: None,
             dirty: AtomicBool::new(false),
@@ -46,12 +47,8 @@ fn events() -> TerminalEvents {
 
 #[test]
 fn metadata_updates_rename_clear_and_replace_without_dirtying_the_emulator() {
-    use octarium_api::BackendId;
-    use octarium_api::ServiceId;
-    use octarium_api::WorkspaceKey;
-    use octarium_api::terminal_agents::TerminalAgentRunId;
-    use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
     let events = events();
     let terminal = WorkspaceTerminalId::new();
     let backend = BackendId::parse("local").unwrap();

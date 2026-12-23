@@ -9,7 +9,7 @@ use nsh_core::{
     ViewProps, ViewStyle, element::Root,
 };
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_i18n::I18n;
+use octarium_i18n::{I18n, message::UiValue};
 
 use super::*;
 
@@ -54,7 +54,7 @@ fn Fixture() -> impl IntoElement {
     panel.set_copy(Rc::new(move |id, args| {
         let args = args
             .iter()
-            .map(|(key, value)| (*key, octarium_i18n::message::UiValue::Text(value.clone())))
+            .map(|(key, value)| (*key, UiValue::Text(value.clone())))
             .collect::<Vec<_>>();
         copy.borrow_mut().tr(id, &args)
     }));

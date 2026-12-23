@@ -144,7 +144,10 @@ mod tests {
         conversation::{ConversationPhase, TimelineItem},
         event::SessionEvent,
         message::{ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage},
-        projection::{ConversationSnapshot, ConversationState, stream_blocks::StreamingBlock},
+        projection::{
+            ConversationSnapshot, ConversationState, StreamingMessage,
+            stream_blocks::StreamingBlock,
+        },
     };
 
     const GENEROUS: PreviewBudget = PreviewBudget {
@@ -174,7 +177,7 @@ mod tests {
         }
     }
 
-    fn producer(draft: &crate::session::projection::StreamingMessage) -> Option<&str> {
+    fn producer(draft: &StreamingMessage) -> Option<&str> {
         draft
             .message
             .as_ref()

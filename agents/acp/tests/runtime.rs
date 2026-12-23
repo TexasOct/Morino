@@ -1,3 +1,17 @@
+use octarium_acp::agent::AutoApproveSpec;
+use octarium_domain::{
+    ConversationState, SessionId,
+    session::{
+        PromptImage,
+        activity::ActivityState,
+        conversation::ConversationPhase,
+        event::SessionEvent,
+        history::SessionEntryKind,
+        message::{ContentBlock, MessageDelta, MessageRole},
+        permission::PermissionConsumer,
+        settings::SessionOptionChange,
+    },
+};
 #[path = "runtime/capacity.rs"]
 mod capacity;
 #[path = "runtime/isolation.rs"]
@@ -17,10 +31,6 @@ use octarium_agent_protocol::{
     ModelIdentity, NativeSessionRef, PromptDelivery, Receipt, RecordedSelection, ResponsePayload,
     SessionIntent, SessionOperation, SessionRecoverySupport, SessionSelection, SettingsDiscovery,
     ThinkingLevel,
-};
-use octarium_domain::{
-    ConversationState, SessionId,
-    session::{activity::ActivityState, conversation::ConversationPhase},
 };
 
 fn config(mode: &str) -> AcpAgentConfig {
@@ -148,12 +158,9 @@ fn registration_bootstrap_prompt_history_and_physical_stop_share_the_runtime_por
         )
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     let mut state = ConversationState::default();
     for event in &events {
@@ -255,12 +262,7 @@ fn command_discovery_distinguishes_unknown_from_an_observed_empty_replacement() 
                 .unwrap();
             let events = pump(host.as_mut(), &rx, |events| {
                 events.iter().any(|event| {
-                    matches!(
-                        event.kind,
-                        AgentEvent::Session(
-                            octarium_domain::session::event::SessionEvent::AgentSettled
-                        )
-                    )
+                    matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
                 })
             });
             assert!(response_for(&events, &prompt).success);
@@ -320,7 +322,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         )
         .is_err()
     );
-    let image = octarium_domain::session::PromptImage {
+    let image = PromptImage {
         mime_type: "image/png".into(),
         data: "YQ==".into(),
         display_name: Some("kept.png".into()),
@@ -329,23 +331,16 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         .send(&local, prompt(original.into(), vec![image]))
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| {
-            matches!(
-                event.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|event| matches!(event.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(response_for(&events, &accepted).success);
     let user = events
         .iter()
         .find_map(|event| match &event.kind {
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::EntryAppended {
-                entry,
-            }) => match &entry.kind {
-                octarium_domain::session::history::SessionEntryKind::Message(message)
-                    if message.role == octarium_domain::session::message::MessageRole::User =>
-                {
+            AgentEvent::Session(SessionEvent::EntryAppended { entry }) => match &entry.kind {
+                SessionEntryKind::Message(message) if message.role == MessageRole::User => {
                     Some(message)
                 }
                 _ => None,
@@ -353,9 +348,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
             _ => None,
         })
         .unwrap();
-    assert!(
-        matches!(&user.blocks[0], octarium_domain::session::message::ContentBlock::Text(text) if text == original)
-    );
+    assert!(matches!(&user.blocks[0], ContentBlock::Text(text) if text == original));
     assert_eq!(user.blocks.len(), 2);
     assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::CommandsChanged(inventory) if inventory.commands.is_empty())));
     assert!(
@@ -455,7 +448,6 @@ fn discovered_configuration_controls_use_real_receipts_and_opaque_choices() {
 
 #[test]
 fn additional_options_and_legacy_modes_complete_only_the_original_remote_receipt() {
-    use octarium_domain::session::settings::SessionOptionChange;
     for (mode, changes) in [
         (
             "options",
@@ -651,13 +643,13 @@ fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
     // Enrichment is background work: the base catalog is returned first and
     // the cached answer converges once per-model thinking levels arrive.
     let mut enriched = first.clone();
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(3);
     while enriched
         .capabilities
         .iter()
         .find(|capability| capability.model.id == "model-a")
         .is_none_or(|capability| capability.levels.len() < 2)
-        && std::time::Instant::now() < deadline
+        && Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(10));
         enriched = catalog.model_catalog(project.path()).unwrap();
@@ -704,7 +696,7 @@ fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
     let catalog = agent::registration(config("catalog-slow-enrich"))
         .catalog
         .unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let base = catalog.model_catalog(project.path()).unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(1),
@@ -721,14 +713,14 @@ fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
         .find(|capability| capability.model.id == "model-b")
         .unwrap();
     assert_eq!(current.levels, [ThinkingLevel::from("quick")]);
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(4);
     let mut full = base;
     while full
         .capabilities
         .iter()
         .find(|capability| capability.model.id == "model-a")
         .is_none_or(|capability| capability.levels.len() < 2)
-        && std::time::Instant::now() < deadline
+        && Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(20));
         full = catalog.model_catalog(project.path()).unwrap();
@@ -750,14 +742,14 @@ fn catalog_thinking_probe_reads_config_option_update_notifications() {
     let catalog = agent::registration(config("catalog-notify-enrich"))
         .catalog
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(4);
     let mut full = catalog.model_catalog(project.path()).unwrap();
     while full
         .capabilities
         .iter()
         .find(|capability| capability.model.id == "model-a")
         .is_none_or(|capability| capability.levels.len() < 2)
-        && std::time::Instant::now() < deadline
+        && Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(20));
         full = catalog.model_catalog(project.path()).unwrap();
@@ -796,7 +788,6 @@ fn catalog_exposes_permission_options_before_session_start() {
 
 #[test]
 fn explicit_permission_option_is_applied_before_the_first_prompt() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(config("options-launch")).factory.host();
     let local = SessionId::new("local-acp-options-launch");
@@ -821,12 +812,9 @@ fn explicit_permission_option_is_applied_before_the_first_prompt() {
         )
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| {
-            matches!(
-                &event.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(
         !events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused")),
@@ -837,7 +825,6 @@ fn explicit_permission_option_is_applied_before_the_first_prompt() {
 
 #[test]
 fn launch_applies_permission_option_when_selected_model_drops_thinking() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(config("launch-drops-thinking"))
         .factory
@@ -876,7 +863,7 @@ fn launch_applies_permission_option_when_selected_model_drops_thinking() {
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
         events.iter().any(|event| {
-            matches!(&event.kind, AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled))
+            matches!(&event.kind, AgentEvent::Session(SessionEvent::AgentSettled))
                 && events.iter().any(|event| matches!(
                     &event.kind,
                     AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())
@@ -889,7 +876,6 @@ fn launch_applies_permission_option_when_selected_model_drops_thinking() {
 
 #[test]
 fn launch_applies_permission_option_after_a_refused_thinking_choice() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(config("launch-drops-thinking"))
         .factory
@@ -937,10 +923,9 @@ fn launch_applies_permission_option_after_a_refused_thinking_choice() {
 
 #[test]
 fn launch_auto_approve_turbo_survives_a_model_without_thinking_levels() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let directory = tempfile::tempdir().unwrap();
     let product = agent::PRODUCT.with_auto_approve(
-        octarium_acp::agent::AutoApproveSpec::new("turbo", "Turbo")
+        AutoApproveSpec::new("turbo", "Turbo")
             .with_description("Run all commands without restrictions.")
             .with_companion_mode("auto")
             .with_restricted_modes(&["plan"]),
@@ -1059,12 +1044,9 @@ fn launch_waits_for_the_selected_models_thinking_options() {
     };
     let receipt = host.send(&local, prompt()).unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| {
-            matches!(
-                &event.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(
         !events
@@ -1106,8 +1088,6 @@ fn unadvertised_launch_selection_keeps_the_agents_own_choice() {
 
 #[test]
 fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
-    use octarium_domain::session::{permission::PermissionConsumer, settings::SessionOptionChange};
-
     let directory = tempfile::tempdir().unwrap();
     let method_log = directory.path().join("methods.jsonl");
     let config = config("auto-approve").env(
@@ -1115,7 +1095,7 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         method_log.to_string_lossy(),
     );
     let product = agent::PRODUCT.with_auto_approve(
-        octarium_acp::agent::AutoApproveSpec::new("turbo", "Turbo")
+        AutoApproveSpec::new("turbo", "Turbo")
             .with_description("Run all commands without restrictions.")
             .with_companion_mode("auto")
             .with_restricted_modes(&["plan"]),
@@ -1225,12 +1205,9 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         )
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| {
-            matches!(
-                &event.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(
         !events
@@ -1301,12 +1278,9 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         )
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| {
-            matches!(
-                &event.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(
         events.iter().any(|event| matches!(
@@ -1523,12 +1497,9 @@ fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_can
     assert_ne!(a1, a2);
 
     events.extend(pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     }));
     assert!(response_for(&events, &a1).success);
     assert!(response_for(&events, &a2).success);
@@ -1536,8 +1507,8 @@ fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_can
     assert!(
         events.iter().any(|e| matches!(
             &e.kind,
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::MessageUpdate {
-                delta: octarium_domain::session::message::MessageDelta::Text { delta, .. }
+            AgentEvent::Session(SessionEvent::MessageUpdate {
+                delta: MessageDelta::Text { delta, .. }
             }) if delta.contains("trailing output before cancel settles")
         )),
         "trailing output emitted before PromptFinished(cancelled) must still project: {events:?}"
@@ -1565,12 +1536,9 @@ fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_can
         )
         .unwrap();
     let second_events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|e| {
-            matches!(
-                &e.kind,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-            )
-        })
+        events
+            .iter()
+            .any(|e| matches!(&e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
     });
     assert!(response_for(&second_events, &p2).success);
     assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());

@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::{Read as _, Seek as _, SeekFrom},
+    io::{ErrorKind, Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -32,7 +32,7 @@ pub(crate) fn open(
     limits: HistoryOpenLimits,
 ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
     let metadata = std::fs::metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
+        if error.kind() == ErrorKind::NotFound {
             HistoryPageError::Catalog(AgentCatalogError::SourceMissing {
                 detail: path.display().to_string(),
             })

@@ -1,5 +1,9 @@
 //! Headless NSH mounts of the production message renderer (not a layout mock).
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc, time::Instant};
+
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
+use octarium_i18n::format::{SentAt, SystemTimeZone};
+use octarium_ui_kit as ui_kit;
 
 use super::*;
 
@@ -51,7 +55,7 @@ fn fixture_row_with_disclosures(
         vec![live]
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -74,13 +78,13 @@ fn fixture_row_with_disclosures(
 #[component]
 fn Timestamp() -> impl IntoElement {
     let mut row = row(992, 1, "timestamp source");
-    row.sent_at = octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z");
+    row.sent_at = SentAt::parse("2025-03-09T09:59:00Z");
     fixture_row(row, false, false)
 }
 #[component]
 fn TimestampChild() -> impl IntoElement {
     let mut row = row(992, 1, "timestamp source");
-    row.sent_at = octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z");
+    row.sent_at = SentAt::parse("2025-03-09T09:59:00Z");
     fixture_row(row, true, false)
 }
 #[component]
@@ -109,7 +113,7 @@ struct Mount {
     labels: HashMap<String, NodeId>,
     texts: HashMap<String, NodeId>,
     focusable: HashMap<NodeId, bool>,
-    reply_copy_nodes: std::collections::HashSet<NodeId>,
+    reply_copy_nodes: HashSet<NodeId>,
     vertical_scrolls: HashMap<NodeId, nsh_core::Size<Points>>,
     horizontal_scrolls: HashMap<NodeId, nsh_core::Size<Points>>,
 }
@@ -206,15 +210,15 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
     for (root, expected) in [
         (
             Root::new::<Timestamp>(|| ()),
-            octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z")
+            SentAt::parse("2025-03-09T09:59:00Z")
                 .unwrap()
-                .local_hhmm(&octarium_i18n::format::SystemTimeZone),
+                .local_hhmm(&SystemTimeZone),
         ),
         (
             Root::new::<TimestampChild>(|| ()),
-            octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z")
+            SentAt::parse("2025-03-09T09:59:00Z")
                 .unwrap()
-                .local_hhmm(&octarium_i18n::format::SystemTimeZone),
+                .local_hhmm(&SystemTimeZone),
         ),
         (Root::new::<ShortSession>(|| ()), None),
     ] {
@@ -267,7 +271,7 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
             assert!(mount.focusable[&copy] && !mount.styles[&copy].outline.is_visible());
             core.set_states(copy, 0);
             // NSH coalesces blur/focus reports until the next display frame.
-            core.run_frame(std::time::Instant::now());
+            core.run_frame(Instant::now());
             mount.collect(&mut core);
             assert_opacity(&mount, 0.0, "blur");
         } else {
@@ -301,7 +305,7 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
             nsh_core::Size::new(Points(640.0), Points(500.0)),
         );
         core.set_components(nsh_base::registry());
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
             "sentinel".into(),
         )));
         core.set_clipboard(Some(clipboard.clone()));
@@ -339,7 +343,8 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
                 "nonuser action owns a bottom slot, never a body-width right column"
             );
             assert!(
-                (copy_x - text_x).abs() <= dimension::TOOL_ROW_INSET_X + dimension::BORDER,
+                (copy_x - text_x).abs()
+                    <= crate::style::dimension::TOOL_ROW_INSET_X + dimension::BORDER,
                 "nonuser copy aligns to the reading edge"
             );
         }
@@ -392,7 +397,7 @@ fn wrapped_user_preview_keeps_full_copy_and_remembers_expansion_by_row_id() {
     use nsh_core::clipboard::ClipboardBackend;
     let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(208.0), px(720.0)));
     core.set_components(nsh_base::registry());
-    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
     core.set_clipboard(Some(clipboard.clone()));
     core.mount_root(&Root::new::<UserPreviewFixture>(|| ()));
     let mut mount = Mount::default();
@@ -479,7 +484,7 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 nsh_core::Size::new(Points(640.0), Points(500.0)),
             );
             core.set_components(nsh_base::registry());
-            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+            let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
             core.set_clipboard(Some(clipboard.clone()));
             let root = match (multiline, child) {
                 (false, false) => Root::new::<ShortSession>(|| ()),
@@ -496,12 +501,12 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 "分析一下项目的内容"
             };
             let text_id = mount.texts[raw];
-            let rgb = octarium_ui_kit::design::color(ColorRole::UserMessage).light;
+            let rgb = ui_kit::design::color(ColorRole::UserMessage).light;
             let color = nsh_core::Color::rgba(
                 (rgb >> 16) as u8,
                 (rgb >> 8) as u8,
                 rgb as u8,
-                (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+                (ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
             );
             let bubble = *mount
                 .styles
@@ -513,13 +518,13 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
             for radius in [corners.top_left, corners.top_right, corners.bottom_left] {
                 assert_eq!(
                     radius.map(|r| r.0),
-                    Some(style::shape::MESSAGE),
+                    Some(crate::style::shape::MESSAGE),
                     "user bubble keeps the rounded body corners"
                 );
             }
             assert_eq!(
                 corners.bottom_right.map(|r| r.0),
-                Some(style::shape::MESSAGE_TAIL),
+                Some(crate::style::shape::MESSAGE_TAIL),
                 "right-aligned user bubble points toward its trailing edge"
             );
             let (_, text_y) = mount.origin(text_id);
@@ -533,8 +538,7 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 "real text gaps: top={top}, bottom={bottom}, multiline={multiline}"
             );
             assert!(
-                top <= octarium_ui_kit::style::dimension::MESSAGE_BUBBLE_Y
-                    + octarium_ui_kit::style::dimension::BORDER,
+                top <= crate::style::dimension::MESSAGE_BUBBLE_Y + ui_kit::style::dimension::BORDER,
                 "compact real inset, got {top}"
             );
             let copy_label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
@@ -627,13 +631,13 @@ fn SharedEdges() -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
         .flex_col()
         .w_full()
-        .max_w(px(dimension::READING_MAX))
+        .max_w(px(dimension::READING))
         .mx(auto())
         .px(px(dimension::READING_INSET_X))
         .child(each(
@@ -711,12 +715,12 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
         core.mount_root(&Root::new::<SharedEdges>(|| ()));
         let mut mount = Mount::default();
         mount.collect(&mut core);
-        let rgb = octarium_ui_kit::design::color(ColorRole::UserMessage).light;
+        let rgb = ui_kit::design::color(ColorRole::UserMessage).light;
         let color = nsh_core::Color::rgba(
             (rgb >> 16) as u8,
             (rgb >> 8) as u8,
             rgb as u8,
-            (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+            (ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
         );
         let bubble = *mount
             .styles
@@ -725,8 +729,7 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
             .unwrap()
             .0;
         let right = mount.origin(bubble).0 + mount.frames[&bubble].size.width.0;
-        let expected =
-            (width + width.min(dimension::READING_MAX)) / 2.0 - dimension::READING_INSET_X;
+        let expected = (width + width.min(dimension::READING)) / 2.0 - dimension::READING_INSET_X;
         assert!(
             (right - expected).abs() < 0.2,
             "user edge {right} != {expected}"
@@ -750,15 +753,14 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
                 // Terminal frame has its intentional inset, but not a Copy column.
                 assert!(
                     edge <= right
-                        && right - edge
-                            <= octarium_ui_kit::style::space::LG + dimension::BORDER + 0.2,
+                        && right - edge <= ui_kit::style::space::LG + dimension::BORDER + 0.2,
                     "tool edge={edge}, reading={right}"
                 );
             }
         }
         // Code text may exceed its local horizontal scroll viewport; the
         // framed code block itself must stay inside the shared edge.
-        let inset_rgb = octarium_ui_kit::design::color(ColorRole::Inset).light;
+        let inset_rgb = ui_kit::design::color(ColorRole::Inset).light;
         let inset = nsh_core::Color::rgba(
             (inset_rgb >> 16) as u8,
             (inset_rgb >> 8) as u8,
@@ -792,7 +794,7 @@ fn MixedReply() -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -806,7 +808,7 @@ fn MixedReply() -> impl IntoElement {
                     footer.presentation = RowPresentation::Notice;
                     footer.sections.clear();
                     footer.work_footer = true;
-                    footer.work_started_at = Some(std::time::Instant::now());
+                    footer.work_started_at = Some(Instant::now());
                     rows.update(|rows| rows.push(footer));
                 }),
         )
@@ -834,7 +836,7 @@ fn mounted_later_live_footer_keeps_first_fallback_copy_and_copies_only_current_s
     );
     core.set_components(nsh_base::registry());
     core.set_content_culling(false);
-    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
     core.set_clipboard(Some(clipboard.clone()));
     core.mount_root(&Root::new::<MixedReply>(|| ()));
     let mut mount = Mount::default();
@@ -858,7 +860,7 @@ fn mounted_later_live_footer_keeps_first_fallback_copy_and_copies_only_current_s
         &nsh_core::EventPayload::None,
     );
     let mut current_copy = None;
-    let mut removed = std::collections::HashSet::new();
+    let mut removed = HashSet::new();
     if let Some(batch) = core.commit() {
         for item in batch.items {
             match item {
@@ -909,7 +911,7 @@ fn WorkReply() -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(each(
@@ -936,7 +938,7 @@ fn mounted_work_footer_owns_one_compact_accessible_copy_for_multiple_prose_rows(
             nsh_core::Size::new(Points(width), Points(280.0)),
         );
         core.set_components(nsh_base::registry());
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<WorkReply>(|| ()));
         let mut mount = Mount::default();
@@ -989,7 +991,7 @@ fn ThinkingAction() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -1027,7 +1029,7 @@ fn thinking_copy_aligns_with_the_reading_edge() {
         dimension::COMPACT_CONTROL_HEIGHT
     );
     assert!(
-        (copy_x - text_x).abs() <= dimension::TOOL_ROW_INSET_X + dimension::BORDER,
+        (copy_x - text_x).abs() <= crate::style::dimension::TOOL_ROW_INSET_X + dimension::BORDER,
         "copy aligns to the reading edge"
     );
 }

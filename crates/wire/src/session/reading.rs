@@ -4,7 +4,7 @@
 //! immutable native session identity and canonical entry ID. Unread `unknown`
 //! is not zero, and a read-through key survives incomplete branch evidence.
 
-use octarium_api as api;
+use octarium_api::{MessageKey, SessionReadState, UnreadCount};
 use octarium_domain::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ pub struct WireMessageKey {
 }
 
 impl WireMessageKey {
-    pub fn to_api(&self) -> Result<api::MessageKey, WireBackendError> {
+    pub fn to_api(&self) -> Result<MessageKey, WireBackendError> {
         if self.native_session.is_empty() {
             return Err(WireBackendError::invalid("native session id is empty"));
         }
@@ -29,13 +29,13 @@ impl WireMessageKey {
         if self.entry_id.is_empty() {
             return Err(WireBackendError::invalid("message entry id is empty"));
         }
-        if self.entry_id.encode_utf16().count() > api::MAX_ENTRY_ID_UTF16 {
+        if self.entry_id.encode_utf16().count() > octarium_api::MAX_ENTRY_ID_UTF16 {
             return Err(WireBackendError::invalid(format!(
                 "message entry id exceeds {} UTF-16 units",
-                api::MAX_ENTRY_ID_UTF16
+                octarium_api::MAX_ENTRY_ID_UTF16
             )));
         }
-        Ok(api::MessageKey {
+        Ok(MessageKey {
             session: self.session.to_api()?,
             source_epoch: self.source_epoch,
             native_session: SessionId::new(self.native_session.clone()),
@@ -44,8 +44,8 @@ impl WireMessageKey {
     }
 }
 
-impl From<&api::MessageKey> for WireMessageKey {
-    fn from(value: &api::MessageKey) -> Self {
+impl From<&MessageKey> for WireMessageKey {
+    fn from(value: &MessageKey) -> Self {
         Self {
             session: WireSessionKey::from(&value.session),
             source_epoch: value.source_epoch,
@@ -64,17 +64,17 @@ pub enum WireUnreadCount {
     AtLeast(u32),
 }
 
-impl From<api::UnreadCount> for WireUnreadCount {
-    fn from(value: api::UnreadCount) -> Self {
+impl From<UnreadCount> for WireUnreadCount {
+    fn from(value: UnreadCount) -> Self {
         match value {
-            api::UnreadCount::Unknown => Self::Unknown,
-            api::UnreadCount::Count(count) => Self::Count(count),
-            api::UnreadCount::AtLeast(count) => Self::AtLeast(count),
+            UnreadCount::Unknown => Self::Unknown,
+            UnreadCount::Count(count) => Self::Count(count),
+            UnreadCount::AtLeast(count) => Self::AtLeast(count),
         }
     }
 }
 
-impl From<WireUnreadCount> for api::UnreadCount {
+impl From<WireUnreadCount> for UnreadCount {
     fn from(value: WireUnreadCount) -> Self {
         match value {
             WireUnreadCount::Unknown => Self::Unknown,
@@ -94,8 +94,8 @@ pub struct WireSessionReadState {
     pub latest: Option<WireMessageKey>,
 }
 
-impl From<&api::SessionReadState> for WireSessionReadState {
-    fn from(value: &api::SessionReadState) -> Self {
+impl From<&SessionReadState> for WireSessionReadState {
+    fn from(value: &SessionReadState) -> Self {
         Self {
             read_through: value.read_through.as_ref().map(WireMessageKey::from),
             unread: value.unread.into(),
@@ -104,7 +104,7 @@ impl From<&api::SessionReadState> for WireSessionReadState {
     }
 }
 
-impl TryFrom<WireSessionReadState> for api::SessionReadState {
+impl TryFrom<WireSessionReadState> for SessionReadState {
     type Error = WireBackendError;
 
     fn try_from(value: WireSessionReadState) -> Result<Self, WireBackendError> {

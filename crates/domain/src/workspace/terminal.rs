@@ -1,5 +1,6 @@
 //! Durable managed-terminal intent. Native locator contents belong to the adapter.
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,7 +84,7 @@ impl TerminalAgentRestore {
     }
     pub fn kind(&self) -> Option<TerminalAgentKind> {
         (self.version == 1)
-            .then(|| serde_json::from_value(serde_json::Value::String(self.agent.clone())).ok())
+            .then(|| serde_json::from_value(Value::String(self.agent.clone())).ok())
             .flatten()
     }
     pub fn locator(&self) -> Option<&str> {

@@ -2,9 +2,8 @@
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
 
-use crate::browser::FilesScope;
-
 use super::{ActivationTicket, Editor, EditorAction, EditorIntent, EditorView};
+use crate::browser::FilesScope;
 
 #[derive(Clone, PartialEq)]
 pub struct DragAuthority {

@@ -4,6 +4,7 @@
 //! implementation live in [`crate::plugin`].
 
 use octarium_api::{BackendHandle, WorkspaceKey};
+use octarium_ui_core::runtime::scope::WorkspaceAccess;
 
 use crate::controller::details::DetailWorkspace;
 pub use crate::plugin::{SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot};
@@ -18,13 +19,13 @@ pub trait SessionsWorkspaceOwner: Send + Sync + 'static {
     fn is_invalidated(&self) -> bool;
 }
 
-impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> SessionsWorkspaceOwner for W {
+impl<W: WorkspaceAccess> SessionsWorkspaceOwner for W {
     fn key(&self) -> &WorkspaceKey {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::key(self)
+        WorkspaceAccess::key(self)
     }
 
     fn backend(&self) -> BackendHandle {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::backend(self)
+        WorkspaceAccess::backend(self)
     }
 
     fn detail_workspace(&self) -> DetailWorkspace<'_> {
@@ -37,6 +38,6 @@ impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> SessionsWorkspaceOwne
     }
 
     fn is_invalidated(&self) -> bool {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::is_invalidated(self)
+        WorkspaceAccess::is_invalidated(self)
     }
 }

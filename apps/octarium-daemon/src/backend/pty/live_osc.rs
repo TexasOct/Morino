@@ -20,6 +20,7 @@ pub(super) enum Event<'a> {
     StatusQuery,
     StatusReport(&'a [u8]),
     ResumeReport(&'a [u8]),
+    WindowTitle(&'a [u8]),
     ShellPrompt,
     Reset,
 }
@@ -64,6 +65,12 @@ impl LiveOsc {
                             on_event(Event::StatusReport(body));
                         } else if let Some(body) = self.body.strip_prefix(b"7577;") {
                             on_event(Event::ResumeReport(body));
+                        } else if let Some(body) = self
+                            .body
+                            .strip_prefix(b"0;")
+                            .or_else(|| self.body.strip_prefix(b"2;"))
+                        {
+                            on_event(Event::WindowTitle(body));
                         } else if self.body == b"133;A" || self.body.starts_with(b"133;A;") {
                             on_event(Event::ShellPrompt);
                         }
@@ -156,6 +163,23 @@ mod tests {
             });
         }
         assert_eq!(queries, 2);
+    }
+
+    #[test]
+    fn osc_0_and_2_emit_window_titles() {
+        let mut parser = LiveOsc::default();
+        let mut output = Vec::new();
+        let mut titles = Vec::new();
+        parser.feed(
+            b"\x1b]0;shell-one\x07\x1b]2;vim notes.md\x1b\\\x1b]1;ignored\x07",
+            &mut output,
+            |event| {
+                if let Event::WindowTitle(body) = event {
+                    titles.push(String::from_utf8_lossy(body).into_owned());
+                }
+            },
+        );
+        assert_eq!(titles, vec!["shell-one", "vim notes.md"]);
     }
 
     #[test]

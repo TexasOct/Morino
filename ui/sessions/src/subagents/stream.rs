@@ -2,16 +2,30 @@
 // Removed with the GPUI renderer (2026-11-09): the canonical child-transcript
 // view module is kept as reference source (`stream/canonical.rs`), not compiled.
 
-use octarium_domain::session::subagents::{
-    InspectionMessage,
-    observation::{InspectProducer, ObservationInspection},
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, hash_map::DefaultHasher},
+    fmt::{Debug, Write},
+    hash::Hasher,
+};
+
+use octarium_domain::{
+    HistoryApplyMode, TimelineItem,
+    session::{
+        activity::ActivityItem,
+        history::HistoryBatch,
+        projection::ConversationState,
+        subagents::{
+            ChildMessageEvidence, InspectionMessage,
+            observation::{InspectProducer, ObservationInspection, ObservationStreamMessage},
+        },
+    },
 };
 // ---- markdown view helper (removed with the GPUI renderer, 2026-11-09) ----
 // use octarium_ui_text::markdown;
 
 /// Streams `Debug` output directly into a hasher.
 pub struct DebugDigest<'a, H>(&'a mut H);
-impl<H: std::hash::Hasher> std::fmt::Write for DebugDigest<'_, H> {
+impl<H: Hasher> Write for DebugDigest<'_, H> {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         self.0.write(text.as_bytes());
         Ok(())
@@ -26,10 +40,10 @@ impl<H: std::hash::Hasher> std::fmt::Write for DebugDigest<'_, H> {
 /// independent hashers: equal content still yields an equal key, while the
 /// retained key is 32 hex characters and the temporary is never materialized.
 /// Two hashers make an undetected content change practically impossible.
-pub fn evidence_key(value: &impl std::fmt::Debug) -> String {
+pub fn evidence_key(value: &impl Debug) -> String {
     use std::{fmt::Write as _, hash::Hasher as _};
-    let mut first = std::collections::hash_map::DefaultHasher::new();
-    let mut second = std::collections::hash_map::DefaultHasher::new();
+    let mut first = DefaultHasher::new();
+    let mut second = DefaultHasher::new();
     first.write(b"child-evidence:first");
     second.write(b"child-evidence:second");
     let _ = write!(DebugDigest(&mut first), "{value:?}");
@@ -38,10 +52,7 @@ pub fn evidence_key(value: &impl std::fmt::Debug) -> String {
 }
 
 /// Canonical history plus live producer projections, as one content key.
-pub fn history_evidence(
-    batch: &octarium_domain::session::history::HistoryBatch,
-    live: &[octarium_domain::session::subagents::observation::ObservationStreamMessage],
-) -> String {
+pub fn history_evidence(batch: &HistoryBatch, live: &[ObservationStreamMessage]) -> String {
     evidence_key(&(batch, live))
 }
 
@@ -59,7 +70,7 @@ pub fn messages_evidence(messages: &[InspectionMessage]) -> String {
 #[derive(Default)]
 pub struct ChildEvidenceCache {
     /// Live producer projections for the observed inspection, in adoption order.
-    pub live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
+    pub live: Vec<ObservationStreamMessage>,
     /// Revision key for the canonical history plus those live projections; empty
     /// when neither source supplies a history batch.
     pub history_key: String,
@@ -142,9 +153,7 @@ pub fn live_messages(inspection: &ObservationInspection) -> Vec<InspectionMessag
         .collect()
 }
 
-pub fn live_projections(
-    inspection: &ObservationInspection,
-) -> Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> {
+pub fn live_projections(inspection: &ObservationInspection) -> Vec<ObservationStreamMessage> {
     if inspection.reply.evidence_producer() == InspectProducer::Plugin {
         return vec![];
     }
@@ -183,7 +192,7 @@ pub fn coherent_inspection(
                 .is_some_and(|old| old.session_id == stream.session_id)
     });
     let uncommitted = stream.messages.iter().any(|m| m.canonical_id.is_none());
-    let known: std::collections::HashSet<_> = stream
+    let known: HashSet<_> = stream
         .messages
         .iter()
         .filter_map(|m| m.canonical_id.as_deref())
@@ -231,12 +240,10 @@ pub fn has_unrecovered_content_loss(inspection: &ObservationInspection) -> bool 
         .any(|id| !adopted.contains(id.as_str()))
 }
 
-pub fn active_history_ids(
-    batch: Option<&octarium_domain::session::history::HistoryBatch>,
-) -> std::collections::HashSet<&str> {
-    let mut adopted = std::collections::HashSet::new();
+pub fn active_history_ids(batch: Option<&HistoryBatch>) -> HashSet<&str> {
+    let mut adopted = HashSet::new();
     if let Some(batch) = batch {
-        let by_id: std::collections::HashMap<_, _> = batch
+        let by_id: HashMap<_, _> = batch
             .entries
             .iter()
             .filter_map(|entry| entry.meta.id.as_deref().map(|id| (id, entry)))
@@ -284,13 +291,12 @@ pub enum ChildReadingGap {
 /// is never adopted as the same reading.
 #[derive(Default)]
 pub struct ChildConversation {
-    state: octarium_domain::session::projection::ConversationState,
+    state: ConversationState,
     /// Ancestry activities before any live execution is applied.
-    canonical_activities:
-        std::collections::BTreeMap<String, octarium_domain::session::activity::ActivityItem>,
+    canonical_activities: BTreeMap<String, ActivityItem>,
     canonical: String,
     live: String,
-    tail: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
+    tail: Vec<ObservationStreamMessage>,
     ancestry: usize,
     kind: Option<ChildReadingKind>,
     gap: Option<ChildReadingGap>,
@@ -351,7 +357,7 @@ impl ChildConversation {
         self.evidence = evidence;
         if replaced {
             self.replayed = true;
-            self.state = octarium_domain::session::projection::ConversationState::default();
+            self.state = ConversationState::default();
             self.ancestry = 0;
             self.kind = None;
             self.gap = None;
@@ -364,7 +370,7 @@ impl ChildConversation {
                         self.kind = Some(ChildReadingKind::Canonical);
                         let _ = self
                             .state
-                            .apply_history_batch(selected, octarium_domain::HistoryApplyMode::Full);
+                            .apply_history_batch(selected, HistoryApplyMode::Full);
                     }
                     Err(error) => self.gap = Some(ChildReadingGap::AncestryRejected(error)),
                 }
@@ -394,7 +400,7 @@ impl ChildConversation {
         labels
     }
 
-    pub fn state(&self) -> &octarium_domain::session::projection::ConversationState {
+    pub fn state(&self) -> &ConversationState {
         &self.state
     }
 
@@ -409,9 +415,7 @@ impl ChildConversation {
     }
 
     /// Producer projections that belong after the canonical rows, in order.
-    pub fn tail(
-        &self,
-    ) -> &[octarium_domain::session::subagents::observation::ObservationStreamMessage] {
+    pub fn tail(&self) -> &[ObservationStreamMessage] {
         &self.tail
     }
 
@@ -435,16 +439,15 @@ impl ChildConversation {
 /// represent. Live tool output may still settle a history-owned invocation, so
 /// only adapter-normalized execution is applied, never a fabricated message.
 fn tail_projections(
-    state: &mut octarium_domain::session::projection::ConversationState,
+    state: &mut ConversationState,
     inspection: &ObservationInspection,
-) -> Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> {
-    use octarium_domain::TimelineItem;
-    let committed: std::collections::HashSet<String> = state
+) -> Vec<ObservationStreamMessage> {
+    let committed: HashSet<String> = state
         .history_entries
         .iter()
         .filter_map(|entry| entry.id.clone())
         .collect();
-    let represented: std::collections::HashSet<String> = state
+    let represented: HashSet<String> = state
         .timeline
         .iter()
         .filter_map(|item| match item {
@@ -487,10 +490,7 @@ fn tail_projections(
 
 /// Admit one exact tool ID/name from the replayed history so a live update can
 /// settle it. History may own the invocation while only its output is live.
-fn apply_execution(
-    conversation: &mut octarium_domain::session::projection::ConversationState,
-    evidence: &octarium_domain::session::subagents::ChildMessageEvidence,
-) {
+fn apply_execution(conversation: &mut ConversationState, evidence: &ChildMessageEvidence) {
     use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
     for event in &evidence.execution {
         if let SessionEvent::ToolUpdate {
@@ -519,8 +519,9 @@ fn apply_execution(
                 .timeline
                 .iter()
                 .filter_map(|item| match item {
-                    octarium_domain::TimelineItem::Message(message)
-                    | octarium_domain::TimelineItem::HistoryMessage(message) => Some(message),
+                    TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                        Some(message)
+                    }
                     _ => None,
                 })
                 .flat_map(|message| {
@@ -562,6 +563,7 @@ fn apply_execution(
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::session::subagents::observation::ObservationInspectReply;
     use serde_json::json;
 
     use super::*;
@@ -631,7 +633,7 @@ mod tests {
 
     #[test]
     fn live_only_revision_includes_message_identity_and_commit_receipts() {
-        let mut reply: octarium_domain::session::subagents::observation::ObservationInspectReply = serde_json::from_value(json!({
+        let mut reply: ObservationInspectReply = serde_json::from_value(json!({
             "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
             "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
             "fields":{"task":"absent","transcript":"available","output":"absent"},
@@ -640,15 +642,14 @@ mod tests {
                 {"key":"first","role":"assistant","kind":"text","text":"same","phase":"complete"}
             ]}
         })).unwrap();
-        let key =
-            |reply: &octarium_domain::session::subagents::observation::ObservationInspectReply| {
-                ChildEvidenceCache::derive(Some(&ObservationInspection {
-                    history: None,
-                    source: String::new(),
-                    reply: reply.clone(),
-                }))
-                .messages_key
-            };
+        let key = |reply: &ObservationInspectReply| {
+            ChildEvidenceCache::derive(Some(&ObservationInspection {
+                history: None,
+                source: String::new(),
+                reply: reply.clone(),
+            }))
+            .messages_key
+        };
         let first = key(&reply);
         reply.stream.as_mut().unwrap().messages[0].key = "second".into();
         let second = key(&reply);

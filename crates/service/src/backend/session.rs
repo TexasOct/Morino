@@ -19,18 +19,21 @@
 //! - every emitted `BackendEvent` is published under the hub's revision barrier with stable
 //!   resource identity.
 
-use std::{path::PathBuf, time::UNIX_EPOCH};
-
-use octarium_api::{
-    BackendError, ErrorCode,
-    commands::{CommandResult, ExtensionAnswer, PromptMode},
-    identity::{RuntimeLease, SessionKey, WorkspaceKey},
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::backend::LocalBackendWorker;
-use crate::sessions::service::ExecutionFeedback;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
+use octarium_api::{
+    BackendError, ErrorCode, ServiceId,
+    commands::{CommandResult, ExtensionAnswer, PromptMode},
+    identity::{ExtensionRequestVersion, ResourceKey, RuntimeLease, SessionKey, WorkspaceKey},
+};
 use octarium_domain::session::presentation::ComposerMode;
+use octarium_sessions::service::ExecutionFeedback;
+
+use crate::backend::LocalBackendWorker;
 
 mod admission;
 mod close;
@@ -80,9 +83,7 @@ pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) 
         }
     };
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-        session.clone(),
-    )));
+    error.resource = Some(Box::new(ResourceKey::Session(session.clone())));
     error
 }
 
@@ -96,15 +97,15 @@ pub(super) fn composer_for(mode: PromptMode) -> (bool, ComposerMode) {
 }
 
 fn now_epoch_seconds() -> u64 {
-    std::time::SystemTime::now()
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default()
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Service identity this worker is scoped to, for building receipts.
-    fn service_id(&self) -> octarium_api::ServiceId {
+    fn service_id(&self) -> ServiceId {
         self.inner.identity.service.clone()
     }
 
@@ -207,13 +208,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         lease: RuntimeLease,
         request: String,
-        version: octarium_api::identity::ExtensionRequestVersion,
+        version: ExtensionRequestVersion,
         answer: ExtensionAnswer,
     ) -> Result<CommandResult, BackendError> {
         let key = lease.session.clone();
         self.answer_extension(lease, request, version, answer)
             .map_err(|mut error| {
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(key)));
+                error.resource = Some(Box::new(ResourceKey::Session(key)));
                 error
             })
     }

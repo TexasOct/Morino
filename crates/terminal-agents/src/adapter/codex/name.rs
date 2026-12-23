@@ -1,28 +1,26 @@
 //! Codex's default title is independent of its explicit name/index. Keep this
 //! private schema lookup out of Backend/UI and fail closed on unknown storage.
 use std::{
+    ffi::OsStr,
     os::unix::ffi::OsStrExt as _,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, limits::Limit};
 
-use crate::names::{CurrentName, clean};
+use crate::names::{CurrentName, Source, clean};
 
 mod read_only;
 
-pub(super) fn source(
-    index: Option<&std::ffi::OsStr>,
-    database: Option<&std::ffi::OsStr>,
-) -> Option<crate::names::Source> {
-    fn absolute(value: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
-        let path = std::path::PathBuf::from(value?);
+pub(super) fn source(index: Option<&OsStr>, database: Option<&OsStr>) -> Option<Source> {
+    fn absolute(value: Option<&OsStr>) -> Option<PathBuf> {
+        let path = PathBuf::from(value?);
         path.is_absolute().then_some(path)
     }
     let index = absolute(index);
     let metadata = absolute(database);
-    (index.is_some() || metadata.is_some()).then_some(crate::names::Source { index, metadata })
+    (index.is_some() || metadata.is_some()).then_some(Source { index, metadata })
 }
 
 pub(super) fn read(database: &Path, session: &str) -> Option<CurrentName> {

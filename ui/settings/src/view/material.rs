@@ -2,14 +2,22 @@
 use nsh_base::SliderValue;
 use nsh_core::prelude::*;
 use octarium_domain::settings::material::MaterialIntensity;
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     badge::{BadgeTone, chip},
     control::{slider_bar, switch},
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{KEYBOARD_FAMILY, SETTINGS_NOTE, SETTINGS_TITLE},
+        weight::EMPHASIS,
+    },
 };
 
 use super::panel::SettingsPanel;
+use crate::style::{
+    dimension::{SETTINGS_CHOICES, SETTINGS_ROW_INSET_Y},
+    typography::SETTINGS_ROW,
+};
 
 pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
@@ -18,35 +26,31 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let vibrancy = style::vibrancy_active();
     let unavailable =
         computed(move || !feedback.get().preferences.materials.enabled || !vibrancy());
+    let enabled = computed(move || feedback.get().preferences.materials.enabled);
     let choose = panel.clone();
     let change_intensity = panel.clone();
     view()
         .flex_col()
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .modern_type(style::typography::SETTINGS_ROW)
-        .gap(px(space::SM))
+        .py(px(SETTINGS_ROW_INSET_Y))
+        .modern_type(SETTINGS_ROW)
         .child(
             switch(
-                move || feedback.get().preferences.materials.enabled,
+                move || enabled.get(),
                 move || blocked.get(),
-                move || copy.text(T::SettingsMaterial),
-                move |enabled| {
+                move || copy.text(MessageId::SettingsMaterial),
+                move |next| {
                     if !blocked.get() {
-                        choose.choose_material_enabled(enabled);
+                        style::animate_disclosure();
+                        choose.choose_material_enabled(next);
                     }
                 },
             )
             .disabled_style(|s| s.opacity(1.0))
             .child(
-                text(move || copy.text(T::SettingsMaterial))
-                    .modern_type(style::typography::SETTINGS_TITLE)
-                    .font_weight(style::weight::EMPHASIS),
+                text(move || copy.text(MessageId::SettingsMaterial))
+                    .modern_type(SETTINGS_TITLE)
+                    .font_weight(EMPHASIS),
             ),
-        )
-        .child(
-            text(move || copy.text(T::SettingsMaterialHint))
-                .modern_type(style::typography::SETTINGS_NOTE)
-                .text_color(style::color(ColorRole::Muted)),
         )
         .child(
             view()
@@ -55,11 +59,13 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .items_center()
                 .w_full()
                 .mt(px(space::SM))
+                .pt(px(space::SM))
                 .gap(px(space::MD))
+                .style_when(move || !enabled.get(), |s| s.hidden())
                 .opacity(move || if unavailable.get() { 0.4_f32 } else { 1.0 })
                 .child(
-                    text(move || copy.text(T::SettingsMaterialIntensity))
-                        .modern_type(style::typography::SETTINGS_ROW)
+                    text(move || copy.text(MessageId::SettingsMaterialIntensity))
+                        .modern_type(SETTINGS_ROW)
                         .max_w(percentage(0.35)),
                 )
                 .child(
@@ -75,9 +81,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get() || unavailable.get())
                         .accessibility_label(move || {
-                            Some(copy.text(T::SettingsMaterialIntensity).into())
+                            Some(copy.text(MessageId::SettingsMaterialIntensity).into())
                         })
-                        .max_w(px(dimension::SETTINGS_CHOICES))
+                        .max_w(px(SETTINGS_CHOICES))
                         .ml(auto())
                         // Change fires for every drag update, not just pointer release.
                         // Publishing is synchronous; the shared writer coalesces disk I/O.
@@ -102,7 +108,6 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .px(px(6.0))
                         .justify_center()
                         .bg(style::color(ColorRole::Pane))
-                        .border_color(style::color(ColorRole::SoftBorder))
                         .child(
                             text(move || {
                                 format!(
@@ -110,9 +115,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                                     feedback.get().preferences.materials.intensity.percent()
                                 )
                             })
-                            .modern_type(style::typography::SETTINGS_NOTE)
+                            .modern_type(SETTINGS_NOTE)
                             .tabular_nums()
-                            .font_family(style::typography::KEYBOARD_FAMILY)
+                            .font_family(KEYBOARD_FAMILY)
                             .text_color(style::color(ColorRole::Body)),
                         ),
                 ),

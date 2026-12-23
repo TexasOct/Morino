@@ -3,16 +3,17 @@
 //! History is read once per eligible incarnation; a superseded or failed read becomes a typed
 //! refusal that a retry can replace.
 
-use octarium_agent_protocol::SavedOpening;
+use std::path::Path;
+
+use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef, SavedOpening};
 use octarium_api::{BackendError, ErrorCode, identity::SessionKey};
+use octarium_domain::{DiagnosticOrigin, SessionId, session::event::SessionEvent};
+use octarium_sessions::SettingsFailureKind;
 
 use super::{OpeningResult, Outcome, session_error};
 use crate::backend::LocalBackendWorker;
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn opening_history_refused(
         &mut self,
         key: &SessionKey,
@@ -62,12 +63,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let current = resource.transcript_revision().sources;
         let current_catalog = opening.source_revision == current;
         for message in std::mem::take(&mut opening.deferred_catalog_diagnostics) {
-            resource.apply_session_event(
-                octarium_domain::session::event::SessionEvent::Diagnostic {
-                    message,
-                    origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
-                },
-            );
+            resource.apply_session_event(SessionEvent::Diagnostic {
+                message,
+                origin: DiagnosticOrigin::ModelDiscovery,
+            });
         }
         // Account only for our own diagnostic mutation; never rehabilitate a
         // catalog that was already stale because authoritative sources changed.
@@ -187,10 +186,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 }
 
 pub(in crate::backend) fn read_catalog_history(
-    catalog: &dyn octarium_agent_protocol::AgentCatalog,
-    workspace: &std::path::Path,
+    catalog: &dyn AgentCatalog,
+    workspace: &Path,
     expected: &SessionId,
-    native: &octarium_agent_protocol::NativeSessionRef,
+    native: &NativeSessionRef,
 ) -> Result<SavedOpening, BackendError> {
     let opening = catalog
         .open_saved(workspace, expected, native)

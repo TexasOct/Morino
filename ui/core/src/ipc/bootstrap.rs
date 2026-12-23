@@ -4,7 +4,10 @@ use std::sync::Arc;
 use octarium_api::ServiceId;
 use octarium_protocol::{Hello, ServerIdentity};
 use octarium_transport::{FrameLane, Session};
-use octarium_wire::catalog::{OPERATION_BOOTSTRAP, WireBootstrap};
+use octarium_wire::{
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
+    error::WireBackendError,
+};
 
 use crate::ipc::{
     Connection, LaneHandshakeError,
@@ -92,9 +95,8 @@ fn bootstrap(
     expected: Option<&ServiceId>,
 ) -> Result<WireBootstrap, ConnectError> {
     let bootstrap = read(requests).map_err(ConnectError::Bootstrap)?;
-    let wire_error = |error: octarium_wire::error::WireBackendError| {
-        ConnectError::Bootstrap(RequestError::Operation(error.to_api()))
-    };
+    let wire_error =
+        |error: WireBackendError| ConnectError::Bootstrap(RequestError::Operation(error.to_api()));
     if let Some(expected) = expected
         && &bootstrap.service.to_api().map_err(wire_error)? != expected
     {

@@ -1,13 +1,16 @@
 use std::cell::Cell;
 
-use octarium_wire::lifecycle::{WireCommandOutcome, WireRetainedOutcome};
+use octarium_wire::{
+    catalog::WireCommandResult,
+    lifecycle::{WireCommandOutcome, WireRetainedOutcome},
+};
 
 use super::*;
 use crate::ipc::control::ledger::WorkKind;
 
 #[test]
 fn original_registry_command_success_and_failure_stay_observable() {
-    let receipt = octarium_wire::catalog::WireCommandResult::Applied { revision: 9 };
+    let receipt = WireCommandResult::Applied { revision: 9 };
     let success = completed(&receipt);
     assert!(matches!(
         retained::retained_outcome(WorkKind::Command, serde_json::to_value(success).unwrap()),

@@ -1,6 +1,11 @@
 //! Effective policy controls for both default write and explicit read-only.
-use super::*;
+use std::fs::Permissions;
+
 use octarium_agent_protocol::intent::ExtensionAnswer;
+use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
+use serde_json::Value;
+
+use super::*;
 
 #[test]
 fn unexpected_approval_requires_an_explicit_answer_never_autoaccepted() {
@@ -225,7 +230,7 @@ fn explicit_read_only_start_resume_and_unexpected_approval_remain_restricted() {
         std::fs::read_to_string(root.path().join("native-startup-requests.jsonl")).unwrap();
     assert_eq!(requests.lines().count(), 2);
     for line in requests.lines() {
-        let request: serde_json::Value = serde_json::from_str(line).unwrap();
+        let request: Value = serde_json::from_str(line).unwrap();
         assert_eq!(request["params"]["sandbox"], "read-only");
         assert_eq!(request["params"]["approvalPolicy"], "never");
     }
@@ -277,7 +282,7 @@ fn default_mode_defers_policy_to_codex_on_start_and_resume() {
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
     let requests =
         std::fs::read_to_string(root.path().join("native-startup-requests.jsonl")).unwrap();
-    let requests: Vec<serde_json::Value> = requests
+    let requests: Vec<Value> = requests
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -431,7 +436,7 @@ fn permissions_request_approval_grants_or_declines_via_extension_ui() {
         )
         .unwrap();
         wait(&mut host, &wake, settled);
-        let reply: serde_json::Value = serde_json::from_str(
+        let reply: Value = serde_json::from_str(
             &std::fs::read_to_string(root.path().join("permissions-reply.json")).unwrap(),
         )
         .unwrap();
@@ -461,7 +466,7 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
         let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
         let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
         std::fs::write(&launcher, format!("#!/bin/sh\nexport CODEX_HOME={}\nunset OPENAI_API_KEY CODEX_API_KEY CODEX_THREAD_ID\nexec {} \"$@\"\n", quote(home.to_str().unwrap()), quote(&native))).unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
         let mut config = CodexConfig::new(launcher);
         if read_only {
             config = config.with_read_only();
@@ -494,7 +499,6 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
 
 #[test]
 fn revoked_composer_cannot_authorize_an_old_codex_command() {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let (root, mut host, session, wake) = host("approval");
     let consumer = PermissionConsumer::default();
     host.set_permission_consumer(consumer.clone());
@@ -580,7 +584,6 @@ fn explicit_permission_option_is_applied_before_the_first_prompt() {
 
 #[test]
 fn concurrent_permission_requests_are_queued_and_answered_independently() {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let (root, mut host, session, wake) = host("concurrent-approval");
     let consumer = PermissionConsumer::default();
     host.set_permission_consumer(consumer.clone());
@@ -656,7 +659,7 @@ fn concurrent_permission_requests_are_queued_and_answered_independently() {
         AgentEvent::PermissionSettled { request, timed_out: false } if request == &second.id
     )));
 
-    let replies: serde_json::Value = serde_json::from_str(
+    let replies: Value = serde_json::from_str(
         &std::fs::read_to_string(root.path().join("concurrent-replies.json")).unwrap(),
     )
     .unwrap();
@@ -671,7 +674,9 @@ fn discovers_skills_attaches_skill_input_and_refreshes_on_skills_changed() {
     host.start(AgentLaunchRequest::new(session.clone(), root.path()))
         .unwrap();
 
-    let discover = host.send(&session, SessionIntent::DiscoverCommands).unwrap();
+    let discover = host
+        .send(&session, SessionIntent::DiscoverCommands)
+        .unwrap();
     let events = wait(&mut host, &wake, |events| {
         events.iter().any(|event| {
             matches!(
@@ -744,7 +749,7 @@ fn discovers_skills_attaches_skill_input_and_refreshes_on_skills_changed() {
         )
     }));
 
-    let input: serde_json::Value = serde_json::from_str(
+    let input: Value = serde_json::from_str(
         &std::fs::read_to_string(root.path().join("turn-input.json")).unwrap(),
     )
     .unwrap();
@@ -769,7 +774,9 @@ fn discover_commands_degrades_gracefully_when_skills_list_is_unsupported() {
     let (root, mut host, session, wake) = host("skills-unsupported");
     host.start(AgentLaunchRequest::new(session.clone(), root.path()))
         .unwrap();
-    let discover = host.send(&session, SessionIntent::DiscoverCommands).unwrap();
+    let discover = host
+        .send(&session, SessionIntent::DiscoverCommands)
+        .unwrap();
     let events = wait(&mut host, &wake, |events| {
         events.iter().any(|event| {
             matches!(
@@ -798,16 +805,15 @@ fn discover_commands_degrades_gracefully_when_skills_list_is_unsupported() {
 #[test]
 fn prepare_start_and_install_start_transfer_session_from_temporary_host() {
     use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
-    use octarium_domain::session::permission::PermissionConsumer;
+
     let (root, mut host, session, wake) = host("rich");
     let launcher = root.path().join("codex fixture");
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
 
     // Prepare on a temporary host instance, matching AgentDirectory::prepare_start.
-    let mut temp = CodexHost::new(
-        CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(8)),
-    );
+    let mut temp =
+        CodexHost::new(CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(8)));
     temp.set_permission_consumer(consumer.clone());
     let request = AgentLaunchRequest::new(session.clone(), root.path());
     let payload = temp

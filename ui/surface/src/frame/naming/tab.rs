@@ -5,8 +5,10 @@ use nsh_core::{
     keymap::When,
     prelude::*,
 };
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
+use octarium_ui_kit::{
+    self as ui_kit,
+    occlusion::KeyboardYield,
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
 };
 
 use super::NamingForm;
@@ -41,7 +43,7 @@ pub fn tab_inline_naming(
     let selection_end = select_end.unwrap_or(initial_length);
     let first_focus = Cell::new(true);
     let input_ref = element_ref();
-    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
     let key_options = KeyOptions {
         when: When::Always,
         repeat: false,
@@ -81,7 +83,7 @@ pub fn tab_inline_naming(
                 .test_id("shared-name-input")
                 .label(move || title())
                 .placeholder(placeholder)
-                .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
+                .placeholder_color(ui_kit::input::placeholder_quiet)
                 .value(move || value.get())
                 .auto_focus(true)
                 .on_focus({
@@ -138,17 +140,23 @@ pub fn tab_inline_naming(
                 .gap(px(space::XXS))
                 .flex_none()
                 .child(each(
-                    move || check_visible.get().then_some(()).into_iter().collect::<Vec<_>>(),
+                    move || {
+                        check_visible
+                            .get()
+                            .then_some(())
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                    },
                     |()| (),
                     move |_, _| {
                         let check_label = check_label.clone();
                         let check_current = check_current.clone();
                         let check = check.clone();
-                        octarium_ui_kit::button::toolbar_icon_button(
+                        ui_kit::button::toolbar_icon_button(
                             "refresh-cw",
                             dimension::TAB_CLOSE_TARGET,
                         )
-                        .rounded(px(shape::TAB_CLOSE))
+                        .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
                         .accessibility_label(move || Some(check_label().into()))
                         .disabled_style(|s| {
                             s.opacity(move || {
@@ -168,55 +176,49 @@ pub fn tab_inline_naming(
                     },
                 ))
                 .child(
-                    octarium_ui_kit::button::toolbar_icon_button(
-                        "check",
-                        dimension::TAB_CLOSE_TARGET,
-                    )
-                    .rounded(px(shape::TAB_CLOSE))
-                    .text_color(move || {
-                        style::color(if confirmable.get() {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Quiet
+                    ui_kit::button::toolbar_icon_button("check", dimension::TAB_CLOSE_TARGET)
+                        .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
+                        .text_color(move || {
+                            style::color(if confirmable.get() {
+                                ColorRole::Accent
+                            } else {
+                                ColorRole::Quiet
+                            })
                         })
-                    })
-                    .accessibility_label(move || Some(confirm_label().into()))
-                    .disabled_style(|s| {
-                        s.opacity(move || {
-                            style::availability_opacity(
-                                !confirmable.get() && !composing.get(),
-                                1.0,
-                            )
+                        .accessibility_label(move || Some(confirm_label().into()))
+                        .disabled_style(|s| {
+                            s.opacity(move || {
+                                style::availability_opacity(
+                                    !confirmable.get() && !composing.get(),
+                                    1.0,
+                                )
+                            })
                         })
-                    })
-                    .disabled(move || !confirmable.get())
-                    .on_press(move || {
-                        if confirm_current() && confirmable.get_untracked() {
-                            confirm_press();
-                        }
-                    }),
+                        .disabled(move || !confirmable.get())
+                        .on_press(move || {
+                            if confirm_current() && confirmable.get_untracked() {
+                                confirm_press();
+                            }
+                        }),
                 )
                 .child(
-                    octarium_ui_kit::button::toolbar_icon_button(
-                        "close",
-                        dimension::TAB_CLOSE_TARGET,
-                    )
-                    .rounded(px(shape::TAB_CLOSE))
-                    .accessibility_label(move || Some(dismiss_label().into()))
-                    .disabled_style(|s| {
-                        s.opacity(move || {
-                            style::availability_opacity(
-                                !cancellable.get() && !composing.get(),
-                                1.0,
-                            )
+                    ui_kit::button::toolbar_icon_button("close", dimension::TAB_CLOSE_TARGET)
+                        .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
+                        .accessibility_label(move || Some(dismiss_label().into()))
+                        .disabled_style(|s| {
+                            s.opacity(move || {
+                                style::availability_opacity(
+                                    !cancellable.get() && !composing.get(),
+                                    1.0,
+                                )
+                            })
                         })
-                    })
-                    .disabled(move || !cancellable.get())
-                    .on_press(move || {
-                        if cancel_current() && cancellable.get_untracked() {
-                            dismiss();
-                        }
-                    }),
+                        .disabled(move || !cancellable.get())
+                        .on_press(move || {
+                            if cancel_current() && cancellable.get_untracked() {
+                                dismiss();
+                            }
+                        }),
                 ),
         )
 }

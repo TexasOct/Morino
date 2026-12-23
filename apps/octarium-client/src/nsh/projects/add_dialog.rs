@@ -3,15 +3,16 @@
 //! local-only native folder browser button.
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
 
+use nsh_base::MenuEvent;
 use nsh_core::{keymap::When, overlay::Align, prelude::*};
 use octarium_api::ServiceId;
-use octarium_i18n::message::{MessageId as T, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
     badge::{connection_dot, host_dot},
     button::{ButtonSize, ButtonTone, reactive_button, with_guarded_availability},
@@ -19,9 +20,10 @@ use octarium_ui_kit::{
     design::FeedbackLevel,
     input::{search_field_frame, search_inner_input},
     menu::{fit_menu_body, fit_menu_popup_style},
-    occlusion::{menu, modal as occlusion_modal, region},
+    occlusion::{self, menu, region},
     style::{
-        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, surface::BADGE,
+        typography, weight,
     },
 };
 use octarium_ui_surface::{
@@ -30,7 +32,7 @@ use octarium_ui_surface::{
 };
 use octarium_ui_workspace::{
     runtime::{HostBrowseReply, HostCloneRepoReply, HostCreateDirReply},
-    snapshot::DaemonRow,
+    snapshot::{DaemonRow, Snapshot},
 };
 use octarium_wire::host_paths::WireHostDirectoryEntry;
 
@@ -65,7 +67,7 @@ struct ConnectedHost {
     index: usize,
 }
 
-fn tr_args(copy: Locale, id: T, args: &[(&'static str, UiValue)]) -> String {
+fn tr_args(copy: Locale, id: MessageId, args: &[(&'static str, UiValue)]) -> String {
     copy.with(|i| i.borrow_mut().tr(id, args))
 }
 
@@ -89,9 +91,6 @@ fn format_rtt(rtt: Duration) -> String {
 
 fn connected_hosts(state: &ShellState) -> Vec<ConnectedHost> {
     state.link.model.with(|m| {
-        if !m.connected {
-            return Vec::new();
-        }
         m.daemons
             .iter()
             .enumerate()
@@ -120,6 +119,18 @@ fn connected_hosts(state: &ShellState) -> Vec<ConnectedHost> {
     })
 }
 
+fn target_host_connected(model: Signal<Snapshot>, service: &ServiceId) -> bool {
+    model.try_get().is_none_or(|m| {
+        if m.daemons.is_empty() {
+            m.connected
+        } else {
+            m.daemons
+                .iter()
+                .any(|d| d.connected && d.service.as_ref() == Some(service))
+        }
+    })
+}
+
 fn resolve_active_host(
     hosts: &[ConnectedHost],
     selected_key: Option<&str>,
@@ -130,14 +141,14 @@ fn resolve_active_host(
 }
 
 fn expand_preview_path(parent: &str, name: &str) -> String {
-    let p = parent.trim().trim_end_matches('/');
+    let p = parent.trim();
     let n = name.trim();
     if p.is_empty() {
         n.to_owned()
     } else if n.is_empty() {
         p.to_owned()
     } else {
-        format!("{p}/{n}")
+        octarium_paths::remote::remote_join(p, n)
     }
 }
 
@@ -154,27 +165,24 @@ fn derive_repo_folder(url: &str) -> Option<String> {
     (!last.is_empty() && last != "." && last != "..").then(|| last.to_owned())
 }
 
-fn resolve_typed_path(raw: &str, home: Option<&std::path::Path>) -> Option<PathBuf> {
+fn resolve_typed_path(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     if trimmed == "~" {
-        return home.map(std::path::Path::to_path_buf);
+        return home.map(Path::to_path_buf);
     }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
         return home.map(|h| {
-            let rest = rest.trim_end_matches('/');
-            if rest.is_empty() {
-                h.to_path_buf()
-            } else {
-                h.join(rest)
-            }
+            let base = h.to_string_lossy();
+            PathBuf::from(octarium_paths::remote::remote_join(&base, rest))
         });
     }
-    std::path::Path::new(trimmed)
-        .is_absolute()
-        .then(|| PathBuf::from(trimmed))
+    octarium_paths::remote::is_remote_absolute(trimmed).then(|| PathBuf::from(trimmed))
 }
 
 fn format_dialog_error(copy: Locale, raw: &str) -> String {
@@ -193,9 +201,7 @@ fn keycap(child: impl IntoElement) -> View {
         .h(px(20.0))
         .px(px(space::XS))
         .rounded(px(shape::TAB))
-        .bg(style::neutral(style::surface::BADGE))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Card))
+        .bg(style::neutral(BADGE))
         .child(child)
 }
 
@@ -247,7 +253,7 @@ impl AddProjectModal {
     }
 }
 
-pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {
+pub(in crate::nsh) fn add_project_modal(state: ShellState, copy: Locale) -> impl IntoElement {
     let dialog_state = use_context::<AddProjectModal>().expect("add project modal state");
     let guards = state.guards().clone();
     let notifications = state.notifications;
@@ -358,11 +364,12 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             if let Some(connection) = &poll_state.link.connection {
                                 connection.probe_offline_daemons();
                             }
-                            browse_error.set(Some(tr(copy, T::ShellReconnecting)));
+                            browse_error.set(Some(tr(copy, MessageId::ShellReconnecting)));
                         } else if error.to_lowercase().contains("unsupported")
                             || error.to_lowercase().contains("does not serve")
                         {
-                            browse_error.set(Some(tr(copy, T::AddProjectBrowseUnsupported)));
+                            browse_error
+                                .set(Some(tr(copy, MessageId::AddProjectBrowseUnsupported)));
                         } else {
                             browse_error.set(Some(format_dialog_error(copy, &error)));
                         }
@@ -414,7 +421,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         browse_loading.set(false);
                         if is_link_failure_text(&error) {
                             connection.probe_offline_daemons();
-                            browse_error.set(Some(tr(copy, T::ShellReconnecting)));
+                            browse_error.set(Some(tr(copy, MessageId::ShellReconnecting)));
                         } else {
                             browse_error.set(Some(format_dialog_error(copy, &error)));
                         }
@@ -443,7 +450,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             let _ = browse_loading.try_set(false);
                             if is_link_failure_text(&error) {
                                 connection.probe_offline_daemons();
-                                let _ = browse_error.try_set(Some(tr(copy, T::ShellReconnecting)));
+                                let _ = browse_error
+                                    .try_set(Some(tr(copy, MessageId::ShellReconnecting)));
                             } else {
                                 let _ =
                                     browse_error.try_set(Some(format_dialog_error(copy, &error)));
@@ -525,6 +533,14 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             };
 
             let browse_for_keys = trigger_browse.clone();
+            on_back_press(move || {
+                if host_menu_open.get_untracked() {
+                    host_menu_open.set(false);
+                } else {
+                    dismiss();
+                }
+                true
+            });
             effect(move || {
                 if !host_menu_open.get() {
                     on_key_with(
@@ -678,7 +694,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 )?;
                                 loop {
                                     if !dialog_state.open.try_get().unwrap_or(false)
-                                        || model.try_get().is_some_and(|m| !m.connected)
+                                        || !target_host_connected(model, &host.service)
                                     {
                                         return Ok(false);
                                     }
@@ -784,7 +800,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         let result: Result<bool, String> = async {
                                             let cloned_path = loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -820,7 +836,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )?;
                                             loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -908,7 +924,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         let result: Result<bool, String> = async {
                                             let created_path = loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -946,7 +962,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )?;
                                             loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -1051,7 +1067,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         active_host
                             .get()
                             .map(|h| h.name)
-                            .unwrap_or_else(|| tr(copy, T::CoreUnavailable))
+                            .unwrap_or_else(|| tr(copy, MessageId::CoreUnavailable))
                             .into(),
                     )
                 })
@@ -1068,7 +1084,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         active_host
                             .get()
                             .map(|h| h.name)
-                            .unwrap_or_else(|| tr(copy, T::CoreUnavailable))
+                            .unwrap_or_else(|| tr(copy, MessageId::CoreUnavailable))
                     })
                     .modern_type(typography::PROJECT)
                     .truncate()
@@ -1083,8 +1099,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 );
             let host_menu = menu()
                 .open(move || Some(host_menu_open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(next, _) = event {
                         let was_open = host_menu_open.get_untracked();
                         let next_open = *next && !pending.get_untracked();
                         if was_open && !next_open {
@@ -1121,15 +1137,15 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                     active_host.get().is_some_and(|cur| cur.key == is_selected)
                                 });
                                 let subtitle = if host.local {
-                                    tr(copy, T::AddProjectHostLocal)
+                                    tr(copy, MessageId::AddProjectHostLocal)
                                 } else if let Some(addr) = host.address {
                                     tr_args(
                                         copy,
-                                        T::AddProjectHostDirect,
+                                        MessageId::AddProjectHostDirect,
                                         &[("address", UiValue::Text(addr))],
                                     )
                                 } else {
-                                    tr(copy, T::NavigatorHostRemote)
+                                    tr(copy, MessageId::NavigatorHostRemote)
                                 };
                                 let rtt_text = host.rtt.map(format_rtt).unwrap_or_default();
                                 let has_rtt = !rtt_text.is_empty();
@@ -1216,51 +1232,53 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         )),
                 );
 
-            let segment_btn =
-                |which: Tab, icon_name: &'static str, label_id: T, test_id: &'static str| {
-                    let is_active = computed(move || tab.get() == which);
-                    with_guarded_availability(
-                        reactive_button(
-                            move || {
-                                if is_active.get() {
-                                    ButtonTone::Surface
-                                } else {
-                                    ButtonTone::Ghost
-                                }
-                            },
-                            ButtonSize::Dense,
-                        )
-                        .test_id(test_id)
-                        .role(AccessibilityRole::Tab)
-                        .accessibility_label(move || Some(tr(copy, label_id).into()))
-                        .accessibility_state(move || AccessibilityState {
-                            selected: is_active.get(),
-                            ..AccessibilityState::default()
-                        })
-                        .flex_1()
-                        .h(px(dimension::DIALOG_ACTION - 4.0))
-                        .rounded(px(shape::CONTROL))
-                        .on_press(move || {
-                            submit_error.set(None);
-                            tab.set(which);
-                        })
-                        .child(
-                            style::icon(icon_name)
-                                .w(px(dimension::COMPACT_ICON))
-                                .h(px(dimension::COMPACT_ICON))
-                                .accessibility_elements_hidden(true),
-                        )
-                        .child(text(move || tr(copy, label_id)).truncate()),
-                        computed(move || pending.get()),
-                        guarded,
+            let segment_btn = |which: Tab,
+                               icon_name: &'static str,
+                               label_id: MessageId,
+                               test_id: &'static str| {
+                let is_active = computed(move || tab.get() == which);
+                with_guarded_availability(
+                    reactive_button(
+                        move || {
+                            if is_active.get() {
+                                ButtonTone::Surface
+                            } else {
+                                ButtonTone::Ghost
+                            }
+                        },
+                        ButtonSize::Dense,
                     )
-                };
+                    .test_id(test_id)
+                    .role(AccessibilityRole::Tab)
+                    .accessibility_label(move || Some(tr(copy, label_id).into()))
+                    .accessibility_state(move || AccessibilityState {
+                        selected: is_active.get(),
+                        ..AccessibilityState::default()
+                    })
+                    .flex_1()
+                    .h(px(dimension::DIALOG_ACTION - 4.0))
+                    .rounded(px(shape::CONTROL))
+                    .on_press(move || {
+                        submit_error.set(None);
+                        tab.set(which);
+                    })
+                    .child(
+                        style::icon(icon_name)
+                            .w(px(dimension::COMPACT_ICON))
+                            .h(px(dimension::COMPACT_ICON))
+                            .accessibility_elements_hidden(true),
+                    )
+                    .child(text(move || tr(copy, label_id)).truncate()),
+                    computed(move || pending.get()),
+                    guarded,
+                )
+            };
 
             let browse_for_search = trigger_browse.clone();
             let submit_on_search = submit.clone();
             let register_from_picker = register_path.clone();
             let browse_local_btn = move || {
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
                     let register_from_picker = register_from_picker.clone();
                     when(
@@ -1280,8 +1298,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         if !host.local {
                                             return;
                                         }
-                                        let title = tr(copy, T::NavigatorAddProjectFolder);
-                                        let button = tr(copy, T::NavigatorAddProject);
+                                        let title = tr(copy, MessageId::NavigatorAddProjectFolder);
+                                        let button = tr(copy, MessageId::NavigatorAddProject);
                                         let register_from_picker = register_from_picker.clone();
                                         owner.run(|| {
                                             spawn(async move {
@@ -1313,21 +1331,21 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             .h(px(dimension::ICON))
                                             .accessibility_elements_hidden(true),
                                     )
-                                    .child(text(move || tr(copy, T::AddProjectBrowse))),
+                                    .child(text(move || tr(copy, MessageId::AddProjectBrowse))),
                                 computed(move || pending.get()),
                                 guarded,
                             )
                         },
                     )
                 }
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     view()
                 }
             };
 
             let browse_parent_picker = move |target_sig: Signal<String>| {
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
                     when(
                         move || active_is_local.get(),
@@ -1338,8 +1356,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                     .px(px(space::MD))
                                     .rounded(px(shape::CONTROL))
                                     .on_press(move || {
-                                        let title = tr(copy, T::AddProjectParentFolder);
-                                        let button = tr(copy, T::AddProjectBrowse);
+                                        let title = tr(copy, MessageId::AddProjectParentFolder);
+                                        let button = tr(copy, MessageId::AddProjectBrowse);
                                         owner.run(|| {
                                             spawn(async move {
                                                 if let Ok(Some(paths)) =
@@ -1364,14 +1382,14 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             .h(px(dimension::ICON))
                                             .accessibility_elements_hidden(true),
                                     )
-                                    .child(text(move || tr(copy, T::AddProjectBrowse))),
+                                    .child(text(move || tr(copy, MessageId::AddProjectBrowse))),
                                 computed(move || pending.get()),
                                 guarded,
                             )
                         },
                     )
                 }
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     let _ = target_sig;
                     view()
@@ -1386,6 +1404,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {
@@ -1405,9 +1425,9 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                     search_inner_input()
                                         .element_ref(&search_field)
                                         .test_id("add-project-search")
-                                        .label(move || tr(copy, T::AddProjectSearchPlaceholder))
+                                        .label(move || tr(copy, MessageId::AddProjectSearchPlaceholder))
                                         .placeholder(move || {
-                                            tr(copy, T::AddProjectSearchPlaceholder)
+                                            tr(copy, MessageId::AddProjectSearchPlaceholder)
                                         })
                                         .value(move || search.get())
                                         .disabled(move || pending.get())
@@ -1436,7 +1456,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         move || browse_error.get().is_some(),
                         move || {
                             dynamic(move || {
-                                let reconnecting = tr(copy, T::ShellReconnecting);
+                                let reconnecting = tr(copy, MessageId::ShellReconnecting);
                                 let is_reconnecting =
                                     browse_error.get().is_some_and(|msg| msg == reconnecting);
                                 dialog::notice(
@@ -1458,163 +1478,192 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     .child(
                         view()
                             .flex_col()
+                            .flex_shrink(1.0)
+                            .min_h(px(0.0))
                             .w_full()
                             .rounded(px(shape::CARD))
                             .bg(style::surface_fill(SurfaceRole::Card))
-                            .border(px(dimension::BORDER))
-                            .border_color(style::surface_edge(SurfaceRole::Card))
                             .overflow_hidden()
                             .child(
-                                style::quiet_scroll().h(px(268.0)).w_full().child(
-                                    view()
-                                        .flex_col()
-                                        .w_full()
-                                        .child(when(
-                                            move || {
-                                                browse_loading.get() && entries.with(Vec::is_empty)
-                                            },
-                                            move || {
-                                                view()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap(px(space::SM))
-                                                    .p(px(space::MD))
-                                                    .child(
-                                                        style::icon("loader-circle")
-                                                            .w(px(dimension::ICON))
-                                                            .h(px(dimension::ICON))
+                                style::quiet_scroll()
+                                    .max_h(move || {
+                                        px(if keyboard_height().0 > 0.0 {
+                                            148.0
+                                        } else {
+                                            248.0
+                                        })
+                                    })
+                                    .min_h(px(88.0))
+                                    .flex_shrink(1.0)
+                                    .w_full()
+                                    .child(
+                                        view()
+                                            .flex_col()
+                                            .w_full()
+                                            .child(when(
+                                                move || {
+                                                    browse_loading.get()
+                                                        && entries.with(Vec::is_empty)
+                                                },
+                                                move || {
+                                                    view()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(space::SM))
+                                                        .p(px(space::MD))
+                                                        .child(
+                                                            style::adaptive_icon(
+                                                                "loader-circle",
+                                                                dimension::ICON,
+                                                                dimension::MOBILE_ICON_MD,
+                                                            )
+                                                            .style_when(
+                                                                style::animations_active,
+                                                                |s| s.animate_spin(),
+                                                            )
                                                             .text_color(style::color(
                                                                 ColorRole::Muted,
                                                             ))
                                                             .accessibility_elements_hidden(true),
-                                                    )
-                                                    .child(
+                                                        )
+                                                        .child(
+                                                            text(move || {
+                                                                tr(
+                                                                    copy,
+                                                                    MessageId::AddProjectLoadingFolders,
+                                                                )
+                                                            })
+                                                            .modern_secondary(),
+                                                        )
+                                                },
+                                            ))
+                                            .child(when(
+                                                move || {
+                                                    !browse_loading.get()
+                                                        && entries.with(Vec::is_empty)
+                                                        && browse_error.get().is_none()
+                                                },
+                                                move || {
+                                                    view().p(px(space::MD)).child(
                                                         text(move || {
-                                                            tr(copy, T::AddProjectLoadingFolders)
+                                                            let is_valid_path =
+                                                                home_dir.with(|home| {
+                                                                    search.with(|s| {
+                                                                        resolve_typed_path(
+                                                                            s,
+                                                                            home.as_deref(),
+                                                                        )
+                                                                        .is_some()
+                                                                    })
+                                                                });
+                                                            tr(
+                                                                copy,
+                                                                if is_valid_path {
+                                                                    MessageId::AddProjectNoSubfolders
+                                                                } else {
+                                                                    MessageId::AddProjectNoFolders
+                                                                },
+                                                            )
                                                         })
                                                         .modern_secondary(),
                                                     )
-                                            },
-                                        ))
-                                        .child(when(
-                                            move || {
-                                                !browse_loading.get()
-                                                    && entries.with(Vec::is_empty)
-                                                    && browse_error.get().is_none()
-                                            },
-                                            move || {
-                                                view().p(px(space::MD)).child(
-                                                    text(move || {
-                                                        let is_valid_path = home_dir.with(|home| {
-                                                            search.with(|s| {
-                                                                resolve_typed_path(
-                                                                    s,
-                                                                    home.as_deref(),
-                                                                )
-                                                                .is_some()
-                                                            })
-                                                        });
-                                                        tr(
-                                                            copy,
-                                                            if is_valid_path {
-                                                                T::AddProjectNoSubfolders
-                                                            } else {
-                                                                T::AddProjectNoFolders
+                                                },
+                                            ))
+                                            .child(each(
+                                                move || {
+                                                    entries
+                                                        .get()
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .collect::<Vec<_>>()
+                                                },
+                                                |(idx, item)| {
+                                                    (*idx, item.path.as_path().to_path_buf())
+                                                },
+                                                move |item, _| {
+                                                    let (idx, entry) = item.get_untracked();
+                                                    let row_path = entry.path.to_path_buf();
+                                                    let is_selected =
+                                                        computed(move || selected_idx.get() == idx);
+                                                    let register_from_row =
+                                                        register_from_row.clone();
+                                                    let row_btn = with_guarded_availability(
+                                                        reactive_button(
+                                                            move || {
+                                                                if is_selected.get() {
+                                                                    ButtonTone::Surface
+                                                                } else {
+                                                                    ButtonTone::Ghost
+                                                                }
                                                             },
+                                                            ButtonSize::Default,
                                                         )
-                                                    })
-                                                    .modern_secondary(),
-                                                )
-                                            },
-                                        ))
-                                        .child(each(
-                                            move || {
-                                                entries
-                                                    .get()
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .collect::<Vec<_>>()
-                                            },
-                                            |(idx, item)| (*idx, item.path.as_path().to_path_buf()),
-                                            move |item, _| {
-                                                let (idx, entry) = item.get_untracked();
-                                                let row_path = entry.path.to_path_buf();
-                                                let is_selected =
-                                                    computed(move || selected_idx.get() == idx);
-                                                let register_from_row = register_from_row.clone();
-                                                let row_btn = with_guarded_availability(
-                                                    reactive_button(
-                                                        move || {
-                                                            if is_selected.get() {
-                                                                ButtonTone::Surface
+                                                        .test_id("add-project-dir-row")
+                                                        .role(AccessibilityRole::Option)
+                                                        .accessibility_state(move || {
+                                                            AccessibilityState {
+                                                                selected: is_selected.get(),
+                                                                ..AccessibilityState::default()
+                                                            }
+                                                        })
+                                                        .w_full()
+                                                        .h(px(52.0))
+                                                        .px(px(space::MD))
+                                                        .gap(px(space::SM))
+                                                        .justify_start()
+                                                        .rounded(px(0.0))
+                                                        .on_press(move || {
+                                                            if selected_idx.get_untracked() == idx {
+                                                                if let Some(host) =
+                                                                    active_host.get_untracked()
+                                                                {
+                                                                    pending_kind.set(Tab::Existing);
+                                                                    register_from_row(
+                                                                        host,
+                                                                        row_path.clone(),
+                                                                    );
+                                                                }
                                                             } else {
-                                                                ButtonTone::Ghost
+                                                                selected_idx.set(idx);
                                                             }
-                                                        },
-                                                        ButtonSize::Default,
-                                                    )
-                                                    .test_id("add-project-dir-row")
-                                                    .role(AccessibilityRole::Option)
-                                                    .accessibility_state(move || {
-                                                        AccessibilityState {
-                                                            selected: is_selected.get(),
-                                                            ..AccessibilityState::default()
-                                                        }
-                                                    })
-                                                    .w_full()
-                                                    .h(px(52.0))
-                                                    .px(px(space::MD))
-                                                    .gap(px(space::SM))
-                                                    .justify_start()
-                                                    .rounded(px(0.0))
-                                                    .on_press(move || {
-                                                        if selected_idx.get_untracked() == idx {
-                                                            if let Some(host) =
-                                                                active_host.get_untracked()
-                                                            {
-                                                                pending_kind.set(Tab::Existing);
-                                                                register_from_row(
-                                                                    host,
-                                                                    row_path.clone(),
-                                                                );
-                                                            }
-                                                        } else {
-                                                            selected_idx.set(idx);
-                                                        }
-                                                    })
-                                                    .child(
-                                                        style::icon("folder")
-                                                            .w(px(dimension::ICON))
-                                                            .h(px(dimension::ICON))
-                                                            .flex_none()
-                                                            .text_color(style::color(
-                                                                ColorRole::Muted,
-                                                            ))
-                                                            .accessibility_elements_hidden(true),
-                                                    )
-                                                    .child(
-                                                        view()
-                                                            .flex_col()
-                                                            .flex_1()
-                                                            .min_w(px(0.0))
-                                                            .items_start()
-                                                            .child(
-                                                                text(entry.name.clone())
-                                                                    .modern_type(
-                                                                        typography::PROJECT,
+                                                        })
+                                                        .child(
+                                                            style::icon("folder")
+                                                                .w(px(dimension::ICON))
+                                                                .h(px(dimension::ICON))
+                                                                .flex_none()
+                                                                .text_color(style::color(
+                                                                    ColorRole::Muted,
+                                                                ))
+                                                                .accessibility_elements_hidden(
+                                                                    true,
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            view()
+                                                                .flex_col()
+                                                                .flex_1()
+                                                                .min_w(px(0.0))
+                                                                .items_start()
+                                                                .child(
+                                                                    text(entry.name.clone())
+                                                                        .modern_type(
+                                                                            typography::PROJECT,
+                                                                        )
+                                                                        .truncate(),
+                                                                )
+                                                                .child(
+                                                                    text(
+                                                                        entry.display_path.clone(),
                                                                     )
-                                                                    .truncate(),
-                                                            )
-                                                            .child(
-                                                                text(entry.display_path.clone())
                                                                     .modern_secondary()
                                                                     .truncate(),
-                                                            ),
-                                                    )
-                                                    .child(when(
-                                                        move || is_selected.get(),
-                                                        move || {
-                                                            keycap(
+                                                                ),
+                                                        )
+                                                        .child(when(
+                                                            move || is_selected.get(),
+                                                            move || {
+                                                                keycap(
                                                                 style::icon("corner-down-left")
                                                                     .w(px(dimension::COMPACT_ICON))
                                                                     .h(px(dimension::COMPACT_ICON))
@@ -1625,23 +1674,23 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                                         true,
                                                                     ),
                                                             )
-                                                        },
-                                                    )),
-                                                    computed(move || pending.get()),
-                                                    guarded,
-                                                );
-                                                if idx == 0 {
-                                                    view().w_full().child(row_btn)
-                                                } else {
-                                                    view()
-                                                        .w_full()
-                                                        .flex_col()
-                                                        .child(style::divider())
-                                                        .child(row_btn)
-                                                }
-                                            },
-                                        )),
-                                ),
+                                                            },
+                                                        )),
+                                                        computed(move || pending.get()),
+                                                        guarded,
+                                                    );
+                                                    if idx == 0 {
+                                                        view().w_full().child(row_btn)
+                                                    } else {
+                                                        view()
+                                                            .w_full()
+                                                            .flex_col()
+                                                            .child(style::divider())
+                                                            .child(row_btn)
+                                                    }
+                                                },
+                                            )),
+                                    ),
                             ),
                     )
             };
@@ -1652,6 +1701,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {
@@ -1663,13 +1714,18 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         view()
                             .flex_col()
                             .gap(px(space::XS))
-                            .child(text(move || tr(copy, T::AddProjectCloneUrl)).modern_secondary())
+                            .child(
+                                text(move || tr(copy, MessageId::AddProjectCloneUrl))
+                                    .modern_secondary(),
+                            )
                             .child(
                                 dialog::field()
                                     .element_ref(&clone_url_field)
                                     .test_id("add-project-clone-url")
-                                    .label(move || tr(copy, T::AddProjectCloneUrl))
-                                    .placeholder(move || tr(copy, T::AddProjectCloneUrlPlaceholder))
+                                    .label(move || tr(copy, MessageId::AddProjectCloneUrl))
+                                    .placeholder(move || {
+                                        tr(copy, MessageId::AddProjectCloneUrlPlaceholder)
+                                    })
                                     .value(move || clone_url.get())
                                     .disabled(move || pending.get())
                                     .on_composition_change(move |e: &Composition| {
@@ -1688,7 +1744,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .flex_col()
                             .gap(px(space::XS))
                             .child(
-                                text(move || tr(copy, T::AddProjectParentFolder))
+                                text(move || tr(copy, MessageId::AddProjectParentFolder))
                                     .modern_secondary(),
                             )
                             .child(
@@ -1700,7 +1756,9 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         dialog::field()
                                             .flex_1()
                                             .test_id("add-project-clone-parent")
-                                            .label(move || tr(copy, T::AddProjectParentFolder))
+                                            .label(move || {
+                                                tr(copy, MessageId::AddProjectParentFolder)
+                                            })
                                             .placeholder(move || default_parent.get())
                                             .value(move || clone_parent.get())
                                             .disabled(move || pending.get())
@@ -1720,16 +1778,18 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .flex_col()
                             .gap(px(space::XS))
                             .child(
-                                text(move || tr(copy, T::AddProjectFolderNameOptional))
+                                text(move || tr(copy, MessageId::AddProjectFolderNameOptional))
                                     .modern_secondary(),
                             )
                             .child(
                                 dialog::field()
                                     .test_id("add-project-clone-name")
-                                    .label(move || tr(copy, T::AddProjectFolderNameOptional))
+                                    .label(move || {
+                                        tr(copy, MessageId::AddProjectFolderNameOptional)
+                                    })
                                     .placeholder(move || {
                                         derive_repo_folder(&clone_url.get()).unwrap_or_else(|| {
-                                            tr(copy, T::AddProjectFolderNamePlaceholder)
+                                            tr(copy, MessageId::AddProjectFolderNamePlaceholder)
                                         })
                                     })
                                     .value(move || clone_name.get())
@@ -1746,7 +1806,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         move || {
                             dialog::notice(
                                 "loader-circle",
-                                move || tr(copy, T::AddProjectCloning),
+                                move || tr(copy, MessageId::AddProjectCloning),
                                 ColorRole::Muted,
                             )
                         },
@@ -1759,6 +1819,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {
@@ -1771,7 +1833,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .flex_col()
                             .gap(px(space::XS))
                             .child(
-                                text(move || tr(copy, T::AddProjectParentFolder))
+                                text(move || tr(copy, MessageId::AddProjectParentFolder))
                                     .modern_secondary(),
                             )
                             .child(
@@ -1783,7 +1845,9 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         dialog::field()
                                             .flex_1()
                                             .test_id("add-project-new-parent")
-                                            .label(move || tr(copy, T::AddProjectParentFolder))
+                                            .label(move || {
+                                                tr(copy, MessageId::AddProjectParentFolder)
+                                            })
                                             .placeholder(move || default_parent.get())
                                             .value(move || new_parent.get())
                                             .disabled(move || pending.get())
@@ -1801,15 +1865,16 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .flex_col()
                             .gap(px(space::XS))
                             .child(
-                                text(move || tr(copy, T::AddProjectFolderName)).modern_secondary(),
+                                text(move || tr(copy, MessageId::AddProjectFolderName))
+                                    .modern_secondary(),
                             )
                             .child(
                                 dialog::field()
                                     .element_ref(&new_name_field)
                                     .test_id("add-project-new-name")
-                                    .label(move || tr(copy, T::AddProjectFolderName))
+                                    .label(move || tr(copy, MessageId::AddProjectFolderName))
                                     .placeholder(move || {
-                                        tr(copy, T::AddProjectFolderNamePlaceholder)
+                                        tr(copy, MessageId::AddProjectFolderNamePlaceholder)
                                     })
                                     .value(move || new_name.get())
                                     .disabled(move || pending.get())
@@ -1837,7 +1902,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         move || {
                             dialog::notice(
                                 "loader-circle",
-                                move || tr(copy, T::AddProjectCreatingFolder),
+                                move || tr(copy, MessageId::AddProjectCreatingFolder),
                                 ColorRole::Muted,
                             )
                         },
@@ -1848,8 +1913,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             let compact = state.compact;
             dialog::overlay(55)
                 .test_id("add-project-dialog")
-                .label(move || SharedString::from(tr(copy, T::NavigatorAddProject)))
-                .child(when(|| true, occlusion_modal))
+                .label(move || SharedString::from(tr(copy, MessageId::NavigatorAddProject)))
+                .child(when(|| true, occlusion::modal))
                 .child(dialog::backdrop().element_ref(&scrim).on_press(dismiss))
                 .child(
                     dialog::card(520.0)
@@ -1862,7 +1927,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 .items_center()
                                 .gap(px(space::SM))
                                 .child(
-                                    text(move || tr(copy, T::NavigatorAddProject))
+                                    text(move || tr(copy, MessageId::NavigatorAddProject))
                                         .modern_type(typography::HEADING)
                                         .font_weight(weight::STRONG)
                                         .text_color(style::color(ColorRole::Text))
@@ -1872,7 +1937,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 .child(with_guarded_availability(
                                     dialog::close_button()
                                         .accessibility_label(move || {
-                                            Some(tr(copy, T::NavigatorCancel).into())
+                                            Some(tr(copy, MessageId::NavigatorCancel).into())
                                         })
                                         .on_press(dismiss),
                                     computed(move || pending.get()),
@@ -1885,19 +1950,19 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 .child(segment_btn(
                                     Tab::Existing,
                                     "folder",
-                                    T::AddProjectTabExisting,
+                                    MessageId::AddProjectTabExisting,
                                     "add-project-tab-existing",
                                 ))
                                 .child(segment_btn(
                                     Tab::Clone,
                                     "git-branch",
-                                    T::AddProjectTabClone,
+                                    MessageId::AddProjectTabClone,
                                     "add-project-tab-clone",
                                 ))
                                 .child(segment_btn(
                                     Tab::NewFolder,
                                     "folder-plus",
-                                    T::AddProjectTabNewFolder,
+                                    MessageId::AddProjectTabNewFolder,
                                     "add-project-tab-new",
                                 )),
                         )
@@ -1977,7 +2042,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                                 ))
                                                                 .child(
                                                                     text(move || {
-                                                                        tr(copy, T::AddProjectHintMove)
+                                                                        tr(copy, MessageId::AddProjectHintMove)
                                                                     })
                                                                     .modern_secondary(),
                                                                 ),
@@ -2000,7 +2065,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                                     text(move || {
                                                                         tr(
                                                                             copy,
-                                                                            T::AddProjectHintEnterDir,
+                                                                            MessageId::AddProjectHintEnterDir,
                                                                         )
                                                                     })
                                                                     .modern_secondary(),
@@ -2028,7 +2093,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                     ))
                                                     .child(
                                                         text(move || {
-                                                            tr(copy, T::AddProjectHintSwitch)
+                                                            tr(copy, MessageId::AddProjectHintSwitch)
                                                         })
                                                         .modern_secondary(),
                                                     ),
@@ -2041,9 +2106,9 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         .test_id("add-project-submit")
                                         .on_press(move || submit_footer())
                                         .child(text(move || match tab.get() {
-                                            Tab::Existing => tr(copy, T::AddProjectOpen),
-                                            Tab::Clone => tr(copy, T::AddProjectCloneAndOpen),
-                                            Tab::NewFolder => tr(copy, T::AddProjectCreateAndOpen),
+                                            Tab::Existing => tr(copy, MessageId::AddProjectOpen),
+                                            Tab::Clone => tr(copy, MessageId::AddProjectCloneAndOpen),
+                                            Tab::NewFolder => tr(copy, MessageId::AddProjectCreateAndOpen),
                                         })),
                                     submit_unavailable,
                                     guarded,

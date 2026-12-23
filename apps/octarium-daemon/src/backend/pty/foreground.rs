@@ -5,11 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 use octarium_host::{TerminalAgentAdmission, TerminalAgentReporter};
 use octarium_sync::PoisonExt;
+use octarium_terminal_agents::{ObservedShellAgent, ShellIntegration};
 
 use super::Terminal;
 
@@ -56,9 +56,9 @@ pub(super) struct Observer {
 }
 
 struct Native {
-    observer: octarium_terminal_agents::ObservedShellAgent,
+    observer: ObservedShellAgent,
     reporter: Option<TerminalAgentReporter>,
-    pending: Vec<Observation>,
+    pending: Vec<TerminalAgentObservation>,
     overflow: bool,
 }
 
@@ -79,7 +79,7 @@ impl Observer {
         terminal: &Terminal,
         shell: u32,
         group: Option<i32>,
-        integration: Option<&octarium_terminal_agents::ShellIntegration>,
+        integration: Option<&ShellIntegration>,
     ) {
         // A stopped/background job retains its own generation and continues
         // draining native events. Resuming must not replay an old codec into a
@@ -90,7 +90,7 @@ impl Observer {
                     .admission
                     .admit(self.terminal.clone(), native.observer.kind())
             {
-                reporter.observe(Observation::Started);
+                reporter.observe(TerminalAgentObservation::Started);
                 native.reporter = Some(reporter);
             }
             for event in native.observer.drain() {
@@ -102,19 +102,19 @@ impl Observer {
             }
             if let Some(reporter) = &native.reporter {
                 for event in native.pending.drain(..) {
-                    reporter.observe(if matches!(event, Observation::StartFailed) {
-                        Observation::Lost
+                    reporter.observe(if matches!(event, TerminalAgentObservation::StartFailed) {
+                        TerminalAgentObservation::Lost
                     } else {
                         event
                     });
                 }
                 if std::mem::take(&mut native.overflow) {
-                    reporter.observe(Observation::Lost);
+                    reporter.observe(TerminalAgentObservation::Lost);
                 }
             }
             let alive = native.observer.is_alive(shell);
             if !alive && let Some(reporter) = &native.reporter {
-                reporter.observe(Observation::Exited { code: None });
+                reporter.observe(TerminalAgentObservation::Exited { code: None });
             }
             alive
         });
@@ -141,7 +141,7 @@ impl Observer {
             if let Some(old) = terminal.agent.lock_or_recover().take()
                 && self.active_native.is_none()
             {
-                old.observe(Observation::Exited { code: None });
+                old.observe(TerminalAgentObservation::Exited { code: None });
             }
             self.active_native = identity;
             self.current = None;
@@ -163,7 +163,7 @@ impl Observer {
             .is_some_and(|target| Some(target.group) != group)
         {
             if let Some(old) = terminal.agent.lock_or_recover().take() {
-                old.observe(Observation::Exited { code: None });
+                old.observe(TerminalAgentObservation::Exited { code: None });
             }
             self.current = None;
         }
@@ -172,7 +172,7 @@ impl Observer {
         };
         if self.current != target {
             if let Some(old) = terminal.agent.lock_or_recover().take() {
-                old.observe(Observation::Exited { code: None });
+                old.observe(TerminalAgentObservation::Exited { code: None });
             }
             self.current = target;
         }
@@ -181,7 +181,7 @@ impl Observer {
         if slot.is_none() {
             // Retry admission on a later bounded sample if backend ingress is busy.
             if let Ok(reporter) = self.admission.admit(self.terminal.clone(), target.kind) {
-                reporter.observe(Observation::Started);
+                reporter.observe(TerminalAgentObservation::Started);
                 // Work/turn remain Unknown and coverage Disconnected. A foreground
                 // process cannot prove readiness, approval, completion or success.
                 *slot = Some(reporter);
@@ -194,7 +194,7 @@ impl Drop for Observer {
     fn drop(&mut self) {
         for native in &self.native {
             if let Some(reporter) = &native.reporter {
-                reporter.observe(Observation::Exited { code: None });
+                reporter.observe(TerminalAgentObservation::Exited { code: None });
             }
         }
     }
@@ -274,7 +274,6 @@ fn binary(path: &str) -> &str {
 }
 
 fn identify(executable: &str, arguments: &[String]) -> Option<TerminalAgentKind> {
-    use TerminalAgentKind as Kind;
     use octarium_terminal_agents::kind_for_program;
     match binary(executable) {
         "node" | "nodejs" | "bun" => {
@@ -295,14 +294,14 @@ fn identify(executable: &str, arguments: &[String]) -> Option<TerminalAgentKind>
                 return kind_for_program(binary(script));
             }
             if script.ends_with("/@anthropic-ai/claude-code/cli.js") {
-                Some(Kind::ClaudeCode)
+                Some(TerminalAgentKind::ClaudeCode)
             } else if script.ends_with("/@openai/codex/bin/codex.js") {
-                Some(Kind::Codex)
+                Some(TerminalAgentKind::Codex)
             } else if (script.contains("/@earendil-works/pi-coding-agent/")
                 || script.contains("/@mariozechner/pi-coding-agent/"))
                 && (script.ends_with("/dist/bundle/cli.js") || script.ends_with("/dist/cli.js"))
             {
-                Some(Kind::Pi)
+                Some(TerminalAgentKind::Pi)
             } else {
                 None
             }

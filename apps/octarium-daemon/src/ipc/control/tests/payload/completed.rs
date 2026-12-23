@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use octarium_wire::{
     catalog::WireRegistrySnapshot,
     ids::{WireBackendId, WireServiceId, WireWorkspaceKey},
@@ -64,7 +66,7 @@ fn bootstrap_and_chunked_typed_replies_decode_as_ordinary_completed_results() {
     for length in [16, MAX_CONTROL_FRAME as usize + 1] {
         let body = (
             snapshot_reply(),
-            std::collections::BTreeMap::from([
+            BTreeMap::from([
                 (2_usize, json!({ "text": "x".repeat(length) })),
                 (
                     10_usize,

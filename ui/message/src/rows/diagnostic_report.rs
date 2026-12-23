@@ -2,12 +2,12 @@
 //! arrives as physical lines; canonical rows and operation counts stay intact.
 use std::{sync::Arc, time::Instant};
 
+use octarium_domain::DiagnosticOrigin;
 use octarium_ui_text::native::ReadingKind;
 
 use super::{ActivityVisual, SectionPresentation, TranscriptRow, native_row, user_visible};
 use crate::{
     content::ContentKind,
-    domain::DiagnosticOrigin,
     locale::SessionLocale,
     presentation::{DisplayBody, DisplayRow, InformationKind, SectionKind},
 };

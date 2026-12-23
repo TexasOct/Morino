@@ -1,17 +1,21 @@
 use std::{
+    collections::HashMap,
     fs::File,
-    io::{Read, Write},
+    io::{Error, ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Condvar, Mutex, Weak, mpsc},
     time::{Duration, Instant},
 };
 
 use octarium_api::{BackendError, ErrorCode};
+use octarium_client_store::base::Directory;
 use octarium_sync::PoisonExt;
 use tokio::{runtime::Handle, sync::Notify};
 
-use super::{Patch, Revision, Selector, Versioned, document::Document};
-use octarium_client_store::base::Directory;
+use super::{
+    Patch, Revision, Selector, Versioned,
+    document::{Document, Key},
+};
 
 const NAMESPACE: &str = "client-presentation";
 const STEM: &str = "presentation";
@@ -84,7 +88,7 @@ impl PreparedClientStore {
             let _lock = &lock;
             let mut bytes = BoundedBytes(Vec::new());
             serde_json::to_writer(&mut bytes, doc).map_err(|error| {
-                if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                if error.io_error_kind() == Some(ErrorKind::FileTooLarge) {
                     oversized()
                 } else {
                     BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -432,7 +436,7 @@ struct BoundedBytes(Vec<u8>);
 impl Write for BoundedBytes {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         if data.len() > MAX_BYTES - self.0.len() {
-            return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+            return Err(Error::from(ErrorKind::FileTooLarge));
         }
         self.0.extend_from_slice(data);
         Ok(data.len())
@@ -453,7 +457,7 @@ fn oversized() -> BackendError {
 struct State {
     document: Arc<Document>,
     receipts: Receipts,
-    watchers: std::collections::HashMap<super::document::Key, Vec<Weak<mpsc::SyncSender<()>>>>,
+    watchers: HashMap<Key, Vec<Weak<mpsc::SyncSender<()>>>>,
     closing: bool,
     closed: bool,
 }
@@ -563,8 +567,28 @@ async fn worker(
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::WorkspaceKey;
+    use tokio::runtime::{Builder, Handle};
+
     use super::*;
-    use crate::store::tests::{WAIT, layout_patch, workspace};
+    use crate::store::{
+        LayoutEpoch, LayoutRecord,
+        tests::{WAIT, workspace},
+    };
+
+    fn disclosure_patch(ws: &WorkspaceKey, epoch: LayoutEpoch, label: &str) -> Patch {
+        Patch::Disclosure {
+            workspace: ws.clone(),
+            epoch,
+            opened: vec![octarium_domain::workspace::WorkspaceFileId::new(label).unwrap()],
+            closed: vec![],
+        }
+    }
+
+    fn has_dir(record: &LayoutRecord, label: &str) -> bool {
+        let id = octarium_domain::workspace::WorkspaceFileId::new(label).unwrap();
+        record.layout.expanded_directories.contains(&id)
+    }
 
     #[test]
     fn stale_ack_does_not_clear_newer_inflight_attempt_or_failure() {
@@ -603,33 +627,30 @@ mod tests {
         let b = workspace("local", "b");
         let selector = Selector::layout(a.clone());
         let (initial, mut watch) = store.watch(selector.clone());
-        let first = store.submit(layout_patch(&a, &initial, 410)).unwrap();
+        let first = store
+            .submit(disclosure_patch(&a, initial.value.epoch, "dir-a1"))
+            .unwrap();
         assert_eq!(
             entered_rx.recv_timeout(WAIT).unwrap(),
             first.accepted_revision()
         );
         store
-            .submit(layout_patch(
+            .submit(disclosure_patch(
                 &b,
-                &store.read(&Selector::layout(b.clone())),
-                290,
+                store.read(&Selector::layout(b.clone())).value.epoch,
+                "dir-b1",
             ))
             .unwrap();
         let latest = store
-            .submit(layout_patch(&a, &store.read(&selector), 510))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-a2",
+            ))
             .unwrap();
-        assert_eq!(
-            watch.recv_timeout(WAIT).unwrap().value.layout.regions[2].preferred_extent,
-            510
-        );
-        assert_eq!(
-            store.read(&Selector::layout(b)).value.layout.regions[2].preferred_extent,
-            290
-        );
-        assert_eq!(
-            store.read(&selector).value.layout.regions[2].preferred_extent,
-            510
-        );
+        assert!(has_dir(&watch.recv_timeout(WAIT).unwrap().value, "dir-a2"));
+        assert!(has_dir(&store.read(&Selector::layout(b)).value, "dir-b1"));
+        assert!(has_dir(&store.read(&selector).value, "dir-a2"));
         assert_eq!(store.flush(Duration::ZERO), FlushOutcome::TimedOut);
         release_tx.send(()).unwrap();
         assert_eq!(
@@ -673,18 +694,30 @@ mod tests {
         let a = workspace("local", "a");
         let selector = Selector::layout(a.clone());
         store
-            .submit(layout_patch(&a, &store.read(&selector), 410))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-1",
+            ))
             .unwrap();
         entered_rx.recv_timeout(WAIT).unwrap();
         let last = other_writer
-            .submit(layout_patch(&a, &store.read(&selector), 510))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-2",
+            ))
             .unwrap();
 
         assert_eq!(
             store.freeze_and_flush(Duration::ZERO),
             FlushOutcome::TimedOut
         );
-        let late = other_writer.submit(layout_patch(&a, &store.read(&selector), 610));
+        let late = other_writer.submit(disclosure_patch(
+            &a,
+            store.read(&selector).value.epoch,
+            "dir-3",
+        ));
         assert!(matches!(late, Err(error) if error.code == ErrorCode::Closed));
         release_tx.send(()).unwrap();
         assert_eq!(
@@ -698,10 +731,8 @@ mod tests {
                 through: last.accepted_revision()
             }
         );
-        assert_eq!(
-            store.read(&selector).value.layout.regions[2].preferred_extent,
-            510
-        );
+        assert!(has_dir(&store.read(&selector).value, "dir-2"));
+        assert!(!has_dir(&store.read(&selector).value, "dir-3"));
     }
 
     #[test]
@@ -725,16 +756,24 @@ mod tests {
         let selector = Selector::layout(a.clone());
         let (_, mut watch) = store.watch(selector.clone());
         let first = store
-            .submit(layout_patch(&a, &store.read(&selector), 400))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-1",
+            ))
             .unwrap();
         assert!(matches!(first.wait(WAIT), FlushOutcome::Failed(_)));
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), first.accepted_revision());
         let next = store
-            .submit(layout_patch(&a, &store.read(&selector), 450))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-2",
+            ))
             .unwrap();
         assert!(matches!(next.wait(Duration::ZERO), FlushOutcome::Failed(_)));
         let accepted = watch.recv_timeout(WAIT).unwrap();
-        assert_eq!(accepted.value.layout.regions[2].preferred_extent, 450);
+        assert!(has_dir(&accepted.value, "dir-2"));
         assert_eq!(accepted.revision, next.accepted_revision());
         let retry = store.retry();
         assert_eq!(retry.accepted_revision(), next.accepted_revision());
@@ -757,7 +796,7 @@ mod tests {
             ClientStore::prepare(dir.path()).err().unwrap().code,
             ErrorCode::Busy
         );
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("test-client-store")
             .build()
@@ -766,7 +805,11 @@ mod tests {
         let a = workspace("local", "a");
         let selector = Selector::layout(a.clone());
         let ticket = store
-            .submit(layout_patch(&a, &store.read(&selector), 480))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-reopen",
+            ))
             .unwrap();
         assert_eq!(
             ticket.wait(WAIT),
@@ -784,15 +827,12 @@ mod tests {
                 Err(error) => panic!("reopen after drop: {error}"),
             }
         };
-        assert_eq!(
-            reopened.read(&selector).value.layout.regions[2].preferred_extent,
-            480
-        );
+        assert!(has_dir(&reopened.read(&selector).value, "dir-reopen"));
     }
 
     #[test]
     fn start_on_uses_injected_runtime_and_closes_on_save_panic() {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("test-presentation-pool")
             .build()
@@ -800,7 +840,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let store = ClientStore::start_on(Document::default(), runtime.handle(), move |_| {
             tx.send((
-                tokio::runtime::Handle::try_current().is_ok(),
+                Handle::try_current().is_ok(),
                 std::thread::current().name().map(str::to_owned),
             ))
             .unwrap();
@@ -811,7 +851,11 @@ mod tests {
         let selector = Selector::layout(a.clone());
         let (_, mut watch) = store.watch(selector.clone());
         let ticket = store
-            .submit(layout_patch(&a, &store.read(&selector), 440))
+            .submit(disclosure_patch(
+                &a,
+                store.read(&selector).value.epoch,
+                "dir-panic",
+            ))
             .unwrap();
         let (in_runtime, thread_name) = rx.recv_timeout(WAIT).unwrap();
         assert!(in_runtime);

@@ -1,22 +1,18 @@
 //! Daily-output regressions through original Backend receipts and real subprocesses.
 use std::time::Instant;
 
-use octarium_logging::{LogContext, LogScope, OperationOrigin};
+use octarium_logging::{
+    LogContext, LogScope, Logger, LoggingGuard, LoggingOptions, OperationOrigin,
+};
+use serde_json::Value;
 
 use super::*;
 use crate::backend::allocate_service_id;
 
-fn capture(
-    filter: &str,
-) -> (
-    tempfile::TempDir,
-    octarium_logging::LoggingGuard,
-    octarium_logging::Logger,
-    PathBuf,
-) {
+fn capture(filter: &str) -> (tempfile::TempDir, LoggingGuard, Logger, PathBuf) {
     let logs = tempdir().unwrap();
     let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter(filter)
@@ -29,7 +25,7 @@ fn capture(
     (logs, guard, logger, directory)
 }
 
-fn records(directory: PathBuf) -> Vec<serde_json::Value> {
+fn records(directory: PathBuf) -> Vec<Value> {
     fs::read_dir(directory)
         .unwrap()
         .flatten()
@@ -116,7 +112,7 @@ fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_r
             (failed.id(), "runtime.operation.failed", "ERROR", 1),
         ] {
             let context =
-                serde_json::to_value(crate::instrumentation::request_context(&logger, request))
+                serde_json::to_value(octarium_telemetry::request_context(&logger, request))
                     .unwrap();
             let own: Vec<_> = records
                 .iter()
@@ -160,7 +156,7 @@ done
 "#).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     let service = allocate_service_id(h.workspace.backend.clone());
-    let mut supervisor = crate::pi::process::RuntimeSupervisor::new(&script);
+    let mut supervisor = octarium_pi::process::RuntimeSupervisor::new(&script);
     supervisor.set_logger(Some(logger.clone()));
     let runtime = RuntimeService::with_runtime(
         service,
@@ -209,7 +205,7 @@ done
     worker.run_once();
     while !matches!(
         worker.state.sessions.sessions[&key.session].runtime_state(),
-        crate::domain::RuntimeState::Running
+        octarium_domain::RuntimeState::Running
     ) {
         h.run_jobs();
         worker.pump();
@@ -230,7 +226,7 @@ done
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(serde_json::json!({"type":"abort"}))
+            octarium_pi::agent::commands::intent_from_command(serde_json::json!({"type":"abort"}))
                 .unwrap(),
         )
         .unwrap();
@@ -240,7 +236,7 @@ done
         assert!(Instant::now() < deadline, "real parent must settle");
         std::thread::yield_now();
     }
-    let expected = serde_json::to_value(crate::instrumentation::service_context(
+    let expected = serde_json::to_value(octarium_telemetry::service_context(
         &logger,
         &receipt.lease.service,
         Some(&key.workspace),
@@ -256,7 +252,7 @@ done
             .lock()
             .unwrap()
             .stop(&key.session, Duration::from_secs(1)),
-        crate::pi::process::RuntimeStopOutcome::Stopped { .. }
+        octarium_pi::process::RuntimeStopOutcome::Stopped { .. }
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
@@ -290,7 +286,7 @@ done
         .unwrap();
     assert_eq!(
         delivered["context"],
-        serde_json::to_value(crate::instrumentation::delivered_context(&logger, &receipt)).unwrap()
+        serde_json::to_value(octarium_telemetry::delivered_context(&logger, &receipt)).unwrap()
     );
     let spawn = records
         .iter()

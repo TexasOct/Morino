@@ -1,8 +1,11 @@
 //! Prepared Reserve is consuming; Inspect is durable correlation without replay.
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use octarium_api::{
-    BackendId, ErrorCode, ServiceId, SessionKey,
+    BackendId, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     workspace::{
         drafts::{
             WorkspaceDraftAgent, WorkspaceDraftId, WorkspaceDraftIntent, WorkspaceDraftModel,
@@ -23,8 +26,9 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     workspace::provisioning::{
-        OPERATION_WORKSPACE_PROVISIONING, WireWorkspaceProvisioningReply,
-        WireWorkspaceReservationRecord,
+        OPERATION_WORKSPACE_PROVISIONING, WireWorkspaceDraftAgent, WireWorkspaceProvisioningAction,
+        WireWorkspaceProvisioningReply, WireWorkspaceProvisioningRequest,
+        WireWorkspaceReservationRecord, WorkspaceProvisioningCommand,
     },
 };
 
@@ -41,15 +45,7 @@ fn peer_at(
     service: ServiceId,
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
-    let artifact = octarium_wire::registry::WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId {
-            value: "settings-import".into(),
-        },
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
-    ScriptedControl::with_registry_at(artifact, (&service).into(), operations)
+    ScriptedControl::with_registry_at((&service).into(), operations)
 }
 
 fn expected() -> ServiceId {
@@ -67,7 +63,7 @@ fn intent() -> WorkspaceDraftIntent {
         target: WorkspaceDraftTarget {
             worktree_base: None,
             backend: BackendId::parse("settings-import").unwrap(),
-            project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project")).unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
             agent: WorkspaceDraftAgent::Session {
                 agent: "agent".into(),
             },
@@ -93,7 +89,7 @@ fn record(original: &WorkspaceReservationRequest) -> WireWorkspaceReservationRec
         state: WorkspaceReservationState::Reserved,
         revision: 5,
         destination: SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: original.intent.target.backend.clone(),
                 workspace: original.workspace.clone(),
             },
@@ -133,9 +129,9 @@ fn prepared_reserve_is_not_sent_until_execute_and_has_no_client_namespace() {
             return None;
         }
         let arguments = request.arguments.clone();
-        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
+        let request: WireWorkspaceProvisioningRequest =
             serde_json::from_value(arguments.clone()).unwrap();
-        let octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Reserve {
+        let WorkspaceProvisioningCommand::Reserve {
             request: api_request,
             ..
         } = request
@@ -243,12 +239,9 @@ fn inspect_uses_the_original_operation_at_a_new_epoch_and_never_reserves() {
             return None;
         }
         captured.lock().unwrap().push(request.arguments.clone());
-        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
+        let request: WireWorkspaceProvisioningRequest =
             serde_json::from_value(request.arguments.clone()).unwrap();
-        let octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Inspect {
-            operation,
-            ..
-        } = request
+        let WorkspaceProvisioningCommand::Inspect { operation, .. } = request
             .to_command(WorkspaceProvisioningClient::parse("settings-import").unwrap())
             .unwrap()
         else {
@@ -256,7 +249,7 @@ fn inspect_uses_the_original_operation_at_a_new_epoch_and_never_reserves() {
         };
         let mut intent = captured_intent.clone();
         intent.operation = operation;
-        let api_request = octarium_api::workspace::provisioning::WorkspaceReservationRequest {
+        let api_request = WorkspaceReservationRequest {
             client: WorkspaceProvisioningClient::parse("settings-import").unwrap(),
             intent,
             workspace: WorkspaceId::parse("reserved-workspace").unwrap(),
@@ -291,13 +284,10 @@ fn missing_inspect_receipt_and_execute_without_receipt_are_not_success() {
         if request.name.as_str() != OPERATION_WORKSPACE_PROVISIONING {
             return None;
         }
-        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
+        let request: WireWorkspaceProvisioningRequest =
             serde_json::from_value(request.arguments.clone()).unwrap();
         let operation = match request.action {
-            octarium_wire::workspace::provisioning::WireWorkspaceProvisioningAction::Inspect {
-                operation,
-                ..
-            } => operation,
+            WireWorkspaceProvisioningAction::Inspect { operation, .. } => operation,
             _ => panic!("inspect"),
         };
         Some(Outcome::Completed {
@@ -373,10 +363,9 @@ fn matching_invalid_agent_receipt_stays_unknown_without_an_execution_attempt() {
     };
     let mut response = reply(&request);
     let record = response.record.as_mut().unwrap();
-    record.original.intent.target.agent =
-        octarium_wire::workspace::provisioning::WireWorkspaceDraftAgent::Session {
-            agent: "agent/name".into(),
-        };
+    record.original.intent.target.agent = WireWorkspaceDraftAgent::Session {
+        agent: "agent/name".into(),
+    };
     record.effective_agent = "agent/name".into();
     assert!(matches!(
         original.observe_reply(Ok(response), false),

@@ -7,6 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agent_client_protocol::{
+    AcpAgentConfig, ByteStreams, Client, Error, schema::ProtocolVersion, v1::schema::*,
+};
 use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentLaunchRequest, AutoApproveMode, AvailableModel,
     CapturedHistory, ModelCapabilities, ModelCatalog, ModelDefaults, NativeSessionIdentity,
@@ -19,11 +22,11 @@ use octarium_domain::{
         history::{EntryMeta, HistoryBatch},
     },
 };
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use agent_client_protocol::{self as acp, AcpAgentConfig, schema::ProtocolVersion, v1::schema::*};
-
-use super::Product;
+use super::{Product, controls::Controls};
+use crate::process::Process;
 
 /// The variable that only resolves the executable. What it resolved to is part
 /// of the authority digest; the path itself is not.
@@ -212,11 +215,11 @@ impl Catalog {
         if namespace != self.product.key() || value.len() > 16384 {
             return Err(invalid("Foreign ACP locator"));
         }
-        let payload: serde_json::Value =
+        let payload: Value =
             serde_json::from_str(value).map_err(|_| invalid("Invalid ACP locator"))?;
         let version = payload
             .get(0)
-            .and_then(serde_json::Value::as_u64)
+            .and_then(Value::as_u64)
             .ok_or_else(|| invalid("Invalid ACP locator"))?;
         match version {
             2 => {
@@ -514,7 +517,7 @@ impl AgentCatalog for Catalog {
 fn probe(
     config: AcpAgentConfig,
     provider: &str,
-    auto_approve: Option<octarium_agent_protocol::AutoApproveMode>,
+    auto_approve: Option<AutoApproveMode>,
     mut publish: impl FnMut(ModelCatalog, bool) + Send,
 ) -> Result<ModelCatalog, AgentCatalogError> {
     let cwd = tempfile::Builder::new()
@@ -528,14 +531,14 @@ fn probe(
     let probe_provider = provider.clone();
     let probe_auto_approve = auto_approve.clone();
     futures_lite::future::block_on(async move {
-        let (mut process, stdin, stdout, mut stderr) = crate::process::Process::spawn(&config)
-            .map_err(|e| AgentCatalogError::Io {
+        let (mut process, stdin, stdout, mut stderr) =
+            Process::spawn(&config).map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
         let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
             Arc::new(Mutex::new(None));
         let capture_options = Arc::clone(&notified_options);
-        let driver = acp::Client
+        let driver = Client
             .v1()
             .name("morino")
             .on_receive_notification(
@@ -546,11 +549,9 @@ fn probe(
                     }
                     Ok(())
                 },
-                acp::on_receive_notification!(),
+                agent_client_protocol::on_receive_notification!(),
             )
-            .connect_with(
-                acp::ByteStreams::new(stdin, stdout),
-                async move |cx| {
+            .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
                 let initialized = cx
                     .send_request(
                         InitializeRequest::new(ProtocolVersion::V1)
@@ -659,8 +660,7 @@ fn probe(
                     true,
                 );
                 Ok(Inventory { response, levels })
-            },
-        );
+            });
         let result = futures_lite::future::race(
             async {
                 driver.await.map_err(|e| AgentCatalogError::Io {
@@ -775,14 +775,14 @@ fn catalog_from_parts(
     provider: &str,
     response: &NewSessionResponse,
     levels: &[(String, Vec<ThinkingLevel>)],
-    auto_approve: Option<octarium_agent_protocol::AutoApproveMode>,
+    auto_approve: Option<AutoApproveMode>,
 ) -> ModelCatalog {
     let inventory = Inventory {
         response: response.clone(),
         levels: levels.to_vec(),
     };
     let session_options = {
-        let mut controls = super::controls::Controls::new(provider).with_auto_approve(auto_approve);
+        let mut controls = Controls::new(provider).with_auto_approve(auto_approve);
         controls.started(response.clone());
         controls.options()
     };
@@ -872,14 +872,14 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
 
 fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, AgentCatalogError> {
     futures_lite::future::block_on(async move {
-        let (mut process, stdin, stdout, mut stderr) = crate::process::Process::spawn(&config)
-            .map_err(|e| AgentCatalogError::Io {
+        let (mut process, stdin, stdout, mut stderr) =
+            Process::spawn(&config).map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
         let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
             Arc::new(Mutex::new(None));
         let capture_options = Arc::clone(&notified_options);
-        let driver = acp::Client
+        let driver = Client
             .v1()
             .name("morino")
             .on_receive_notification(
@@ -890,11 +890,9 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
                     }
                     Ok(())
                 },
-                acp::on_receive_notification!(),
+                agent_client_protocol::on_receive_notification!(),
             )
-            .connect_with(
-                acp::ByteStreams::new(stdin, stdout),
-                async move |cx| {
+            .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
                 let initialized = cx
                     .send_request(
                         InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
@@ -932,18 +930,19 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
                         .await?;
                     bytes = bytes.saturating_add(
                         serde_json::to_vec(&page)
-                            .map_err(acp::Error::into_internal_error)?
+                            .map_err(Error::into_internal_error)?
                             .len(),
                     );
                     if rows.len().saturating_add(page.sessions.len()) > 4096
                         || bytes > 8 * 1024 * 1024
                     {
-                        return Err(acp::Error::internal_error()
-                            .data("ACP session listing exceeds capacity"));
+                        return Err(
+                            Error::internal_error().data("ACP session listing exceeds capacity")
+                        );
                     }
                     for row in page.sessions {
                         if !ids.insert(row.session_id.to_string()) {
-                            return Err(acp::Error::internal_error()
+                            return Err(Error::internal_error()
                                 .data("ACP session listing repeated an identity"));
                         }
                         rows.push(row);
@@ -952,14 +951,13 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
                         return Ok(rows);
                     };
                     if next.len() > 4096 || !cursors.insert(next.clone()) {
-                        return Err(acp::Error::internal_error()
+                        return Err(Error::internal_error()
                             .data("ACP session listing cursor is invalid or repeated"));
                     }
                     cursor = Some(next);
                 }
-                Err(acp::Error::internal_error().data("ACP session listing page limit exceeded"))
-            },
-        );
+                Err(Error::internal_error().data("ACP session listing page limit exceeded"))
+            });
         let result = futures_lite::future::race(
             async {
                 driver.await.map_err(|e| AgentCatalogError::Io {

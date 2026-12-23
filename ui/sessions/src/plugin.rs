@@ -4,11 +4,13 @@ use std::sync::{Arc, atomic::Ordering, mpsc};
 #[cfg(feature = "test-support")]
 use std::sync::{Mutex, atomic::AtomicUsize};
 
+use octarium_api::DraftScope;
 use octarium_logging::Logger;
 use octarium_ui_core::runtime::worker::RuntimeEnv;
+use tokio::runtime::Handle;
 
 use crate::{
-    controller::{DraftFactory, SessionDraftStore, mailbox},
+    controller::{DraftFactory, SessionDraftStore, details::DemandSlot, mailbox},
     reading::viewport_cache,
     runtime::SessionsWorkspaceOwner,
 };
@@ -35,7 +37,7 @@ pub use self::{
 /// built once per runtime and adopts whichever workspace is attached.
 pub fn build<O: SessionsWorkspaceOwner>(
     env: &RuntimeEnv,
-    runtime: tokio::runtime::Handle,
+    runtime: Handle,
     logger: Option<Logger>,
 ) -> (SessionsHandle, SessionsFeature<O>) {
     let (mailbox, mut init) = mailbox::channel_init();
@@ -50,14 +52,15 @@ pub fn build<O: SessionsWorkspaceOwner>(
     let draft_factory = DraftFactory::new(move |key| {
         SessionDraftStore::new(
             draft_root.clone(),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
         )
         .start_on(&draft_runtime)
     });
-    let reading_demand = crate::controller::details::DemandSlot::default();
+    let reading_demand = DemandSlot::default();
+    let reading_sessions = handle::ReadingSessionsSlot::default();
     let publication = Arc::new(SessionsSlot::new(env.ui_wake.clone()));
     let mailbox = Arc::new(mailbox);
     let (cmd_tx, cmd_rx) = mpsc::sync_channel(16);
@@ -71,6 +74,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
     let handle = SessionsHandle {
         mailbox: mailbox.clone(),
         reading_demand: reading_demand.clone(),
+        reading_sessions: reading_sessions.clone(),
         request: env.request.clone(),
         stop: env.stop.clone(),
         worker_notify: env.worker_notify.clone(),
@@ -84,7 +88,6 @@ pub fn build<O: SessionsWorkspaceOwner>(
         pending_closes: pending_closes.clone(),
     };
 
-    viewport_cache::remove_legacy_excerpt_cache(&env.client_directory);
     let viewport_cache = viewport_cache::Cache::memory();
     let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.clone());
 
@@ -95,6 +98,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
         runtime,
         inbox,
         reading_demand,
+        reading_sessions,
         cmd_rx,
         publication,
         viewport_cache,

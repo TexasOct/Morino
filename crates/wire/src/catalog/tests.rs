@@ -1,16 +1,34 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
-use octarium_api as api;
-use octarium_api::queries::Query;
+use octarium_api::{
+    self as api, BackendId, FileKey, MessageKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
+    identity::{PreparationToken, RuntimeLease},
+    queries::Query,
+};
 use octarium_domain::{
     SessionId,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceId},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceFileId, WorkspaceId},
 };
 
 use super::*;
 use crate::{
+    WIRE_SCHEMA_VERSION,
+    conversation::WirePromptImage,
     error::{WireBackendError, WireErrorCode},
-    ids::{WireBackendId, WirePath, WireSessionKey, WireWorkspaceFileId, WireWorkspaceKey},
+    files::WireFileFingerprint,
+    ids::{
+        WireBackendId, WirePath, WirePreparationToken, WireRequestId, WireServiceId,
+        WireSessionKey, WireWorkspaceFileId, WireWorkspaceKey,
+    },
+    lifecycle::{WireModelChoice, WireRuntimeLease, WireThinkingChoice},
+    registry::WireCapturedRegistryAuthority,
+    session::{
+        WireInitialModel, WireQueuePayload, WireSessionInitialState, WireSessionOpenSource,
+        WireSessionSettingsFence,
+    },
     workspace::naming::WireWorkspaceNaming,
 };
 
@@ -88,7 +106,7 @@ fn command_names_match_reported_catalog() {
 #[test]
 fn project_round_trip_keeps_root_and_display_name() {
     let project = WireProjectMetadata::from(&ProjectMetadata {
-        id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project")).unwrap(),
+        id: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
         display_name: "Project".into(),
         description: Some("description".into()),
     });
@@ -145,35 +163,34 @@ fn adversarial_values_and_cross_catalog_results_are_refused() {
     assert!(serde_json::from_value::<WireQueryResult>(command_result).is_err());
 }
 
-fn sample_workspace() -> api::WorkspaceKey {
-    api::WorkspaceKey {
-        backend: api::BackendId::parse("backend").expect("a literal backend"),
+fn sample_workspace() -> WorkspaceKey {
+    WorkspaceKey {
+        backend: BackendId::parse("backend").expect("a literal backend"),
         workspace: WorkspaceId::parse("workspace").expect("a literal workspace"),
     }
 }
 
-fn sample_session() -> api::SessionKey {
-    api::SessionKey {
+fn sample_session() -> SessionKey {
+    SessionKey {
         workspace: sample_workspace(),
         session: SessionId::new("session"),
     }
 }
 
-fn sample_service() -> api::ServiceId {
-    api::identity::allocate_service_id(api::BackendId::parse("backend").expect("a literal backend"))
+fn sample_service() -> ServiceId {
+    api::identity::allocate_service_id(BackendId::parse("backend").expect("a literal backend"))
         .expect("a fresh service id")
 }
 
-fn sample_file() -> api::FileKey {
-    api::FileKey {
+fn sample_file() -> FileKey {
+    FileKey {
         workspace: sample_workspace(),
-        file: octarium_domain::workspace::WorkspaceFileId::new("notes.txt")
-            .expect("a literal relative path"),
+        file: WorkspaceFileId::new("notes.txt").expect("a literal relative path"),
     }
 }
 
-fn sample_token() -> api::identity::PreparationToken {
-    api::identity::PreparationToken {
+fn sample_token() -> PreparationToken {
+    PreparationToken {
         service: sample_service(),
         sequence: 7,
         revision: 3,
@@ -203,7 +220,7 @@ fn every_query_variant_converts_and_is_advertised() {
         Query::Registry,
         Query::Agents,
         Query::ProjectAgentSettings {
-            project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project"))
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project"))
                 .expect("a literal project path"),
             agent: Some("fixture".into()),
         },
@@ -223,17 +240,24 @@ fn every_query_variant_converts_and_is_advertised() {
             session: session.clone(),
             since: Some("entry-1".into()),
         },
+        Query::SessionHistoryAround {
+            target: MessageKey {
+                session: session.clone(),
+                source_epoch: 1,
+                native_session: SessionId::new("native-1"),
+                entry_id: "entry-1".into(),
+            },
+        },
         Query::PreviewSessionHistory {
             session: session.clone(),
-            source: std::path::PathBuf::from("/tmp/history.jsonl"),
+            source: PathBuf::from("/tmp/history.jsonl"),
         },
         Query::Settings {
             session: session.clone(),
         },
         Query::ResolveFile {
             workspace: workspace.clone(),
-            path: octarium_domain::workspace::WorkspaceFileId::new("notes.txt")
-                .expect("a literal relative path"),
+            path: WorkspaceFileId::new("notes.txt").expect("a literal relative path"),
         },
         Query::ListDirectory {
             workspace: workspace.clone(),
@@ -258,7 +282,7 @@ fn every_query_variant_converts_and_is_advertised() {
         },
         Query::WorkspaceReleaseProgress { token },
         Query::RequestOutcome {
-            request: api::RequestId {
+            request: RequestId {
                 service: sample_service(),
                 sequence: 9,
             },
@@ -279,7 +303,7 @@ fn every_query_variant_converts_and_is_advertised() {
 #[test]
 fn invalid_query_and_command_inputs_are_refused_before_the_backend() {
     let session = sample_session();
-    let runtime = api::identity::RuntimeLease {
+    let runtime = RuntimeLease {
         service: sample_service(),
         session: session.clone(),
         generation: 1,
@@ -312,27 +336,27 @@ fn wire_session() -> WireSessionKey {
     WireSessionKey::from(&sample_session())
 }
 
-fn wire_service() -> crate::ids::WireServiceId {
-    crate::ids::WireServiceId::from(&sample_service())
+fn wire_service() -> WireServiceId {
+    WireServiceId::from(&sample_service())
 }
 
-fn wire_request(sequence: u64) -> crate::ids::WireRequestId {
-    crate::ids::WireRequestId {
+fn wire_request(sequence: u64) -> WireRequestId {
+    WireRequestId {
         service: wire_service(),
         sequence,
     }
 }
 
-fn wire_lease() -> crate::lifecycle::WireRuntimeLease {
-    crate::lifecycle::WireRuntimeLease {
+fn wire_lease() -> WireRuntimeLease {
+    WireRuntimeLease {
         service: wire_service(),
         session: wire_session(),
         generation: 1,
     }
 }
 
-fn wire_token() -> crate::ids::WirePreparationToken {
-    crate::ids::WirePreparationToken {
+fn wire_token() -> WirePreparationToken {
+    WirePreparationToken {
         service: wire_service(),
         sequence: 7,
         revision: 3,
@@ -349,33 +373,33 @@ fn wire_definition() -> WireWorkspaceDefinition {
     }
 }
 
-fn wire_initial() -> crate::session::WireSessionInitialState {
-    crate::session::WireSessionInitialState {
+fn wire_initial() -> WireSessionInitialState {
+    WireSessionInitialState {
         agent: Some("fixture-agent".into()),
         name: Some("Fixture session".into()),
-        model: Some(crate::session::WireInitialModel {
-            identity: crate::lifecycle::WireModelChoice {
+        model: Some(WireInitialModel {
+            identity: WireModelChoice {
                 provider: "openai".into(),
                 id: "gpt-fixture".into(),
             },
             name: "GPT Fixture".into(),
             reasoning: true,
         }),
-        thinking: Some(crate::lifecycle::WireThinkingChoice("high".into())),
+        thinking: Some(WireThinkingChoice("high".into())),
         options: Vec::new(),
     }
 }
 
-fn wire_image() -> crate::conversation::WirePromptImage {
-    crate::conversation::WirePromptImage {
+fn wire_image() -> WirePromptImage {
+    WirePromptImage {
         mime_type: "image/png".into(),
         data: "aGVsbG8=".into(),
         display_name: Some("fixture.png".into()),
     }
 }
 
-fn wire_fingerprint() -> crate::files::WireFileFingerprint {
-    crate::files::WireFileFingerprint {
+fn wire_fingerprint() -> WireFileFingerprint {
+    WireFileFingerprint {
         size: 12,
         modified_nanos: Some(42),
         identity: Some((7, 9)),
@@ -390,10 +414,10 @@ fn deep_wire_commands() -> Vec<WireCommand> {
     let workspace = wire_workspace();
     let lease = wire_lease();
     let image = wire_image();
-    let open_source = crate::session::WireSessionOpenSource::SavedFile(
+    let open_source = WireSessionOpenSource::SavedFile(
         WirePath::new("/tmp/history.jsonl").expect("literal history path"),
     );
-    let fence = crate::session::WireSessionSettingsFence {
+    let fence = WireSessionSettingsFence {
         lease: lease.clone(),
         revision: 4,
     };
@@ -722,7 +746,7 @@ fn every_query_has_a_nonempty_fixture_and_roundtrips() {
         Query::Registry,
         Query::Agents,
         Query::ProjectAgentSettings {
-            project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project"))
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project"))
                 .expect("a literal project path"),
             agent: Some("fixture".into()),
         },
@@ -742,17 +766,24 @@ fn every_query_has_a_nonempty_fixture_and_roundtrips() {
             session: session.clone(),
             since: Some("entry-1".into()),
         },
+        Query::SessionHistoryAround {
+            target: MessageKey {
+                session: session.clone(),
+                source_epoch: 1,
+                native_session: SessionId::new("native-1"),
+                entry_id: "entry-1".into(),
+            },
+        },
         Query::PreviewSessionHistory {
             session: session.clone(),
-            source: std::path::PathBuf::from("/tmp/history.jsonl"),
+            source: PathBuf::from("/tmp/history.jsonl"),
         },
         Query::Settings {
             session: session.clone(),
         },
         Query::ResolveFile {
             workspace: workspace.clone(),
-            path: octarium_domain::workspace::WorkspaceFileId::new("notes.txt")
-                .expect("a literal relative path"),
+            path: WorkspaceFileId::new("notes.txt").expect("a literal relative path"),
         },
         Query::ListDirectory {
             workspace: workspace.clone(),
@@ -777,7 +808,7 @@ fn every_query_has_a_nonempty_fixture_and_roundtrips() {
         },
         Query::WorkspaceReleaseProgress { token },
         Query::RequestOutcome {
-            request: api::RequestId {
+            request: RequestId {
                 service: sample_service(),
                 sequence: 9,
             },
@@ -811,19 +842,19 @@ fn deep_wire_results() -> Vec<WireCommandResult> {
         operation: wire_request(6),
         lease: lease.clone(),
     };
-    let payload = crate::session::WireQueuePayload {
+    let payload = WireQueuePayload {
         text: "Queued prompt".into(),
         images: vec![wire_image()],
         mode: crate::session::WirePromptMode::FollowUp,
     };
-    let registry = crate::registry::WireCapturedRegistryAuthority {
-        backend_id: crate::ids::WireBackendId {
+    let registry = WireCapturedRegistryAuthority {
+        backend_id: WireBackendId {
             value: "backend".into(),
         },
         generation: "generation-1".into(),
         revision: 9,
-        session_epochs: std::collections::HashMap::from([("session".into(), 2)]),
-        projects: std::collections::HashMap::from([(
+        session_epochs: HashMap::from([("session".into(), 2)]),
+        projects: HashMap::from([(
             "/tmp/project".into(),
             WireProjectMetadata {
                 id: WirePath::new("/tmp/project").expect("literal project path"),
@@ -831,7 +862,7 @@ fn deep_wire_results() -> Vec<WireCommandResult> {
                 description: Some("Fixture project".into()),
             },
         )]),
-        workspaces: std::collections::HashMap::from([("workspace".into(), wire_definition())]),
+        workspaces: HashMap::from([("workspace".into(), wire_definition())]),
     };
     vec![
         WireCommandResult::Applied { revision: 9 },
@@ -1007,7 +1038,7 @@ fn every_command_result_has_a_deep_nonempty_fixture_and_roundtrips() {
 #[test]
 fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
     let naming = WireWorkspaceNaming {
-        provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
+        provenance: crate::workspace::naming::WireWorkspaceNameProvenance::User,
         revision: 0,
         auto_name_settled: true,
     };
@@ -1019,8 +1050,8 @@ fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
         workspaces: vec![wire_definition()],
         workspace_naming: HashMap::from([("workspace".into(), naming)]),
     };
-    let api = snapshot.to_api().unwrap();
-    assert_eq!(WireRegistrySnapshot::from(&api), snapshot);
+    let octarium_api = snapshot.to_api().unwrap();
+    assert_eq!(WireRegistrySnapshot::from(&octarium_api), snapshot);
     let mut missing_field = serde_json::to_value(&snapshot).unwrap();
     missing_field
         .as_object_mut()
@@ -1068,8 +1099,8 @@ fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
         expected_revision: 4,
         name: "Renamed".into(),
     };
-    let api = api::Command::try_from(command.clone()).unwrap();
-    assert_eq!(WireCommand::try_from(&api).unwrap(), command);
+    let octarium_api = api::Command::try_from(command.clone()).unwrap();
+    assert_eq!(WireCommand::try_from(&octarium_api).unwrap(), command);
     let result = WireCommandResult::WorkspaceRenamed {
         workspace: wire_workspace(),
         name: "Renamed".into(),
@@ -1080,8 +1111,8 @@ fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
             auto_name_settled: true,
         },
     };
-    let api = result.to_api().unwrap();
-    assert_eq!(WireCommandResult::try_from(&api).unwrap(), result);
+    let octarium_api = result.to_api().unwrap();
+    assert_eq!(WireCommandResult::try_from(&octarium_api).unwrap(), result);
     let json = serde_json::to_value(&result).unwrap();
     assert_eq!(
         serde_json::from_value::<WireCommandResult>(json).unwrap(),
@@ -1130,10 +1161,6 @@ fn workspace_rename_receipts_reject_uncommitted_or_inconsistent_names() {
         },
         WireWorkspaceNaming {
             provenance: crate::workspace::naming::WireWorkspaceNameProvenance::FirstUserText,
-            ..valid.clone()
-        },
-        WireWorkspaceNaming {
-            provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
             ..valid
         },
     ] {
@@ -1158,8 +1185,8 @@ fn session_rename_requires_and_preserves_both_capture_fields() {
             "accepted missing {field}"
         );
     }
-    let api = api::Command::try_from(command).unwrap();
-    let round_trip = WireCommand::try_from(&api).unwrap();
+    let octarium_api = api::Command::try_from(command).unwrap();
+    let round_trip = WireCommand::try_from(&octarium_api).unwrap();
     assert_eq!(serde_json::to_value(round_trip).unwrap(), value);
     let mut malformed = value;
     malformed["expected_service"]["backend"]["value"] = serde_json::json!("");
@@ -1170,7 +1197,7 @@ fn session_rename_requires_and_preserves_both_capture_fields() {
 #[test]
 fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
     let request = WireQueryRequest {
-        schema: crate::WIRE_SCHEMA_VERSION + 1,
+        schema: WIRE_SCHEMA_VERSION + 1,
         workspace: wire_workspace(),
         query: WireQuery::Registry,
     };
@@ -1180,9 +1207,11 @@ fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
     assert_eq!(error.code, WireErrorCode::Unsupported);
 
     let bootstrap = WireBootstrap {
-        schema: crate::WIRE_SCHEMA_VERSION + 1,
+        schema: WIRE_SCHEMA_VERSION + 1,
         service: wire_service(),
         capabilities: WireCapabilities::catalog(),
+        can_manage_host: true,
+        can_manage_pairing: true,
     };
     let error = bootstrap
         .check_schema()
@@ -1190,10 +1219,8 @@ fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
     assert_eq!(error.code, WireErrorCode::Unsupported);
 }
 
-fn octarium_wire_runtime_lease(
-    lease: &api::identity::RuntimeLease,
-) -> crate::lifecycle::WireRuntimeLease {
-    crate::lifecycle::WireRuntimeLease::from(lease)
+fn octarium_wire_runtime_lease(lease: &RuntimeLease) -> WireRuntimeLease {
+    WireRuntimeLease::from(lease)
 }
 
 #[test]
@@ -1314,15 +1341,15 @@ fn borrowed_history_serializers_match_owned_wire_bytes_across_every_entry_varian
         },
     ];
 
-    let session = api::SessionKey {
-        workspace: api::WorkspaceKey {
-            backend: api::BackendId::parse("local").unwrap(),
+    let session = SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
             workspace: WorkspaceId::parse("ws-1").unwrap(),
         },
         session: SessionId::new("sess-1"),
     };
-    let service = api::ServiceId {
-        backend: api::BackendId::parse("local").unwrap(),
+    let service = ServiceId {
+        backend: BackendId::parse("local").unwrap(),
         epoch: u128::MAX - 7,
     };
     let page = api::SessionHistoryPage {

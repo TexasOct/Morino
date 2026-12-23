@@ -2,15 +2,16 @@
 
 use std::{path::Path, sync::atomic::Ordering};
 
+use octarium_agent_protocol::{ExitReason, NativeSessionRef, RecordedSelection, SettingsDiscovery};
 use octarium_api::{BackendError, ErrorCode, identity::WorkspaceKey};
+use octarium_domain::{SessionId, SessionSummary};
 
-use super::{OwnedSession, RetiringStart, RuntimeAdapter, RuntimeService, producer_lock_error};
-use crate::{
-    domain::{SessionId, SessionSummary},
-    runtime::host::SessionRuntimeHost,
+use super::{
+    AgentRuntimeHost, FreshStart, OwnedSession, RetiringStart, RuntimeService, producer_lock_error,
 };
+use crate::runtime::host::SessionRuntimeHost;
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     pub fn begin_retirement(&mut self) {
         let transitioned = !self.retiring;
         self.retiring = true;
@@ -21,8 +22,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.recovery_next_at = None;
             owned.had_work_at_exit = false;
             if owned.generation.is_some() {
-                owned.pending_exit_reason =
-                    Some(octarium_agent_protocol::ExitReason::DaemonShutdown);
+                owned.pending_exit_reason = Some(ExitReason::DaemonShutdown);
             }
             if let Some((_, gate)) = &owned.queue_dispatch_gate {
                 gate.set_authority(None, false);
@@ -126,7 +126,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         workspace: WorkspaceKey,
         summary: SessionSummary,
-        native: Option<octarium_agent_protocol::NativeSessionRef>,
+        native: Option<NativeSessionRef>,
     ) {
         self.open_owned(workspace, summary, native, None);
     }
@@ -138,7 +138,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         workspace: WorkspaceKey,
         summary: SessionSummary,
         epoch: u64,
-        selection: octarium_agent_protocol::RecordedSelection,
+        selection: RecordedSelection,
     ) -> Result<(), BackendError> {
         if epoch == 0 || self.sessions.contains_key(&summary.id) {
             return Err(BackendError::new(
@@ -148,7 +148,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let (profile, catalog) = self.fresh_registration("pi")?;
         if profile.identity().key.as_str() != "pi"
-            || profile.settings_discovery() != octarium_agent_protocol::SettingsDiscovery::Offline
+            || profile.settings_discovery() != SettingsDiscovery::Offline
         {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
@@ -159,7 +159,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             workspace,
             summary,
             None,
-            Some(super::FreshStart {
+            Some(FreshStart {
                 epoch,
                 selection,
                 profile,
@@ -173,8 +173,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         workspace: WorkspaceKey,
         summary: SessionSummary,
-        native: Option<octarium_agent_protocol::NativeSessionRef>,
-        fresh_start: Option<super::FreshStart>,
+        native: Option<NativeSessionRef>,
+        fresh_start: Option<FreshStart>,
     ) {
         let id = summary.id.clone();
         self.revoke_reserved_prompt(&id);
@@ -335,7 +335,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.close_open = false;
         owned.recovery_next_at = None;
         owned.had_work_at_exit = false;
-        owned.pending_exit_reason = Some(octarium_agent_protocol::ExitReason::SessionClosed);
+        owned.pending_exit_reason = Some(ExitReason::SessionClosed);
         if let Some(token) = owned.host.start_token {
             // A start is still in flight; retain the reservation keyed by token
             // until its outcome is known.

@@ -1,12 +1,21 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
-use octarium_api::{BackendId, ServiceId, SessionHistoryPage};
+use octarium_api::{
+    BackendId, ServiceId, SessionHistoryPage, WorkspaceKey,
+    snapshots::{OpeningSnapshot, ReadingWindow},
+};
 use octarium_domain::{
-    SessionId,
+    self as domain, ConversationSnapshot, ConversationState, SessionId,
     session::{
-        history::{EntryMeta, SessionEntry, SessionEntryKind},
+        conversation::HistoryApplyMode,
+        event::SessionEvent,
+        history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
+    settings::locale::SupportedLocale,
     workspace::WorkspaceId,
 };
 use serde_json::json;
@@ -20,7 +29,7 @@ fn identity() -> (ServiceId, SessionKey) {
         epoch: 1,
     };
     let key = SessionKey {
-        workspace: octarium_api::WorkspaceKey {
+        workspace: WorkspaceKey {
             backend,
             workspace: WorkspaceId::parse("workspace").unwrap(),
         },
@@ -210,7 +219,7 @@ fn a_page_from_another_reader_never_replaces_the_prefix() {
 fn projection_joins_the_paged_prefix_to_the_snapshot() {
     let (service, key) = identity();
     let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
-    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    snapshot.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
     });
@@ -344,7 +353,7 @@ fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
     assert!(matches!(pager.sessions[&key].read, ReadState::Idle));
     assert_eq!(pager.parked(&key, &service).unwrap().1, namespace);
 
-    snapshot.opening = Some(octarium_api::snapshots::OpeningSnapshot {
+    snapshot.opening = Some(OpeningSnapshot {
         incarnation: 2,
         history_loading: false,
         history_error: None,
@@ -370,7 +379,7 @@ fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
 #[test]
 fn locale_reaches_the_saved_history_projector() {
     let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
-    let locale = octarium_domain::settings::locale::SupportedLocale::ZhCn;
+    let locale = SupportedLocale::ZhCn;
 
     assert!(pager.set_locale(locale));
     assert!(!pager.set_locale(locale));
@@ -383,23 +392,21 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 
     // Case 1: Brand-new session on first live message before canonical commit.
     let mut live_only = crate::controller::drafts::composer::test_snapshot(&key);
-    live_only.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    live_only.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
     });
-    live_only.conversation.timeline = vec![octarium_domain::TimelineItem::Message(
-        NormalizedMessage::new(
-            MessageRole::User,
-            vec![ContentBlock::Text("hello".into())],
-            json!({}),
-        ),
-    )];
+    live_only.conversation.timeline = vec![domain::TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    ))];
     pager.project(&key, &service, &live_only).unwrap();
     assert!(!pager.view(&key).unwrap().has_older);
 
     // Case 2: First committed message chained back to model_change (root) via metadata.
     let mut rooted = crate::controller::drafts::composer::test_snapshot(&key);
-    rooted.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    rooted.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 1,
     });
@@ -407,7 +414,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     let SessionEntryKind::Message(message) = first_msg.kind else {
         unreachable!();
     };
-    rooted.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    rooted.conversation.timeline = vec![domain::TimelineItem::HistoryMessage(message)];
     rooted.conversation.history_entries = vec![
         EntryMeta::new(Some("model-1".into()), None, None, json!({})),
         EntryMeta::new(
@@ -424,7 +431,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     // Case 3: First committed message after a leading live message or marker
     // when non-timeline entries sit in omitted_entries.
     let mut live_head = crate::controller::drafts::composer::test_snapshot(&key);
-    live_head.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    live_head.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
     });
@@ -438,8 +445,8 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
         unreachable!();
     };
     live_head.conversation.timeline = vec![
-        octarium_domain::TimelineItem::Message(live_user),
-        octarium_domain::TimelineItem::HistoryMessage(reply_msg),
+        domain::TimelineItem::Message(live_user),
+        domain::TimelineItem::HistoryMessage(reply_msg),
     ];
     live_head.conversation.history_entries = vec![committed_reply.meta];
     pager.project(&key, &service, &live_head).unwrap();
@@ -448,7 +455,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     // Case 4: Leading root model marker followed by a live message and a
     // committed reply whose intermediate parent is live.
     let mut marker_head = crate::controller::drafts::composer::test_snapshot(&key);
-    marker_head.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    marker_head.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 1,
     });
@@ -462,17 +469,17 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
         unreachable!();
     };
     marker_head.conversation.timeline = vec![
-        octarium_domain::TimelineItem::Marker(octarium_domain::TimelineMarker {
+        domain::TimelineItem::Marker(domain::TimelineMarker {
             id: "model-root:model".into(),
-            kind: octarium_domain::MarkerKind::ModelChange,
+            kind: domain::MarkerKind::ModelChange,
             title: "Model changed".into(),
             detail: None,
             state: None,
             raw: None,
-            source: octarium_domain::TimelineSource::History,
+            source: domain::TimelineSource::History,
         }),
-        octarium_domain::TimelineItem::Message(live_user_after_marker),
-        octarium_domain::TimelineItem::HistoryMessage(reply_msg_2),
+        domain::TimelineItem::Message(live_user_after_marker),
+        domain::TimelineItem::HistoryMessage(reply_msg_2),
     ];
     marker_head.conversation.history_entries = vec![
         EntryMeta::new(Some("model-root".into()), None, None, json!({})),
@@ -488,7 +495,7 @@ fn unclipped_snapshot_with_unlinked_parent_reports_no_earlier_history() {
     for omitted_entries in [0, 1] {
         let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
         let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
-        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries,
         });
@@ -496,8 +503,7 @@ fn unclipped_snapshot_with_unlinked_parent_reports_no_earlier_history() {
         let SessionEntryKind::Message(message) = first.kind else {
             unreachable!();
         };
-        snapshot.conversation.timeline =
-            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.timeline = vec![domain::TimelineItem::HistoryMessage(message)];
         snapshot.conversation.history_entries = vec![first.meta];
         pager.project(&key, &service, &snapshot).unwrap();
         assert!(!pager.view(&key).unwrap().has_older);
@@ -575,7 +581,7 @@ fn parked_paged_lanes_survive_a_workspace_switch() {
     pager.sessions.insert(key.clone(), paged);
 
     let other = SessionKey {
-        session: octarium_domain::SessionId("idle".into()),
+        session: SessionId("idle".into()),
         ..key.clone()
     };
     pager.sessions.insert(other.clone(), lane(&other, &service));
@@ -701,7 +707,10 @@ fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() 
     unconfirmed.conversation.history_entries.clear();
 
     lane.update_tail(&unconfirmed);
-    lane.record_failure(BackendError::new(ErrorCode::Unsupported, "no confirmed entries yet"));
+    lane.record_failure(BackendError::new(
+        ErrorCode::Unsupported,
+        "no confirmed entries yet",
+    ));
     assert!(lane.pages_unsupported);
     assert!(lane.pages_unsupported_before_confirmation);
     assert!(!lane.has_older());
@@ -714,7 +723,7 @@ fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() 
     let mut confirmed = paging_snapshot(&key);
     confirmed.conversation.leaf_id = Some("e-2".into());
     let mut meta = EntryMeta::new(Some("e-2".into()), Some("e-1".into()), None, json!({}));
-    meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
+    meta.canonical_kind = CanonicalEntryKind::Message;
     confirmed.conversation.history_entries = vec![meta];
     lane.update_tail(&confirmed);
     assert!(!lane.pages_unsupported);
@@ -722,7 +731,10 @@ fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() 
     assert!(lane.has_older());
 
     // Unsupported AFTER confirmed history stays permanently retired.
-    lane.record_failure(BackendError::new(ErrorCode::Unsupported, "adapter has no page port"));
+    lane.record_failure(BackendError::new(
+        ErrorCode::Unsupported,
+        "adapter has no page port",
+    ));
     assert!(lane.pages_unsupported);
     assert!(!lane.pages_unsupported_before_confirmation);
     lane.update_tail(&confirmed);
@@ -757,13 +769,6 @@ fn durable_view_epoch_change_rearms_cold_eof_on_same_incarnation() {
 
 #[test]
 fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
-    use std::time::{Duration, Instant};
-
-    use octarium_domain::{
-        ConversationSnapshot, ConversationState,
-        session::{conversation::HistoryApplyMode, event::SessionEvent},
-    };
-
     let (service, key) = identity();
     let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
 
@@ -848,7 +853,7 @@ fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     // Commit history entries (simulating HistoryBatch / EntryAppended before & after),
     // leaving WorkDuration(9m 10s) and WorkDuration(11m 45s) at their segment ends.
     state.apply_history_batch(
-        octarium_domain::session::history::HistoryBatch {
+        HistoryBatch {
             entries: vec![
                 saved("u1", None, u1.clone()),
                 saved("a1", Some("u1"), a1.clone()),
@@ -912,13 +917,6 @@ fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
 
 #[test]
 fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operations() {
-    use std::time::{Duration, Instant};
-
-    use octarium_domain::{
-        ConversationSnapshot, ConversationState,
-        session::{conversation::HistoryApplyMode, event::SessionEvent},
-    };
-
     let (service, key) = identity();
     let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
 
@@ -990,7 +988,7 @@ fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operat
     state.finish_work(t0 + Duration::from_secs(8 * 60 + 5));
 
     state.apply_history_batch(
-        octarium_domain::session::history::HistoryBatch {
+        HistoryBatch {
             entries: vec![
                 saved("u1", None, u1),
                 saved("a1", Some("u1"), a1),
@@ -1109,10 +1107,6 @@ fn window_byte_trimmers_preserve_min_keep_and_order() {
 
 #[test]
 fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldest() {
-    use octarium_domain::{
-        ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode,
-    };
-
     let (service, base_key) = identity();
     let make_session = |name: &str| {
         let key = SessionKey {
@@ -1132,7 +1126,7 @@ fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldes
             kind: SessionEntryKind::Message(msg),
         };
         state.apply_history_batch(
-            octarium_domain::session::history::HistoryBatch {
+            HistoryBatch {
                 entries: vec![saved],
                 leaf_id: Some(format!("m-{name}")),
                 usage: None,

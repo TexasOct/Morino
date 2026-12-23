@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use serde_json::Value;
+
 use crate::adapter::TerminalAgentAdapter;
 
 const READ_LIMIT: u64 = 256 * 1024;
@@ -125,7 +127,7 @@ pub(crate) fn clean(name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-pub(crate) fn records(bytes: &[u8]) -> impl DoubleEndedIterator<Item = serde_json::Value> + '_ {
+pub(crate) fn records(bytes: &[u8]) -> impl DoubleEndedIterator<Item = Value> + '_ {
     bytes.split_inclusive(|b| *b == b'\n').filter_map(|line| {
         (line.ends_with(b"\n") && line.len() <= LINE_LIMIT)
             .then(|| serde_json::from_slice(line).ok())
@@ -402,12 +404,12 @@ mod tests {
     use std::io::Write as _;
 
     use octarium_domain::workspace::TerminalAgentKind;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::adapter::adapter;
 
-    fn line(value: serde_json::Value) -> Vec<u8> {
+    fn line(value: Value) -> Vec<u8> {
         format!("{value}\n").into_bytes()
     }
 

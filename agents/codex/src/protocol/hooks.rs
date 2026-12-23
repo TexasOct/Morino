@@ -1,10 +1,13 @@
 //! Codex lifecycle observations are not tool receipts or approval authority.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, path::Path, time::Duration};
 
-use octarium_domain::session::{
-    event::SessionEvent,
-    hook::{HookEntry, HookEntryKind, HookObservation, HookState},
-    message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
+use octarium_domain::{
+    ActivityState,
+    session::{
+        event::SessionEvent,
+        hook::{HookEntry, HookEntryKind, HookObservation, HookRetention, HookState},
+        message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
+    },
 };
 use serde_json::{Value, json};
 
@@ -76,7 +79,7 @@ fn decode(params: &Value, thread: &str, live: bool) -> Option<HookObservation> {
         || !matches!(run["scope"].as_str()?, "thread" | "turn")
         || run["sourcePath"]
             .as_str()
-            .is_none_or(|path| !std::path::Path::new(path).is_absolute())
+            .is_none_or(|path| !Path::new(path).is_absolute())
         || run["displayOrder"].as_u64().is_none()
         || run["startedAt"].as_i64().is_none()
     {
@@ -131,9 +134,7 @@ fn decode(params: &Value, thread: &str, live: bool) -> Option<HookObservation> {
         state,
         entries,
         status_message,
-        duration: run["durationMs"]
-            .as_u64()
-            .map(std::time::Duration::from_millis),
+        duration: run["durationMs"].as_u64().map(Duration::from_millis),
         live,
         raw: params.clone(),
     })
@@ -163,7 +164,7 @@ pub(super) fn prompt(item: &Value) -> Option<NormalizedMessage> {
     residual.insert("fragments".into(), Value::Array(extra));
     let mut message = NormalizedMessage::new(MessageRole::System, blocks, item.clone());
     message.annotation = true;
-    message.state = Some(octarium_domain::ActivityState::Succeeded);
+    message.state = Some(ActivityState::Succeeded);
     message.coverage = PayloadCoverage::normalized(vec![Value::Object(residual)]);
     Some(message)
 }
@@ -190,11 +191,8 @@ fn trim_terminal(records: &mut Vec<Value>, thread: &str) -> Result<u64, String> 
 }
 
 impl Projection {
-    pub(super) fn hook_retention(
-        &self,
-        live: bool,
-    ) -> octarium_domain::session::hook::HookRetention {
-        octarium_domain::session::hook::HookRetention {
+    pub(super) fn hook_retention(&self, live: bool) -> HookRetention {
+        HookRetention {
             source_id: self.thread.clone(),
             revision: self.hook_revision,
             retained_ids: self

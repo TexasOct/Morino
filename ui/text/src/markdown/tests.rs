@@ -1,13 +1,23 @@
 //! Source-level semantic assertions, including native document preparation.
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use tokio::runtime::Builder;
+
 use super::*;
-use crate::prose::has_markdown_structure;
+use crate::{image::ImageRequest, prose::has_markdown_structure};
 
 #[test]
 fn markdown_code_and_table_have_external_spacing() {
+    use std::collections::HashMap;
+
     use nsh_base::text_view::text_view;
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root, prelude::*};
     use octarium_ui_kit::style::space;
-    use std::collections::HashMap;
 
     const SOURCE: &str =
         "Before\n\n```\nSample code\n```\n\n| Header |\n| --- |\n| Table value |\n\nAfter";
@@ -327,27 +337,28 @@ fn data_image_uri_and_external_url_policies_stay_bounded() {
 
 #[test]
 fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
-    use nsh_core::{MountItem, element::Root, prelude::*};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
 
+    use nsh_core::{MountItem, element::Root, prelude::*};
+
     static CALLS: AtomicUsize = AtomicUsize::new(0);
 
     #[component]
     fn HostProbe() -> impl IntoElement {
-        let scope = std::rc::Rc::new(std::cell::RefCell::new(SharedString::from("daemon-a:ws-1")));
+        let scope = Rc::new(RefCell::new(SharedString::from("daemon-a:ws-1")));
         let scope_for_fn = scope.clone();
         let host = ImageSourceHost::with_dynamic_scope(
             "daemon-a:ws-1",
-            std::rc::Rc::new(move || scope_for_fn.borrow().clone()),
-            std::rc::Rc::new(move |src, alt| {
+            Rc::new(move || scope_for_fn.borrow().clone()),
+            Rc::new(move |src, alt| {
                 let src = src.to_owned();
                 let alt = alt.to_owned();
                 Box::pin(async move {
                     CALLS.fetch_add(1, Ordering::SeqCst);
-                    Ok(crate::image::ImageRequest::new(
+                    Ok(ImageRequest::new(
                         Arc::from(vec![1_u8; 8]),
                         "image/png",
                         format!("{alt}:{src}"),
@@ -387,7 +398,7 @@ fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
     }
 
     let before = CALLS.load(Ordering::SeqCst);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -401,8 +412,8 @@ fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
     core.set_task_runtime(runtime.handle().clone());
     core.mount_root(&Root::new::<HostProbe>(|| ()));
     let mut button_id = None;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
         core.run_component_tasks();
         if let Some(batch) = core.commit() {
             for item in batch.items {
@@ -425,7 +436,7 @@ fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
         if CALLS.load(Ordering::SeqCst) - before == 1 && button_id.is_some() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(CALLS.load(Ordering::SeqCst) - before, 1);
     assert!(core.component_event(
@@ -450,8 +461,6 @@ fn plain_markdown_without_mapped_blocks_omits_source_offsets_table() {
 
 #[test]
 fn activation_resolves_relative_files_against_the_host_base() {
-    use std::{cell::RefCell, path::PathBuf, rc::Rc};
-
     use octarium_ui_kit::file_links::FileOpenHost;
 
     let opened = Rc::new(RefCell::new(Vec::<PathBuf>::new()));

@@ -1,29 +1,37 @@
 //! Persisted file identity adaptation over an authenticated production lane.
 
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    files::{WireFileFailure, WireFileOperation, WireFileReply, WireFileValue},
-    ids::WirePath,
-    registry::WireClientImport,
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_ui_files::{FileAccess, browser::DirectoryLane, editor::source::CapturedSource};
+use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
+use octarium_domain::{
+    files::{FileFingerprint, FileOperationError},
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
+use octarium_ui_files::{
+    FileAccess,
+    browser::DirectoryLane,
+    create::{FileCreateOriginal, FileCreateOutcome},
+    editor::source::CapturedSource,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    files::{
+        WireFileFailure, WireFileFingerprint, WireFileOperation, WireFileReply, WireFileValue,
+    },
+    ids::WirePath,
+};
+
+use crate::{ClientControl, RemoteError};
 
 mod create_tests;
 #[cfg(unix)]
 use crate::ipc::fixtures::ScriptedControl;
 
 fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) -> ScriptedControl {
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             assert_eq!(request.schema, WIRE_SCHEMA_VERSION);
@@ -39,8 +47,8 @@ fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) ->
 
 fn workspace() -> WorkspaceKey {
     WorkspaceKey {
-        backend: octarium_api::BackendId::parse("settings-import").unwrap(),
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        backend: BackendId::parse("settings-import").unwrap(),
+        workspace: WorkspaceId::new(),
     }
 }
 
@@ -49,14 +57,7 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
     use octarium_wire::files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM};
 
     let workspace = workspace();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::new(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
     );
     for features in [
@@ -81,7 +82,7 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
 fn persisted_file_identity_decodes_relative_and_absolute_paths() {
     let directory = tempfile::tempdir().unwrap();
     for resolved in [
-        std::path::PathBuf::from("src/main.rs"),
+        PathBuf::from("src/main.rs"),
         directory.path().join("main.rs"),
     ] {
         let workspace = workspace();
@@ -118,7 +119,7 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
     let mut foreign = good.clone();
     foreign.workspace = (&WorkspaceKey {
         backend: workspace.backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     })
         .into();
     for (reply, expected) in [
@@ -135,11 +136,7 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
 
 #[test]
 fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
-    use std::sync::{Arc, Mutex};
-
-    use octarium_domain::files::FileOperationError;
     use octarium_store::files::WorkspaceService;
-    use octarium_wire::files::WireFileFingerprint;
 
     let workspace = workspace();
     let dir = tempfile::tempdir().unwrap();
@@ -158,14 +155,7 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
     let closed_hook = closed.clone();
     let payload_for_peer = payload.clone();
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {
@@ -209,7 +199,7 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
         peer.control.client().requests.clone(),
         WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            workspace: WorkspaceId::new(),
         },
     );
     assert!(matches!(
@@ -220,11 +210,6 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
 
 #[test]
 fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
-    use std::sync::{Arc, Mutex};
-
-    use octarium_domain::files::{FileFingerprint, FileOperationError};
-    use octarium_wire::files::WireFileFingerprint;
-
     let workspace = workspace();
     let file = WorkspaceFileId::new("assets/bad.png").unwrap();
     let payload = b"corrupted-bytes".to_vec();
@@ -237,14 +222,7 @@ fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
     let closed = Arc::new(Mutex::new(Vec::<u64>::new()));
     let closed_hook = closed.clone();
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {
@@ -282,8 +260,6 @@ fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
 fn rename_and_delete_entry_async_round_trip_over_wire() {
     use std::path::Path;
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
     use octarium_ui_files::mutate::TreeMutation;
 
     let workspace = WorkspaceKey {
@@ -291,14 +267,7 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
         workspace: WorkspaceId::new(),
     };
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {
@@ -330,18 +299,11 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
     crate::async_runtime::block_on(TreeMutation::Delete.execute(access(), &renamed)).unwrap();
 }
 
-impl crate::ClientControl {
-    pub(crate) fn inspect_file_create(
-        &self,
-        original: &octarium_ui_files::create::FileCreateOriginal,
-    ) -> octarium_ui_files::create::FileCreateOutcome {
-        use octarium_ui_files::create::FileCreateOutcome;
-
+impl ClientControl {
+    pub(crate) fn inspect_file_create(&self, original: &FileCreateOriginal) -> FileCreateOutcome {
         match self.control_client() {
             Ok(lane) => original.inspect_on(&lane.requests),
-            Err(crate::RemoteError::Operation(error))
-                if error.code == octarium_api::ErrorCode::Busy =>
-            {
+            Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
                 FileCreateOutcome::Busy(error.detail)
             }
             Err(error) => FileCreateOutcome::Unknown(error.to_string()),

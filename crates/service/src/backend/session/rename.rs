@@ -1,20 +1,23 @@
 //! Native rename custody is process-local, not a restart-durable saved-name receipt.
 use std::time::Instant;
 
-use octarium_agent_protocol::{
-    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionIntent,
-};
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
 use octarium_api::{
-    BackendError, CommandResult, ErrorCode, identity::RequestId, requests::RetainedOutcome,
+    BackendError, CommandResult, ErrorCode,
+    identity::{RequestId, RuntimeLease},
+    requests::{RequestPhase, RetainedOutcome},
 };
+use octarium_domain::SessionId;
+use octarium_sessions::resource::RetainedOwner;
 
-use crate::REQUEST_CAPACITY;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{LocalBackendWorker, queue::completion::CommandCompletion},
+};
 
 pub(in crate::backend) struct PendingRename {
-    lease: octarium_api::identity::RuntimeLease,
-    owner: crate::sessions::resource::RetainedOwner,
+    lease: RuntimeLease,
+    owner: RetainedOwner,
     name: String,
     receipt: String,
     verb: &'static str,
@@ -23,10 +26,10 @@ pub(in crate::backend) struct PendingRename {
     completion: Option<CommandCompletion>,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn dispatch_rename(
         &mut self,
-        lease: octarium_api::identity::RuntimeLease,
+        lease: RuntimeLease,
         name: String,
         deadline: Instant,
         completion: CommandCompletion,
@@ -226,9 +229,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .renames
             .values()
             .any(|p| p.completion.as_ref().is_some_and(|c| c.id() == request))
-            .then_some(RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::DownstreamAccepted,
-            ))
+            .then_some(RetainedOutcome::Pending(RequestPhase::DownstreamAccepted))
     }
 }
 

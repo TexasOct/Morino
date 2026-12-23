@@ -12,6 +12,16 @@ use nsh_core::{
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
+use crate::{
+    composer::{
+        port::SessionPort,
+        state::{Composer, ComposerModel, ComposerSequencer},
+    },
+    reading::row::SessionRow,
+    runtime::SessionsHandle,
+    store::SessionsStore,
+};
+
 mod actions;
 pub mod agent_selection;
 mod dock;
@@ -32,15 +42,6 @@ use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
 pub use reclaim::ComposerReclaim;
 
-use crate::{
-    composer::{
-        port::SessionPort,
-        state::{Composer, ComposerModel, ComposerSequencer},
-    },
-    reading::row::SessionRow,
-    runtime::SessionsHandle,
-};
-
 pub const HOST_SOFT_LIMIT: usize = 8;
 
 /// Window-scoped Sessions state owned by the Sessions plugin.
@@ -51,7 +52,7 @@ pub const HOST_SOFT_LIMIT: usize = 8;
 #[derive(Clone)]
 pub struct SessionsWindowState {
     /// The session projection the window renders.
-    pub store: Signal<crate::store::SessionsStore>,
+    pub store: Signal<SessionsStore>,
     pub port: Rc<RefCell<Option<Rc<dyn SessionPort>>>>,
     pub hosts: Signal<Vec<SessionComposerHost>>,
     // Cleanup must not read signals: NSH may dispose their owner first.
@@ -76,15 +77,13 @@ impl SessionsWindowState {
     /// The window owns the connection, so it hands over the handle; turning its
     /// mailbox into the composer's port is this crate's adapter.
     pub fn new(handle: Option<&SessionsHandle>) -> Self {
-        Self::with_port(
-            handle.map(|sessions| Rc::new(sessions.clone()) as Rc<dyn SessionPort>),
-        )
+        Self::with_port(handle.map(|sessions| Rc::new(sessions.clone()) as Rc<dyn SessionPort>))
     }
 
     /// Build around an already-admitted port, for fixtures and scripted peers.
     pub fn with_port(port: Option<Rc<dyn SessionPort>>) -> Self {
         Self {
-            store: signal(crate::store::SessionsStore::default()),
+            store: signal(SessionsStore::default()),
             port: Rc::new(RefCell::new(port)),
             hosts: signal(Vec::new()),
             host_custody: Rc::default(),

@@ -1,9 +1,11 @@
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use octarium_logging::{
-    DiagnosticOptions, DiagnosticScope, EmitOutcome, EventSource, EventSpec, FieldKind, FieldSpec,
-    IdentityKind, Level, LogContext, LoggingOptions, ProcessRole, Profile, Retention, start,
+    DiagnosticOptions, DiagnosticScope, EmitOutcome, EventFields, EventSource, EventSpec,
+    FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger, LoggingOptions, ProcessRole,
+    Profile, Retention, start,
 };
+use serde_json::Value;
 use tracing_subscriber::layer::SubscriberExt as _;
 
 static COMPLETE: EventSpec = EventSpec::new(
@@ -38,10 +40,10 @@ static DEBUG: EventSpec = EventSpec::new(
 // This is a best-effort nonblocking logger. Test callers retry only an explicit
 // not-admitted result so delivery assertions concern an actually queued record.
 fn submit(
-    logger: &octarium_logging::Logger,
+    logger: &Logger,
     spec: &'static EventSpec,
     context: &LogContext,
-    mut fields: impl FnMut(&mut octarium_logging::EventFields),
+    mut fields: impl FnMut(&mut EventFields),
 ) -> u64 {
     for attempt in 1..=100 {
         match logger.emit(spec, context, &mut fields) {
@@ -53,7 +55,7 @@ fn submit(
     panic!("test output queue did not accept within bounded retries");
 }
 
-fn options(root: &std::path::Path) -> LoggingOptions {
+fn options(root: &Path) -> LoggingOptions {
     LoggingOptions::new()
         .with_directory(root)
         .unwrap()
@@ -105,7 +107,7 @@ fn dual_rendering_is_correlated_private_and_ambient_tracing_cannot_spoof_it() {
     assert!(!text.contains("SECRET"));
     assert!(!json.contains("SECRET"));
     assert!(!text.contains('\u{1b}'));
-    let records: Vec<serde_json::Value> = json
+    let records: Vec<Value> = json
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -117,7 +119,7 @@ fn dual_rendering_is_correlated_private_and_ambient_tracing_cannot_spoof_it() {
     assert_eq!(record["context"]["observation"]["event_seq"], 42);
     assert!(text.contains(&format!("record={}", record["record_seq"])));
     assert_eq!(logger.health().invalid_fields(), 3 * attempts);
-    let manifest: serde_json::Value =
+    let manifest: Value =
         serde_json::from_str(&fs::read_to_string(directory.join("run.json")).unwrap()).unwrap();
     assert_eq!(manifest["closed"], true);
     assert_eq!(manifest["finalized"], true);
@@ -159,7 +161,7 @@ fn process_role_is_explicit_and_recorded_for_daemon_owned_runs() {
     let directory = guard.logger().directory().unwrap().to_path_buf();
     guard.shutdown(Duration::from_millis(500));
     let json = fs::read_to_string(directory.join("segment-00000001.jsonl")).unwrap();
-    let records: Vec<serde_json::Value> = json
+    let records: Vec<Value> = json
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();

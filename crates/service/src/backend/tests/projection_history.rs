@@ -1,14 +1,15 @@
 //! Original controller projection cases driven by the composed Backend owner.
+use octarium_agent_protocol::AgentObservation;
+use octarium_api::SessionKey;
+use octarium_domain::{ActivityState, TimelineItem};
+use octarium_pi::{
+    self as pi,
+    process::RuntimeEventKind,
+    protocol::{DecodedRecord, PiEvent},
+};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{
-    domain::ActivityState,
-    pi::{
-        process::RuntimeEventKind,
-        protocol::{DecodedRecord, PiEvent},
-    },
-};
 
 mod ended_history;
 mod entry_appended;
@@ -17,13 +18,13 @@ mod neutral_runtime;
 mod response_lifecycle;
 mod source_fence;
 
-fn attached() -> (Harness, octarium_api::SessionKey, u64) {
+fn attached() -> (Harness, SessionKey, u64) {
     started_for_projection()
 }
 
-fn event(key: &octarium_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
+fn event(key: &SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -42,7 +43,7 @@ fn deliver(h: &mut Harness, events: Vec<RuntimeEvent>) {
 }
 
 fn response(
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     generation: u64,
     request: &str,
     command: &str,
@@ -58,10 +59,10 @@ fn response(
         raw["error"] = error.into();
     }
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
     }
 }
 
@@ -70,7 +71,7 @@ fn history(entries: Value, leaf: &str) -> Value {
 }
 
 /// Complete the real issued state read so canonical attachment issues history.
-fn startup_history(h: &mut Harness, key: &octarium_api::SessionKey, generation: u64) -> String {
+fn startup_history(h: &mut Harness, key: &SessionKey, generation: u64) -> String {
     let state = h.issued("get_state");
     deliver(
         h,
@@ -89,12 +90,10 @@ fn startup_history(h: &mut Harness, key: &octarium_api::SessionKey, generation: 
 
 /// No Prompt or synthetic attachment: execute the registered startup job and
 /// claim its original completion before reading the real generation.
-fn started_for_projection() -> (Harness, octarium_api::SessionKey, u64) {
+fn started_for_projection() -> (Harness, SessionKey, u64) {
     started_for_projection_with_file(None)
 }
-fn started_for_projection_with_file(
-    file: Option<&str>,
-) -> (Harness, octarium_api::SessionKey, u64) {
+fn started_for_projection_with_file(file: Option<&str>) -> (Harness, SessionKey, u64) {
     let mut h = harness();
     h.trace.lock().unwrap().native_file = file.map(Into::into);
     let key = h.session_key("session-1");
@@ -121,13 +120,13 @@ fn started_for_projection_with_file(
     (h, key, generation)
 }
 
-fn resource_diagnostics(h: &Harness, key: &octarium_api::SessionKey) -> Vec<String> {
+fn resource_diagnostics(h: &Harness, key: &SessionKey) -> Vec<String> {
     h.worker.state.sessions.sessions[&key.session]
         .conversation()
         .timeline
         .iter()
         .filter_map(|item| match item {
-            crate::domain::TimelineItem::Diagnostic { message, .. } => Some(message.clone()),
+            TimelineItem::Diagnostic { message, .. } => Some(message.clone()),
             _ => None,
         })
         .collect()
@@ -143,7 +142,7 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             &key,
             runtime_generation,
             PiEvent::MessageEnd {
-                message: crate::pi::protocol::normalize_message(
+                message: pi::protocol::normalize_message(
                     json!({"role":"user","content":"first prompt"}),
                 ),
             },
@@ -170,8 +169,7 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             .runtime
             .send_command(
                 &id,
-                crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"}))
-                    .unwrap(),
+                pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
             )
             .unwrap();
         let mut data = json!({"sessionId":id.0});
@@ -191,8 +189,8 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             )],
         );
         let expected = match value {
-            Some(serde_json::Value::String(ref s)) if s == "Saved" => "Saved",
-            Some(serde_json::Value::Number(_)) => "Previous",
+            Some(Value::String(ref s)) if s == "Saved" => "Saved",
+            Some(Value::Number(_)) => "Previous",
             _ => "first prompt",
         };
         assert_eq!(
@@ -226,7 +224,7 @@ fn a_response_id_is_correlated_with_the_command_that_was_actually_sent() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .expect("sent");
     // The payload claims `get_entries`, but this id belongs to `get_state`.
@@ -297,7 +295,7 @@ fn get_state_updates_the_session_name_and_file() {
     );
     assert_eq!(
         resource.runtime_state().clone(),
-        crate::domain::RuntimeState::Starting
+        octarium_domain::RuntimeState::Starting
     );
 }
 
@@ -311,7 +309,7 @@ fn a_direct_bash_result_updates_its_activity() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
+            pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .expect("sent");
@@ -395,7 +393,7 @@ fn duplicate_bash_response_cannot_rewrite_the_completed_activity() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
+            pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .unwrap();
@@ -578,10 +576,8 @@ fn get_entries_projects_full_then_incremental_history_and_applies_the_session_na
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(
-                json!({"type":"get_entries","since":"e2"}),
-            )
-            .unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries","since":"e2"}))
+                .unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -636,7 +632,7 @@ fn non_cursor_get_entries_failure_keeps_history_without_replay() {
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");

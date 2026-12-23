@@ -1,6 +1,8 @@
 //! One bounded original-operation receipt, retained until its source consumes it.
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
+use super::pointer::Settlement;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OperationId {
     pub mount: u64,
@@ -19,7 +21,7 @@ pub type AppliedResult = Receiver<Applied>;
 pub(super) struct Completion {
     id: OperationId,
     sender: Option<Sender<Applied>>,
-    pointer: Option<super::pointer::Settlement>,
+    pointer: Option<Settlement>,
 }
 
 impl Completion {
@@ -35,7 +37,7 @@ impl Completion {
         )
     }
 
-    pub(super) fn with_pointer(mut self, pointer: super::pointer::Settlement) -> Self {
+    pub(super) fn with_pointer(mut self, pointer: Settlement) -> Self {
         self.pointer = Some(pointer);
         self
     }

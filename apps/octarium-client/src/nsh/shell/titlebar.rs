@@ -1,20 +1,27 @@
 //! Shell titlebar chrome and platform window titlebar attributes.
 
+use std::rc::Rc;
+
+use nsh_base::{ButtonElement, MenuEvent};
 use nsh_core::{
     desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
     element::desktop,
     overlay::{Align, Placement},
     prelude::*,
 };
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::connection_dot,
-    design::motion,
+    button::{ButtonSize, ButtonTone},
+    design::{breakpoint::MOBILE_SHORT_HEIGHT, motion},
     menu::{fit_menu_body, fit_menu_popup_style},
     occlusion::Popup,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
+use octarium_ui_settings::surface::SETTINGS_KIND;
 use octarium_ui_surface::{frame::add_menu_rows_with_placement, plugin::PlacementHint};
+use octarium_ui_workspace::hosts::HostConnectionPhase;
 
 use super::ShellState;
 use crate::nsh::app::{Locale, tr};
@@ -39,6 +46,18 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
     attributes
 }
 
+pub(in crate::nsh) fn titlebar_height(compact: bool, height: f32, keyboard_visible: bool) -> f32 {
+    if !compact {
+        dimension::WINDOW_HEADER
+    } else if height <= MOBILE_SHORT_HEIGHT {
+        dimension::MOBILE_HEADER_SHORT
+    } else if keyboard_visible {
+        dimension::MOBILE_HEADER_TYPING
+    } else {
+        dimension::MOBILE_HEADER
+    }
+}
+
 pub(in crate::nsh) fn titlebar(
     state: &ShellState,
     copy: Locale,
@@ -46,8 +65,8 @@ pub(in crate::nsh) fn titlebar(
     host_pill: impl Fn() -> AnyElement + 'static,
     rename_status: impl Fn() -> AnyElement + 'static,
 ) -> View {
-    let host_pill = std::rc::Rc::new(host_pill);
-    let rename_status = std::rc::Rc::new(rename_status);
+    let host_pill = Rc::new(host_pill);
+    let rename_status = Rc::new(rename_status);
     let compact = state.compact;
     let keyboard_visible = state.keyboard_visible;
     let height = state.height;
@@ -69,6 +88,8 @@ pub(in crate::nsh) fn titlebar(
     let back = state.clone();
     let page = computed(move || back.read(|s| s.main_page().map(|k| k.resource.kind)));
     let showing_page = computed(move || page.get().is_some());
+    let is_settings = computed(move || page.get() == Some(SETTINGS_KIND));
+    let settings_back = state.clone();
     let strip_state = state.clone();
     let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
     let sidebar_trigger = element_ref();
@@ -115,9 +136,9 @@ pub(in crate::nsh) fn titlebar(
                                             tr(
                                                 copy,
                                                 if visible.get() {
-                                                    T::ShellHideSidebar
+                                                    MessageId::ShellHideSidebar
                                                 } else {
-                                                    T::ShellShowSidebar
+                                                    MessageId::ShellShowSidebar
                                                 },
                                             )
                                             .into(),
@@ -138,8 +159,47 @@ pub(in crate::nsh) fn titlebar(
                                 .window_drag(false)
                                 .flex_shrink(1.0)
                                 .min_w(px(0.0))
+                                .style_when(move || showing_page.get(), |s| s.hidden())
                                 .child(host_pill()),
-                        ),
+                        )
+                        .child(when(move || is_settings.get(), {
+                            let settings_back = settings_back.clone();
+                            move || {
+                                let settings_back = settings_back.clone();
+                                view()
+                                    .flex_row()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(space::XS))
+                                    .child(when(move || !visible.get(), {
+                                        let settings_back = settings_back.clone();
+                                        move || {
+                                            let settings_back = settings_back.clone();
+                                            view().window_drag(false).flex_none().child(
+                                                ui_kit::button::labeled_button(
+                                                    ButtonTone::Ghost,
+                                                    ButtonSize::Compact,
+                                                    "chevron-left",
+                                                )
+                                                .accessibility_label(move || {
+                                                    Some(tr(copy, MessageId::ShellBack).into())
+                                                })
+                                                .on_press(move || settings_back.close_page())
+                                                .child(text(move || {
+                                                    tr(copy, MessageId::ShellBack)
+                                                })),
+                                            )
+                                        }
+                                    }))
+                                    .child(
+                                        text(move || tr(copy, MessageId::SettingsTitle))
+                                            .modern_type(typography::SETTINGS_NOTE)
+                                            .font_weight(weight::EMPHASIS)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .style_when(move || visible.get(), |s| s.hidden()),
+                                    )
+                            }
+                        })),
                 )
                 .child(
                     view()
@@ -162,14 +222,14 @@ pub(in crate::nsh) fn titlebar(
                         .pl(px(space::SM))
                         .pr(px(dimension::TITLE_ACTION_INSET))
                         .child(view().window_drag(false).flex_none().child(rename_status()))
-                        .child(when(move || showing_page.get(), {
+                        .child(when(move || showing_page.get() && !is_settings.get(), {
                             let inspect = inspect.clone();
                             move || {
                                 let inspect = inspect.clone();
                                 view().window_drag(false).flex_none().child(
                                     style::glass_icon("chevron-left")
                                         .accessibility_label(move || {
-                                            Some(tr(copy, T::ShellBack).into())
+                                            Some(tr(copy, MessageId::ShellBack).into())
                                         })
                                         .on_press(move || inspect.close_page()),
                                 )
@@ -199,9 +259,9 @@ pub(in crate::nsh) fn titlebar(
                                                 tr(
                                                     copy,
                                                     if drawer_visible.get() {
-                                                        T::ShellHideInspector
+                                                        MessageId::ShellHideInspector
                                                     } else {
-                                                        T::ShellShowInspector
+                                                        MessageId::ShellShowInspector
                                                     },
                                                 )
                                                 .into(),
@@ -242,19 +302,20 @@ pub(in crate::nsh) fn titlebar(
 
     view()
         .test_id("shell-titlebar")
+        .absolute()
+        .top(move || safe_area().top)
+        .left(move || safe_area().left)
+        .right(move || safe_area().right)
+        .z_index(2)
         .flex_row()
         .flex_none()
         .items_center()
         .h(move || {
-            px(if !compact.get() {
-                dimension::WINDOW_HEADER
-            } else if height.get() <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
-                dimension::MOBILE_HEADER_SHORT
-            } else if keyboard_visible.get() {
-                dimension::MOBILE_HEADER_TYPING
-            } else {
-                dimension::MOBILE_HEADER
-            })
+            px(titlebar_height(
+                compact.get(),
+                height.get(),
+                keyboard_visible.get(),
+            ))
         })
         .window_drag(move || !compact.get())
         .child(view().hidden().child(launcher))
@@ -274,7 +335,7 @@ fn mobile_header_bar(
     state: &ShellState,
     copy: Locale,
     showing_page: Memo<bool>,
-    has_selected_workspace: Memo<bool>,
+    _has_selected_workspace: Memo<bool>,
     drawer_visible: Memo<bool>,
 ) -> View {
     let overlay = state.overlay;
@@ -302,13 +363,11 @@ fn mobile_header_bar(
                     connected_host().unwrap_or_default()
                 } else {
                     match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                        octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                            tr(copy, T::ShellReconnecting)
+                        HostConnectionPhase::Reconnecting => tr(copy, MessageId::ShellReconnecting),
+                        HostConnectionPhase::Connecting => {
+                            tr(copy, MessageId::NavigatorHostConnecting)
                         }
-                        octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                            tr(copy, T::NavigatorHostConnecting)
-                        }
-                        _ => tr(copy, T::ShellNotConnected),
+                        _ => tr(copy, MessageId::ShellNotConnected),
                     }
                 };
                 return MobileHeaderInfo {
@@ -324,13 +383,9 @@ fn mobile_header_bar(
                 .unwrap_or_else(|| key.workspace.as_str().to_owned());
             let subtitle = if !connected {
                 match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                        tr(copy, T::ShellReconnecting)
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                        tr(copy, T::NavigatorHostConnecting)
-                    }
-                    _ => tr(copy, T::ShellNotConnected),
+                    HostConnectionPhase::Reconnecting => tr(copy, MessageId::ShellReconnecting),
+                    HostConnectionPhase::Connecting => tr(copy, MessageId::NavigatorHostConnecting),
+                    _ => tr(copy, MessageId::ShellNotConnected),
                 }
             } else {
                 let mut meta = Vec::new();
@@ -375,236 +430,204 @@ fn mobile_header_bar(
         })
     });
     let switch_state = state.clone();
-    let search_state = state.clone();
+    let title_state = state.clone();
     let tools_state = state.clone();
-    let workspace_trigger = nsh_base::button()
-        .test_id("mobile-workspace-trigger")
-        .flex_row()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(dimension::MOBILE_TOUCH))
-        .items_center()
-        .gap(px(0.0))
-        .pl(px(0.0))
-        .pr(px(space::SM))
-        .rounded(px(shape::CONTROL))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .active(|s| {
-            s.bg(style::line_border())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(|s| s.opacity(1.0))
-        .disabled(move || blocked.get())
-        .accessibility_label(move || {
-            Some(
-                tr(
-                    copy,
-                    if showing_page.get() {
-                        T::ShellBack
-                    } else if overlay.get() {
-                        T::ShellHideSidebar
-                    } else {
-                        T::ShellShowSidebar
-                    },
+    let workspace_trigger = style::press_feedback(
+        nsh_base::button()
+            .test_id("mobile-workspace-trigger")
+            .flex_row()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(dimension::MOBILE_TOUCH))
+            .items_center()
+            .gap(px(0.0))
+            .pl(px(0.0))
+            .pr(px(space::SM))
+            .rounded(px(shape::MOBILE_ROW))
+            .border_curve(BorderCurve::Continuous)
+            .text_color(style::color(ColorRole::Muted))
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .active(|s| {
+                s.bg(style::line_border())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .focus_visible(|s| {
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .accessibility_label(move || {
+                Some(
+                    tr(
+                        copy,
+                        if showing_page.get() {
+                            MessageId::ShellBack
+                        } else {
+                            MessageId::ShellShowSidebar
+                        },
+                    )
+                    .into(),
                 )
-                .into(),
-            )
-        })
-        .on_press(move || {
-            if switch_state.blocked() {
-                return;
-            }
-            if showing_page.get_untracked() {
-                switch_state.close_page();
-            } else {
-                switch_state.toggle_sidebar();
-            }
-        })
-        .child(
-            view()
-                .flex_none()
-                .w(px(dimension::MOBILE_TOUCH))
-                .h(px(dimension::MOBILE_TOUCH))
-                .items_center()
-                .justify_center()
-                .child(dynamic(move || {
-                    let is_back = showing_page.get() || overlay.get();
-                    let icon_name = if showing_page.get() {
-                        "chevron-left"
-                    } else if overlay.get() {
-                        "arrow-left"
-                    } else {
-                        "panel-left-open"
-                    };
-                    style::icon(icon_name)
-                        .size(px(dimension::MOBILE_HEADER_ICON))
-                        .flex_none()
-                        .style_when(
-                            move || is_back,
-                            |s| s.text_color(style::color(ColorRole::Text)),
-                        )
-                        .accessibility_elements_hidden(true)
-                })),
-        )
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .items_start()
-                .justify_center()
-                .gap(px(space::XXS))
-                .child(
-                    view()
-                        .test_id("mobile-header-title")
-                        .w_full()
-                        .min_w(px(0.0))
-                        .child(
-                            text(move || {
-                                if showing_page.get() {
-                                    tr(copy, T::SettingsTitle)
-                                } else {
-                                    header_info.with(|info| info.title.clone())
-                                }
-                            })
-                            .w_full()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .modern_type(typography::MOBILE_BAR_TITLE)
-                            .font_weight(weight::STRONG)
-                            .text_color(style::color(ColorRole::Text)),
-                        ),
-                )
-                .child(when(
-                    move || {
-                        !showing_page.get() && !header_info.with(|info| info.subtitle.is_empty())
-                    },
-                    move || {
-                        view()
-                            .test_id("mobile-header-subtitle")
-                            .flex_row()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .items_center()
-                            .gap(px(dimension::SIDEBAR_STATUS_GAP))
-                            .child(connection_dot(move || {
-                                header_info.with(|info| info.connected)
-                            }))
-                            .child(
-                                text(move || header_info.with(|info| info.subtitle.clone()))
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .modern_type(typography::MOBILE_BAR_SUBTITLE)
-                                    .text_color(style::color(ColorRole::Muted)),
+            })
+            .on_press(move || {
+                if switch_state.blocked() {
+                    return;
+                }
+                if showing_page.get_untracked() {
+                    switch_state.close_page();
+                } else {
+                    switch_state.toggle_sidebar();
+                }
+            })
+            .child(
+                view()
+                    .flex_none()
+                    .w(px(style::mobile_touch_target()))
+                    .h(px(style::mobile_touch_target()))
+                    .items_center()
+                    .justify_center()
+                    .child(dynamic(move || {
+                        let is_back = showing_page.get();
+                        let icon_name = if showing_page.get() {
+                            "chevron-left"
+                        } else {
+                            "panel-left-open"
+                        };
+                        style::icon(icon_name)
+                            .size(px(dimension::MOBILE_HEADER_ICON))
+                            .flex_none()
+                            .style_when(
+                                move || is_back,
+                                |s| s.text_color(style::color(ColorRole::Text)),
                             )
-                    },
-                )),
-        );
-
-    let search_button = nsh_base::button()
-        .test_id("mobile-search-button")
-        .flex_none()
-        .w(px(dimension::MOBILE_TOUCH))
-        .h(px(dimension::MOBILE_TOUCH))
-        .items_center()
-        .justify_center()
-        .rounded(px(shape::CONTROL))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .active(|s| s.bg(style::line_border()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(|s| s.opacity(1.0))
-        .disabled(move || blocked.get())
-        .accessibility_label(move || Some(tr(copy, T::NavigatorSearchPlaceholder).into()))
-        .style_when(
-            move || showing_page.get() || overlay.get() || !header_info.with(|info| info.connected),
-            |s| s.hidden(),
-        )
-        .on_press(move || {
-            if search_state.blocked() {
-                return;
-            }
-            if !search_state.overlay.get_untracked() {
-                search_state.toggle_sidebar();
-            }
-            search_state
-                .sidebar_search_focus_seq
-                .update(|seq| *seq = seq.wrapping_add(1));
-        })
-        .child(
-            style::icon("search")
-                .size(px(dimension::MOBILE_HEADER_ICON))
-                .accessibility_elements_hidden(true),
-        );
-
-    let tools_button = nsh_base::button()
-        .test_id("mobile-tools-button")
-        .flex_none()
-        .w(px(dimension::MOBILE_TOUCH))
-        .h(px(dimension::MOBILE_TOUCH))
-        .items_center()
-        .justify_center()
-        .rounded(px(shape::CONTROL))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .active(|s| s.bg(style::line_border()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(|s| s.opacity(1.0))
-        .disabled(move || blocked.get())
-        .selected(move || drawer_visible.get())
-        .selected_style(|s| {
-            s.bg(style::color(ColorRole::SelectedRow))
-                .text_color(style::color(ColorRole::Text))
-        })
-        .accessibility_label(move || {
-            Some(
-                tr(
-                    copy,
-                    if drawer_visible.get() {
-                        T::ShellHideInspector
-                    } else {
-                        T::ShellShowInspector
-                    },
-                )
-                .into(),
+                            .accessibility_elements_hidden(true)
+                    })),
             )
-        })
-        .style_when(move || showing_page.get() || overlay.get(), |s| s.hidden())
-        .on_press(move || tools_state.toggle_drawer())
-        .child(
-            style::icon("panel-right-open")
-                .size(px(dimension::MOBILE_HEADER_ICON))
-                .accessibility_elements_hidden(true),
-        );
+            .child(
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .items_start()
+                    .justify_center()
+                    .gap(px(space::XXS))
+                    .style_when(style::is_touch_layout, |s| s.gap(px(3.0)))
+                    .child(
+                        view()
+                            .test_id("mobile-header-title")
+                            .w_full()
+                            .min_w(px(0.0))
+                            .child(
+                                text(move || {
+                                    if showing_page.get() {
+                                        tr(copy, MessageId::SettingsTitle)
+                                    } else if !overlay.get()
+                                        && header_info.with(|info| info.has_workspace)
+                                    {
+                                        title_state
+                                            .read(|s| s.active_tab_title_memo())
+                                            .map(|(memo, fallback)| {
+                                                memo.map_or(fallback, |m| m.get())
+                                            })
+                                            .unwrap_or_else(|| {
+                                                header_info.with(|info| info.title.clone())
+                                            })
+                                    } else {
+                                        header_info.with(|info| info.title.clone())
+                                    }
+                                })
+                                .w_full()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .modern_type(typography::MOBILE_BAR_TITLE)
+                                .font_weight(weight::STRONG)
+                                .text_color(style::color(ColorRole::Text)),
+                            ),
+                    )
+                    .child(when(
+                        move || {
+                            !showing_page.get()
+                                && !header_info.with(|info| info.subtitle.is_empty())
+                        },
+                        move || {
+                            view()
+                                .test_id("mobile-header-subtitle")
+                                .flex_row()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .items_center()
+                                .gap(px(dimension::SIDEBAR_STATUS_GAP))
+                                .child(connection_dot(move || {
+                                    header_info.with(|info| info.connected)
+                                }))
+                                .child(
+                                    text(move || header_info.with(|info| info.subtitle.clone()))
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .modern_type(typography::MOBILE_BAR_SUBTITLE)
+                                        .text_color(style::color(ColorRole::Muted)),
+                                )
+                        },
+                    )),
+            ),
+        motion::ROW_PRESS_SCALE,
+    );
 
-    let add_button = view()
+    let tab_controls = view()
+        .flex_row()
         .flex_none()
+        .items_center()
         .style_when(
-            move || showing_page.get() || overlay.get() || !has_selected_workspace.get(),
+            move || {
+                showing_page.get()
+                    || overlay.get()
+                    || !header_info.with(|info| info.connected && info.has_workspace)
+            },
             |s| s.hidden(),
         )
-        .child(mobile_add_menu(copy, state));
+        .child(state.mobile_tab_controls());
+
+    let tools_button = style::press_feedback(
+        nsh_base::button()
+            .test_id("mobile-tools-button")
+            .flex_none()
+            .w(px(style::mobile_touch_target()))
+            .h(px(style::mobile_touch_target()))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_color(style::color(ColorRole::Muted))
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .active(|s| s.bg(style::line_border()))
+            .focus_visible(|s| {
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .selected(move || drawer_visible.get())
+            .selected_style(|s| {
+                s.bg(style::color(ColorRole::SelectedRow))
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .accessibility_label(move || Some(tr(copy, MessageId::ShellShowInspector).into()))
+            .style_when(move || showing_page.get() || overlay.get(), |s| s.hidden())
+            .on_press(move || tools_state.toggle_drawer())
+            .child(
+                style::icon("panel-right-open")
+                    .size(px(dimension::MOBILE_HEADER_ICON))
+                    .accessibility_elements_hidden(true),
+            ),
+        motion::ICON_PRESS_SCALE,
+    );
 
     view()
         .test_id("mobile-header-bar")
@@ -613,99 +636,53 @@ fn mobile_header_bar(
         .min_w(px(0.0))
         .h_full()
         .items_center()
-        .px(px(dimension::MOBILE_INSET_X))
-        .gap(px(0.0))
+        .px(px(space::SM))
+        .gap(px(space::XXS))
         .child(workspace_trigger)
-        .child(search_button)
+        .child(tab_controls)
         .child(tools_button)
-        .child(add_button)
 }
 
 fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
     let has_entries =
         state.read(|s| !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty());
-    let trigger = nsh_base::button()
-        .test_id("titlebar-add-menu")
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(px(dimension::TOP_ADD_BUTTON_HEIGHT))
-        .px(px(space::SM + 2.0))
-        .gap(px(space::XS))
-        .rounded(px(shape::TAB))
-        .bg(style::color(ColorRole::Accent))
-        .text_color(style::color(ColorRole::OnAccent))
-        .hover(|s| s.opacity(0.92))
-        .active(|s| s.opacity(0.84))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(move |s| {
-            s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
-        })
-        .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
-        .style_when(
-            || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-        )
-        .child(
-            style::icon("plus")
-                .size(px(dimension::FILE_TREE_ICON))
-                .text_color(style::color(ColorRole::OnAccent))
-                .flex_none(),
-        )
-        .child(
-            text(move || tr(copy, T::WorkspaceAddTitle))
-                .modern_type(typography::SECONDARY)
-                .font_weight(weight::MEDIUM)
-                .text_color(style::color(ColorRole::OnAccent)),
-        );
-    add_menu_with_trigger(copy, state, has_entries, trigger)
-}
-
-fn mobile_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
-    let has_entries =
-        state.read(|s| !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty());
-    let trigger = nsh_base::button()
-        .test_id("mobile-add-button")
-        .flex_none()
-        .w(px(dimension::MOBILE_TOUCH))
-        .h(px(dimension::MOBILE_TOUCH))
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(move |s| {
-            s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
-        })
-        .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
-        .active(|s| s.opacity(0.84))
-        .style_when(
-            || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-        )
-        .child(
-            view()
-                .w(px(dimension::MOBILE_ADD_CIRCLE))
-                .h(px(dimension::MOBILE_ADD_CIRCLE))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(style::color(ColorRole::Accent))
-                .shadow(style::selected_row_shadows())
-                .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
-                .child(
-                    style::icon("plus")
-                        .size(px(dimension::ICON))
-                        .text_color(style::color(ColorRole::OnAccent))
-                        .accessibility_elements_hidden(true),
-                ),
-        );
+    let trigger = style::press_feedback(
+        nsh_base::button()
+            .test_id("titlebar-add-menu")
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(dimension::TOP_ADD_BUTTON_HEIGHT))
+            .px(px(space::SM + 2.0))
+            .gap(px(space::XS))
+            .rounded(px(shape::TAB))
+            .bg(style::color(ColorRole::Accent))
+            .text_color(style::color(ColorRole::OnAccent))
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.opacity(0.84))
+            .focus_visible(|s| {
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .disabled_style(move |s| {
+                s.opacity(move || ui_kit::style::availability_opacity(!has_entries, 1.0))
+            })
+            .accessibility_label(move || Some(tr(copy, MessageId::ShellAddTab).into()))
+            .child(
+                style::icon("plus")
+                    .size(px(dimension::FILE_TREE_ICON))
+                    .text_color(style::color(ColorRole::OnAccent))
+                    .flex_none(),
+            )
+            .child(
+                text(move || tr(copy, MessageId::WorkspaceAddTitle))
+                    .modern_type(typography::SECONDARY)
+                    .font_weight(weight::MEDIUM)
+                    .text_color(style::color(ColorRole::OnAccent)),
+            ),
+        motion::PRESS_SCALE,
+    );
     add_menu_with_trigger(copy, state, has_entries, trigger)
 }
 
@@ -713,7 +690,7 @@ fn add_menu_with_trigger(
     copy: Locale,
     state: &ShellState,
     has_entries: bool,
-    trigger: nsh_base::ButtonElement,
+    trigger: ButtonElement,
 ) -> AnyElement {
     let add_popup = Popup::new();
     let add_open = signal(false);
@@ -730,8 +707,8 @@ fn add_menu_with_trigger(
     add_popup
         .menu()
         .open(move || Some(add_open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 let next = *next && !blocked.get_untracked() && has_entries;
                 if next && !add_open.get_untracked() {
                     add_opening.update(|n| *n = n.wrapping_add(1));
@@ -755,9 +732,7 @@ fn add_menu_with_trigger(
         .trigger(
             trigger
                 .disabled_style(move |s| {
-                    s.opacity(move || {
-                        octarium_ui_kit::style::availability_opacity(!has_entries, 1.0)
-                    })
+                    s.opacity(move || ui_kit::style::availability_opacity(!has_entries, 1.0))
                 })
                 .disabled(move || blocked.get() || !has_entries),
         )

@@ -1,5 +1,6 @@
-use super::SessionComposerHost;
 use nsh_core::prelude::*;
+
+use super::SessionComposerHost;
 
 /// Key composer rows by exact opening identity and dispose their owner with the mount.
 pub fn retained_composers<E: IntoElement + 'static>(

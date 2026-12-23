@@ -1,24 +1,29 @@
 //! Supervised PTY backend delegating physical process ownership to the L0
 //! `process-supervisor` `supervisor.v2` container socket.
 use std::{
+    panic::AssertUnwindSafe,
     path::PathBuf,
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::Ordering,
-    },
+    sync::{Arc, Condvar, Mutex, atomic::Ordering},
+    thread::Builder,
     time::Duration,
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_protocol::InputResult;
 use octarium_sync::PoisonExt;
+use octarium_terminal_agents::{PreparedAgent, ShellIntegration};
 use octarium_wire::pty::{WireProgramStatus, WirePtyAgent, WirePtySize, WirePtyStatus};
 use process_supervisor::container::{
     client::{AttachedEvent, AttachedStream, ContainerClient},
     protocol::{Mode, ProcSummary},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, oneshot, watch},
+    time::MissedTickBehavior,
+};
 
 use super::{
     AgentLaunch, Input, LaunchSpec, Outcome, Terminal, Worker, finish, foreground, live_osc,
@@ -64,8 +69,8 @@ struct DriverContext {
     root: PathBuf,
     size: WirePtySize,
     resume: Option<resume_osc::Token>,
-    prepared: Option<octarium_terminal_agents::PreparedAgent>,
-    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    prepared: Option<PreparedAgent>,
+    integration: Option<ShellIntegration>,
     foreground_observer: Option<foreground::Observer>,
     shell_dir: Option<PathBuf>,
     shell_token: Option<String>,
@@ -140,10 +145,10 @@ impl DriverContext {
 
     fn cleanup_runtime_dirs(&self) {
         if let Some(dir) = &self.shell_dir {
-            octarium_terminal_agents::ShellIntegration::cleanup_dir(dir);
+            ShellIntegration::cleanup_dir(dir);
         }
         if let Some(dir) = &self.hook_dir {
-            octarium_terminal_agents::PreparedAgent::cleanup_hook_dir(dir);
+            PreparedAgent::cleanup_hook_dir(dir);
         }
     }
 }
@@ -159,7 +164,10 @@ pub(super) fn spawn_worker(
     agent: AgentLaunch,
 ) -> Worker {
     spawn_supervised_task(owned, move |task_owned| async move {
-        spawn_and_drive(task_owned, client, proc_id, root, size, receive, close_rx, agent).await
+        spawn_and_drive(
+            task_owned, client, proc_id, root, size, receive, close_rx, agent,
+        )
+        .await
     })
 }
 
@@ -213,14 +221,14 @@ where
         publish.outcome = Some(Outcome::Result(outcome));
     };
 
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+    if let Ok(handle) = Handle::try_current() {
         let handle = handle.spawn(runner);
         return Worker::Task { handle, done };
     }
-    let handle = std::thread::Builder::new()
+    let handle = Builder::new()
         .name("daemon-pty-sup".into())
         .spawn(move || {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 super::fallback_runtime().block_on(runner);
             }));
         })
@@ -345,9 +353,9 @@ async fn spawn_and_drive(
     terminal.output.lock_or_recover().status = WirePtyStatus::Running;
     terminal.output_changed();
     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-        reporter.observe(Observation::Started);
+        reporter.observe(TerminalAgentObservation::Started);
         if ctx.prepared.as_ref().is_some_and(|p| !p.supported()) {
-            reporter.observe(Observation::Unsupported);
+            reporter.observe(TerminalAgentObservation::Unsupported);
         }
     }
 
@@ -381,21 +389,21 @@ async fn adopt_and_drive(
     terminal.output_changed();
 
     let integration = match (&checkpoint.shell_dir, &checkpoint.shell_token) {
-        (Some(dir), Some(token)) => {
-            octarium_terminal_agents::ShellIntegration::reattach(dir.clone(), token.clone()).ok()
-        }
+        (Some(dir), Some(token)) => ShellIntegration::reattach(dir.clone(), token.clone()).ok(),
         _ => None,
     };
-    let prepared = match (&checkpoint.hook_dir, &checkpoint.hook_token, &checkpoint.launch) {
-        (Some(dir), Some(token), Some(launch)) => {
-            octarium_terminal_agents::PreparedAgent::reattach_receiver(
-                launch.kind.into(),
-                dir.clone(),
-                token.clone(),
-                checkpoint.hook_program_activity,
-            )
-            .ok()
-        }
+    let prepared = match (
+        &checkpoint.hook_dir,
+        &checkpoint.hook_token,
+        &checkpoint.launch,
+    ) {
+        (Some(dir), Some(token), Some(launch)) => PreparedAgent::reattach_receiver(
+            launch.kind.into(),
+            dir.clone(),
+            token.clone(),
+            checkpoint.hook_program_activity,
+        )
+        .ok(),
         _ => None,
     };
     let resume = checkpoint
@@ -407,7 +415,9 @@ async fn adopt_and_drive(
         Ok(attached) => attached,
         Err(error) => {
             let _ = ready_tx.send(());
-            return Err(anyhow::anyhow!("supervisor adopt proc_attach failed: {error}"));
+            return Err(anyhow::anyhow!(
+                "supervisor adopt proc_attach failed: {error}"
+            ));
         }
     };
 
@@ -457,10 +467,10 @@ async fn drive_stream(
     mut ready_tx: Option<oneshot::Sender<()>>,
     drain_target: Option<u64>,
 ) -> anyhow::Result<u32> {
-    let request_kind = terminal.launch.as_ref().map_or(
-        octarium_domain::workspace::TerminalAgentKind::Pi,
-        |launch| launch.kind.into(),
-    );
+    let request_kind = terminal
+        .launch
+        .as_ref()
+        .map_or(TerminalAgentKind::Pi, |launch| launch.kind.into());
     let mut observer_failed = false;
     let mut live_osc = live_osc::LiveOsc::default();
     let mut published = Vec::new();
@@ -469,16 +479,16 @@ async fn drive_stream(
     let mut tried_locator = None;
     let mut persisted_locator = None;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     loop {
         if !observer_failed && let Some(prepared) = &mut ctx.prepared {
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.drain())) {
+            match std::panic::catch_unwind(AssertUnwindSafe(|| prepared.drain())) {
                 Ok(events) => {
                     let reporter = terminal.agent.lock_or_recover().clone();
                     if let Some(reporter) = reporter {
                         for event in events {
-                            if matches!(event, Observation::StartFailed) {
+                            if matches!(event, TerminalAgentObservation::StartFailed) {
                                 terminal.close();
                             }
                             reporter.observe(event);
@@ -489,7 +499,7 @@ async fn drive_stream(
                     observer_failed = true;
                     terminal.close();
                     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-                        reporter.observe(Observation::StartFailed);
+                        reporter.observe(TerminalAgentObservation::StartFailed);
                     }
                 }
             }
@@ -511,8 +521,8 @@ async fn drive_stream(
                 resume_update = None;
             }
             if let Some(update) = resume_update.take() {
-                let needs_locator = update.selection.is_some()
-                    && request_kind == octarium_domain::workspace::TerminalAgentKind::Pi;
+                let needs_locator =
+                    update.selection.is_some() && request_kind == TerminalAgentKind::Pi;
                 if needs_locator && (locator.is_none() || locator == tried_locator) {
                     resume_update = Some(update);
                 } else {
@@ -582,10 +592,20 @@ async fn drive_stream(
             return Ok(u32::try_from(code).unwrap_or(0));
         }
 
+        if !terminal.closing.load(Ordering::Acquire)
+            && !terminal.handoff.load(Ordering::Acquire)
+            && let Some(size) = terminal.take_pending_resize()
+        {
+            ctx.size = size;
+            let _ = stream
+                .resize(size.rows, size.columns, size.pixel_width, size.pixel_height)
+                .await;
+        }
         tokio::select! {
             _ = close_rx.changed() => {
                 // Loop top handles handoff vs explicit close.
             }
+            () = terminal.resize_notify.notified(), if !terminal.closing.load(Ordering::Acquire) && !terminal.handoff.load(Ordering::Acquire) => {}
             input = receive.recv() => {
                 match input {
                     Some(Input::Write(write)) => {
@@ -601,12 +621,6 @@ async fn drive_stream(
                             }
                         }
                     }
-                    Some(Input::Resize(size)) => {
-                        ctx.size = size;
-                        let _ = stream
-                            .resize(size.rows, size.columns, size.pixel_width, size.pixel_height)
-                            .await;
-                    }
                     None => {
                         terminal.close();
                     }
@@ -618,6 +632,7 @@ async fn drive_stream(
                         ctx.raw_cursor = next;
                         let mut status_replies = Vec::new();
                         published.clear();
+                        let mut title_update = None;
                         {
                             let mut output = terminal.output.lock_or_recover();
                             if gap {
@@ -640,6 +655,16 @@ async fn drive_stream(
                                 live_osc::Event::Reset => {
                                     output.programs.reset();
                                 }
+                                live_osc::Event::WindowTitle(body) => {
+                                    let decoded = String::from_utf8_lossy(body);
+                                    let title = super::replay::sanitize_title(&decoded);
+                                    if !title.is_empty()
+                                        && output.last_title.as_deref() != Some(title.as_str())
+                                    {
+                                        output.last_title = Some(title.clone());
+                                        title_update = Some(title);
+                                    }
+                                }
                                 live_osc::Event::ResumeReport(body) => {
                                     if !terminal.closing.load(Ordering::Acquire)
                                         && !terminal.handoff.load(Ordering::Acquire)
@@ -659,6 +684,14 @@ async fn drive_stream(
                                 }
                             });
                             output.append(&published);
+                        }
+                        if let Some(title) = title_update
+                            && let Some(surface) = &terminal.surface
+                            && let Some(raw_id) = &terminal.identity
+                            && let Ok(term_id) =
+                                octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+                        {
+                            surface.on_terminal_title(&terminal.workspace, &term_id, title);
                         }
                         for reply in status_replies {
                             let _ = stream.write(&reply).await;

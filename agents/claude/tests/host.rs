@@ -1,11 +1,14 @@
 #![cfg(unix)]
 //! Live host tests against a stream-json fixture of the real CLI vocabulary.
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::{Arc, mpsc},
+    time::Duration,
+};
 
 use octarium_agent_protocol::{
-    AgentCommandError, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, AgentStatus,
-    AgentStopOutcome, Capability, NativeSessionRef, ResponsePayload, SessionIntent,
-    intent::PromptDelivery,
+    AgentCommandError, AgentEvent, AgentLaunchRequest, AgentResponse, AgentRuntimeHost,
+    AgentStatus, AgentStopOutcome, Capability, HistoryAnchor, ModelIdentity, NativeSessionRef,
+    ResponsePayload, SessionIntent, ThinkingLevel, intent::PromptDelivery,
 };
 use octarium_claude::ClaudeHost;
 use octarium_domain::{
@@ -15,21 +18,25 @@ use octarium_domain::{
         event::SessionEvent,
         message::{MessageDelta, MessageRole},
         permission::{PermissionConsumer, PermissionDecision},
+        settings::SessionOptionChange,
+        subagents::{
+            SubagentEvent, SubagentInspectionRequest,
+            observation::{
+                ControlDeliveryState, ObservationEvent, ObservationSteerRequest, ObservationTarget,
+            },
+        },
     },
 };
 
 #[path = "support/fixture.rs"]
 mod fixture;
-use fixture::{Fixture, SESSION, drain_until as drain};
+use fixture::{Fixture, SESSION, drain_until};
 
-fn setting_response(
-    host: &mut ClaudeHost,
-    intent: SessionIntent,
-) -> octarium_agent_protocol::AgentResponse {
+fn setting_response(host: &mut ClaudeHost, intent: SessionIntent) -> AgentResponse {
     let receipt = host
         .send(&SessionId::new(SESSION), intent)
         .expect("settings intent admitted");
-    let event = drain(
+    let event = drain_until(
         host,
         |event| {
             matches!(event, AgentEvent::Response(response)
@@ -47,8 +54,6 @@ fn setting_response(
 
 #[test]
 fn startup_effort_and_live_settings_use_native_readback() {
-    use octarium_agent_protocol::ThinkingLevel;
-    use octarium_domain::session::settings::SessionOptionChange;
     let fixture = Fixture::new("rich");
     let mut host = ClaudeHost::new(fixture.config.clone());
     let mut request = fixture.request();
@@ -109,7 +114,6 @@ fn startup_effort_and_live_settings_use_native_readback() {
 
 #[test]
 fn effort_ack_without_matching_applied_value_is_not_success() {
-    use octarium_agent_protocol::ThinkingLevel;
     let mut host = start(&Fixture::new("ignore-effort"));
     assert!(setting_response(&mut host, SessionIntent::ReadSelection).success);
     let reply = setting_response(
@@ -164,7 +168,7 @@ fn startup_publishes_native_identity_commands_and_models() {
             .expect("locator")
         )
     );
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::SelectionChanged(_)),
         "commands and selection",
@@ -194,7 +198,7 @@ fn a_prompt_publishes_one_user_message_and_streams_one_reply() {
             },
         )
         .expect("prompt accepted");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
         "settled turn",
@@ -241,7 +245,7 @@ fn a_tool_call_gets_a_presentation_and_its_terminal_result() {
     let fixture = Fixture::new("rich");
     let mut host = start(&fixture);
     prompt(&mut host, "use a tool");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
         "tool end",
@@ -267,7 +271,7 @@ fn a_tool_call_gets_a_presentation_and_its_terminal_result() {
 fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
     let fixture = Fixture::new("rich");
     let mut host = start(&fixture);
-    drain(
+    drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::SelectionChanged(_)),
         "initialize",
@@ -277,11 +281,11 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
         .send(
             &SessionId::new(SESSION),
             SessionIntent::SetModel {
-                model: octarium_agent_protocol::ModelIdentity::new("claude", "default"),
+                model: ModelIdentity::new("claude", "default"),
             },
         )
         .expect("model accepted");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())),
         "model response",
@@ -319,7 +323,7 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
     let selection = host
         .send(&SessionId::new(SESSION), SessionIntent::ReadSelection)
         .expect("selection");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(selection.as_str())),
         "selection response",
@@ -333,7 +337,7 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
     let models = host
         .send(&SessionId::new(SESSION), SessionIntent::ReadModels)
         .expect("models");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(models.as_str())),
         "models response",
@@ -347,7 +351,7 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
     let commands = host
         .send(&SessionId::new(SESSION), SessionIntent::DiscoverCommands)
         .expect("commands");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(commands.as_str())),
         "commands response",
@@ -366,7 +370,7 @@ fn abort_interrupts_the_turn_without_reporting_a_failure() {
     prompt(&mut host, "abort this turn");
     host.send(&SessionId::new(SESSION), SessionIntent::Abort)
         .expect("abort accepted");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::TurnEnd { .. })),
         "interrupted turn",
@@ -387,7 +391,7 @@ fn permission_decisions_reach_the_agent_and_unmatched_ids_are_refused() {
     let guard = consumer.acquire();
     host.start(fixture.request()).expect("started");
     prompt(&mut host, "use a tool");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::PermissionRequested(_)),
         "permission request",
@@ -419,7 +423,7 @@ fn permission_decisions_reach_the_agent_and_unmatched_ids_are_refused() {
         },
     )
     .expect("decision accepted");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
         "allowed tool",
@@ -439,7 +443,7 @@ fn permission_requests_fail_closed_without_a_responding_client() {
     let fixture = Fixture::new("permission");
     let mut host = start(&fixture);
     prompt(&mut host, "use a tool");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
         "denied tool",
@@ -513,7 +517,7 @@ fn concurrent_permission_requests_are_queued_and_answered_out_of_order() {
     )
     .expect("first decision accepted");
 
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::TurnEnd { .. })),
         "concurrent tool turn end",
@@ -532,7 +536,10 @@ fn concurrent_permission_requests_are_queued_and_answered_out_of_order() {
     )));
     assert!(events.iter().any(|event| matches!(
         event,
-        AgentEvent::Session(SessionEvent::ToolEnd { is_error: false, .. })
+        AgentEvent::Session(SessionEvent::ToolEnd {
+            is_error: false,
+            ..
+        })
     )));
     drop(guard);
 }
@@ -583,7 +590,7 @@ fn prepare_start_and_install_start_transfer_events_and_permission_channel() {
 
     // Live prompts and permission decisions work on the installed host.
     prompt(&mut host, "use a tool");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::PermissionRequested(_)),
         "permission after install_start",
@@ -603,14 +610,17 @@ fn prepare_start_and_install_start_transfer_events_and_permission_channel() {
         },
     )
     .expect("permission decision accepted on installed host");
-    let settled = drain(
+    let settled = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
         "tool end after install_start",
     );
     assert!(settled.iter().any(|event| matches!(
         event,
-        AgentEvent::Session(SessionEvent::ToolEnd { is_error: false, .. })
+        AgentEvent::Session(SessionEvent::ToolEnd {
+            is_error: false,
+            ..
+        })
     )));
     assert!(
         host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
@@ -624,7 +634,7 @@ fn read_history_returns_the_native_transcript_after_a_turn() {
     let fixture = Fixture::new("rich");
     let mut host = start(&fixture);
     prompt(&mut host, "use a tool");
-    drain(
+    drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::TurnEnd { .. })),
         "turn end",
@@ -633,11 +643,11 @@ fn read_history_returns_the_native_transcript_after_a_turn() {
         .send(
             &SessionId::new(SESSION),
             SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                anchor: HistoryAnchor::Head,
             },
         )
         .expect("history accepted");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())),
         "history response",
@@ -712,7 +722,7 @@ fn event_ready_wake_fires_for_accepted_events() {
     let fixture = Fixture::new("rich");
     let mut host = ClaudeHost::new(fixture.config.clone());
     let (wake, signalled) = mpsc::channel();
-    host.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+    host.set_event_ready_wake(Some(Arc::new(move || {
         let _ = wake.send(());
     })));
     host.start(fixture.request()).expect("started");
@@ -722,15 +732,13 @@ fn event_ready_wake_fires_for_accepted_events() {
     assert!(!host.poll().is_empty());
 }
 
-fn observation_events(
-    events: &[AgentEvent],
-) -> Vec<&octarium_domain::session::subagents::observation::ObservationEvent> {
+fn observation_events(events: &[AgentEvent]) -> Vec<&ObservationEvent> {
     events
         .iter()
         .filter_map(|event| match event {
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::Subagents(
-                octarium_domain::session::subagents::SubagentEvent::Observation(observation),
-            )) => Some(observation),
+            AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(
+                observation,
+            ))) => Some(observation),
             _ => None,
         })
         .collect()
@@ -741,7 +749,7 @@ fn subagent_frames_publish_a_native_snapshot() {
     let fixture = Fixture::new("subagent");
     let mut host = start(&fixture);
     prompt(&mut host, "use a subagent");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
         "settled turn",
@@ -749,9 +757,7 @@ fn subagent_frames_publish_a_native_snapshot() {
     let snapshots: Vec<_> = observation_events(&events)
         .into_iter()
         .filter_map(|observation| match observation {
-            octarium_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
-                snapshot,
-            )) => Some(snapshot.clone()),
+            ObservationEvent::Snapshot(Some(snapshot)) => Some(snapshot.clone()),
             _ => None,
         })
         .collect();
@@ -789,7 +795,7 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
     let fixture = Fixture::new("subagent");
     let mut host = start(&fixture);
     prompt(&mut host, "use a subagent");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
         "settled turn",
@@ -797,9 +803,7 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
     let snapshot = observation_events(&events)
         .into_iter()
         .filter_map(|observation| match observation {
-            octarium_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
-                snapshot,
-            )) => Some(snapshot.clone()),
+            ObservationEvent::Snapshot(Some(snapshot)) => Some(snapshot.clone()),
             _ => None,
         })
         .next_back()
@@ -810,7 +814,7 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
         let port = host.subagents().expect("observation port");
         port.discover(&SessionId::new(SESSION)).expect("discovery")
     };
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())),
         "discovery response",
@@ -830,33 +834,29 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
         port.refresh(&SessionId::new(SESSION)).expect("refresh")
     };
     assert!(!receipt.as_str().is_empty());
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
-            event,
-            AgentEvent::Session(SessionEvent::Subagents(
-                octarium_domain::session::subagents::SubagentEvent::Observation(
-                    octarium_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(_))
-                )
-            ))
-        )
+                event,
+                AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Snapshot(Some(_))
+                )))
+            )
         },
         "refresh snapshot",
     );
     let refreshed = observation_events(&events)
         .into_iter()
         .find_map(|observation| match observation {
-            octarium_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
-                snapshot,
-            )) => Some(snapshot.clone()),
+            ObservationEvent::Snapshot(Some(snapshot)) => Some(snapshot.clone()),
             _ => None,
         })
         .expect("refreshed snapshot");
     assert_eq!(refreshed.roots.len(), 1);
     assert!(!refreshed.coverage.complete);
 
-    let target = octarium_domain::session::subagents::observation::ObservationTarget {
+    let target = ObservationTarget {
         identity: snapshot.roots[0].identity.clone(),
         epoch: snapshot.epoch.clone(),
     };
@@ -866,30 +866,26 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
         let port = host.subagents().expect("observation port");
         port.inspect(
             &SessionId::new(SESSION),
-            octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request),
+            SubagentInspectionRequest::Observation(request),
         )
         .expect("inspection");
     }
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
-            event,
-            AgentEvent::Session(SessionEvent::Subagents(
-                octarium_domain::session::subagents::SubagentEvent::Observation(
-                    octarium_domain::session::subagents::observation::ObservationEvent::Inspection(Some(_))
-                )
-            ))
-        )
+                event,
+                AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Inspection(Some(_))
+                )))
+            )
         },
         "inspection",
     );
     let inspection = observation_events(&events)
         .into_iter()
         .find_map(|observation| match observation {
-            octarium_domain::session::subagents::observation::ObservationEvent::Inspection(
-                Some(inspection),
-            ) => Some(inspection.clone()),
+            ObservationEvent::Inspection(Some(inspection)) => Some(inspection.clone()),
             _ => None,
         })
         .expect("inspection reply");
@@ -907,15 +903,10 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
 
 #[test]
 fn steering_is_delivered_at_the_childs_next_tool_boundary() {
-    use octarium_domain::session::subagents::{
-        SubagentEvent,
-        observation::{ControlDeliveryState, ObservationEvent, ObservationSteerRequest},
-    };
-
     let fixture = Fixture::new("steer");
     let mut host = start(&fixture);
     prompt(&mut host, "use a subagent");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
@@ -941,7 +932,7 @@ fn steering_is_delivered_at_the_childs_next_tool_boundary() {
         Some(true)
     );
 
-    let target = octarium_domain::session::subagents::observation::ObservationTarget {
+    let target = ObservationTarget {
         identity: node.identity.clone(),
         epoch: snapshot.epoch.clone(),
     };
@@ -956,7 +947,7 @@ fn steering_is_delivered_at_the_childs_next_tool_boundary() {
         port.steer(&SessionId::new(SESSION), steer)
             .expect("steer accepted");
     }
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
@@ -984,15 +975,10 @@ fn steering_is_delivered_at_the_childs_next_tool_boundary() {
 
 #[test]
 fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
-    use octarium_domain::session::subagents::{
-        SubagentEvent,
-        observation::{ControlDeliveryState, ObservationEvent, ObservationSteerRequest},
-    };
-
     let fixture = Fixture::new("steer-noboundary");
     let mut host = start(&fixture);
     prompt(&mut host, "use a subagent");
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
@@ -1014,7 +1000,7 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
         .expect("snapshot");
     let steer = ObservationSteerRequest {
         request_id: "steer-refused".into(),
-        target: octarium_domain::session::subagents::observation::ObservationTarget {
+        target: ObservationTarget {
             identity: snapshot.roots[0].identity.clone(),
             epoch: snapshot.epoch.clone(),
         },
@@ -1026,7 +1012,7 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
         port.steer(&SessionId::new(SESSION), steer)
             .expect("steer accepted");
     }
-    let events = drain(
+    let events = drain_until(
         &mut host,
         |event| {
             matches!(
@@ -1051,7 +1037,6 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
 
 #[test]
 fn interactive_permission_mode_can_be_restored_after_plan() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let mut host = start(&Fixture::new("permission"));
     for target in ["plan", "manual", "acceptEdits", "dontAsk", "default"] {
         let ResponsePayload::Selection(Ok(selection)) =
@@ -1072,7 +1057,6 @@ fn interactive_permission_mode_can_be_restored_after_plan() {
 
 #[test]
 fn initial_permission_option_is_applied_before_the_first_prompt() {
-    use octarium_domain::session::settings::SessionOptionChange;
     let fixture = Fixture::new("rich");
     let mut host = ClaudeHost::new(fixture.config.clone());
     let mut request = fixture.request();

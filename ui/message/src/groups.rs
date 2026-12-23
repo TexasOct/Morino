@@ -5,8 +5,12 @@ use std::{
     ops::Range,
 };
 
-use super::presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind};
-use crate::domain::session::message::MessageRole;
+use octarium_domain::session::message::MessageRole;
+
+use super::{
+    locale::SessionLocale,
+    presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, SourceKey},
+};
 
 mod summary;
 
@@ -31,7 +35,7 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn summary(&self, locale: &super::locale::SessionLocale) -> String {
+    pub fn summary(&self, locale: &SessionLocale) -> String {
         self.summary.text(locale)
     }
 
@@ -39,8 +43,8 @@ impl Group {
         self.summary.is_active()
     }
 
-    pub fn operations_label(&self, locale: &super::locale::SessionLocale) -> String {
-        use crate::i18n::message::{MessageId, UiValue};
+    pub fn operations_label(&self, locale: &SessionLocale) -> String {
+        use octarium_i18n::message::{MessageId, UiValue};
         locale.tr(
             MessageId::SessionOperationsCount,
             &[(
@@ -103,14 +107,17 @@ impl ActivityGroups {
         self.locations = vec![Vec::new(); canonical.len()];
         // Process notices and suppressed records join the surrounding work. All
         // body prose and user content stay outside groups regardless of producer
-        // or final-answer phase. Context compaction is the one informational
-        // boundary: it renders as a first-level item and may split the chain
-        // before and after it.
+        // or final-answer phase. Compaction and turn-fatal failures are reading
+        // boundaries: they render as first-level items and split the chain before
+        // and after them. Recoverable tool failures stay children of the chain.
         let eligible = |row: &DisplayRow| {
             !row.sources.iter().any(|source| source.user)
                 && matches!(&row.body,
             DisplayBody::Information(info) if !matches!(info.kind,
                 InformationKind::Compaction
+                    | InformationKind::MessageError
+                    | InformationKind::Notice(
+                        octarium_domain::session::message::ExtensionNotificationLevel::Error)
                     | InformationKind::Message(
                         MessageRole::User | MessageRole::Assistant | MessageRole::CompactionSummary)))
         };
@@ -235,7 +242,7 @@ impl ActivityGroups {
 
 fn failed(row: &DisplayRow) -> bool {
     matches!(&row.body, DisplayBody::Information(info)
-        if info.error || info.state == Some(crate::domain::ActivityState::Failed))
+        if info.error || info.state == Some(octarium_domain::ActivityState::Failed))
 }
 
 /// Reading identity passed to and from the native scroll adapter, not a
@@ -243,7 +250,7 @@ fn failed(row: &DisplayRow) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReadingAnchor {
     pub row: DisplayKey,
-    pub source: Option<super::presentation::SourceKey>,
+    pub source: Option<SourceKey>,
     pub offset: f32,
 }
 

@@ -1,11 +1,11 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::session::{
     conversation::ConversationPhase, event::SessionEvent, projection::ConversationState,
 };
 
-fn snapshot(runs: serde_json::Value) -> SubagentSnapshot {
+fn snapshot(runs: Value) -> SubagentSnapshot {
     serde_json::from_value(json!({
         "kind":STATUS_KIND, "version":1, "generatedAt":1,
         "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,

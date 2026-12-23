@@ -1,27 +1,34 @@
 //! Original queue observers and semantic phases. Transport receipts stay in the host.
 use std::{
     collections::VecDeque,
+    sync::PoisonError,
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentResponse as RpcResponse;
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, Capability};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
-    QueuedText,
+    QueueControlRecovery, QueueRecoveryKey, QueuedText,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload},
-    identity::{QueueItemId, RequestId, RuntimeLease, SessionKey},
+    events::BackendEvent,
+    identity::{QueueItemId, RequestId, ResourceKey, RuntimeLease, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
+    snapshots::QueueItemSnapshot,
 };
-use octarium_domain::session::DraftMode;
+use octarium_domain::{
+    DiagnosticOrigin, SessionId,
+    session::{DraftMode, event::SessionEvent, presentation::ClosePhase},
+};
+use octarium_sessions::{
+    runtime::host::{AcceptedPrompt, PendingCommand},
+    service::CaptureAttemptError,
+};
 
-use crate::backend::LocalBackendWorker;
-use crate::backend::queue::completion::CommandCompletion;
-use crate::domain::SessionId;
-use crate::sessions::runtime::host::AcceptedPrompt;
-use crate::sessions::runtime::host::PendingCommand;
-use crate::sessions::service::CaptureAttemptError;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::session::presentation::ClosePhase;
+use super::reconciliation::{RecoveryOwner, SourceOccurrence};
+use crate::{
+    OUTCOME_CAPACITY,
+    backend::{LocalBackendWorker, queue::completion::CommandCompletion},
+};
 
 pub(in crate::backend) const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -35,7 +42,7 @@ pub(in crate::backend) struct PendingQueueControl {
     abort: Option<Result<(), BackendError>>,
     observers: Vec<CommandCompletion>,
     item: Option<ItemMutation>,
-    observed: Option<super::reconciliation::RecoveryOwner>,
+    observed: Option<RecoveryOwner>,
     abort_started: bool,
 }
 
@@ -44,6 +51,8 @@ pub(in crate::backend) struct PendingQueueAdmission {
     completion: CommandCompletion,
     deadline: Instant,
 }
+
+type QueueInventory = Vec<(QueueItemId, AcceptedPrompt)>;
 
 struct ItemMutation {
     item: QueueItemId,
@@ -55,7 +64,7 @@ struct ItemMutation {
     error: Option<BackendError>,
     stopped_unsent: Vec<(QueueItemId, QueuePayload)>,
     returned_ids: Vec<QueueItemId>,
-    originals: Vec<(QueueItemId, AcceptedPrompt)>,
+    originals: QueueInventory,
     replayed_ids: Vec<QueueItemId>,
     resume_flight: bool,
     resume_after: bool,
@@ -89,20 +98,21 @@ fn inventory_matches_payloads<'a>(
     [(DraftMode::Steer, steering), (DraftMode::FollowUp, follow)]
         .into_iter()
         .all(|(slot, texts)| {
-            let items: Vec<_> = owned.clone().filter(|p| p.slot == slot).collect();
-            items.len() == texts.len() && items.iter().zip(texts).all(|(p, t)| p.text.trim() == t)
+            owned
+                .clone()
+                .filter(|prompt| prompt.slot == slot)
+                .map(|prompt| prompt.text.trim())
+                .eq(texts.iter().map(String::as_str))
         })
 }
 
 fn queue_error(key: &SessionKey, code: ErrorCode, detail: impl Into<String>) -> BackendError {
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-        key.clone(),
-    )));
+    error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
     error
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     fn begin_reconciliation_stop(
         &mut self,
         lease: RuntimeLease,
@@ -130,14 +140,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .copied();
         self.queue_lifecycle(&lease, epoch)?;
         let operation = completion.id().clone();
-        let successor = super::reconciliation::RecoveryOwner {
+        let successor = RecoveryOwner {
             operation: operation.clone(),
             lease: lease.clone(),
         };
         self.state
             .queue
             .queue_reconciliation
-            .reserve(successor.clone(), Vec::new(), deadline)?;
+            .reserve_with_preferred(
+                successor.clone(),
+                Vec::new(),
+                deadline,
+                completion.recovery_owner().cloned(),
+            )?;
         if let Err(error) =
             self.state
                 .services
@@ -267,7 +282,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "original response producers joined and drained",
                 );
             }
-            let owner = super::reconciliation::RecoveryOwner {
+            let owner = RecoveryOwner {
                 operation: operation.clone(),
                 lease: lease.clone(),
             };
@@ -286,7 +301,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let records = self.state.queue.queue_reconciliation.snapshots();
         let result = self.inner.hub.publish(|state| {
             state.queue_recoveries = records;
-            octarium_api::events::BackendEvent::QueueRecoveriesChanged
+            BackendEvent::QueueRecoveriesChanged
         });
         self.record_queue_recovery_publication(result)
     }
@@ -311,7 +326,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: &RpcResponse,
+        response: &AgentResponse,
     ) -> bool {
         let Some((operation, lease, receipt)) = self
             .state
@@ -345,7 +360,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "original queue receipts detached for host retirement",
             );
         }
-        let owner = super::reconciliation::RecoveryOwner {
+        let owner = RecoveryOwner {
             operation: operation.clone(),
             lease: lease.clone(),
         };
@@ -367,10 +382,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         true
     }
-    pub(in crate::backend) fn projected_queue(
-        &self,
-        key: &SessionKey,
-    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
+    pub(in crate::backend) fn projected_queue(&self, key: &SessionKey) -> Vec<QueueItemSnapshot> {
         let mut cards = self
             .state
             .services
@@ -389,7 +401,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .find(|(_, original)| original.request_id == p.request_id)
                 {
-                    cards.push(octarium_api::snapshots::QueueItemSnapshot {
+                    cards.push(QueueItemSnapshot {
                         item: id.clone(),
                         text: p.text.clone(),
                         image_count: p.images.len(),
@@ -414,15 +426,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         cards
     }
     pub(in crate::backend) fn queue_items_mutable(&self, key: &SessionKey) -> bool {
-        self.try_queue_items_mutable(key).unwrap_or(false)
+        self.mutable_queue_inventory(key)
+            .is_ok_and(|inventory| inventory.is_some())
     }
 
-    fn try_queue_items_mutable(&self, key: &SessionKey) -> Result<bool, BackendError> {
+    fn mutable_queue_inventory(
+        &self,
+        key: &SessionKey,
+    ) -> Result<Option<QueueInventory>, BackendError> {
         let Some(lease) = self.state.services.runtime.lease(&key.session) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(resource) = self.state.sessions.get(&key.session) else {
-            return Ok(false);
+            return Ok(None);
         };
         let c = resource.conversation();
         let available = !self
@@ -435,7 +451,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             && resource.settings.operation.is_none()
             && self.state.services.runtime.queue_item_ready(&key.session);
         if !available {
-            return Ok(false);
+            return Ok(None);
         }
         self.queue_lifecycle(
             &lease,
@@ -446,12 +462,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get(&key.session)
                 .copied(),
         )?;
-        Ok(inventory_matches(
-            &self.state.services.runtime.queue_inventory(&lease),
-            &c.steering_queue,
-            &c.follow_up_queue,
-        ))
+        let owned = self.state.services.runtime.queue_inventory(&lease);
+        Ok(inventory_matches(&owned, &c.steering_queue, &c.follow_up_queue).then_some(owned))
     }
+
     pub(in crate::backend) fn pending_queue_outcome(
         &self,
         request: &RequestId,
@@ -594,7 +608,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         ) {
             return false;
         }
-        if self.state.queue.queue_admissions.len() >= crate::OUTCOME_CAPACITY {
+        if self.state.queue.queue_admissions.len() >= OUTCOME_CAPACITY {
             completion.mark_no_effect();
             self.finish_queue_observer(
                 completion,
@@ -675,7 +689,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 } => self.begin_item_mutation(
                     lease.clone(),
                     item.clone(),
-                    *action,
+                    action.clone(),
                     completion.clone(),
                     *deadline,
                 ),
@@ -738,24 +752,62 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 queue_error(&lease.session, ErrorCode::Busy, "queue mutation pending").into(),
             );
         }
-        let owned = self.state.services.runtime.queue_inventory(&lease);
-        let c = self
-            .state
-            .sessions
-            .sessions
-            .get(&lease.session.session)
-            .expect("validated session")
-            .conversation();
-        if !self.try_queue_items_mutable(&lease.session)?
-            || !owned.iter().any(|(id, _)| id == &item)
-            || !inventory_matches(&owned, &c.steering_queue, &c.follow_up_queue)
-        {
+        let Some(owned) = self
+            .mutable_queue_inventory(&lease.session)?
+            .filter(|owned| owned.iter().any(|(id, _)| id == &item))
+        else {
             return Err(queue_error(
                 &lease.session,
                 ErrorCode::StaleRevision,
                 "queue inventory or target changed",
             )
             .into());
+        };
+        if let Some((_, target)) = owned.iter().find(|(id, _)| id == &item) {
+            let mut ordered = Vec::new();
+            for mode in [DraftMode::Steer, DraftMode::FollowUp] {
+                ordered.extend(owned.iter().filter(|(_, p)| p.slot == mode));
+            }
+            let pos = ordered
+                .iter()
+                .position(|(id, _)| id == &item)
+                .expect("validated queue item");
+            match &action {
+                QueueItemAction::ReplaceText { text } => {
+                    if text.trim().is_empty() && target.images.is_empty() {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::InvalidInput,
+                            "edited queue item cannot be empty",
+                        )
+                        .into());
+                    }
+                }
+                QueueItemAction::MoveUp => {
+                    if !ordered[..pos].iter().any(|(_, p)| p.slot == target.slot) {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::StaleRevision,
+                            "queue item is already first in its lane",
+                        )
+                        .into());
+                    }
+                }
+                QueueItemAction::MoveDown => {
+                    if !ordered[pos + 1..]
+                        .iter()
+                        .any(|(_, p)| p.slot == target.slot)
+                    {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::StaleRevision,
+                            "queue item is already last in its lane",
+                        )
+                        .into());
+                    }
+                }
+                _ => {}
+            }
         }
         let paused = self.state.sessions.sessions[&lease.session.session]
             .queue_state()
@@ -765,10 +817,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(&lease.session.session)
-            .is_some_and(|p| {
-                p.capabilities()
-                    .supports(octarium_agent_protocol::Capability::QueueResume)
-            });
+            .is_some_and(|p| p.capabilities().supports(Capability::QueueResume));
         if action == QueueItemAction::Resume {
             let resource = &self.state.sessions.sessions[&lease.session.session];
             if !resume_capable {
@@ -811,8 +860,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .into());
             }
         }
-        let resume_after = action == QueueItemAction::Resume
-            || (action == QueueItemAction::SendNow && paused);
+        let resume_after =
+            action == QueueItemAction::Resume || (action == QueueItemAction::SendNow && paused);
         self.begin_queue_control(
             lease.clone(),
             QueueControlKind::ClearQueue,
@@ -883,7 +932,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .values()
             .map(|s| s.observers.len())
             .sum::<usize>()
-            >= crate::OUTCOME_CAPACITY
+            >= OUTCOME_CAPACITY
         {
             return Err(
                 queue_error(key, ErrorCode::Busy, "queue observer capacity reached").into(),
@@ -980,7 +1029,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .into());
         }
-        let recovery_owner = super::reconciliation::RecoveryOwner {
+        let recovery_owner = RecoveryOwner {
             operation: completion.id().clone(),
             lease: lease.clone(),
         };
@@ -990,7 +1039,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .queue_inventory(&lease)
             .into_iter()
-            .map(|(id, p)| super::reconciliation::SourceOccurrence {
+            .map(|(id, p)| SourceOccurrence {
                 id,
                 payload: payload(p),
             })
@@ -998,7 +1047,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .queue
             .queue_reconciliation
-            .reserve(recovery_owner.clone(), sources, deadline)?;
+            .reserve_with_preferred(
+                recovery_owner.clone(),
+                sources,
+                deadline,
+                completion.recovery_owner().cloned(),
+            )?;
         self.state.services.runtime.own_queue_control(
             completion.id().clone(),
             lease.clone(),
@@ -1017,9 +1071,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         .map_err(|mut attempt| {
             if let CaptureAttemptError::Refused(error) = &mut attempt {
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                    key.clone(),
-                )));
+                error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
             }
             attempt
         });
@@ -1133,9 +1185,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .try_validate_queue_lifecycle(lease)
             .map_err(|mut attempt| {
                 if let CaptureAttemptError::Refused(error) = &mut attempt {
-                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                        key.clone(),
-                    )));
+                    error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
                 }
                 attempt
             })?;
@@ -1148,7 +1198,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: PendingCommand,
-        response: RpcResponse,
+        response: AgentResponse,
     ) {
         let Some(mut slot) = self.state.queue.queue_controls.remove(id) else {
             return;
@@ -1217,9 +1267,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         slot.deadline,
                     ) {
                         error.resource =
-                            Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                                slot.lease.session.clone(),
-                            )));
+                            Some(Box::new(ResourceKey::Session(slot.lease.session.clone())));
                         slot.abort = Some(Err(error));
                         self.finish_queue_control(slot);
                     } else {
@@ -1269,7 +1317,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // resolved. Clear the newly rebuilt queue, never an unknown
                     // in-flight operation, before aborting.
                     self.state.queue.queue_reconciliation.set_clear_sources(
-                        &super::reconciliation::RecoveryOwner {
+                        &RecoveryOwner {
                             operation: slot.operation.clone(),
                             lease: slot.lease.clone(),
                         },
@@ -1305,9 +1353,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     item.recovery.push(payload(flight));
                     item.error = Some(rejection());
                     self.finish_queue_control(slot);
-                } else if !queued {
-                    // An accepted immediate prompt is never eligible for replay.
-                    self.advance_item_replay(slot);
                 } else {
                     self.advance_item_replay(slot);
                 }
@@ -1319,7 +1364,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // The hold never left this owner: clear the rebuilt queue
                     // before Abort, regardless of the resume result.
                     self.state.queue.queue_reconciliation.set_clear_sources(
-                        &super::reconciliation::RecoveryOwner {
+                        &RecoveryOwner {
                             operation: slot.operation.clone(),
                             lease: slot.lease.clone(),
                         },
@@ -1368,7 +1413,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn item_clear_response(&mut self, mut slot: PendingQueueControl, response: RpcResponse) {
+    fn item_clear_response(&mut self, mut slot: PendingQueueControl, response: AgentResponse) {
         let decoded = response.cleared();
         let owned = self.state.services.runtime.queue_inventory(&slot.lease);
         let proven = inventory_matches(&owned, &decoded.steering, &decoded.follow_up);
@@ -1410,12 +1455,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         if let Some(index) = ordered.iter().position(|(id, _)| id == &item.item) {
             let (_, mut target) = ordered.remove(index);
-            match item.action {
+            match &item.action {
                 QueueItemAction::Edit => {
                     item.returned_ids.push(item.item.clone());
                     item.recovery.push(payload(target));
                 }
+                QueueItemAction::ReplaceText { text } => {
+                    target.text = text.trim().to_owned();
+                    ordered.insert(index, (item.item.clone(), target));
+                }
                 QueueItemAction::Delete => {}
+                QueueItemAction::MoveUp => {
+                    let destination = ordered[..index]
+                        .iter()
+                        .rposition(|(_, p)| p.slot == target.slot)
+                        .unwrap_or(index);
+                    ordered.insert(destination, (item.item.clone(), target));
+                }
+                QueueItemAction::MoveDown => {
+                    let destination = ordered[index..]
+                        .iter()
+                        .position(|(_, p)| p.slot == target.slot)
+                        .map_or(index, |offset| index + offset + 1);
+                    ordered.insert(destination, (item.item.clone(), target));
+                }
                 QueueItemAction::Priority => {
                     let steering = self
                         .state
@@ -1423,9 +1486,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .runtime
                         .session_profile(&slot.lease.session.session)
                         .is_none_or(|profile| {
-                            profile
-                                .capabilities()
-                                .supports(octarium_agent_protocol::Capability::QueueSteering)
+                            profile.capabilities().supports(Capability::QueueSteering)
                         });
                     if steering {
                         target.slot = DraftMode::Steer;
@@ -1458,9 +1519,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .runtime
                         .session_profile(&slot.lease.session.session)
                         .is_some_and(|profile| {
-                            profile
-                                .capabilities()
-                                .supports(octarium_agent_protocol::Capability::QueueSteering)
+                            profile.capabilities().supports(Capability::QueueSteering)
                         });
                     // Active steering-capable turns receive the item at the
                     // next steering boundary; otherwise it becomes the very
@@ -1629,7 +1688,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn finish_queue_control(&mut self, mut slot: PendingQueueControl) {
-        let owner = super::reconciliation::RecoveryOwner {
+        let owner = RecoveryOwner {
             operation: slot.operation.clone(),
             lease: slot.lease.clone(),
         };
@@ -1713,12 +1772,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ),
             ] {
                 if let Some(error) = error {
-                    resource.apply_session_event(
-                        octarium_domain::session::event::SessionEvent::Diagnostic {
-                            message: format!("Could not {phase}: {}", error.detail),
-                            origin: crate::domain::DiagnosticOrigin::Unspecified,
-                        },
-                    );
+                    resource.apply_session_event(SessionEvent::Diagnostic {
+                        message: format!("Could not {phase}: {}", error.detail),
+                        origin: DiagnosticOrigin::Unspecified,
+                    });
                 }
             }
         }
@@ -1778,7 +1835,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         request: observer.id().clone(),
                         operation: slot.operation.clone(),
                         lease: slot.lease.clone(),
-                        observed: octarium_api::QueueRecoveryKey {
+                        observed: QueueRecoveryKey {
                             operation: observed.operation.clone(),
                             lease: observed.lease.clone(),
                         },
@@ -1808,7 +1865,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         operation: slot.operation.clone(),
                         lease: slot.lease.clone(),
                         item: item.item.clone(),
-                        action: item.action,
+                        action: item.action.clone(),
                         disposition: if stopped {
                             QueueItemDisposition::Stopped
                         } else if item.error.is_some()
@@ -1833,9 +1890,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let receipt = QueueControlReceipt {
                 kind: slot.kind,
                 recovery: if slot.item.is_some() {
-                    octarium_api::QueueControlRecovery::QueueItem
+                    QueueControlRecovery::QueueItem
                 } else {
-                    octarium_api::QueueControlRecovery::ControlClear
+                    QueueControlRecovery::ControlClear
                 },
                 lease: slot.lease.clone(),
                 request: observer.id().clone(),
@@ -1863,7 +1920,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .queue
             .queue_terminal_order
             .push_back(observer.id().clone());
-        while self.state.queue.queue_terminal_order.len() > crate::OUTCOME_CAPACITY {
+        while self.state.queue.queue_terminal_order.len() > OUTCOME_CAPACITY {
             let expired = self
                 .state
                 .queue
@@ -1873,7 +1930,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.inner
                 .command_completions
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .remove(&expired);
             self.state.retain(expired, RetainedOutcome::Expired);
         }
@@ -1884,8 +1941,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 mod tests {
     //! Original UI inventory assertions now exercise the canonical matcher.
     use octarium_domain::session::{DraftMode, PromptImage};
-
-    use crate::sessions::AcceptedPrompt;
+    use octarium_sessions::AcceptedPrompt;
 
     // Adapt the original payload-return fixture to the production predicate. No
     // second inventory validation algorithm lives in the test adapter.

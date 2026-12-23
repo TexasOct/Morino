@@ -166,7 +166,18 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
         .enumerate()
         .map(|(idx, row)| {
             let local = row.key == LOCAL_DAEMON_ROW;
-            let workspaces = if row.primary && row.workspaces.is_empty() && !secondary_active {
+            let primary_is_active = row.primary
+                && row.connected
+                && row.service.is_some()
+                && (model.registry_service == row.service
+                    || (model.registry_service.is_none()
+                        && model
+                            .selected
+                            .as_ref()
+                            .zip(row.service.as_ref())
+                            .is_some_and(|(sel, svc)| sel.backend == svc.backend)));
+            let workspaces = if primary_is_active && row.workspaces.is_empty() && !secondary_active
+            {
                 model.workspaces.len()
             } else {
                 row.workspaces.len()
@@ -185,7 +196,7 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
                     .hostname
                     .clone()
                     .or_else(|| {
-                        (row.primary && !secondary_active)
+                        (primary_is_active && !secondary_active)
                             .then(|| model.server_hostname.clone())
                             .flatten()
                     })
@@ -258,6 +269,8 @@ pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_api::{ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
     use octarium_ui_core::runtime::profile::ProfileId;
@@ -287,6 +300,8 @@ mod tests {
             connecting: false,
             connected,
             connect_supported: true,
+            can_manage_host: primary,
+            can_manage_pairing: primary,
             member_feed: MemberFeedState::Unknown,
             link_health: None,
             reconnect: ReconnectSnapshot::default(),
@@ -331,7 +346,7 @@ mod tests {
             key: model.selected.clone().unwrap(),
             title: "W".into(),
             project: "P".into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap(),
             checkout: None,
             naming: None,
         });
@@ -451,7 +466,7 @@ mod tests {
             },
             title: "RemoteWs".into(),
             project: "IMSWeb".into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims")).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/ims")).unwrap(),
             checkout: None,
             naming: None,
         });
@@ -471,5 +486,33 @@ mod tests {
         assert_eq!(entries[1].workspaces, 1);
         assert_eq!(entries[1].name, "fedora-texas");
         assert_eq!(entries[1].action, None);
+    }
+
+    #[test]
+    fn disconnected_secondary_does_not_leak_stale_top_level_facts_to_primary() {
+        let remote_backend = BackendId::parse("fedora").unwrap();
+        let mut model = Snapshot::connecting(5);
+        model.connected = false;
+        model.registry_service = None;
+        model.server_hostname = Some("stale-fedora".into());
+        model.workspaces.push(WorkspaceRow {
+            key: WorkspaceKey {
+                backend: remote_backend.clone(),
+                workspace: WorkspaceId::parse("w-remote").unwrap(),
+            },
+            title: "StaleWs".into(),
+            project: "IMSWeb".into(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/ims")).unwrap(),
+            checkout: None,
+            naming: None,
+        });
+        let local = daemon_row(LOCAL_DAEMON_ROW, true, true);
+        let mut remote = daemon_row("fedora-texas", false, false);
+        remote.verified_backend = Some(remote_backend);
+        model.daemons = vec![local, remote];
+
+        let entries = host_menu_entries(&model, "Fallback");
+        assert_eq!(entries[0].workspaces, 0);
+        assert_eq!(entries[0].name, "Label-:primary");
     }
 }

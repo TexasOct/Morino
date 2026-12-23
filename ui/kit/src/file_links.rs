@@ -1,4 +1,5 @@
 use std::{
+    ops::Range,
     path::{Component, Path, PathBuf},
     rc::Rc,
 };
@@ -279,7 +280,7 @@ pub fn parse_file_link(target: &str) -> Option<FileTarget> {
 
 /// Recognize a path-like token in prose or terminal output. This is deliberately
 /// stricter than explicit link destinations; do not turn prose or URLs into paths.
-pub fn file_token(token: &str) -> Option<std::ops::Range<usize>> {
+pub fn file_token(token: &str) -> Option<Range<usize>> {
     if token.len() > 12_288 {
         return None;
     }
@@ -327,11 +328,12 @@ pub fn file_token(token: &str) -> Option<std::ops::Range<usize>> {
 #[cfg(test)]
 mod tests {
     //! Streaming file-target admission and positive line/column parsing.
+    use std::path::Path;
+
     use super::{
         FileTarget, LinkTarget, classify_link, file_token, parse_file_link, parse_file_target,
         resolve_file_at_base,
     };
-    use std::path::Path;
 
     #[test]
     fn stream_file_targets_keep_original_and_positive_locations() {

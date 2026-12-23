@@ -1,12 +1,23 @@
 //! Retained presentation identity. No command or runtime authority lives here.
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
-use octarium_domain::session::subagents::{
-    SubagentActivity, SubagentHostStep, SubagentInspection, SubagentNode, SubagentNodeKind,
-    SubagentSnapshot, SubagentState,
-    observation::{
-        InspectProducer, ObservationFreshness, ObservationIdentity, ObservationInspection,
-        ObservationNode, ObservationNodeKind, ObservationSnapshot, ObservationTarget,
+use octarium_domain::{
+    HistoryApplyMode,
+    session::{
+        history::SessionEntryKind,
+        message::MessageRole,
+        projection::ConversationState,
+        subagents::{
+            SubagentActivity, SubagentHostStep, SubagentInspection, SubagentNode, SubagentNodeKind,
+            SubagentSnapshot, SubagentState,
+            observation::{
+                InspectProducer, ObservationFreshness, ObservationIdentity, ObservationInspection,
+                ObservationNode, ObservationNodeKind, ObservationSnapshot, ObservationTarget,
+            },
+        },
     },
 };
 
@@ -25,7 +36,7 @@ pub struct Row {
     pub branch: bool,
     pub observation: Option<ObservationTarget>,
     pub freshness: Option<ObservationFreshness>,
-    pub elapsed: Option<std::time::Duration>,
+    pub elapsed: Option<Duration>,
 }
 
 pub fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
@@ -170,7 +181,7 @@ pub fn inventory_rows_with_tree(
     let mut result = inventory
         .map(|s| legacy_rows(s, collapsed, full_tree))
         .unwrap_or_default();
-    let advertised: std::collections::HashMap<_, _> = observed
+    let advertised: HashMap<_, _> = observed
         .into_iter()
         .flat_map(|s| observed_rows(s, &HashSet::new()))
         .filter_map(|row| Some((row.observation?.identity, row.freshness)))
@@ -486,7 +497,7 @@ pub fn finished_elapsed(
     state: SubagentState,
     start: Option<f64>,
     end: Option<f64>,
-) -> Option<std::time::Duration> {
+) -> Option<Duration> {
     if matches!(
         state,
         SubagentState::Queued | SubagentState::Running | SubagentState::Paused
@@ -499,7 +510,7 @@ pub fn finished_elapsed(
     }
     // Producer v1 timestamps are Unix milliseconds. No wall-clock inference
     // from updatedAt and no borrowing the lifetime of a tool invocation.
-    std::time::Duration::try_from_secs_f64((end - start) / 1000.).ok()
+    Duration::try_from_secs_f64((end - start) / 1000.).ok()
 }
 
 /// Last recorded facts from the exact child's active ancestry, not live runtime
@@ -513,10 +524,6 @@ pub struct ChildObservables {
 }
 
 pub fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
-    use octarium_domain::{
-        HistoryApplyMode,
-        session::{history::SessionEntryKind, message::MessageRole, projection::ConversationState},
-    };
     let Some(batch) = inspection
         .history
         .as_ref()
@@ -560,7 +567,6 @@ pub fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
 pub fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String> {
     match tab {
         DetailTab::Task => inspection.reply.task.clone().or_else(|| {
-            use octarium_domain::session::{history::SessionEntryKind, message::MessageRole};
             let batch = inspection.history.as_ref()?.child_ancestry().ok()?;
             batch.entries.iter().find_map(|entry| match &entry.kind {
                 SessionEntryKind::Message(message) if message.role == MessageRole::User => {
@@ -599,8 +605,10 @@ pub fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String>
 #[cfg(test)]
 mod tests {
     //! Row/folding/detail projection tests for the neutral subagent model.
+    use serde_json::json;
     mod task_view {
         //! Task-card projection tests; they decode real history batches via `octarium-pi`.
+        use octarium_pi::history::entry::decode_history_batch;
         use serde_json::json;
 
         use super::super::*;
@@ -743,7 +751,7 @@ mod tests {
         #[test]
         fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() {
             let mut inspection = SubagentInspection {
-        history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"latest-model","entries":[
+        history: Some(decode_history_batch(json!({"leafId":"latest-model","entries":[
             {"type":"model_change","id":"model","parentId":null,"provider":"child-provider","modelId":"child-model"},
             {"type":"thinking_level_change","id":"thinking","parentId":"model","thinkingLevel":"high"},
             {"type":"message","id":"answer","parentId":"thinking","message":{"role":"assistant","provider":"child-provider","model":"child-model","content":"answer","usage":{"input":1200,"cacheRead":300,"cacheWrite":100,"output":50,"totalTokens":1650}}},
@@ -762,12 +770,10 @@ mod tests {
                     context_tokens: Some(1600),
                 }
             );
-            inspection.history = Some(octarium_pi::history::entry::decode_history_batch(
-                json!({"leafId":"virtual","entries":[
-                    {"type":"message","id":"real","parentId":null,"message":{"role":"assistant","provider":"real-provider","model":"real-model","content":"answer","usage":{"totalTokens":42}}},
-                    {"type":"message","id":"virtual","parentId":"real","message":{"role":"assistant","api":"pi-virtual","model":"synthetic-model","content":"receipt"}}
-                ]}),
-            ));
+            inspection.history = Some(decode_history_batch(json!({"leafId":"virtual","entries":[
+                {"type":"message","id":"real","parentId":null,"message":{"role":"assistant","provider":"real-provider","model":"real-model","content":"answer","usage":{"totalTokens":42}}},
+                {"type":"message","id":"virtual","parentId":"real","message":{"role":"assistant","api":"pi-virtual","model":"synthetic-model","content":"receipt"}}
+            ]})));
             let facts = child_observables(&inspection);
             assert_eq!(facts.model.as_deref(), Some("real-model"));
             assert_eq!(facts.provider.as_deref(), Some("real-provider"));
@@ -798,7 +804,7 @@ mod tests {
         #[test]
         fn description_and_model_come_from_the_exact_validated_child_branch() {
             let mut inspection = SubagentInspection {
-        history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"answer","entries":[
+        history: Some(decode_history_batch(json!({"leafId":"answer","entries":[
             {"type":"message","id":"task","parentId":null,"message":{"role":"user","content":"  exact child task\n"}},
             {"type":"message","id":"foreign","parentId":"task","message":{"role":"assistant","model":"other-model","content":"unselected branch"}},
             {"type":"message","id":"answer","parentId":"task","message":{"role":"assistant","provider":"child-provider","model":"actual-child","content":"answer"}}
@@ -861,7 +867,6 @@ mod tests {
 
     #[test]
     fn full_inventory_keeps_uncaptured_workflow_host_nested_and_only_unions_unique_foreground() {
-        use serde_json::json;
         let identity = |run: &str| json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":run,"nodeId":"child"});
         let target = |run: &str| {
             let mut value = identity(run);
@@ -1118,7 +1123,6 @@ mod tests {
 
     #[test]
     fn copy_uses_validated_batch_active_branch_and_original_unknown_records() {
-        use serde_json::json;
         let records = json!([
             {"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"original"}},
             {"type":"message","id":"abandoned","parentId":"root","message":{"role":"user","content":"excluded"}},
@@ -1169,7 +1173,6 @@ mod tests {
 
     #[test]
     fn reconnect_of_one_capture_keeps_a_single_card() {
-        use serde_json::json;
         let capture = |node: &str, freshness: &str, state: &str| {
             json!({
                 "identity":{"ownerSessionUuid":"owner","providerId":"pi","runId":"session","nodeId":node},
@@ -1195,7 +1198,6 @@ mod tests {
 
     #[test]
     fn restored_epoch_still_links_the_same_capture_once() {
-        use serde_json::json;
         let identity = json!({"ownerSessionUuid":"owner","providerId":"pi","runId":"session","nodeId":"capture"});
         let mut target = identity.clone();
         target["epoch"] = json!("history:origin");

@@ -11,43 +11,69 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
+    num::NonZeroUsize,
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::AtomicUsize,
+        mpsc::{Receiver, Sender},
+    },
+    time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::RecordedSelection;
-use octarium_api::{
-    Backend, ErrorCode, QueryResult,
-    commands::Command,
-    identity::{BackendId, WorkspaceKey},
-    queries::Query,
-    requests::{Cancellation, RequestPoll},
+use octarium_agent_protocol::{
+    self as agent_protocol, AgentCatalog, AgentLaunchRequest, AgentObservation, AgentProfile,
+    AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply, ModelCatalog,
+    ModelCatalogReader, ModelDefaults, NativeSessionRef, QueueCustody, QueueDispatchHold,
+    QueueDispatchPolicy, Receipt, RecordedSelection, SessionRecoverySupport, SubagentAction,
+    SubagentObserver,
 };
-use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId};
+use octarium_api::{
+    self as api, Backend, BackendError, Capabilities, ErrorCode, LocalLifetimePolicy, QueryResult,
+    QueueControlReceipt, RequestHandle, Subscription, SubscriptionPoll,
+    commands::{
+        Command, DeliveryReceipt, ExtensionAnswer, PromptMode, ReleasePreparation, SettingsIntent,
+        ThinkingChoice,
+    },
+    events::BackendEvent,
+    identity::{
+        BackendId, ExtensionRequestVersion, PreparationToken, RequestId, RuntimeLease, WorkspaceKey,
+    },
+    queries::Query,
+    requests::{Cancellation, RequestPoll, RetainedOutcome},
+    snapshots::{SessionSnapshot, SettingsSnapshot},
+};
+use octarium_domain::{
+    SessionId,
+    session::{
+        PromptImage,
+        subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
+    },
+    workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId},
+};
+use octarium_pi::{
+    self as pi,
+    process::RuntimeEvent,
+    protocol::{DecodedRecord, ExtensionUiResponse},
+    test_support::FixtureProfile,
+};
+use octarium_sessions::service::{HistoryPreviewPolicy, RuntimeService, WorkerJob, WorkerSpawner};
+use serde_json::Value;
 use tempfile::tempdir;
 
 use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use crate::REQUEST_CAPACITY;
-use crate::domain::SessionId;
-use crate::files::FileServiceAdapter;
-use crate::files::WorkspaceService;
-use crate::persistence::DraftStore;
-use crate::persistence::UiMetadataStore;
-use crate::pi::process::RuntimeEvent;
-use crate::runtime::EventReadyWake;
-use crate::runtime::RuntimeCommandError;
-use crate::runtime::RuntimeStatus;
-use crate::runtime::RuntimeStopOutcome;
-use crate::sessions::service::RuntimeService;
-use crate::sessions::service::WorkerJob;
-use crate::sessions::service::WorkerSpawner;
-use crate::workspaces::WorkspaceRegistryAdapter;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    REQUEST_CAPACITY,
+    files::{FileServiceAdapter, WorkspaceService},
+    persistence::SplitStorePaths,
+    runtime::{AgentCommandError, AgentStatus, AgentStopOutcome, AgentWake},
+    workspaces::WorkspaceRegistryAdapter,
+};
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
-fn exact_preparation(h: &mut Harness) -> octarium_api::commands::ReleasePreparation {
+fn exact_preparation(h: &mut Harness) -> ReleasePreparation {
     let request = h
         .backend
         .command(Command::PrepareWorkspaceRelease {
@@ -55,7 +81,7 @@ fn exact_preparation(h: &mut Harness) -> octarium_api::commands::ReleasePreparat
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
+    let RequestPoll::Ready(Ok(api::CommandResult::Prepared(preparation))) =
         request.try_poll().unwrap()
     else {
         panic!("workspace preparation");
@@ -63,7 +89,7 @@ fn exact_preparation(h: &mut Harness) -> octarium_api::commands::ReleasePreparat
     preparation
 }
 
-fn exact_approve(h: &mut Harness, preparation: &octarium_api::commands::ReleasePreparation) {
+fn exact_approve(h: &mut Harness, preparation: &ReleasePreparation) {
     let request = h
         .backend
         .command(Command::ApproveWorkspaceRelease {
@@ -78,10 +104,7 @@ fn exact_approve(h: &mut Harness, preparation: &octarium_api::commands::ReleaseP
     ));
 }
 
-fn exact_progress(
-    h: &mut Harness,
-    token: &octarium_api::identity::PreparationToken,
-) -> octarium_api::snapshots::ReleaseProgress {
+fn exact_progress(h: &mut Harness, token: &PreparationToken) -> api::snapshots::ReleaseProgress {
     let request = h
         .backend
         .query(Query::WorkspaceReleaseProgress {
@@ -89,7 +112,7 @@ fn exact_progress(
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) =
+    let RequestPoll::Ready(Ok(QueryResult::ReleaseProgress(progress))) =
         request.try_poll().unwrap()
     else {
         panic!("retained release progress");
@@ -145,18 +168,16 @@ mod stability_stress;
 mod startup_projection;
 mod workspace_prepare;
 
-fn image_a_payload(data: &str) -> octarium_domain::session::PromptImage {
-    octarium_domain::session::PromptImage {
+fn image_a_payload(data: &str) -> PromptImage {
+    PromptImage {
         mime_type: "image/png".into(),
         data: data.into(),
         display_name: Some("test.png".into()),
     }
 }
 
-fn queue_receipt(
-    handle: &octarium_api::RequestHandle<octarium_api::CommandResult>,
-) -> octarium_api::QueueControlReceipt {
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::QueueControlled(receipt))) =
+fn queue_receipt(handle: &RequestHandle<api::CommandResult>) -> QueueControlReceipt {
+    let RequestPoll::Ready(Ok(api::CommandResult::QueueControlled(receipt))) =
         handle.try_poll().unwrap()
     else {
         panic!("terminal queue receipt");
@@ -164,31 +185,28 @@ fn queue_receipt(
     receipt
 }
 
-fn queue_text() -> serde_json::Value {
+fn queue_text() -> Value {
     serde_json::json!({"steering":["", "  \t\n", 42, "後で 🦀", null, "end"],"followUp":[false,"é\n",{},""]})
 }
 
 fn admit_test_prompt(
     h: &mut Harness,
-    key: &octarium_api::identity::SessionKey,
+    key: &api::identity::SessionKey,
     text: &str,
-) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
+) -> RequestHandle<api::CommandResult> {
     let handle = h
         .backend
         .command(Command::Prompt {
             session: key.clone(),
             text: text.into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();
     handle
 }
 
-fn prompt_outcome(
-    h: &mut Harness,
-    request: &octarium_api::identity::RequestId,
-) -> octarium_api::requests::RetainedOutcome {
+fn prompt_outcome(h: &mut Harness, request: &RequestId) -> RetainedOutcome {
     let query = h
         .backend
         .query(Query::RequestOutcome {
@@ -196,19 +214,15 @@ fn prompt_outcome(
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(outcome))) =
-        query.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(outcome))) = query.try_poll().unwrap()
     else {
         panic!("retained prompt outcome");
     };
     outcome
 }
 
-fn delivered_test_prompt(
-    handle: &octarium_api::RequestHandle<octarium_api::CommandResult>,
-) -> octarium_api::commands::DeliveryReceipt {
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) =
-        handle.try_poll().unwrap()
+fn delivered_test_prompt(handle: &RequestHandle<api::CommandResult>) -> DeliveryReceipt {
+    let RequestPoll::Ready(Ok(api::CommandResult::Delivered(receipt))) = handle.try_poll().unwrap()
     else {
         panic!("actual accepted delivery");
     };
@@ -218,7 +232,7 @@ fn delivered_test_prompt(
     receipt
 }
 
-fn local_catalog(default: &str) -> octarium_agent_protocol::ModelCatalog {
+fn local_catalog(default: &str) -> ModelCatalog {
     serde_json::from_value(serde_json::json!({
         "models":[{"provider":"p","id":"a","name":"A","reasoning":true},{"provider":"p","id":"b","name":"B","reasoning":false}],
         "capabilities":[
@@ -241,23 +255,23 @@ struct RuntimeTrace {
         Option<PathBuf>,
         RecordedSelection,
     )>,
-    commands: Vec<(SessionId, String, serde_json::Value)>,
-    extension_responses: Vec<(SessionId, crate::pi::protocol::ExtensionUiResponse)>,
+    commands: Vec<(SessionId, String, Value)>,
+    extension_responses: Vec<(SessionId, ExtensionUiResponse)>,
     events: Vec<RuntimeEvent>,
-    neutral_events: Vec<octarium_agent_protocol::AgentEnvelope>,
-    poll_barrier: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+    neutral_events: Vec<agent_protocol::AgentEnvelope>,
+    poll_barrier: Option<(Sender<()>, Receiver<()>)>,
     host_managed_queue: bool,
     refuse_dispatch_hold: bool,
     fail_after_history_invalid_command: bool,
-    dispatch_holds: Arc<std::sync::atomic::AtomicUsize>,
+    dispatch_holds: Arc<AtomicUsize>,
 }
 
 /// A deterministic empty offline catalog for the harness's settings reads.
-fn read_test_offline_settings() -> octarium_agent_protocol::ModelCatalog {
-    octarium_agent_protocol::ModelCatalog {
+fn read_test_offline_settings() -> ModelCatalog {
+    ModelCatalog {
         models: Vec::new(),
         capabilities: Vec::new(),
-        default: octarium_agent_protocol::ModelDefaults {
+        default: ModelDefaults {
             model: None,
             thinking: None,
         },
@@ -272,34 +286,26 @@ struct FakeRuntime {
     next_generation: u64,
     start_calls: usize,
     stop_calls: Vec<(SessionId, u64)>,
-    send_error: Option<RuntimeCommandError>,
+    send_error: Option<AgentCommandError>,
     start_error: Option<String>,
     start_error_reason: Option<&'static str>,
-    stop_outcomes: HashMap<SessionId, RuntimeStopOutcome>,
-    event_ready_wake: Option<EventReadyWake>,
+    stop_outcomes: HashMap<SessionId, AgentStopOutcome>,
+    event_ready_wake: Option<AgentWake>,
     trace: Arc<Mutex<RuntimeTrace>>,
     extension_status_delay: Duration,
     subagents_unavailable: bool,
-    negotiated_recovery: Option<octarium_agent_protocol::SessionRecoverySupport>,
+    negotiated_recovery: Option<SessionRecoverySupport>,
 }
 
-impl octarium_agent_protocol::QueueCustody for FakeRuntime {
-    fn dispatch_policy(
-        &mut self,
-        _: &SessionId,
-        _: u64,
-    ) -> octarium_agent_protocol::QueueDispatchPolicy {
+impl QueueCustody for FakeRuntime {
+    fn dispatch_policy(&mut self, _: &SessionId, _: u64) -> QueueDispatchPolicy {
         if self.trace.lock().unwrap().host_managed_queue {
-            octarium_agent_protocol::QueueDispatchPolicy::HostManaged
+            QueueDispatchPolicy::HostManaged
         } else {
-            octarium_agent_protocol::QueueDispatchPolicy::Remote
+            QueueDispatchPolicy::Remote
         }
     }
-    fn hold_dispatch(
-        &mut self,
-        id: &SessionId,
-        generation: u64,
-    ) -> Option<octarium_agent_protocol::QueueDispatchHold> {
+    fn hold_dispatch(&mut self, id: &SessionId, generation: u64) -> Option<QueueDispatchHold> {
         use std::sync::atomic::Ordering;
         let trace = self.trace.lock().unwrap();
         if trace.refuse_dispatch_hold || self.running.get(id) != Some(&generation) {
@@ -307,7 +313,7 @@ impl octarium_agent_protocol::QueueCustody for FakeRuntime {
         }
         let held = trace.dispatch_holds.clone();
         held.fetch_add(1, Ordering::SeqCst);
-        Some(octarium_agent_protocol::QueueDispatchHold::new(move || {
+        Some(QueueDispatchHold::new(move || {
             held.fetch_sub(1, Ordering::SeqCst);
         }))
     }
@@ -315,15 +321,15 @@ impl octarium_agent_protocol::QueueCustody for FakeRuntime {
         &mut self,
         id: &SessionId,
         generation: u64,
-        _: &octarium_agent_protocol::Receipt,
-        intent: octarium_agent_protocol::SessionIntent,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        _: &Receipt,
+        intent: agent_protocol::SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
         if self.running.get(id) != Some(&generation) {
-            return Err(RuntimeCommandError::NotRunning {
+            return Err(AgentCommandError::NotRunning {
                 session_id: id.clone(),
             });
         }
-        RuntimeAdapter::send(self, id, intent)
+        AgentRuntimeHost::send(self, id, intent)
     }
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // This fixture's trace.events survives stop/replacement and poll takes
@@ -337,13 +343,13 @@ impl octarium_agent_protocol::QueueCustody for FakeRuntime {
     fn release(&mut self, _: &SessionId, _: u64) {}
 }
 
-impl RuntimeAdapter for FakeRuntime {
+impl AgentRuntimeHost for FakeRuntime {
     fn take_history_response(
         &mut self,
         session: &SessionId,
         generation: u64,
         request: &str,
-    ) -> Option<crate::runtime::RuntimeEvent> {
+    ) -> Option<crate::runtime::AgentEnvelope> {
         use octarium_agent_protocol::{AgentEvent, SessionOperation};
         if self.running.get(session) != Some(&generation) {
             return None;
@@ -361,17 +367,17 @@ impl RuntimeAdapter for FakeRuntime {
         .then(|| trace.neutral_events.remove(first))
     }
 
-    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
         if self.subagents_unavailable {
             None
         } else {
             Some(self)
         }
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
-    fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
         self.event_ready_wake = wake;
     }
 
@@ -379,33 +385,26 @@ impl RuntimeAdapter for FakeRuntime {
         self.trace.lock().unwrap().events.iter().any(|event| {
             event.session_id == *session_id
                 && event.generation == generation
-                && matches!(
-                    event.kind,
-                    crate::pi::process::RuntimeEventKind::Exited { .. }
-                )
+                && matches!(event.kind, pi::process::RuntimeEventKind::Exited { .. })
         })
     }
 
-    fn status(&self, session_id: &SessionId) -> RuntimeStatus {
+    fn status(&self, session_id: &SessionId) -> AgentStatus {
         if !self.extension_status_delay.is_zero() {
             std::thread::sleep(self.extension_status_delay);
         }
         match self.running.get(session_id) {
-            Some(generation) => RuntimeStatus::Running {
+            Some(generation) => AgentStatus::Running {
                 generation: *generation,
             },
-            None => RuntimeStatus::NotRunning,
+            None => AgentStatus::NotRunning,
         }
     }
 
-    fn start(
-        &mut self,
-        request: octarium_agent_protocol::AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
-    {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let mut native = crate::test_support::native_identity(&request);
         if let Some(path) = &self.trace.lock().unwrap().native_file {
-            native.locator = octarium_agent_protocol::NativeSessionRef::file(path);
+            native.locator = NativeSessionRef::file(path);
         }
         let session_id = request.session;
         let workspace = request.workspace.as_path();
@@ -413,10 +412,7 @@ impl RuntimeAdapter for FakeRuntime {
             .storage_root
             .as_deref()
             .expect("fixture storage authority");
-        let session_file = request
-            .resume
-            .as_ref()
-            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+        let session_file = request.resume.as_ref().and_then(NativeSessionRef::as_file);
         let selection = &request.selection;
         (|| -> anyhow::Result<u64> {
             self.start_calls += 1;
@@ -441,42 +437,40 @@ impl RuntimeAdapter for FakeRuntime {
             Ok(self.next_generation)
         })()
         .map(|generation| {
-            let result = octarium_agent_protocol::AgentStartResult::new(generation, native);
+            let result = AgentStartResult::new(generation, native);
             match self.negotiated_recovery {
                 Some(support) => result.with_negotiated_recovery(support),
                 None => result,
             }
         })
-        .map_err(
-            |error| octarium_agent_protocol::AgentStartError::Transport {
-                detail: error.to_string(),
-                phase: "unknown",
-                reason: self.start_error_reason.unwrap_or("unknown"),
-            },
-        )
+        .map_err(|error| AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "unknown",
+            reason: self.start_error_reason.unwrap_or("unknown"),
+        })
     }
 
     fn send(
         &mut self,
         session_id: &SessionId,
-        command: octarium_agent_protocol::SessionIntent,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        command: agent_protocol::SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
         let after_anchor = matches!(
             command,
-            octarium_agent_protocol::SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::After(_),
+            agent_protocol::SessionIntent::ReadHistory {
+                anchor: agent_protocol::HistoryAnchor::After(_),
             }
         );
         // Test-only semantic trace tags exercise optional neutral controls;
         // the production Pi encoder deliberately does not implement them.
         let command = match command {
-            octarium_agent_protocol::SessionIntent::DecidePermission { request, decision } => {
+            agent_protocol::SessionIntent::DecidePermission { request, decision } => {
                 serde_json::json!({"type":"decide_permission", "request":request, "decision":format!("{decision:?}")})
             }
-            octarium_agent_protocol::SessionIntent::ResumeQueue => {
+            agent_protocol::SessionIntent::ResumeQueue => {
                 serde_json::json!({"type":"resume_queue"})
             }
-            other => crate::pi::agent::commands::encode_intent(other)?,
+            other => pi::agent::commands::encode_intent(other)?,
         };
 
         if let Some(error) = self.send_error.clone() {
@@ -484,23 +478,23 @@ impl RuntimeAdapter for FakeRuntime {
         }
         let mut trace = self.trace.lock().unwrap();
         if after_anchor && trace.fail_after_history_invalid_command {
-            return Err(RuntimeCommandError::InvalidCommand);
+            return Err(AgentCommandError::InvalidCommand);
         }
         let id = format!("issued-{}", trace.commands.len() + 1);
         trace
             .commands
             .push((session_id.clone(), id.clone(), command));
-        Ok(octarium_agent_protocol::Receipt::new(id))
+        Ok(Receipt::new(id))
     }
 
-    fn stop(&mut self, session_id: &SessionId, _timeout: Duration) -> RuntimeStopOutcome {
+    fn stop(&mut self, session_id: &SessionId, _timeout: Duration) -> AgentStopOutcome {
         let generation = self.running.get(session_id).copied().unwrap_or(0);
         self.stop_calls.push((session_id.clone(), generation));
         if let Some(outcome) = self.stop_outcomes.remove(session_id) {
             return outcome;
         }
         self.running.remove(session_id);
-        RuntimeStopOutcome::Stopped {
+        AgentStopOutcome::Stopped {
             session_id: session_id.clone(),
             generation,
             code: None,
@@ -510,9 +504,9 @@ impl RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: octarium_agent_protocol::ExtensionReply,
-    ) -> Result<(), RuntimeCommandError> {
-        let response: crate::pi::protocol::ExtensionUiResponse = response.into();
+        response: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
+        let response: ExtensionUiResponse = response.into();
 
         if let Some(error) = self.send_error.clone() {
             return Err(error);
@@ -525,8 +519,8 @@ impl RuntimeAdapter for FakeRuntime {
         Ok(())
     }
 
-    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::process::RuntimeEvent> = {
+    fn poll(&mut self) -> Vec<crate::runtime::AgentEnvelope> {
+        let events: Vec<RuntimeEvent> = {
             let barrier = self.trace.lock().unwrap().poll_barrier.take();
             if let Some((entered, release)) = barrier {
                 let _ = entered.send(());
@@ -534,10 +528,8 @@ impl RuntimeAdapter for FakeRuntime {
             }
             let events = std::mem::take(&mut self.trace.lock().unwrap().events);
             for event in &events {
-                if matches!(
-                    event.kind,
-                    crate::pi::process::RuntimeEventKind::Exited { .. }
-                ) && self.running.get(&event.session_id) == Some(&event.generation)
+                if matches!(event.kind, pi::process::RuntimeEventKind::Exited { .. })
+                    && self.running.get(&event.session_id) == Some(&event.generation)
                 {
                     self.running.remove(&event.session_id);
                 }
@@ -548,22 +540,21 @@ impl RuntimeAdapter for FakeRuntime {
             .into_iter()
             .map(|event| {
                 let accepted = match &event.kind {
-                    crate::pi::process::RuntimeEventKind::Record(
-                        crate::pi::protocol::DecodedRecord::Response(response),
-                    ) => self
-                        .trace
-                        .lock()
-                        .unwrap()
-                        .commands
-                        .iter()
-                        .find(|(session, request, _)| {
-                            session == &event.session_id
-                                && Some(request.as_str()) == response.id.as_deref()
-                        })
-                        .and_then(|(_, _, command)| command["type"].as_str().map(str::to_owned)),
+                    pi::process::RuntimeEventKind::Record(DecodedRecord::Response(response)) => {
+                        self.trace
+                            .lock()
+                            .unwrap()
+                            .commands
+                            .iter()
+                            .find(|(session, request, _)| {
+                                session == &event.session_id
+                                    && Some(request.as_str()) == response.id.as_deref()
+                            })
+                            .and_then(|(_, _, command)| command["type"].as_str().map(str::to_owned))
+                    }
                     _ => None,
                 };
-                crate::pi::agent::runtime::normalize_event(event, accepted.as_deref())
+                pi::agent::runtime::normalize_event(event, accepted.as_deref())
             })
             .collect();
         normalized.extend(std::mem::take(
@@ -594,14 +585,14 @@ struct FixtureWorker {
     jobs: JobQueue,
 }
 
-impl std::ops::Deref for FixtureWorker {
+impl Deref for FixtureWorker {
     type Target = LocalBackendWorker<FakeRuntime>;
     fn deref(&self) -> &Self::Target {
         &self.inner
     }
 }
 
-impl std::ops::DerefMut for FixtureWorker {
+impl DerefMut for FixtureWorker {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.inner
     }
@@ -610,17 +601,17 @@ impl std::ops::DerefMut for FixtureWorker {
 impl FixtureWorker {
     fn open_session(
         &mut self,
-        key: octarium_api::identity::SessionKey,
-    ) -> Result<octarium_api::CommandResult, octarium_api::BackendError> {
+        key: api::identity::SessionKey,
+    ) -> Result<api::CommandResult, BackendError> {
         let result = self.inner.open_session(key);
         self.settle_opening();
         result
     }
     fn settings(
         &mut self,
-        key: octarium_api::identity::SessionKey,
-        intent: octarium_api::commands::SettingsIntent,
-    ) -> Result<octarium_api::CommandResult, octarium_api::BackendError> {
+        key: api::identity::SessionKey,
+        intent: SettingsIntent,
+    ) -> Result<api::CommandResult, BackendError> {
         let result = self.inner.settings(key, intent);
         self.settle_opening();
         result
@@ -680,7 +671,7 @@ fn harness_with_executors(
 fn harness_with_preview_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
-    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
+    preview: Option<HistoryPreviewPolicy>,
 ) -> Harness {
     harness_with_catalog_policy(opening, discovery, preview, None)
 }
@@ -688,24 +679,24 @@ fn harness_with_preview_policy(
 fn harness_with_catalog_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
-    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
-    catalog: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
+    preview: Option<HistoryPreviewPolicy>,
+    catalog: Option<Arc<dyn AgentCatalog>>,
 ) -> Harness {
     harness_with_agent_policy(
         opening,
         discovery,
         preview,
         catalog,
-        Arc::new(octarium_pi::test_support::FixtureProfile),
+        Arc::new(FixtureProfile),
     )
 }
 
 fn harness_with_agent_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
-    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
-    catalog: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
-    profile: Arc<dyn octarium_agent_protocol::AgentProfile>,
+    preview: Option<HistoryPreviewPolicy>,
+    catalog: Option<Arc<dyn AgentCatalog>>,
+    profile: Arc<dyn AgentProfile>,
 ) -> Harness {
     harness_with_agent_and_placeholder_policy(opening, discovery, preview, catalog, profile, false)
 }
@@ -713,9 +704,9 @@ fn harness_with_agent_policy(
 fn harness_with_agent_and_placeholder_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
-    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
-    catalog: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
-    profile: Arc<dyn octarium_agent_protocol::AgentProfile>,
+    preview: Option<HistoryPreviewPolicy>,
+    catalog: Option<Arc<dyn AgentCatalog>>,
+    profile: Arc<dyn AgentProfile>,
     placeholder: bool,
 ) -> Harness {
     let dir = tempdir().unwrap();
@@ -724,21 +715,17 @@ fn harness_with_agent_and_placeholder_policy(
     let session_root = dir.path().join("sessions");
     fs::create_dir_all(&session_root).unwrap();
 
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
     let backend_id = BackendId::parse("local-test").unwrap();
 
     // Real durable registry; register one project + workspace through the
     // production adapter so the backend resolves a genuine workspace root.
-    let registry = WorkspaceRegistryAdapter::migrate_and_open(
-        &metadata,
-        &drafts,
+    let registry = WorkspaceRegistryAdapter::open_or_init(
+        SplitStorePaths::new(dir.path()),
         "gen-one",
         backend_id.clone(),
     )
     .unwrap();
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = registry
+    let api::commands::CommandResult::ProjectRegistered(project) = registry
         .register_project(project_root.clone(), "Project".into(), None)
         .unwrap()
     else {
@@ -806,22 +793,22 @@ fn harness_with_agent_and_placeholder_policy(
     let config = LocalBackendConfig {
         backend_id: workspace.backend.clone(),
         workspace: workspace.clone(),
-        offline_reader: std::sync::Arc::new(|root: &Path| {
+        offline_reader: Arc::new(|root: &Path| {
             // Deterministic test catalog: one model with two levels, no
             // virtual routing. It never consults a developer SDK store.
             let _ = root;
             Ok(read_test_offline_settings())
         }),
-        capabilities: octarium_api::Capabilities {
+        capabilities: Capabilities {
             sessions: true,
             settings: true,
             extensions: true,
             files: true,
             file_save: true,
             workspace_registry: true,
-            request_capacity: std::num::NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
-            subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
-            lifetime: octarium_api::LocalLifetimePolicy::desktop(),
+            request_capacity: NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+            subscription_capacity: NonZeroUsize::new(256).unwrap(),
+            lifetime: LocalLifetimePolicy::desktop(),
         },
     };
     let mut config = config;
@@ -886,8 +873,8 @@ impl Harness {
 
     fn held_saved_open(
         &mut self,
-        key: &octarium_api::identity::SessionKey,
-    ) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
+        key: &api::identity::SessionKey,
+    ) -> RequestHandle<api::CommandResult> {
         let handle = self
             .backend
             .command(Command::OpenSession {
@@ -931,11 +918,11 @@ impl Harness {
 
     fn reply(
         &mut self,
-        key: &octarium_api::identity::SessionKey,
+        key: &api::identity::SessionKey,
         generation: u64,
         request: &str,
         success: bool,
-        data: Option<serde_json::Value>,
+        data: Option<Value>,
     ) {
         let mut raw = serde_json::json!({"type":"response","id":request,"success":success});
         if let Some(data) = data {
@@ -945,12 +932,10 @@ impl Harness {
             raw["error"] = "fixture rejection".into();
         }
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
-                raw,
-            )),
+            kind: pi::process::RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
         });
         self.drain_runtime();
     }
@@ -963,26 +948,20 @@ impl Harness {
         self.worker.pump();
     }
 
-    fn settings_snapshot(
-        &mut self,
-        key: &octarium_api::identity::SessionKey,
-    ) -> octarium_api::snapshots::SettingsSnapshot {
-        let octarium_api::QueryResult::Settings(settings) =
-            self.worker.session_settings(key.clone()).unwrap()
+    fn settings_snapshot(&mut self, key: &api::identity::SessionKey) -> SettingsSnapshot {
+        let QueryResult::Settings(settings) = self.worker.session_settings(key.clone()).unwrap()
         else {
             panic!("settings query");
         };
         *settings
     }
 
-    fn thinking_setter(&mut self, key: &octarium_api::identity::SessionKey) -> String {
+    fn thinking_setter(&mut self, key: &api::identity::SessionKey) -> String {
         let handle = self
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Thinking(
-                    octarium_api::commands::ThinkingChoice("high".into()),
-                ),
+                intent: SettingsIntent::Thinking(ThinkingChoice("high".into())),
             })
             .unwrap();
         self.worker.run_once();
@@ -992,7 +971,7 @@ impl Harness {
         ));
         self.issued("set_thinking_level")
     }
-    fn settle_attached_settings(&mut self, key: &octarium_api::identity::SessionKey) {
+    fn settle_attached_settings(&mut self, key: &api::identity::SessionKey) {
         let generation = self.worker.attached_generation(key).unwrap();
         let state = self.issued("get_state");
         self.reply(
@@ -1020,8 +999,8 @@ impl Harness {
         );
         assert!(!self.settings_snapshot(key).pending);
     }
-    fn session_key(&self, id: &str) -> octarium_api::identity::SessionKey {
-        octarium_api::identity::SessionKey {
+    fn session_key(&self, id: &str) -> api::identity::SessionKey {
+        api::identity::SessionKey {
             workspace: self.workspace.clone(),
             session: SessionId::new(id),
         }
@@ -1054,19 +1033,19 @@ impl Harness {
     }
 
     /// Replaces the offline catalog reader for the failure path.
-    fn set_offline_reader(&mut self, reader: octarium_agent_protocol::ModelCatalogReader) {
+    fn set_offline_reader(&mut self, reader: ModelCatalogReader) {
         self.worker.set_offline_reader(reader);
     }
 }
 
-fn effective_state(key: &octarium_api::identity::SessionKey, thinking: &str) -> serde_json::Value {
+fn effective_state(key: &api::identity::SessionKey, thinking: &str) -> Value {
     serde_json::json!({"sessionId":key.session.0,"model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":thinking})
 }
 
 /// Opens a session through the API and attaches a runtime by delivering one
 /// first prompt. Opening alone is dormant; the first prompt captures the argv
 /// and triggers the start, which the queued worker then attaches.
-fn open_and_attach(h: &mut Harness, id: &str) -> octarium_api::identity::SessionKey {
+fn open_and_attach(h: &mut Harness, id: &str) -> api::identity::SessionKey {
     let key = h.session_key(id);
     let handle = h
         .backend
@@ -1075,7 +1054,7 @@ fn open_and_attach(h: &mut Harness, id: &str) -> octarium_api::identity::Session
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(opened))) =
+    let RequestPoll::Ready(Ok(api::CommandResult::SessionOpened(opened))) =
         handle.try_poll().unwrap()
     else {
         panic!("expected a session-opened receipt");
@@ -1089,13 +1068,12 @@ fn open_and_attach(h: &mut Harness, id: &str) -> octarium_api::identity::Session
         .command(Command::Prompt {
             session: key.clone(),
             text: "first prompt".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
     h.settle_start(&key.session);
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) =
-        prompt.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(api::CommandResult::Delivered(receipt))) = prompt.try_poll().unwrap()
     else {
         panic!("expected a deferred delivery receipt");
     };
@@ -1111,17 +1089,17 @@ fn open_and_attach(h: &mut Harness, id: &str) -> octarium_api::identity::Session
 
 fn routed_extension(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &api::SessionKey,
     request: &str,
     method: &str,
     timeout: Option<u64>,
-) -> octarium_api::identity::ExtensionRequestVersion {
+) -> ExtensionRequestVersion {
     let generation = h.worker.attached_generation(key).unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: pi::process::RuntimeEventKind::Record(pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":request,"method":method,"timeout":timeout}),
         )),
     });
@@ -1140,11 +1118,11 @@ session_id: key.session.clone(),
 
 fn extension_submit(
     h: &Harness,
-    lease: &octarium_api::identity::RuntimeLease,
-    version: octarium_api::identity::ExtensionRequestVersion,
+    lease: &RuntimeLease,
+    version: ExtensionRequestVersion,
     request: &str,
-    answer: octarium_api::commands::ExtensionAnswer,
-) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
+    answer: ExtensionAnswer,
+) -> RequestHandle<api::CommandResult> {
     h.backend
         .command(Command::RespondToExtension {
             lease: lease.clone(),
@@ -1155,17 +1133,14 @@ fn extension_submit(
         .unwrap()
 }
 
-fn extension_error(handle: &octarium_api::RequestHandle<octarium_api::CommandResult>) -> ErrorCode {
+fn extension_error(handle: &RequestHandle<api::CommandResult>) -> ErrorCode {
     let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
         panic!("expected refused extension reply");
     };
     error.code
 }
 
-fn public_snapshot(
-    h: &mut Harness,
-    key: &octarium_api::SessionKey,
-) -> octarium_api::snapshots::SessionSnapshot {
+fn public_snapshot(h: &mut Harness, key: &api::SessionKey) -> SessionSnapshot {
     let query = h
         .backend
         .query(Query::Session {
@@ -1173,9 +1148,7 @@ fn public_snapshot(
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(snapshot))) =
-        query.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = query.try_poll().unwrap() else {
         panic!("public session query");
     };
     *snapshot
@@ -1183,9 +1156,9 @@ fn public_snapshot(
 
 fn projection_equivalence(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
-    subscription: &octarium_api::Subscription<octarium_api::events::BackendEvent>,
-) -> octarium_api::snapshots::SessionSnapshot {
+    key: &api::SessionKey,
+    subscription: &Subscription<BackendEvent>,
+) -> SessionSnapshot {
     let snapshot = public_snapshot(h, key);
     let settings = h
         .backend
@@ -1194,8 +1167,7 @@ fn projection_equivalence(
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(settings))) =
-        settings.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) = settings.try_poll().unwrap()
     else {
         panic!("public settings query");
     };
@@ -1210,13 +1182,13 @@ fn projection_equivalence(
     assert_eq!(format!("{snapshot:?}"), format!("{retained:?}"));
     let mut last = None;
     let mut cursor = None;
-    while let octarium_api::SubscriptionPoll::Event(event) = subscription.try_poll().unwrap() {
+    while let SubscriptionPoll::Event(event) = subscription.try_poll().unwrap() {
         assert_eq!(event.cursor.service, bootstrap.snapshot.cursor.service);
         if let Some(previous) = cursor {
             assert!(event.cursor.revision > previous);
         }
         cursor = Some(event.cursor.revision);
-        if let octarium_api::events::BackendEvent::SessionChanged(changed) = event.value
+        if let BackendEvent::SessionChanged(changed) = event.value
             && changed.key == *key
         {
             last = Some(changed);
@@ -1227,22 +1199,17 @@ fn projection_equivalence(
     snapshot
 }
 
-fn editor_event(
-    h: &mut Harness,
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    raw: serde_json::Value,
-) {
+fn editor_event(h: &mut Harness, key: &api::SessionKey, generation: u64, raw: Value) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: pi::process::RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
 
-fn editor_arrival(h: &mut Harness, key: &octarium_api::SessionKey, text: &str) {
+fn editor_arrival(h: &mut Harness, key: &api::SessionKey, text: &str) {
     let generation = h.worker.attached_generation(key).unwrap();
     editor_event(
         h,
@@ -1254,61 +1221,43 @@ fn editor_arrival(h: &mut Harness, key: &octarium_api::SessionKey, text: &str) {
 
 mod catalog;
 
-impl octarium_agent_protocol::SubagentObserver for FakeRuntime {
+impl SubagentObserver for FakeRuntime {
     fn validate(
         &mut self,
         _: &SessionId,
-        action: &octarium_agent_protocol::SubagentAction,
-    ) -> Result<(), RuntimeCommandError> {
-        crate::pi::agent::subagents::encode_action(action).map(|_| ())
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
+        pi::agent::subagents::encode_action(action).map(|_| ())
     }
-    fn discover(
-        &mut self,
-        session: &SessionId,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        self.send(
-            session,
-            octarium_agent_protocol::SessionIntent::DiscoverCommands,
-        )
+    fn discover(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.send(session, agent_protocol::SessionIntent::DiscoverCommands)
     }
-    fn refresh(
-        &mut self,
-        session: &SessionId,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(session, octarium_agent_protocol::SubagentAction::Refresh)
+    fn refresh(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.send_child_fixture(session, SubagentAction::Refresh)
     }
     fn inspect(
         &mut self,
         session: &SessionId,
-        request: octarium_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(
-            session,
-            octarium_agent_protocol::SubagentAction::Inspect(request),
-        )
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.send_child_fixture(session, SubagentAction::Inspect(request))
     }
     fn steer(
         &mut self,
         session: &SessionId,
-        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(
-            session,
-            octarium_agent_protocol::SubagentAction::Steer(request),
-        )
+        request: ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.send_child_fixture(session, SubagentAction::Steer(request))
     }
 }
 impl FakeRuntime {
     fn send_child_fixture(
         &mut self,
         session: &SessionId,
-        action: octarium_agent_protocol::SubagentAction,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::subagents::encode_action(&action)?;
-        self.send(
-            session,
-            crate::pi::agent::commands::intent_from_command(command)?,
-        )
+        action: SubagentAction,
+    ) -> Result<Receipt, AgentCommandError> {
+        let command = pi::agent::subagents::encode_action(&action)?;
+        self.send(session, pi::agent::commands::intent_from_command(command)?)
     }
 }
 
@@ -1320,7 +1269,7 @@ fn idle_worker_schedules_no_poll_interval() {
     // One pump drains nothing and completes the first read-registry refresh, so
     // an idle worker has no short internal deadline left to poll for.
     harness.worker.pump();
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     let next = harness.worker.next_wake();
     assert!(
         next.is_none_or(|next| next >= now + std::time::Duration::from_millis(200)),

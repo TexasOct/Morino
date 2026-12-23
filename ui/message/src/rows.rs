@@ -5,6 +5,9 @@
 //! [`crate::presentation`]; action chains stay in [`crate::groups`]. This module
 //! only turns their rows into immutable records a renderer can key and paint.
 use std::{
+    borrow::Cow,
+    collections::HashMap,
+    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -12,16 +15,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_domain::{
+    ActivityState,
+    session::{
+        PromptFile,
+        activity::ActivityTiming,
+        message::{ExtensionNotificationLevel, MessageRole},
+    },
+};
+use octarium_i18n::{
+    format::SentAt,
+    message::{MessageId, UiValue},
+};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_text::native::ReadingKind;
 
 use crate::{
     content::{Content, ContentKind, PreparedImage},
-    domain::{
-        ActivityState,
-        session::message::{ExtensionNotificationLevel, MessageRole},
-    },
     groups::ActivityGroups,
     locale::{self, SessionLocale},
     presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, SectionKind},
@@ -74,7 +84,7 @@ pub struct Section {
     pub formatted: Option<Arc<str>>,
     pub markdown_context: Option<Arc<str>>,
     pub image: Option<PreparedImage>,
-    pub file: Option<octarium_domain::session::PromptFile>,
+    pub file: Option<PromptFile>,
 }
 
 impl Section {
@@ -82,14 +92,14 @@ impl Section {
         self.image.is_some() || self.file.is_some()
     }
 
-    pub fn formatted_display(&self) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn formatted_display(&self) -> Option<Cow<'_, str>> {
         if let Some(formatted) = &self.formatted {
-            return Some(std::borrow::Cow::Borrowed(formatted.as_ref()));
+            return Some(Cow::Borrowed(formatted.as_ref()));
         }
         if matches!(&self.kind, ReadingKind::Code(Some(lang)) if lang == "json") {
             return crate::content::json::formatted(&self.text)
                 .filter(|formatted| formatted.as_str() != self.text.as_ref())
-                .map(std::borrow::Cow::Owned);
+                .map(Cow::Owned);
         }
         None
     }
@@ -145,7 +155,7 @@ pub enum ActivityVisual {
 #[derive(Clone, Debug)]
 pub struct TranscriptRow(Arc<RowRecord>);
 
-impl std::ops::Deref for TranscriptRow {
+impl Deref for TranscriptRow {
     type Target = RowRecord;
 
     fn deref(&self) -> &Self::Target {
@@ -191,6 +201,8 @@ pub struct RowRecord {
     pub(crate) status_is_activity: bool,
     /// Explicit informational kinds, not ordinary system/custom prose.
     pub(crate) compact_info: bool,
+    pub(crate) status_only: bool,
+    pub(crate) command_group: bool,
     pub activity_state: Option<ActivityState>,
     /// Localized active group state, separate from its neutral operation count.
     pub activity_status: String,
@@ -202,9 +214,11 @@ pub struct RowRecord {
     pub sources: Vec<(u64, u64)>,
     pub accessibility_label: String,
     pub error: bool,
+    /// Consecutive identical alert rows folded into this one.
+    pub repeat_count: u32,
     pub sections: Vec<Section>,
     /// Authoritative producer send/result instant, formatted only at the local-time UI boundary.
-    pub sent_at: Option<octarium_i18n::format::SentAt>,
+    pub sent_at: Option<SentAt>,
     /// Real start of the live work timer; `None` for every other row.
     pub work_started_at: Option<Instant>,
     /// Typed work footer, including settled durations and the live timer.
@@ -244,6 +258,7 @@ pub fn project(
                 native.summary.clear();
                 native.sections.clear();
                 native.group = true;
+                native.command_group = group.summary.commands_only();
                 native.activity_visual = ActivityVisual::Group;
                 native.compact_info = false;
                 native.status_is_activity = false;
@@ -281,7 +296,33 @@ pub fn project(
             }
             Some(native)
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .fold(Vec::new(), |mut rows, row| {
+            if let Some(previous) = rows.last_mut()
+                && same_alert_repeat(previous, &row)
+            {
+                let record = Arc::make_mut(&mut previous.0);
+                record.repeat_count = record.repeat_count.saturating_add(row.repeat_count);
+            } else {
+                rows.push(row);
+            }
+            rows
+        })
+}
+
+fn same_alert_repeat(a: &TranscriptRow, b: &TranscriptRow) -> bool {
+    a.alert.is_some()
+        && a.alert == b.alert
+        && !a.group
+        && !b.group
+        && a.title == b.title
+        && a.summary == b.summary
+        && a.sections.len() == b.sections.len()
+        && a.sections
+            .iter()
+            .zip(&b.sections)
+            .all(|(left, right)| left.label == right.label && left.text == right.text)
 }
 
 /// Full authoritative projection with structural sharing of equal records.
@@ -301,19 +342,13 @@ pub fn project_reusing(
     started: Option<Instant>,
     previous: &[TranscriptRow],
 ) -> Vec<TranscriptRow> {
-    fn index<'a>(
-        rows: &'a [TranscriptRow],
-        previous: &mut std::collections::HashMap<RowId, &'a TranscriptRow>,
-    ) {
+    fn index<'a>(rows: &'a [TranscriptRow], previous: &mut HashMap<RowId, &'a TranscriptRow>) {
         for row in rows {
             previous.insert(row.id, row);
             index(&row.children, previous);
         }
     }
-    fn retain(
-        row: &mut TranscriptRow,
-        previous: &std::collections::HashMap<RowId, &TranscriptRow>,
-    ) {
+    fn retain(row: &mut TranscriptRow, previous: &HashMap<RowId, &TranscriptRow>) {
         let record = Arc::get_mut(&mut row.0).expect("newly projected row");
         for child in &mut record.children {
             retain(child, previous);
@@ -324,7 +359,7 @@ pub fn project_reusing(
             *row = (*old).clone();
         }
     }
-    let mut old = std::collections::HashMap::new();
+    let mut old = HashMap::new();
     index(previous, &mut old);
     let mut projected = project(namespace, groups, locale, started);
     for row in &mut projected {
@@ -354,6 +389,8 @@ fn native_row(
         status: String::new(),
         status_is_activity: false,
         compact_info: false,
+        status_only: false,
+        command_group: false,
         activity_state: None,
         activity_status: String::new(),
         execution_duration: None,
@@ -367,6 +404,7 @@ fn native_row(
             .collect(),
         accessibility_label: String::new(),
         error: false,
+        repeat_count: 1,
         sections: Vec::new(),
         sent_at: row.sent_at,
         work_started_at: None,
@@ -513,8 +551,8 @@ fn native_row(
             if native.status_is_activity {
                 native.execution_duration = info.execution_duration.or(match info.timing {
                     Some(
-                        crate::domain::session::activity::ActivityTiming::Completed { elapsed }
-                        | crate::domain::session::activity::ActivityTiming::Reported { elapsed },
+                        ActivityTiming::Completed { elapsed }
+                        | ActivityTiming::Reported { elapsed },
                     ) => Some(elapsed),
                     _ => None,
                 });
@@ -523,8 +561,18 @@ fn native_row(
                     .status
                     .push_str(&format!(" · {}", crate::work_time::duration_text(timing)));
             }
-            native.expandable = info.expandable;
             native.error = info.error;
+            // Keep compaction details in the source model only. A plain
+            // non-disclosable row would otherwise show all sections inline.
+            if matches!(
+                info.kind,
+                InformationKind::Compaction
+                    | InformationKind::Message(MessageRole::CompactionSummary)
+            ) {
+                native.status_only = true;
+                return TranscriptRow(Arc::new(native));
+            }
+            native.expandable = info.expandable;
             let mut sections = info
                 .sections
                 .iter()
@@ -542,10 +590,10 @@ fn native_row(
                 && info.state.is_some_and(|state| {
                     matches!(
                         state,
-                        crate::domain::ActivityState::Succeeded
-                            | crate::domain::ActivityState::Failed
-                            | crate::domain::ActivityState::Cancelled
-                            | crate::domain::ActivityState::Interrupted
+                        ActivityState::Succeeded
+                            | ActivityState::Failed
+                            | ActivityState::Cancelled
+                            | ActivityState::Interrupted
                     )
                 })
                 && info

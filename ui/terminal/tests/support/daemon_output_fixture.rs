@@ -1,9 +1,14 @@
 //! Inert output inboxes for synchronous invalidation-order tests; no child or reader.
-use super::*;
+use std::sync::Weak;
+
+use octarium_ui_core::ipc::output::OutputStreamConnector;
+use octarium_wire::pty::WirePtyTarget;
+
+use super::{super::RemotePty, *};
 
 #[derive(Clone)]
 pub struct OutputFixture(Arc<Shared>);
-pub struct OutputCheck(std::sync::Weak<Shared>);
+pub struct OutputCheck(Weak<Shared>);
 
 impl OutputCheck {
     pub fn assert_revoked(&self) {
@@ -16,7 +21,7 @@ impl OutputFixture {
         OutputCheck(Arc::downgrade(&self.0))
     }
 
-    pub fn new(scope: &OutputScope) -> Self {
+    pub fn new(scope: &LeaseScope) -> Self {
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
                 queue: VecDeque::from([OutputEvent::Data {
@@ -74,16 +79,23 @@ pub struct OutputProbe {
 }
 
 impl OutputProbe {
-    pub fn from_pty(pty: &super::super::RemotePty) -> Self {
+    pub fn from_pty(pty: &RemotePty) -> Self {
+        use octarium_sync::PoisonExt;
         Self {
-            shared: pty.output.as_ref().expect("PTY output").shared.clone(),
+            shared: pty
+                .output
+                .lock_or_recover()
+                .as_ref()
+                .expect("PTY output")
+                .shared
+                .clone(),
             owned: None,
         }
     }
 
     pub fn open(
         lane: &PtyLane,
-        scope: &OutputScope,
+        scope: &LeaseScope,
         request: WirePtyOutputAttach,
     ) -> Result<Self, BackendError> {
         let output = OutputStream::open(lane, scope, request)?;
@@ -93,7 +105,7 @@ impl OutputProbe {
         })
     }
 
-    pub fn try_pull(&self) -> Result<Option<PtyOutput>, BackendError> {
+    pub fn try_pull(&self) -> Result<Option<WirePtyOutput>, BackendError> {
         self.owned.as_ref().expect("owned output").try_pull()
     }
 
@@ -116,15 +128,19 @@ impl OutputProbe {
     pub fn stopping(&self) -> bool {
         self.shared.inbox.lock_or_recover().stopping
     }
+
+    pub fn drop_stream_for_test(&self, detail: &str) {
+        self.shared.revoke(detail.to_owned());
+    }
 }
 
-pub fn target(pty: &super::super::RemotePty) -> octarium_wire::pty::WirePtyTarget {
+pub fn target(pty: &RemotePty) -> WirePtyTarget {
     pty.target.clone()
 }
 
 pub fn attach(
     lane: &PtyLane,
-    connector: &dyn octarium_ui_core::ipc::output::OutputStreamConnector,
+    connector: &dyn OutputStreamConnector,
     request: WirePtyOutputAttach,
 ) -> Result<Attached, AttachError> {
     lane.attachments.open(connector, request)

@@ -4,7 +4,7 @@ use octarium_api::{
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_core::ipc::request::Requests;
+use octarium_ui_core::{ipc::request::Requests, store::ClientStore};
 
 use crate::{WorkspaceLease, WorkspaceOwner, registry};
 
@@ -154,9 +154,7 @@ impl ArchiveLane for Requests {
     }
 }
 
-pub fn flush_before_project_removal(
-    store: &octarium_ui_core::store::ClientStore,
-) -> Result<(), String> {
+pub fn flush_before_project_removal(store: &ClientStore) -> Result<(), String> {
     use octarium_ui_core::store::FlushOutcome;
     if !matches!(
         store.flush(std::time::Duration::from_secs(2)),
@@ -168,7 +166,7 @@ pub fn flush_before_project_removal(
 }
 
 pub fn sync_archived_layout(
-    store: &octarium_ui_core::store::ClientStore,
+    store: &ClientStore,
     workspace: WorkspaceKey,
     archived: bool,
 ) -> Result<(), String> {

@@ -66,7 +66,7 @@ service 生命周期，并推进 revision（旧观察因此失效，成功后需
 ```
 pty.open → pty.read / pty.write / pty.resize → pty.close
 pty.output.attach { cursor, attach_seq }
-pty.lookup / pty.mapping
+pty.lookup / pty.list.v1 / pty.mapping
 ```
 
 | 概念 | 语义 |
@@ -74,8 +74,11 @@ pty.lookup / pty.mapping
 | cursor | 字节偏移，不是行号也不是 VT 状态 |
 | `first` 之前的读取 | 落后太多的读取方必须显式重置解析器；丢失的字节不会被静默拼成连续流 |
 | `attach_seq` | 附着序号；失败或丢失的结果需要新的序号，旧序号不重放 |
-| `PTY_LOOKUP` | 按已保存的逻辑身份解析，**不授予**启动权限 |
+| `PTY_LOOKUP` | 按已保存的逻辑身份解析，**不授予**启动权限；只读附着/恢复路径（`attach_existing` / `lookup_existing`）严禁跌落到 `pty.open` 或 `pty.resume` |
+| `pty.list.v1` | 列出当前工作区存活 PTY 摘要，用于对账并自动退休已关闭终端标签 |
 | `pty.binary_output.v1` | 二进制输出的能力特性位 |
+
+同步终端标签统一使用 `WorkspaceTerminalId` 作为规范资源键（旧数字键仅兼容本地测试），daemon 侧将 PTY 的创建、关闭、自然退出（`Exited { code }`）与净化后的 OSC 0/2 标题通过 `observe.surface` 广播给所有客户端。
 
 客户端侧（`ui/terminal`）用 `alacritty_terminal` 做 VT 解析与渲染，自己拥有：
 

@@ -8,14 +8,17 @@ use std::sync::Arc;
 
 use octarium_api::{SessionKey, files::WorkspaceFileMatch};
 
-pub use self::query::Trigger;
 use self::query::Query;
+pub use self::query::Trigger;
 use super::{
     binding::{Binding, Source},
     protocol::{CompletionEvent, CompletionKey, CompletionPolicy, EditorSnapshot, Selection},
 };
-use crate::controller::{
-    CommandInventory, CompletionView, DiscoveryIntent, DiscoveryState, DiscoveryTarget,
+use crate::{
+    COMPACT_COMMAND,
+    controller::{
+        CommandInventory, CompletionView, DiscoveryIntent, DiscoveryState, DiscoveryTarget,
+    },
 };
 
 mod query;
@@ -51,11 +54,7 @@ impl Intent {
         match self.trigger {
             Trigger::Slash => format!("/{}", self.command),
             Trigger::FileMention => {
-                let name = self
-                    .command
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&self.command);
+                let name = self.command.rsplit('/').next().unwrap_or(&self.command);
                 if self.is_directory {
                     format!("@{name}/")
                 } else {
@@ -355,7 +354,7 @@ impl Completion {
                 .is_some_and(|(scope, query)| {
                     query.trigger == Trigger::Slash
                         && scope.snapshot.text[..query.start].trim().is_empty()
-                        && crate::COMPACT_COMMAND.starts_with(&query.prefix)
+                        && COMPACT_COMMAND.starts_with(&query.prefix)
                 });
         let inventory_usable = view.inventory.as_ref().is_some_and(|inventory| {
             scope
@@ -435,7 +434,7 @@ impl Completion {
             if offer_compact {
                 self.rows.push(Intent {
                     trigger: Trigger::Slash,
-                    command: crate::COMPACT_COMMAND.into(),
+                    command: COMPACT_COMMAND.into(),
                     description: "Application · Compact conversation context".into(),
                     input_hint: None,
                     is_directory: false,
@@ -449,7 +448,7 @@ impl Completion {
                         (!name.is_empty()
                             && !name.starts_with('/')
                             && !name.chars().any(char::is_whitespace)
-                            && name != crate::COMPACT_COMMAND
+                            && name != COMPACT_COMMAND
                             && name.starts_with(&query.prefix))
                         .then(|| Intent {
                             trigger: Trigger::Slash,

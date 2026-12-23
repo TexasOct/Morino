@@ -1,19 +1,19 @@
 //! Backend-owned naming fences; never inferred by a client from a title.
 
 use octarium_domain::workspace::{WorkspaceNameProvenance, WorkspaceNaming};
+use serde::{Deserialize, Serialize};
 
 use crate::error::WireBackendError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireWorkspaceNameProvenance {
     Placeholder,
     FirstUserText,
     User,
-    LegacyPreserved,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkspaceNaming {
     pub provenance: WireWorkspaceNameProvenance,
@@ -30,9 +30,6 @@ impl From<&WorkspaceNaming> for WireWorkspaceNaming {
                     WireWorkspaceNameProvenance::FirstUserText
                 }
                 WorkspaceNameProvenance::User => WireWorkspaceNameProvenance::User,
-                WorkspaceNameProvenance::LegacyPreserved => {
-                    WireWorkspaceNameProvenance::LegacyPreserved
-                }
             },
             revision: value.revision,
             auto_name_settled: value.auto_name_settled,
@@ -46,9 +43,6 @@ impl WireWorkspaceNaming {
             WireWorkspaceNameProvenance::Placeholder => WorkspaceNameProvenance::Placeholder,
             WireWorkspaceNameProvenance::FirstUserText => WorkspaceNameProvenance::FirstUserText,
             WireWorkspaceNameProvenance::User => WorkspaceNameProvenance::User,
-            WireWorkspaceNameProvenance::LegacyPreserved => {
-                WorkspaceNameProvenance::LegacyPreserved
-            }
         };
         if self.auto_name_settled == (provenance == WorkspaceNameProvenance::Placeholder) {
             return Err(WireBackendError::invalid(

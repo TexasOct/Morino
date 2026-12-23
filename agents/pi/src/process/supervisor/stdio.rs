@@ -1,5 +1,3 @@
-#[cfg(not(unix))]
-use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::{
     io::{self, Read},
     sync::{
@@ -10,10 +8,12 @@ use std::{
 };
 #[cfg(not(unix))]
 use std::{
+    process::{ChildStderr, ChildStdin, ChildStdout},
     sync::mpsc::{Receiver, RecvTimeoutError},
     thread::{self, JoinHandle},
 };
 
+use octarium_domain::SessionId;
 use serde_json::Value;
 
 #[cfg(not(unix))]
@@ -24,10 +24,7 @@ use super::{
     super::transport::{count_decoder_tail, count_stderr_records},
     EventSender, RuntimeEvent, RuntimeEventKind, WORKER_POLL_INTERVAL, WorkerHandle, spawn_task,
 };
-use crate::{
-    domain::SessionId,
-    pi::protocol::{FrameResult, JsonlDecoder},
-};
+use crate::protocol::{FrameResult, JsonlDecoder};
 
 pub(super) fn command_has_images(command: &Value) -> bool {
     matches!(
@@ -41,6 +38,10 @@ pub(super) fn command_has_images(command: &Value) -> bool {
 
 /// Maximum original bytes retained for one physical stderr line, excluding LF.
 const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
+/// Upper bound on 8 KiB reads drained after the child PID is reaped (512 KiB).
+/// Prevents an inherited pipe held open by a noisy descendant process from
+/// pinning `io_finished() == false` forever while draining buffered Pi output.
+const MAX_POST_REAP_READS: usize = 64;
 
 /// Fixed replacement for a stderr line that exceeded the per-line cap.
 const STDERR_LINE_TOO_LONG: &str = "Pi RPC stderr line exceeded 65536 bytes";
@@ -367,6 +368,7 @@ pub(super) fn spawn_stdout_reader_async(
         let mut buffer = [0_u8; 8192];
         let mut decoder = JsonlDecoder::default();
         let mut waiting = false;
+        let mut post_reap_reads: usize = 0;
         loop {
             let _ = *reaped_rx.borrow_and_update();
             let read_res = if waiting {
@@ -422,6 +424,14 @@ pub(super) fn spawn_stdout_reader_async(
                 Ok(0) => break,
                 Ok(read) => {
                     waiting = false;
+                    if reaped.load(Ordering::Acquire)
+                        && !events.protects_generation(&session_id, generation)
+                    {
+                        post_reap_reads = post_reap_reads.saturating_add(1);
+                        if post_reap_reads >= MAX_POST_REAP_READS {
+                            break;
+                        }
+                    }
                     if image_records.load(Ordering::Acquire) {
                         decoder.permit_image_records();
                     }
@@ -618,6 +628,7 @@ pub(super) fn spawn_stderr_reader_async(
         let mut discarding = false;
         let mut read_error = None;
         let mut waiting = false;
+        let mut post_reap_reads: usize = 0;
         loop {
             let _ = *reaped_rx.borrow_and_update();
             let read_res = if waiting {
@@ -654,6 +665,12 @@ pub(super) fn spawn_stderr_reader_async(
                 Ok(0) => break,
                 Ok(n) => {
                     waiting = false;
+                    if reaped.load(Ordering::Acquire) {
+                        post_reap_reads = post_reap_reads.saturating_add(1);
+                        if post_reap_reads >= MAX_POST_REAP_READS {
+                            break;
+                        }
+                    }
                     for (index, &byte) in buffer[..n].iter().enumerate() {
                         if byte == b'\n' {
                             let line = if discarding {
@@ -726,6 +743,7 @@ fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> 
     thread::spawn(move || {
         let mut buffer = [0_u8; 8192];
         let mut decoder = JsonlDecoder::default();
+        let mut post_reap_reads: usize = 0;
         loop {
             match stdout.read(&mut buffer) {
                 Ok(0) => break,
@@ -739,6 +757,14 @@ fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> 
                     thread::sleep(WORKER_POLL_INTERVAL);
                 }
                 Ok(read) => {
+                    if reaped.load(Ordering::Acquire)
+                        && !events.protects_generation(&session_id, generation)
+                    {
+                        post_reap_reads = post_reap_reads.saturating_add(1);
+                        if post_reap_reads >= MAX_POST_REAP_READS {
+                            break;
+                        }
+                    }
                     if image_records.load(Ordering::Acquire) {
                         decoder.permit_image_records();
                     }
@@ -930,10 +956,17 @@ fn spawn_stderr_reader_thread(mut stderr: ChildStderr, context: PipeContext) -> 
         let mut partial = Vec::new();
         let mut discarding = false;
         let mut read_error = None;
+        let mut post_reap_reads: usize = 0;
         loop {
             match stderr.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(n) => {
+                    if reaped.load(Ordering::Acquire) {
+                        post_reap_reads = post_reap_reads.saturating_add(1);
+                        if post_reap_reads >= MAX_POST_REAP_READS {
+                            break;
+                        }
+                    }
                     for (index, &byte) in buffer[..n].iter().enumerate() {
                         if byte == b'\n' {
                             let line = if discarding {

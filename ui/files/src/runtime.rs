@@ -16,13 +16,14 @@ use octarium_api::{
 use octarium_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
 use octarium_ui_core::{
     ipc::request::Requests,
+    runtime::scope::WorkspaceAccess,
     store::{ClientStore, FileViewState, Patch, Selector},
 };
 
-use crate::browser::FilesScope;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::plugin::FileCreateTicket;
 pub use crate::plugin::{FilesFeature, FilesHandle, FilesPublication, build};
+use crate::{browser::FilesScope, create::FileCreateTarget};
 
 /// Transport-neutral capabilities required from the host workspace owner.
 pub trait FilesWorkspaceOwner: Send + Sync + 'static {
@@ -31,33 +32,33 @@ pub trait FilesWorkspaceOwner: Send + Sync + 'static {
     fn daemon_service_id(&self) -> Result<ServiceId, String>;
     fn requests(&self) -> &Arc<Requests>;
     fn supports_directory_patches(&self) -> bool;
-    fn register_file_creation(&self) -> crate::create::FileCreateTarget;
+    fn register_file_creation(&self) -> FileCreateTarget;
     fn cached_session_keys(&self) -> Vec<SessionKey>;
 }
 
-impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> FilesWorkspaceOwner for W {
+impl<W: WorkspaceAccess> FilesWorkspaceOwner for W {
     fn key(&self) -> &WorkspaceKey {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::key(self)
+        WorkspaceAccess::key(self)
     }
 
     fn workspace_root(&self) -> &Path {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::workspace_root(self)
+        WorkspaceAccess::workspace_root(self)
     }
 
     fn daemon_service_id(&self) -> Result<ServiceId, String> {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::daemon_service_id(self)
+        WorkspaceAccess::daemon_service_id(self)
     }
 
     fn requests(&self) -> &Arc<Requests> {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::requests(self)
+        WorkspaceAccess::requests(self)
     }
 
     fn supports_directory_patches(&self) -> bool {
         crate::browser::supports_directory_patches(&self.bootstrap())
     }
 
-    fn register_file_creation(&self) -> crate::create::FileCreateTarget {
-        crate::create::FileCreateTarget::new(
+    fn register_file_creation(&self) -> FileCreateTarget {
+        FileCreateTarget::new(
             self.requests().clone(),
             self.key().clone(),
             &self.bootstrap(),
@@ -65,7 +66,7 @@ impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> FilesWorkspaceOwner f
     }
 
     fn cached_session_keys(&self) -> Vec<SessionKey> {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::cached_session_keys(self)
+        WorkspaceAccess::cached_session_keys(self)
     }
 }
 

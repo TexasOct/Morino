@@ -6,9 +6,12 @@ use octarium_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
+use octarium_store::{persistence::SessionBinding, workspaces::WorkspaceRegistryAdapter};
 
-use crate::AgentDirectory;
-use crate::test_support::{Fixture, Trace, fixture, registry};
+use crate::{
+    AgentDirectory,
+    test_support::{Fixture, Trace, fixture, registry},
+};
 
 fn foreign_workspace(f: &Fixture) -> WorkspaceDefinition {
     let foreign = WorkspaceDefinition {
@@ -29,7 +32,7 @@ fn bind_foreign(f: &Fixture, foreign: &WorkspaceDefinition) {
             .bind_session_agent(&foreign.id, local.clone(), Some(agent), "first")
             .unwrap();
         f.registry
-            .confirm_session_binding(octarium_store::persistence::SessionBinding::new(
+            .confirm_session_binding(SessionBinding::new(
                 local,
                 foreign.id.clone(),
                 AgentKey::new(agent),
@@ -57,7 +60,9 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     )
     .unwrap()
     .scoped(f.registry.clone(), f.workspace.clone());
-    let before = std::fs::read(f.paths.backend_state_path("agents")).unwrap();
+    let before = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+        .unwrap()
+        .unwrap();
     let saved = directory
         .composite_catalog()
         .saved_sessions(&f.root, &f.root)
@@ -84,7 +89,9 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     assert!(directory.routing_cache().is_empty());
     assert!(directory.confirmed_native_bindings().is_empty());
     assert_eq!(
-        std::fs::read(f.paths.backend_state_path("agents")).unwrap(),
+        octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+            .unwrap()
+            .unwrap(),
         before
     );
     let accepted = directory.composite_catalog().admit_sessions(saved).unwrap();
@@ -94,7 +101,7 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
             saved.binding.as_ref().unwrap().agent
         );
     }
-    let reopened = octarium_store::workspaces::WorkspaceRegistryAdapter::open_published(
+    let reopened = WorkspaceRegistryAdapter::open_published(
         f.paths.clone(),
         "agents",
         f.workspace.backend.clone(),

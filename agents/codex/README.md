@@ -33,6 +33,9 @@ references and subprocess lifetime.
   `approvalPolicy: "never"`, and `approvalsReviewer: "user"` on start, resume, and settings updates.
 - Native identity is opaque and stable across process restarts; resume uses public
   history, never private files.
+- In-flight app-server requests have no whole-worker deadline: they settle on their
+  response, process exit, or explicit stop. Unresolved completions report
+  `ResponsePayload::UnknownOutcome` instead of killing the session on a slow request.
 - Changing agent from an existing session opens a separate tab; it does not reinterpret
   that history.
 - Real-provider parity and native Desktop acceptance are tracked separately from crate

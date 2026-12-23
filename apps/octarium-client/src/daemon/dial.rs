@@ -10,26 +10,27 @@
 use std::path::Path;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use crate::management::LocalProfile;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use crate::management::{Connector, DaemonManager, FailureKind, ManagementError};
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use octarium_api::ServiceId;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use octarium_api::{BackendError, ErrorCode, ServiceId};
 use octarium_protocol::{ClientIdentity, OutputGrant, OutputMessage};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use octarium_transport::TransportError;
 use octarium_transport::{
-    OutputConnector, OutputLane, TcpOutputConnector, Transport, connect_tcp,
+    FrameLane, OutputConnector, TcpOutputConnector, Transport, connect_tcp,
     remote_tls::{PairedClient, parse_pin_hex},
 };
 
 use super::{credentials::CredentialStore, target::DaemonTarget};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use crate::ipc::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::ipc::connect_local_at;
-use crate::ipc::{
-    BusinessConnection, BusinessConnector, ClientControl, RemoteClient, RemoteError, hello,
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use crate::{
+    ipc::connect_local,
+    management::{Connector, DaemonManager, FailureKind, ManagementError},
+};
+use crate::{
+    ipc::{BusinessConnection, BusinessConnector, ClientControl, RemoteClient, RemoteError, hello},
+    management::LocalProfile,
 };
 
 /// An authenticated, bootstrap-verified connection delivered by the daemon layer.
@@ -52,8 +53,8 @@ fn connect_remote(
     if let Some(expected) = expected_backend
         && client.server().backend_id != expected
     {
-        return Err(RemoteError::Operation(octarium_api::BackendError::new(
-            octarium_api::ErrorCode::WrongBackend,
+        return Err(RemoteError::Operation(BackendError::new(
+            ErrorCode::WrongBackend,
             format!(
                 "remote endpoint {host}:{port} is backend {}, expected {expected}",
                 client.server().backend_id
@@ -87,7 +88,7 @@ impl BusinessConnector for RemoteSocketConnector {
 struct PairedTlsLane(PairedClient);
 
 impl PairedTlsLane {
-    fn dial(&self) -> Result<OutputLane, octarium_transport::TransportError> {
+    fn dial(&self) -> Result<FrameLane, octarium_transport::TransportError> {
         use tokio::runtime::{Handle, RuntimeFlavor};
 
         let client = self.0.clone();
@@ -111,10 +112,7 @@ impl PairedTlsLane {
 }
 
 impl OutputConnector for PairedTlsLane {
-    fn connect(
-        &self,
-        grant: OutputGrant,
-    ) -> Result<OutputLane, octarium_transport::TransportError> {
+    fn connect(&self, grant: OutputGrant) -> Result<FrameLane, octarium_transport::TransportError> {
         let frame = OutputMessage::Bind {
             grant,
             credential: Vec::new(),
@@ -147,10 +145,12 @@ impl BusinessConnector for PairedTlsConnector {
         let pin = parse_pin_hex(&self.server_pin).map_err(|error| {
             RemoteError::Unauthorized(format!("invalid pinned server identity: {error}"))
         })?;
-        let client_cert = B64.decode(creds.client_cert_der_b64.trim()).map_err(|_| {
-            RemoteError::Unauthorized("invalid paired client certificate encoding".into())
-        })?;
-        let client_key = B64
+        let client_cert = STANDARD
+            .decode(creds.client_cert_der_b64.trim())
+            .map_err(|_| {
+                RemoteError::Unauthorized("invalid paired client certificate encoding".into())
+            })?;
+        let client_key = STANDARD
             .decode(creds.client_key_der_b64.trim())
             .map_err(|_| RemoteError::Unauthorized("invalid paired client key encoding".into()))?;
         let paired = PairedClient::new(
@@ -170,8 +170,8 @@ impl BusinessConnector for PairedTlsConnector {
         if let Some(expected) = self.expected_backend.as_deref()
             && client.server().backend_id != expected
         {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::WrongBackend,
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::WrongBackend,
                 format!(
                     "paired host is backend {}, expected {expected}",
                     client.server().backend_id
@@ -185,7 +185,7 @@ impl BusinessConnector for PairedTlsConnector {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 struct PinnedLocalSocketConnector {
-    socket: std::path::PathBuf,
+    socket: PathBuf,
     expected_backend: Option<String>,
     identity: ClientIdentity,
 }
@@ -228,7 +228,7 @@ impl Connector for LocalBusinessConnector {
                         FailureKind::Unavailable
                     }
                     RemoteError::Unauthorized(_) => FailureKind::Denied,
-                    RemoteError::Operation(e) if e.code == octarium_api::ErrorCode::Unsupported => {
+                    RemoteError::Operation(e) if e.code == ErrorCode::Unsupported => {
                         FailureKind::Incompatible
                     }
                     RemoteError::Handshake(_)

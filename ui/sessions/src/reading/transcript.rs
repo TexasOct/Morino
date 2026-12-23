@@ -1,4 +1,26 @@
 //! Retained transcript rendering, scroll position and saved-history demand.
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use octarium_ui_message::{
+    navigation::{
+        MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
+        ViewportSample,
+    },
+    rows::TranscriptRow,
+    style::dimension::{MOBILE_REPLY_GAP, REPLY_GAP},
+    view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
+};
+
+use crate::style::{
+    dimension::{COMPOSER_MAX, COMPOSER_WRAP_INSET_TOP},
+    space::MOBILE_TRANSCRIPT_X,
+};
 mod paging;
 mod preview;
 mod scroll;
@@ -7,24 +29,22 @@ mod tests;
 pub use preview::captured_reading;
 mod state;
 
-use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
-
 use nsh_core::prelude::*;
 use octarium_api::{ErrorCode, SessionKey};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::style::{self, dimension, space};
-use octarium_ui_message::{
-    navigation::{
-        MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
-        ViewportSample,
-    },
-    rows::TranscriptRow,
-    view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
+
+pub use self::state::{DORMANT_GRACE, admitted_source, admitted_source_with_dormancy};
+use self::{
+    scroll::{ScrollCommand, ScrollController, ScrollEnv},
+    state::{retire_disclosures, set_follow},
 };
 
-use self::scroll::{ScrollCommand, ScrollController, ScrollEnv};
-pub use self::state::{DORMANT_GRACE, admitted_source, admitted_source_with_dormancy};
-use self::state::{retire_disclosures, set_follow};
+fn transcript_column() -> View {
+    crate::style::reading_column().style_when(style::is_mobile_layout, |s| {
+        s.max_w(px(COMPOSER_MAX)).px(px(MOBILE_TRANSCRIPT_X))
+    })
+}
 
 type CommandSink = Rc<dyn Fn(&[ScrollCommand])>;
 
@@ -213,7 +233,7 @@ impl ReadingState {
 
 /// Optional host callback when the visible transcript has laid out rows.
 #[derive(Clone)]
-pub struct ReadingViewportReady(pub std::rc::Rc<dyn Fn()>);
+pub struct ReadingViewportReady(pub Rc<dyn Fn()>);
 
 pub struct TranscriptContext {
     pub source: Memo<Option<ReadingSource>>,
@@ -298,9 +318,7 @@ fn transcript_inner<Feedback: IntoElement>(
         .as_ref()
         .and_then(|paging| paging.status.get_untracked())
         .map_or(0, |status| status.cache_revision);
-    let controller = Rc::new(std::cell::RefCell::new(ScrollController::new(
-        initial_cache_revision,
-    )));
+    let controller = Rc::new(RefCell::new(ScrollController::new(initial_cache_revision)));
     let reading_owner = Owner::current();
 
     if let Some(saved) = message_navigation
@@ -383,20 +401,20 @@ fn transcript_inner<Feedback: IntoElement>(
     let local_jump = message_navigation
         .as_ref()
         .map_or_else(|| signal(0_u64), |navigation| navigation.local_jump);
-    let restored = Rc::new(std::cell::Cell::new(false));
-    let latest_revision = Rc::new(std::cell::Cell::new(
+    let restored = Rc::new(Cell::new(false));
+    let latest_revision = Rc::new(Cell::new(
         message_navigation
             .as_ref()
             .and_then(|navigation| navigation.state.get_untracked())
             .map_or(0, |state| state.latest_revision),
     ));
-    let restoring_position = Rc::new(std::cell::Cell::new(false));
+    let restoring_position = Rc::new(Cell::new(false));
     let restore_attempt = signal(0_u64);
 
     // Report a logical row + intra-row offset, never a historical pixel offset.
     // Coalesce wheel/layout bursts and reject asynchronous results after a newer
     // navigation, source switch or JumpLatest.
-    let reporting = Rc::new(std::cell::Cell::new(false));
+    let reporting = Rc::new(Cell::new(false));
     let report_navigation = message_navigation.clone();
     let report_source = captured.clone();
     let report_controller = controller.clone();
@@ -411,7 +429,7 @@ fn transcript_inner<Feedback: IntoElement>(
         reading_owner.run(|| {
             spawn(async move {
                 loop {
-                    nsh_core::element::timer(std::time::Duration::from_millis(100)).await;
+                    nsh_core::element::timer(Duration::from_millis(100)).await;
                     let Some((start, end)) = viewable.get_untracked().filter(|_| {
                         active.get_untracked()
                             && source.get_untracked().as_ref() == Some(&report_source)
@@ -433,7 +451,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     let before = last_geometry.get_untracked();
                     let current_keys = rows
                         .with_untracked(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>());
-                    let measured_at = std::time::Instant::now();
+                    let measured_at = Instant::now();
                     let position = list_ref.measure_scroll_position().await;
                     if !active.get_untracked()
                         || source.get_untracked().as_ref() != Some(&report_source)
@@ -521,7 +539,7 @@ fn transcript_inner<Feedback: IntoElement>(
     // viewport report settles, capture the top visible row id while alive.
     {
         let fallback_source = captured.clone();
-        let was_active = std::cell::Cell::new(active.get_untracked());
+        let was_active = Cell::new(active.get_untracked());
         effect(move || {
             let now_active = active.get();
             if was_active.replace(now_active) && !now_active {
@@ -692,8 +710,7 @@ fn transcript_inner<Feedback: IntoElement>(
                         let retry_watch = page_watch;
                         reading_owner.run(|| {
                             spawn(async move {
-                                nsh_core::element::timer(std::time::Duration::from_millis(500))
-                                    .await;
+                                nsh_core::element::timer(Duration::from_millis(500)).await;
                                 let still_pending = retry_controller
                                     .borrow()
                                     .pending_page()
@@ -730,7 +747,7 @@ fn transcript_inner<Feedback: IntoElement>(
             reading_owner.run(|| {
                 spawn(async move {
                     let _measurement = measurement;
-                    nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
+                    nsh_core::element::timer(Duration::from_millis(50)).await;
                     if !active.get_untracked() {
                         return;
                     }
@@ -1029,8 +1046,8 @@ fn transcript_inner<Feedback: IntoElement>(
 
     // Page arrival: the window owner owns the page fence; this effect only
     // waits for its revision to land, then verifies the reader's anchor once.
-    let saw_loading = Rc::new(std::cell::Cell::new(None::<u64>));
-    let restoring_prepend = std::cell::RefCell::new(None::<u64>);
+    let saw_loading = Rc::new(Cell::new(None::<u64>));
+    let restoring_prepend = RefCell::new(None::<u64>);
     let page_paging = paging.clone();
     let page_navigation = message_navigation.clone();
     let page_source = captured.clone();
@@ -1222,7 +1239,7 @@ fn transcript_inner<Feedback: IntoElement>(
     // did not come through an admitted page (background reload/retry). NSH owns
     // the deep-scroll anchor; we only repair the top-edge pin where the project
     // offset convention is explicit.
-    let prev_first_row = std::cell::RefCell::new(None::<paging::EdgeAnchor>);
+    let prev_first_row = RefCell::new(None::<paging::EdgeAnchor>);
     let prepend_controller = controller.clone();
     let prepend_source = captured.clone();
     let prepend_commands = apply_commands.clone();
@@ -1329,16 +1346,14 @@ fn transcript_inner<Feedback: IntoElement>(
 
     // Row mutations mark layout activity and request at most one tail pin while
     // following. A follow request from composer/jump resets the anchor first.
-    let last_rows: std::cell::RefCell<Option<Arc<Vec<TranscriptRow>>>> =
-        std::cell::RefCell::new(None);
-    let last_follow_request = std::cell::Cell::new(follow_request.get_untracked());
-    let active_follow_was = std::cell::Cell::new(false);
+    let last_rows: RefCell<Option<Arc<Vec<TranscriptRow>>>> = RefCell::new(None);
+    let last_follow_request = Cell::new(follow_request.get_untracked());
     let mutation_controller = controller.clone();
     let mutation_env = env_for.clone();
     let mutation_commands = apply_commands.clone();
     let mutation_source = captured.clone();
-    let tail_scheduled = Rc::new(std::cell::Cell::new(false));
-    let tail_dirty = Rc::new(std::cell::Cell::new(false));
+    let tail_scheduled = Rc::new(Cell::new(false));
+    let tail_dirty = Rc::new(Cell::new(false));
     let schedule_tail = {
         let scheduled = tail_scheduled.clone();
         let dirty = tail_dirty.clone();
@@ -1417,10 +1432,7 @@ fn transcript_inner<Feedback: IntoElement>(
         let request_changed = request_now != last_follow_request.replace(request_now);
         let active_following =
             is_active && source_now.as_ref() == Some(&mutation_source) && is_following;
-        let became_active_following =
-            active_following && !active_follow_was.replace(active_following);
         if !active_following {
-            active_follow_was.set(false);
             return;
         }
         let env = mutation_env(now);
@@ -1431,10 +1443,9 @@ fn transcript_inner<Feedback: IntoElement>(
             }
             return;
         }
-        // A row mutation, stream growth or becoming the active followed
-        // reading requests one tail pin after the next frame has measured the
-        // new rows; other re-renders only observe layout.
-        if mutated || became_active_following {
+        // Resuming follow at the bottom needs no second pin. On reactivation
+        // on_layout still repairs a measured gap, even without a row update.
+        if mutated {
             schedule_tail();
             return;
         }
@@ -1544,7 +1555,7 @@ fn transcript_inner<Feedback: IntoElement>(
             let controller = disclosure_open_controller.clone();
             reading_owner.run(|| {
                 spawn(async move {
-                    nsh_core::element::timer(std::time::Duration::from_millis(300)).await;
+                    nsh_core::element::timer(Duration::from_millis(300)).await;
                     controller
                         .borrow_mut()
                         .expire_disclosure_hold(generation, Instant::now());
@@ -1603,7 +1614,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 .w_full()
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
-                .child(octarium_ui_kit::surface::reading_column().child(each(
+                .child(transcript_column().child(each(
                     move || bound.get().into_iter().collect::<Vec<_>>(),
                     |row| row.id,
                     move |row, _| {
@@ -1622,14 +1633,27 @@ fn transcript_inner<Feedback: IntoElement>(
     .focusable(true)
     .element_ref(&list_ref)
     .key_at(move |index| rows.with(|rows| rows.get(index).map(|row| row.id)))
-    .content_padding_top(px(space::LG))
-    .row_gap(px(dimension::REPLY_GAP))
+    .content_padding_top(|| {
+        px(if style::is_mobile_layout() {
+            space::SM
+        } else {
+            space::LG
+        })
+    })
+    .fading_edge_length(style::reading_fading_edge)
+    .row_gap(|| {
+        px(if style::is_mobile_layout() {
+            MOBILE_REPLY_GAP
+        } else {
+            REPLY_GAP
+        })
+    })
     .estimated_item_size(px(180.0))
     // The floating reading controls hang over the end of the stream. A list
     // footer is part of the list's own scroll extent, unlike parent padding,
     // so the last row (including the work footer) can clear the controls.
     .footer(view().h(px(dimension::COMPOSER_ACTION
-        + dimension::COMPOSER_WRAP_INSET_TOP
+        + COMPOSER_WRAP_INSET_TOP
         + space::XS)))
     // Registering `on_load_more_at_start` on an own-viewport virtual list opts
     // into NSH's native top-of-list splice anchoring (`visible_anchor`) even at
@@ -1833,7 +1857,6 @@ fn transcript_inner<Feedback: IntoElement>(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .child(stream)
-        .children(style::reading_edge_fades())
         .child(feedback(PagingFeedback {
             status: paging.as_ref().map(|paging| paging.status),
             has_earlier: paging.as_ref().map(|paging| paging.has_earlier),
@@ -1848,7 +1871,7 @@ fn transcript_inner<Feedback: IntoElement>(
 #[allow(clippy::too_many_arguments)] // Keeps the restore fence explicit at the seam.
 async fn settle_anchor(
     list_ref: ElementRef,
-    controller: Rc<std::cell::RefCell<ScrollController>>,
+    controller: Rc<RefCell<ScrollController>>,
     rows: Memo<Arc<Vec<TranscriptRow>>>,
     active: Memo<bool>,
     follow: Memo<bool>,
@@ -1918,16 +1941,20 @@ pub fn jump_latest(
     // inset clears its floating hit region.
     octarium_ui_kit::style::elevated_round_icon_button("arrow-down")
         .style_when(
-            move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
+            move || {
+                !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty()))
+            },
             |s| s.hidden(),
         )
-        .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))
+        .accessibility_label(move || {
+            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
+        })
         .on_press(move || {
-        let Some(source) = source.get_untracked() else {
-            return;
-        };
-        scroll_to_latest(source, reading, &navigation, detached.get_untracked());
-    })
+            let Some(source) = source.get_untracked() else {
+                return;
+            };
+            scroll_to_latest(source, reading, &navigation, detached.get_untracked());
+        })
 }
 
 /// Resume live follow for an explicit reader action, including sending a message.

@@ -8,16 +8,18 @@ use octarium_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentResponse, HistoryAnchor, ResponsePayload, SessionIntent,
     SessionOperation,
 };
-use octarium_domain::session::{
-    event::SessionEvent,
-    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, MessageRole, NormalizedMessage},
-    projection::PreviewUsage,
+use octarium_domain::{
+    TimelineItem,
+    session::{
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+        projection::{PreviewUsage, StreamingMessage},
+    },
 };
 use serde_json::json;
 
 use super::*;
-use crate::domain::TimelineItem;
 
 /// Delivers a synthetic neutral batch through the backend-owned poll. The
 /// runtime drain in [`deliver_neutral`] would consume the receipt edge here.
@@ -42,7 +44,7 @@ fn assistant_start(text: &str, producer: &str) -> NormalizedMessage {
     message
 }
 
-fn draft_producer(draft: &octarium_domain::session::projection::StreamingMessage) -> Option<&str> {
+fn draft_producer(draft: &StreamingMessage) -> Option<&str> {
     draft
         .message
         .as_ref()

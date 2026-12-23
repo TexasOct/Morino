@@ -5,23 +5,25 @@
 //! Paired devices authenticate exclusively via mTLS client certificates signed by this daemon's
 //! persistent client CA, and revoking a device immediately closes all of its active connections.
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    ffi::CStr,
     fs::{self, OpenOptions},
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_transport::remote_tls::{
-    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, ServerTlsStream, hex_encode,
+    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, hex_encode, server,
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -38,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
     time::Instant,
 };
 
@@ -64,28 +66,40 @@ impl Control {
     ) -> Result<T, WireBackendError> {
         let (reply, receipt) = oneshot::channel();
         self.0.try_send(make(reply)).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => {
+            TrySendError::Full(_) => {
                 WireBackendError::new(WireErrorCode::Busy, "pairing service is busy")
             }
-            mpsc::error::TrySendError::Closed(_) => unavailable(),
+            TrySendError::Closed(_) => unavailable(),
         })?;
         receipt.blocking_recv().map_err(|_| unavailable())?
+    }
+
+    pub(crate) fn release_origin(&self, origin: u64) {
+        let _ = self.0.try_send(Request::ReleaseOrigin(origin));
     }
 }
 
 enum Request {
-    Begin(oneshot::Sender<Result<WirePairingSession, WireBackendError>>),
+    Begin {
+        origin: u64,
+        reply: oneshot::Sender<Result<WirePairingSession, WireBackendError>>,
+    },
     Status(oneshot::Sender<Result<WirePairingStatus, WireBackendError>>),
     Decide {
+        origin: u64,
         request_id: String,
         approve: bool,
         reply: oneshot::Sender<Result<WirePairingAck, WireBackendError>>,
     },
-    Cancel(oneshot::Sender<Result<WirePairingAck, WireBackendError>>),
+    Cancel {
+        origin: u64,
+        reply: oneshot::Sender<Result<WirePairingAck, WireBackendError>>,
+    },
     Revoke {
         device_id: String,
         reply: oneshot::Sender<Result<WirePairingRevokeResult, WireBackendError>>,
     },
+    ReleaseOrigin(u64),
     SubmitPair {
         request: PairWireRequest,
         reply: oneshot::Sender<PairWireResponse>,
@@ -117,6 +131,7 @@ struct DeviceEntry {
 }
 
 struct ActivePairingSession {
+    owner_origin: u64,
     session_id: String,
     token: String,
     code: String,
@@ -165,9 +180,7 @@ pub(crate) struct IncomingPeer {
 
 /// Shared lookup for admitting verified mTLS business peers without blocking the service loop.
 #[derive(Clone, Default)]
-struct DeviceLookup(
-    Arc<std::sync::Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>,
-);
+struct DeviceLookup(Arc<Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>);
 
 impl DeviceLookup {
     fn sync(&self, devices: &HashMap<String, DeviceEntry>) {
@@ -207,7 +220,11 @@ impl Drop for ConnGuard {
 impl IncomingPeer {
     pub(crate) async fn handshake(
         self,
-    ) -> Option<(ServerTlsStream<TcpStream>, watch::Receiver<bool>, ConnGuard)> {
+    ) -> Option<(
+        server::TlsStream<TcpStream>,
+        watch::Receiver<bool>,
+        ConnGuard,
+    )> {
         let mut shutdown = self.stop;
         let accepted = tokio::select! {
             biased;
@@ -237,7 +254,7 @@ impl IncomingPeer {
 }
 
 async fn serve_pairing_stream(
-    mut stream: ServerTlsStream<TcpStream>,
+    mut stream: server::TlsStream<TcpStream>,
     control: mpsc::Sender<Request>,
 ) {
     let read_result = tokio::time::timeout(PAIR_IO_TIMEOUT, async {
@@ -289,7 +306,7 @@ async fn serve_pairing_stream(
 }
 
 async fn write_pair_response(
-    stream: &mut ServerTlsStream<TcpStream>,
+    stream: &mut server::TlsStream<TcpStream>,
     response: &PairWireResponse,
 ) -> io::Result<()> {
     let bytes = serde_json::to_vec(response).map_err(io::Error::other)?;
@@ -455,10 +472,7 @@ impl Service {
 
     fn save_devices(&self) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        let _ = fs::set_permissions(
-            &self.dir,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        );
+        let _ = fs::set_permissions(&self.dir, PermissionsExt::from_mode(0o700));
         let mut devices: Vec<PersistedDevice> = self
             .devices
             .values()
@@ -534,30 +548,53 @@ impl Service {
         self.maybe_stop_listener();
     }
 
+    fn prune_expired_and_closed(&mut self, now: Instant) {
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.expires_at <= now)
+        {
+            self.expire_session("Pairing expired");
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.reply.is_closed())
+        {
+            self.pending = None;
+        }
+    }
+
     fn apply(&mut self, request: Request) {
         match request {
-            Request::Begin(reply) => {
-                let _ = reply.send(self.begin());
+            Request::Begin { origin, reply } => {
+                let _ = reply.send(self.begin(origin));
             }
             Request::Status(reply) => {
                 let _ = reply.send(Ok(self.status()));
             }
             Request::Decide {
+                origin,
                 request_id,
                 approve,
                 reply,
             } => {
-                let _ = reply.send(self.decide(&request_id, approve));
+                let _ = reply.send(self.decide(origin, &request_id, approve));
             }
-            Request::Cancel(reply) => {
-                self.expire_session("Pairing canceled");
-                let _ = reply.send(Ok(WirePairingAck {
-                    schema: WIRE_SCHEMA_VERSION,
-                    ok: true,
-                }));
+            Request::Cancel { origin, reply } => {
+                let _ = reply.send(self.cancel(origin));
             }
             Request::Revoke { device_id, reply } => {
                 let _ = reply.send(self.revoke(&device_id));
+            }
+            Request::ReleaseOrigin(origin) => {
+                if self
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.owner_origin == origin)
+                {
+                    self.expire_session("Pairing owner disconnected");
+                }
             }
             Request::SubmitPair { request, reply } => {
                 self.submit_pair(request, reply);
@@ -565,7 +602,35 @@ impl Service {
         }
     }
 
-    fn begin(&mut self) -> Result<WirePairingSession, WireBackendError> {
+    fn cancel(&mut self, origin: u64) -> Result<WirePairingAck, WireBackendError> {
+        self.prune_expired_and_closed(Instant::now());
+        if let Some(session) = &self.active_session
+            && session.owner_origin != origin
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "active pairing session belongs to another client",
+            ));
+        }
+        self.expire_session("Pairing canceled");
+        Ok(WirePairingAck {
+            schema: WIRE_SCHEMA_VERSION,
+            ok: true,
+        })
+    }
+
+    fn begin(&mut self, origin: u64) -> Result<WirePairingSession, WireBackendError> {
+        self.prune_expired_and_closed(Instant::now());
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.owner_origin != origin)
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Busy,
+                "another client already owns the active pairing session",
+            ));
+        }
         self.expire_session("Replaced by a newer pairing session");
         let (identity, port) = self.ensure_listener().map_err(|error| {
             eprintln!("could not start pairing listener: {error}");
@@ -598,6 +663,7 @@ impl Service {
         });
         let now = Instant::now();
         let session = ActivePairingSession {
+            owner_origin: origin,
             session_id,
             token,
             code,
@@ -617,13 +683,7 @@ impl Service {
 
     fn status(&mut self) -> WirePairingStatus {
         let now = Instant::now();
-        if self
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.expires_at <= now)
-        {
-            self.expire_session("Pairing expired");
-        }
+        self.prune_expired_and_closed(now);
         let mut devices: Vec<WirePairedDevice> = self
             .devices
             .values()
@@ -650,6 +710,7 @@ impl Service {
 
     fn submit_pair(&mut self, request: PairWireRequest, reply: oneshot::Sender<PairWireResponse>) {
         let now = Instant::now();
+        self.prune_expired_and_closed(now);
         let Some(session) = self.active_session.as_mut() else {
             let _ = reply.send(PairWireResponse::Rejected {
                 reason: "No active pairing session on host".into(),
@@ -690,7 +751,7 @@ impl Service {
             }
             return;
         }
-        let Ok(csr_der) = B64.decode(request.csr_der_b64.trim()) else {
+        let Ok(csr_der) = STANDARD.decode(request.csr_der_b64.trim()) else {
             let _ = reply.send(PairWireResponse::Rejected {
                 reason: "Invalid device certificate request".into(),
             });
@@ -721,9 +782,28 @@ impl Service {
 
     fn decide(
         &mut self,
+        origin: u64,
         request_id: &str,
         approve: bool,
     ) -> Result<WirePairingAck, WireBackendError> {
+        self.prune_expired_and_closed(Instant::now());
+        let Some(session) = self.active_session.as_ref() else {
+            if let Some(pending) = self.pending.take() {
+                let _ = pending.reply.send(PairWireResponse::Rejected {
+                    reason: "Pairing session expired".into(),
+                });
+            }
+            return Err(WireBackendError::new(
+                WireErrorCode::Conflict,
+                "pairing session expired",
+            ));
+        };
+        if session.owner_origin != origin {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "active pairing session belongs to another client",
+            ));
+        }
         let Some(pending) = self.pending.take() else {
             return Err(WireBackendError::new(
                 WireErrorCode::NotFound,
@@ -746,15 +826,6 @@ impl Service {
                 ok: true,
             });
         }
-        let Some(session) = self.active_session.as_ref() else {
-            let _ = pending.reply.send(PairWireResponse::Rejected {
-                reason: "Pairing session expired".into(),
-            });
-            return Err(WireBackendError::new(
-                WireErrorCode::Conflict,
-                "pairing session expired",
-            ));
-        };
         let identity = self.identity.clone().ok_or_else(unavailable)?;
         let device_id = format!("dev-{}", random_hex(8).map_err(|_| unavailable())?);
         let (cert_der, fingerprint) = match identity.issue_client_cert(&pending.csr_der, &device_id)
@@ -803,7 +874,7 @@ impl Service {
             host_name: session.host_name.clone(),
             backend_id: self.backend_id.clone(),
             server_pin: session.pin.clone(),
-            client_cert_der_b64: B64.encode(&cert_der),
+            client_cert_der_b64: STANDARD.encode(&cert_der),
             endpoints: session.endpoints.clone(),
             port: session.port,
         };
@@ -839,16 +910,70 @@ impl Service {
     }
 }
 
+fn bind_discovery_socket() -> io::Result<UdpSocket> {
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), PAIRING_DISCOVERY_PORT);
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::FromRawFd as _;
+        // SAFETY: creating and configuring an owned IPv4 UDP socket before wrapping in std::net::UdpSocket.
+        let std_socket = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let yes: libc::c_int = 1;
+            let _ = libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_REUSEADDR,
+                (&yes as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            let sin = libc::sockaddr_in {
+                sin_family: libc::AF_INET as libc::sa_family_t,
+                sin_port: PAIRING_DISCOVERY_PORT.to_be(),
+                sin_addr: libc::in_addr {
+                    s_addr: u32::from(Ipv4Addr::UNSPECIFIED).to_be(),
+                },
+                sin_zero: [0; 8],
+                #[cfg(any(
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "freebsd",
+                    target_os = "openbsd",
+                    target_os = "netbsd",
+                    target_os = "dragonfly"
+                ))]
+                sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
+            };
+            if libc::bind(
+                fd,
+                (&sin as *const libc::sockaddr_in).cast(),
+                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            ) < 0
+            {
+                let err = io::Error::last_os_error();
+                libc::close(fd);
+                return Err(err);
+            }
+            let socket = std::net::UdpSocket::from_raw_fd(fd);
+            socket.set_nonblocking(true)?;
+            socket
+        };
+        let _ = addr;
+        UdpSocket::from_std(std_socket)
+    }
+    #[cfg(not(unix))]
+    {
+        UdpSocket::bind(addr)
+    }
+}
+
 fn spawn_discovery_responder(beacon: PairingDiscoveryBeacon) -> watch::Sender<bool> {
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let payload = serde_json::to_vec(&beacon).unwrap_or_default();
     tokio::spawn(async move {
-        let socket = match UdpSocket::bind(SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            PAIRING_DISCOVERY_PORT,
-        ))
-        .await
-        {
+        let socket = match bind_discovery_socket() {
             Ok(socket) => socket,
             Err(_) => return,
         };
@@ -955,9 +1080,9 @@ fn collect_ipv4_endpoints() -> Vec<String> {
             while !cur.is_null() {
                 let ifa = &*cur;
                 let iface_name = if !ifa.ifa_name.is_null() {
-                    std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy()
+                    CStr::from_ptr(ifa.ifa_name).to_string_lossy()
                 } else {
-                    std::borrow::Cow::Borrowed("")
+                    Cow::Borrowed("")
                 };
                 if !is_virtual_bridge_interface(&iface_name)
                     && !ifa.ifa_addr.is_null()
@@ -1033,14 +1158,14 @@ fn control(state: &DaemonState) -> Result<&Control, WireBackendError> {
     state.remote_tls.as_ref().ok_or_else(unavailable)
 }
 
-pub(crate) fn begin(state: &DaemonState, request: &OperationRequest) -> Outcome {
+pub(crate) fn begin(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
     else {
         return failed(WireBackendError::invalid("invalid pairing begin request"));
     };
     match state
         .check_host_service(req.schema, &req.service)
-        .and_then(|()| control(state)?.submit(Request::Begin))
+        .and_then(|()| control(state)?.submit(|reply| Request::Begin { origin, reply }))
     {
         Ok(session) => completed(&session),
         Err(error) => failed(error),
@@ -1061,7 +1186,7 @@ pub(crate) fn status(state: &DaemonState, request: &OperationRequest) -> Outcome
     }
 }
 
-pub(crate) fn decide(state: &DaemonState, request: &OperationRequest) -> Outcome {
+pub(crate) fn decide(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WirePairingDecide>(request.arguments.clone()) else {
         return failed(WireBackendError::invalid(
             "invalid pairing decision request",
@@ -1071,6 +1196,7 @@ pub(crate) fn decide(state: &DaemonState, request: &OperationRequest) -> Outcome
         .check_host_service(req.schema, &req.service)
         .and_then(|()| {
             control(state)?.submit(|reply| Request::Decide {
+                origin,
                 request_id: req.request_id,
                 approve: req.approve,
                 reply,
@@ -1081,14 +1207,14 @@ pub(crate) fn decide(state: &DaemonState, request: &OperationRequest) -> Outcome
     }
 }
 
-pub(crate) fn cancel(state: &DaemonState, request: &OperationRequest) -> Outcome {
+pub(crate) fn cancel(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
     else {
         return failed(WireBackendError::invalid("invalid pairing cancel request"));
     };
     match state
         .check_host_service(req.schema, &req.service)
-        .and_then(|()| control(state)?.submit(Request::Cancel))
+        .and_then(|()| control(state)?.submit(|reply| Request::Cancel { origin, reply }))
     {
         Ok(ack) => completed(&ack),
         Err(error) => failed(error),
@@ -1114,10 +1240,13 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::net::TcpListener;
+
     use octarium_transport::remote_tls::{
         ClientKeyPair, PairedClient, connect_pairing, parse_pin_hex,
     };
+
+    use super::*;
 
     #[tokio::test]
     async fn begin_pair_approve_connect_and_revoke_lifecycle() {
@@ -1140,7 +1269,14 @@ mod tests {
         });
         // Start pairing via control channel.
         let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Begin(tx)).await.unwrap();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
         let session = rx.await.unwrap().unwrap();
         let pin = parse_pin_hex(&session.pin).unwrap();
 
@@ -1155,7 +1291,7 @@ mod tests {
                         token: None,
                         code: Some("000000".into()),
                         device_name: "Bad".into(),
-                        csr_der_b64: B64.encode(&csr),
+                        csr_der_b64: STANDARD.encode(&csr),
                     },
                     reply: tx,
                 })
@@ -1170,14 +1306,21 @@ mod tests {
 
         // Start a fresh session and complete valid pairing with code over real TLS.
         let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Begin(tx)).await.unwrap();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
         let session = rx.await.unwrap().unwrap();
         let (client_key, csr) = ClientKeyPair::generate().unwrap();
         let pair_req = PairWireRequest {
             token: None,
             code: Some(session.code.clone()),
             device_name: "iPhone 18 Pro".into(),
-            csr_der_b64: B64.encode(&csr),
+            csr_der_b64: STANDARD.encode(&csr),
         };
         let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
             .await
@@ -1210,6 +1353,7 @@ mod tests {
         control
             .0
             .send(Request::Decide {
+                origin: 1,
                 request_id: pending.request_id,
                 approve: true,
                 reply: tx,
@@ -1231,7 +1375,7 @@ mod tests {
         else {
             panic!("expected Approved");
         };
-        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
 
         // Connect over business mTLS.
         let paired_client = PairedClient::new(
@@ -1323,7 +1467,7 @@ mod tests {
 
     #[test]
     fn bind_remote_listener_preserves_saved_port_when_paired_devices_exist() {
-        let occupant = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let occupant = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let occupied_port = occupant.local_addr().unwrap().port();
         let err = bind_remote_listener(occupied_port, true).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
@@ -1354,7 +1498,14 @@ mod tests {
 
         // Begin a session and decode the generated `morino-pair://v1?...` link.
         let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Begin(tx)).await.unwrap();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
         let session = rx.await.unwrap().unwrap();
         let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
         let pin = parse_pin_hex(&payload.pin).unwrap();
@@ -1368,7 +1519,7 @@ mod tests {
             token: Some(payload.token.clone()),
             code: Some(payload.code.clone()),
             device_name: "Unwanted Phone".into(),
-            csr_der_b64: B64.encode(&bad_csr),
+            csr_der_b64: STANDARD.encode(&bad_csr),
         })
         .unwrap();
         tls_decline
@@ -1395,6 +1546,7 @@ mod tests {
         control
             .0
             .send(Request::Decide {
+                origin: 1,
                 request_id: pending_decline.request_id,
                 approve: false,
                 reply: tx,
@@ -1414,7 +1566,14 @@ mod tests {
 
         // Second request with a fresh link session is approved and connects via mTLS.
         let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Begin(tx)).await.unwrap();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
         let session = rx.await.unwrap().unwrap();
         let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
         let (client_key, csr) = ClientKeyPair::generate().unwrap();
@@ -1425,7 +1584,7 @@ mod tests {
             token: Some(payload.token),
             code: Some(payload.code),
             device_name: "Remote iPhone".into(),
-            csr_der_b64: B64.encode(&csr),
+            csr_der_b64: STANDARD.encode(&csr),
         })
         .unwrap();
         tls_pair
@@ -1454,6 +1613,7 @@ mod tests {
         control
             .0
             .send(Request::Decide {
+                origin: 1,
                 request_id: pending.request_id,
                 approve: true,
                 reply: tx,
@@ -1473,7 +1633,7 @@ mod tests {
         else {
             panic!("expected Approved");
         };
-        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
         let paired_client = PairedClient::new(
             vec!["127.0.0.1".into()],
             payload.port,
@@ -1485,5 +1645,66 @@ mod tests {
         let _lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
 
         service_task.abort();
+    }
+
+    #[tokio::test]
+    async fn pairing_enforces_owner_origin_expiry_dead_peer_cleanup_and_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let (control, mut service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-owner".into(),
+            Arc::new(|| "Owner Mac".into()),
+        );
+        // Owner 1 starts pairing; foreign origin 2 cannot hijack or cancel.
+        let session = service.begin(1).unwrap();
+        assert_eq!(service.begin(2).unwrap_err().code, WireErrorCode::Busy);
+        assert_eq!(service.cancel(2).unwrap_err().code, WireErrorCode::Denied);
+        assert_eq!(
+            service.decide(2, "any", false).unwrap_err().code,
+            WireErrorCode::Denied
+        );
+
+        // Closed pending peer is dropped during status().
+        let (_, csr) = ClientKeyPair::generate().unwrap();
+        let (dead_tx, dead_rx) = oneshot::channel();
+        service.submit_pair(
+            PairWireRequest {
+                token: None,
+                code: Some(session.code.clone()),
+                device_name: "Gone".into(),
+                csr_der_b64: STANDARD.encode(&csr),
+            },
+            dead_tx,
+        );
+        assert!(service.status().pending.is_some());
+        drop(dead_rx);
+        assert!(service.status().pending.is_none());
+
+        // Expired session rejects decide() with Conflict even for decline.
+        let (tx, _rx) = oneshot::channel();
+        service.submit_pair(
+            PairWireRequest {
+                token: None,
+                code: Some(session.code),
+                device_name: "Late".into(),
+                csr_der_b64: STANDARD.encode(&csr),
+            },
+            tx,
+        );
+        let request_id = service.status().pending.unwrap().request_id;
+        service.active_session.as_mut().unwrap().expires_at = Instant::now();
+        assert_eq!(
+            service.decide(1, &request_id, false).unwrap_err().code,
+            WireErrorCode::Conflict
+        );
+        assert!(service.status().active.is_none());
+
+        // ReleaseOrigin clears only the matching owner's session.
+        let _ = service.begin(7).unwrap();
+        service.apply(Request::ReleaseOrigin(8));
+        assert!(service.status().active.is_some());
+        service.apply(Request::ReleaseOrigin(7));
+        assert!(service.status().active.is_none());
+        drop(control);
     }
 }

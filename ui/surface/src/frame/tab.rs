@@ -1,6 +1,9 @@
 //! Tab transfer vocabulary: preparation, polling and settle stages.
 
-use std::any::Any;
+use std::{
+    any::Any,
+    fmt::{Debug, Formatter},
+};
 
 /// The first answer to a drop.
 pub enum Preparation {
@@ -13,8 +16,8 @@ pub enum Preparation {
     Refused,
 }
 
-impl std::fmt::Debug for Preparation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Preparation {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ready => formatter.write_str("Ready"),
             Self::Waiting(_) => formatter.write_str("Waiting(..)"),

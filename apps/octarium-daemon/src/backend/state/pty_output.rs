@@ -2,6 +2,7 @@
 //! ledger. Workspace authority -> result ledger -> this registry is the lock order.
 use std::{
     collections::HashMap,
+    fs::File,
     io::Read,
     sync::{
         Arc, Mutex, Weak,
@@ -27,6 +28,7 @@ const PER_ORIGIN: usize = 96;
 const TTL: Duration = Duration::from_secs(10);
 
 pub(crate) struct OutputLease {
+    pub origin: u64,
     pub workspace: WorkspaceKey,
     pub service: ServiceId,
     pub terminal: u64,
@@ -97,7 +99,7 @@ impl OutputRegistry {
         // Keep entropy I/O outside the lock shared by asynchronous output
         // admission, input and revocation.
         let mut secret = [0; 32];
-        std::fs::File::open("/dev/urandom")
+        File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut secret))
             .map_err(|_| error(WireErrorCode::WorkerFailed))?;
         let mut inner = self.inner.lock_or_recover();
@@ -131,6 +133,7 @@ impl OutputRegistry {
             return Err(error(WireErrorCode::QueueFull));
         }
         let lease = Arc::new(OutputLease {
+            origin,
             workspace,
             service: backend.identity(),
             backend,

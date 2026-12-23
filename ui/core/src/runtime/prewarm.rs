@@ -159,6 +159,9 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+
     use super::*;
 
     struct DummyEntry {
@@ -181,11 +184,11 @@ mod tests {
     }
 
     fn key(name: &str, epoch: u128) -> (WorkspaceKey, ServiceId) {
-        let backend = octarium_api::BackendId::parse("local").unwrap();
+        let backend = BackendId::parse("local").unwrap();
         (
             WorkspaceKey {
                 backend: backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse(name).unwrap(),
+                workspace: WorkspaceId::parse(name).unwrap(),
             },
             ServiceId { backend, epoch },
         )

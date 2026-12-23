@@ -1,13 +1,13 @@
 //! The retained keyless editor for Local Draft. The client owns the document,
 //! restore/reset admission, attachment intake and first-send receipts.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::{
-    element::{Spawned, reactive::Owner as ReactiveOwner},
+    element::{Spawned, reactive},
     prelude::*,
 };
-use octarium_api::WorkspaceKey;
+use octarium_api::{WorkspaceKey, files::WorkspaceFileMatch};
 use octarium_domain::session::DraftMode;
 
 use super::{
@@ -46,7 +46,7 @@ pub struct LocalDraftEditor {
     measurement: Signal<Option<EditorMeasure>>,
     completion: Signal<Completion>,
     file_search: Signal<DraftFileSearchState>,
-    file_search_owner: ReactiveOwner,
+    file_search_owner: reactive::Owner,
     search_context: Signal<Option<DraftSearchContext>>,
     composing: Signal<bool>,
 }
@@ -122,7 +122,7 @@ impl LocalDraftEditor {
             measurement: signal(None),
             completion: signal(Completion::default()),
             file_search: signal(DraftFileSearchState::default()),
-            file_search_owner: ReactiveOwner::current(),
+            file_search_owner: reactive::Owner::current(),
             search_context: signal_with(None, SignalEquals::Never),
             composing: signal(false),
         };
@@ -211,9 +211,13 @@ impl LocalDraftEditor {
                 let mut dispatch_seq: Option<u64> = None;
                 self.owner.with_untracked(|owner| {
                     let mut owner = owner.borrow_mut();
-                    let already = owner.file_search_dispatched.as_ref().is_some_and(
-                        |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
-                    );
+                    let already =
+                        owner
+                            .file_search_dispatched
+                            .as_ref()
+                            .is_some_and(|(req, ws, q, _)| {
+                                *req == scope.request && ws == &workspace && q == &query
+                            });
                     if !already {
                         if let Some(previous) = owner.file_search_task.take() {
                             previous.cancel();
@@ -229,8 +233,12 @@ impl LocalDraftEditor {
                     match (ctx.search)(scope.request, workspace.clone(), query.clone(), 24) {
                         Ok(ticket) => {
                             if let Some(result) = ticket.poll() {
-                                let next_state =
-                                    draft_file_search_state(scope.request, workspace, query, result);
+                                let next_state = draft_file_search_state(
+                                    scope.request,
+                                    workspace,
+                                    query,
+                                    result,
+                                );
                                 self.file_search.set(next_state.clone());
                                 let _ = completion.sync_with_files(
                                     Some(scope),
@@ -259,10 +267,8 @@ impl LocalDraftEditor {
                                                 let _ = file_search.try_set(next_state);
                                                 return;
                                             }
-                                            nsh_core::element::timer(
-                                                std::time::Duration::from_millis(15),
-                                            )
-                                            .await;
+                                            nsh_core::element::timer(Duration::from_millis(15))
+                                                .await;
                                         }
                                     })
                                 });
@@ -509,7 +515,7 @@ fn draft_file_search_state(
     request: u64,
     workspace: WorkspaceKey,
     query: String,
-    result: Result<Vec<octarium_api::files::WorkspaceFileMatch>, String>,
+    result: Result<Vec<WorkspaceFileMatch>, String>,
 ) -> DraftFileSearchState {
     match result {
         Ok(matches) => DraftFileSearchState {
@@ -546,7 +552,7 @@ mod tests {
     use crate::composer::{
         NATIVE_COMPONENT,
         binding::tests::event,
-        protocol::EventKind as EditorKind,
+        protocol,
         view::{ComposerOptions, source_editor},
     };
 
@@ -728,7 +734,7 @@ mod tests {
         );
 
         let mut changed = event(&first);
-        changed.kind = EditorKind::Changed;
+        changed.kind = protocol::EventKind::Changed;
         changed.current.text = "中😀 入".into();
         changed.current.selection = Selection { anchor: 5, head: 5 };
         changed.marked = true;
@@ -814,7 +820,7 @@ mod tests {
         assert!(harness.effects().is_empty());
 
         let mut moved = adopted;
-        moved.kind = EditorKind::Changed;
+        moved.kind = protocol::EventKind::Changed;
         moved.current.selection = Selection { anchor: 1, head: 3 };
         harness.emit("editor", &moved);
         harness.emit("attachmentPaste", &paste);
@@ -826,7 +832,7 @@ mod tests {
         harness.emit("attachmentPaste", &paste);
         assert_eq!(harness.effects(), [Effect::Paste(paste.files.clone())]);
 
-        moved.kind = EditorKind::Quarantined;
+        moved.kind = protocol::EventKind::Quarantined;
         harness.emit("editor", &moved);
         harness.emit("attachmentPaste", &paste);
         assert!(!harness.ready(RESTORED));
@@ -838,8 +844,10 @@ mod tests {
 
     #[test]
     fn async_draft_file_search_survives_effect_rerun_before_ticket_resolves() {
-        use std::sync::{Arc, Mutex};
-        use std::time::{Duration, Instant};
+        use std::{
+            sync::{Arc, Mutex},
+            time::{Duration, Instant},
+        };
 
         use octarium_api::{BackendId, files::WorkspaceFileMatch};
         use octarium_domain::workspace::WorkspaceId;
@@ -876,7 +884,7 @@ mod tests {
 
         // Typing `@` dispatches the async draft file search.
         let mut mention = adopted.clone();
-        mention.kind = EditorKind::Changed;
+        mention.kind = protocol::EventKind::Changed;
         mention.current.text = "@".into();
         mention.current.selection = Selection { anchor: 1, head: 1 };
         harness.emit("editor", &mention);
@@ -891,7 +899,7 @@ mod tests {
         // Force `sync_file_completion` effect to re-run (via composing toggle / same scope
         // refresh) before the ticket resolves — the polling task must remain alive.
         let mut unchanged = mention.clone();
-        unchanged.kind = EditorKind::Changed;
+        unchanged.kind = protocol::EventKind::Changed;
         harness.emit("editor", &unchanged);
 
         ticket.resolve(Ok(vec![WorkspaceFileMatch {

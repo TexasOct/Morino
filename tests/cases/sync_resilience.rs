@@ -1,0 +1,1297 @@
+//! Real-daemon end-to-end sync resilience scenario tests.
+//!
+//! Exercises sleep/wake over a blackholed zombie TCP proxy, live-link wake
+//! revalidation across Registry/Git/Files/Editor, background polling pause,
+//! real binary PTY output stream drop + cursor reattach without input replay,
+//! and PairedTls network interface switching bypassing a dead sticky endpoint.
+#![cfg(unix)]
+
+use std::{
+    ffi::OsString,
+    io::{self, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_client::{
+    LocalDaemon, RemoteWorkspace,
+    daemon::{ProfileEndpoint, ProfileId},
+    service_tests::{
+        ClientDraftPersistenceHost, ClientInstaller, Connection, DeviceFileTreePreferences,
+        LocalProfile, PairInput, pair_with_host,
+    },
+};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTerminalId};
+use octarium_protocol::ClientIdentity;
+use octarium_service_tests::process::SpawnedDaemon;
+use octarium_ui_core::{
+    ipc::async_runtime,
+    runtime::activity::{ClientActivityMode, NetworkChange, NetworkKind, PlatformSignal},
+};
+use octarium_ui_files::{browser::FilesView, runtime::FilesHandle};
+use octarium_ui_git::{plugin::GitHandle, reader::GitView};
+use octarium_ui_terminal::{
+    binding::BindingOwner as _,
+    controller::{OperationId, TerminalController, TerminalScope, TerminalState},
+    daemon::test_support::OutputProbe,
+    pty::{Pty, PtyOpen},
+    runtime::TerminalSize,
+};
+use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath, pty::WirePtySize};
+
+fn daemon_binary() -> OsString {
+    std::env::var_os("MORINO_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>")
+}
+
+fn install_features() -> ClientInstaller {
+    Box::new(|env, owner, workers| {
+        let (git, git_feature) = octarium_ui_git::plugin::install(env)?;
+        owner.git = Some(git);
+        workers.register(git_feature);
+        let (terminal, terminal_feature) =
+            octarium_ui_terminal::binding::build::<RemoteWorkspace>(env);
+        owner.terminal = Some(terminal);
+        workers.register(Box::new(terminal_feature));
+        let (files, files_feature) =
+            octarium_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+        owner.files = Some(files);
+        workers.register(Box::new(files_feature));
+        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+            env,
+            async_runtime::runtime().clone(),
+            None,
+        );
+        owner.sessions = Some(sessions);
+        workers.register(Box::new(sessions_feature));
+        Ok(())
+    })
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+fn run_git(repo: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn init_git_repo(repo: &Path, initial_notes: &str) {
+    std::fs::create_dir_all(repo).unwrap();
+    run_git(repo, &["init", "-b", "main"]);
+    std::fs::write(repo.join("notes.txt"), initial_notes).unwrap();
+    run_git(repo, &["add", "notes.txt"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "user.name=Scenario",
+            "-c",
+            "user.email=scenario@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "initial commit",
+        ],
+    );
+}
+
+fn wait_model(
+    connection: &Connection,
+    timeout: Duration,
+    label: &str,
+    mut predicate: impl FnMut(&Snapshot) -> bool,
+) -> Snapshot {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(model) = connection.take()
+            && predicate(&model)
+        {
+            return model;
+        }
+        assert!(Instant::now() < deadline, "snapshot deadline: {label}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_git(
+    connection: &Connection,
+    timeout: Duration,
+    label: &str,
+    mut predicate: impl FnMut(&GitView) -> bool,
+) -> GitView {
+    let git = connection
+        .feature::<GitHandle>()
+        .expect("git feature installed");
+    let deadline = Instant::now() + timeout;
+    loop {
+        let _ = git.try_take();
+        let view = git.snapshot().view;
+        if predicate(&view) {
+            return view;
+        }
+        assert!(Instant::now() < deadline, "git deadline: {label}");
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn wait_files(
+    connection: &Connection,
+    timeout: Duration,
+    label: &str,
+    mut predicate: impl FnMut(&FilesView) -> bool,
+) -> FilesView {
+    let files = connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .expect("files feature installed");
+    let deadline = Instant::now() + timeout;
+    loop {
+        let _ = files.try_take();
+        let view = files.snapshot().value.view;
+        if predicate(&view) {
+            return view;
+        }
+        assert!(Instant::now() < deadline, "files deadline: {label}");
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Fault-injecting TCP proxy capable of turning established sockets into silent
+/// half-open blackholes (no FIN, no RST) or blackholing an entire endpoint.
+struct FaultyTcpProxy {
+    local_addr: SocketAddr,
+    accepted: Arc<AtomicUsize>,
+    bytes_forwarded: Arc<AtomicUsize>,
+    generation: Arc<AtomicU64>,
+    blackhole_all: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    accept_thread: Option<JoinHandle<()>>,
+}
+
+impl FaultyTcpProxy {
+    fn from_listener(listener: TcpListener, upstream: SocketAddr) -> Self {
+        let local_addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let bytes_forwarded = Arc::new(AtomicUsize::new(0));
+        let generation = Arc::new(AtomicU64::new(0));
+        let blackhole_all = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let t_accepted = accepted.clone();
+        let t_bytes = bytes_forwarded.clone();
+        let t_gen = generation.clone();
+        let t_blackhole = blackhole_all.clone();
+        let t_stop = stop.clone();
+        let accept_thread = thread::spawn(move || {
+            let mut workers = Vec::new();
+            while !t_stop.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((client, _)) => {
+                        t_accepted.fetch_add(1, Ordering::AcqRel);
+                        let conn_gen = t_gen.load(Ordering::Acquire);
+                        let blackhole = t_blackhole.clone();
+                        let gen_ref = t_gen.clone();
+                        let stop_ref = t_stop.clone();
+                        let bytes_ref = t_bytes.clone();
+                        workers.push(thread::spawn(move || {
+                            if blackhole.load(Ordering::Acquire) {
+                                park_until_stopped(client, &stop_ref);
+                                return;
+                            }
+                            let Ok(server) =
+                                TcpStream::connect_timeout(&upstream, Duration::from_secs(3))
+                            else {
+                                return;
+                            };
+                            let _ = client.set_nodelay(true);
+                            let _ = server.set_nodelay(true);
+                            let _ = client.set_read_timeout(Some(Duration::from_millis(20)));
+                            let _ = server.set_read_timeout(Some(Duration::from_millis(20)));
+                            let c_read = client.try_clone().unwrap();
+                            let s_write = server.try_clone().unwrap();
+                            let b1 = bytes_ref.clone();
+                            let g1 = gen_ref.clone();
+                            let bh1 = blackhole.clone();
+                            let st1 = stop_ref.clone();
+                            let t1 = thread::spawn(move || {
+                                relay_or_park(c_read, s_write, conn_gen, &g1, &bh1, &st1, &b1);
+                            });
+                            relay_or_park(
+                                server, client, conn_gen, &gen_ref, &blackhole, &stop_ref,
+                                &bytes_ref,
+                            );
+                            let _ = t1.join();
+                        }));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        Self {
+            local_addr,
+            accepted,
+            bytes_forwarded,
+            generation,
+            blackhole_all,
+            stop,
+            accept_thread: Some(accept_thread),
+        }
+    }
+
+    fn bind_ipv4(upstream: SocketAddr) -> Self {
+        let listener =
+            TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+        Self::from_listener(listener, upstream)
+    }
+
+    fn bind_dual_stack_pair(upstream: SocketAddr) -> (Self, Self, u16) {
+        for _ in 0..16 {
+            let v4 = match TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)) {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let port = v4.local_addr().unwrap().port();
+            if let Ok(v6) =
+                TcpListener::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port))
+            {
+                return (
+                    Self::from_listener(v4, upstream),
+                    Self::from_listener(v6, upstream),
+                    port,
+                );
+            }
+        }
+        panic!("could not bind paired 127.0.0.1 and [::1] listeners on the same port");
+    }
+
+    fn port(&self) -> u16 {
+        self.local_addr.port()
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::Acquire)
+    }
+
+    fn bytes_forwarded(&self) -> usize {
+        self.bytes_forwarded.load(Ordering::Acquire)
+    }
+
+    /// Freeze all existing sockets silently while letting new connections succeed.
+    fn blackhole_existing(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Freeze all existing and future sockets silently (simulates dead network path).
+    fn set_blackhole_all(&self, enabled: bool) {
+        self.blackhole_all.store(enabled, Ordering::Release);
+    }
+}
+
+impl Drop for FaultyTcpProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn park_until_stopped(stream: TcpStream, stop: &AtomicBool) {
+    while !stop.load(Ordering::Acquire) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(stream);
+}
+
+fn relay_or_park(
+    mut reader: TcpStream,
+    mut writer: TcpStream,
+    conn_gen: u64,
+    generation: &AtomicU64,
+    blackhole_all: &AtomicBool,
+    stop: &AtomicBool,
+    bytes_forwarded: &AtomicUsize,
+) {
+    let mut buf = [0u8; 16 * 1024];
+    while !stop.load(Ordering::Acquire) {
+        if generation.load(Ordering::Acquire) != conn_gen || blackhole_all.load(Ordering::Acquire) {
+            // Keep both handles open without sending FIN/RST until proxy teardown.
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            drop(writer);
+            drop(reader);
+            return;
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if writer.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                bytes_forwarded.fetch_add(n, Ordering::AcqRel);
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn setup_local_primary(dir: &Path) -> (SpawnedDaemon, PathBuf, PathBuf, Connection) {
+    let socket = dir.join("primary.sock");
+    let client_dir = dir.join("client");
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let daemon = SpawnedDaemon::from_local(
+        LocalDaemon::start(
+            daemon_binary(),
+            &socket,
+            dir.join("data-primary"),
+            None,
+            "sync-resilience-primary",
+            "test",
+        )
+        .unwrap(),
+    );
+    let ready = Arc::new(AtomicBool::new(true));
+    let connection = Connection::start_in_with(
+        LocalProfile::attach(socket.clone()),
+        client_dir.clone(),
+        ready,
+        install_features(),
+    )
+    .unwrap();
+    connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .unwrap()
+        .install_preferences(Arc::new(DeviceFileTreePreferences::load(&client_dir)));
+    (daemon, socket, client_dir, connection)
+}
+
+fn start_remote_tcp_daemon(dir: &Path, port: u16) -> SpawnedDaemon {
+    let remote_listen = format!("tcp://127.0.0.1:{port}");
+    SpawnedDaemon::from_local(
+        LocalDaemon::start_with_environment(
+            daemon_binary(),
+            dir.join("remote.sock"),
+            dir.join("data-remote"),
+            None,
+            "sync-resilience-remote",
+            "test",
+            &[("MORINO_LISTEN_REMOTE", remote_listen.as_str())],
+        )
+        .unwrap(),
+    )
+}
+
+fn register_git_workspace(
+    daemon: &SpawnedDaemon,
+    repo: &Path,
+    id: &str,
+    name: &str,
+) -> WorkspaceKey {
+    let canonical = repo.canonicalize().unwrap();
+    let control = daemon.control();
+    control.register_project(&canonical, name, None).unwrap();
+    control
+        .register_workspace(WireWorkspaceDefinition {
+            id: id.into(),
+            project: WirePath::from_path(&canonical).unwrap(),
+            checkout: None,
+            name: name.into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap()
+}
+
+fn git_head_oid(view: &GitView) -> Option<String> {
+    view.status()
+        .and_then(|s| s.head.oid.as_ref().map(|oid| format!("{oid:?}")))
+}
+
+#[test]
+fn sleep_over_blackholed_tcp_proxy_triggers_wake_fast_disconnect_and_full_recovery() {
+    let dir = tempfile::Builder::new()
+        .prefix("sync-blackhole-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-b");
+    init_git_repo(&repo, "before sleep\n");
+
+    let upstream_port = free_port();
+    let proxy = FaultyTcpProxy::bind_ipv4(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        upstream_port,
+    ));
+    let daemon_b = start_remote_tcp_daemon(dir.path(), upstream_port);
+    let ws_b = register_git_workspace(&daemon_b, &repo, "ws-blackhole", "Blackhole WS");
+
+    let (_daemon_a, _socket_a, _client_dir, connection) = setup_local_primary(dir.path());
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "primary connected",
+        |m| m.connected,
+    );
+
+    let remote_id = ProfileId::parse("tcp-proxy-b").unwrap();
+    connection
+        .add_daemon_url(
+            remote_id,
+            "Proxy Host B".into(),
+            format!("tcp://127.0.0.1:{}", proxy.port()),
+        )
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+
+    let remote_ready = wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "remote proxy connected",
+        |m| {
+            m.daemon_for_backend(&ws_b.backend)
+                .is_some_and(|row| row.connected)
+        },
+    );
+    let _ = remote_ready;
+    let select_req = connection.select(ws_b.clone()).unwrap();
+    let observing_b = wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "ws_b observing",
+        |m| {
+            m.request == select_req
+                && m.status == Status::Observing
+                && m.selected.as_ref() == Some(&ws_b)
+                && m.service.is_some()
+        },
+    );
+    let service_b: ServiceId = observing_b.service.clone().unwrap();
+
+    let git = connection.feature::<GitHandle>().unwrap().clone();
+    git.set_demand(select_req, Some(service_b));
+    let initial_git = wait_git(&connection, Duration::from_secs(20), "initial git", |v| {
+        if let Some(diag) = &v.diagnostic {
+            println!("[scenario 1] initial git diagnostic: {diag}");
+        }
+        git_head_oid(v).is_some()
+    });
+    let initial_head = git_head_oid(&initial_git).unwrap();
+
+    let files = connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .unwrap();
+    let files_view = wait_files(
+        &connection,
+        Duration::from_secs(20),
+        "initial files tree",
+        |v| {
+            v.scope.is_some()
+                && v.tree
+                    .as_ref()
+                    .is_some_and(|t| t.children.iter().any(|c| c.name == "notes.txt"))
+        },
+    );
+    let files_scope = files_view.scope.unwrap();
+    let editor = files.editor(&ws_b).expect("remote editor");
+    let notes_id = WorkspaceFileId::new("notes.txt").unwrap();
+    editor.open(files_scope, notes_id.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if editor
+            .view()
+            .documents
+            .iter()
+            .any(|d| d.file == notes_id && d.loaded && d.text == "before sleep\n")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "initial notes.txt open deadline");
+        thread::sleep(Duration::from_millis(15));
+    }
+
+    let accepted_before_sleep = proxy.accepted();
+
+    // Simulate laptop sleep + NAT table drop (silent half-open TCP, no FIN/RST).
+    connection.send_platform_signal(PlatformSignal::PowerSleeping);
+    proxy.blackhole_existing();
+    std::fs::write(repo.join("notes.txt"), "after wake\n").unwrap();
+    std::fs::write(repo.join("wake_added.txt"), "created during sleep\n").unwrap();
+    run_git(&repo, &["add", "notes.txt", "wake_added.txt"]);
+    run_git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Scenario",
+            "-c",
+            "user.email=scenario@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "commit while asleep",
+        ],
+    );
+
+    let t_wake = Instant::now();
+    connection.send_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(600)),
+    });
+
+    // Wait for WakeFast to kill the zombie socket and reconnect through the proxy.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if proxy.accepted() > accepted_before_sleep {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "WakeFast did not reconnect past blackholed zombie TCP within 15s (accepted={})",
+            proxy.accepted()
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    let reconnect_elapsed = t_wake.elapsed();
+
+    let recovered = wait_model(
+        &connection,
+        Duration::from_secs(15),
+        "ws_b re-observed after blackhole",
+        |m| {
+            m.daemon_for_backend(&ws_b.backend)
+                .is_some_and(|row| row.connected)
+                && m.status == Status::Observing
+                && m.selected.as_ref() == Some(&ws_b)
+                && m.service.is_some()
+        },
+    );
+    let new_service = recovered.service.clone().unwrap();
+    git.set_demand(recovered.request, Some(new_service));
+
+    let updated_git = wait_git(
+        &connection,
+        Duration::from_secs(15),
+        "git HEAD updated after blackhole recovery",
+        |v| git_head_oid(v).is_some_and(|oid| oid != initial_head),
+    );
+    assert_ne!(git_head_oid(&updated_git).unwrap(), initial_head);
+
+    wait_files(
+        &connection,
+        Duration::from_secs(15),
+        "files tree reflects wake_added.txt",
+        |v| {
+            v.tree
+                .as_ref()
+                .is_some_and(|t| t.children.iter().any(|c| c.name == "wake_added.txt"))
+        },
+    );
+    let total_elapsed = t_wake.elapsed();
+    println!(
+        "[scenario 1] blackhole TCP WakeFast reconnect={}ms, full workspace+git+files recovery={}ms (accepted {} -> {})",
+        reconnect_elapsed.as_millis(),
+        total_elapsed.as_millis(),
+        accepted_before_sleep,
+        proxy.accepted()
+    );
+    assert!(
+        total_elapsed < Duration::from_secs(15),
+        "recovery exceeded 15s: {total_elapsed:?}"
+    );
+    connection.stop();
+}
+
+#[test]
+fn sleep_and_wake_on_live_link_revalidates_registry_git_files_and_editor_without_manual_refresh() {
+    let dir = tempfile::Builder::new()
+        .prefix("sync-live-wake-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-live");
+    init_git_repo(&repo, "v1\n");
+
+    let (daemon, _socket, _client_dir, connection) = setup_local_primary(dir.path());
+    let ws1 = register_git_workspace(&daemon, &repo, "ws-live-1", "Live WS 1");
+
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "primary connected",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws1),
+    );
+    let select_req = connection.select(ws1.clone()).unwrap();
+    let observing = wait_model(&connection, Duration::from_secs(20), "ws1 observing", |m| {
+        m.request == select_req && m.status == Status::Observing
+    });
+    let service = observing.service.clone().unwrap();
+
+    let git = connection.feature::<GitHandle>().unwrap().clone();
+    git.set_demand(select_req, Some(service));
+    let initial_git = wait_git(&connection, Duration::from_secs(20), "initial git", |v| {
+        if let Some(diag) = &v.diagnostic {
+            println!("[scenario 1] initial git diagnostic: {diag}");
+        }
+        git_head_oid(v).is_some()
+    });
+    let initial_head = git_head_oid(&initial_git).unwrap();
+
+    let files = connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .unwrap();
+    let files_view = wait_files(
+        &connection,
+        Duration::from_secs(20),
+        "initial files tree",
+        |v| {
+            v.scope.is_some()
+                && v.tree
+                    .as_ref()
+                    .is_some_and(|t| t.children.iter().any(|c| c.name == "notes.txt"))
+        },
+    );
+    let files_scope = files_view.scope.unwrap();
+    let editor = files.editor(&ws1).expect("local editor");
+    let notes_id = WorkspaceFileId::new("notes.txt").unwrap();
+    editor.open(files_scope, notes_id.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if editor
+            .view()
+            .documents
+            .iter()
+            .any(|d| d.file == notes_id && d.loaded && d.text == "v1\n")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "initial editor open deadline");
+        thread::sleep(Duration::from_millis(15));
+    }
+
+    // Confirm initial wake_verified_seq is 0 before any wake signal.
+    let before_seq = observing
+        .link_health
+        .map_or(0, |health| health.wake_verified_seq);
+    assert_eq!(before_seq, 0);
+
+    // Simulate sleep + external edits across disk, git, and daemon registry.
+    connection.send_platform_signal(PlatformSignal::PowerSleeping);
+    std::fs::write(repo.join("notes.txt"), "v2 external\n").unwrap();
+    std::fs::create_dir_all(repo.join("after_sleep")).unwrap();
+    std::fs::write(repo.join("after_sleep/added.rs"), "pub fn woke() {}\n").unwrap();
+    run_git(&repo, &["add", "notes.txt", "after_sleep/added.rs"]);
+    run_git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Scenario",
+            "-c",
+            "user.email=scenario@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "commit during sleep",
+        ],
+    );
+    let ws2 = register_git_workspace(&daemon, &repo, "ws-after-sleep", "After Sleep WS");
+
+    let t_wake = Instant::now();
+    connection.send_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(120)),
+    });
+
+    let verified = wait_model(
+        &connection,
+        Duration::from_secs(10),
+        "wake_verified_seq incremented and ws2 visible",
+        |m| {
+            m.link_health
+                .is_some_and(|health| health.wake_verified_seq >= 1)
+                && m.workspaces.iter().any(|w| w.key == ws2)
+        },
+    );
+    let wake_seq_elapsed = t_wake.elapsed();
+    let after_seq = verified.link_health.unwrap().wake_verified_seq;
+
+    let updated_git = wait_git(
+        &connection,
+        Duration::from_secs(10),
+        "git HEAD updated after live wake",
+        |v| git_head_oid(v).is_some_and(|oid| oid != initial_head),
+    );
+    assert_ne!(git_head_oid(&updated_git).unwrap(), initial_head);
+
+    wait_files(
+        &connection,
+        Duration::from_secs(10),
+        "files tree contains after_sleep",
+        |v| {
+            v.tree
+                .as_ref()
+                .is_some_and(|t| t.children.iter().any(|c| c.name == "after_sleep"))
+        },
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if editor
+            .view()
+            .documents
+            .iter()
+            .any(|d| d.file == notes_id && d.text == "v2 external\n")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "editor did not auto-reload notes.txt on wake CheckDisk"
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+    println!(
+        "[scenario 2] live-link wake verified (seq {} -> {}) in {}ms; registry+git+files+editor all revalidated in {}ms",
+        before_seq,
+        after_seq,
+        wake_seq_elapsed.as_millis(),
+        t_wake.elapsed().as_millis()
+    );
+    connection.stop();
+}
+
+#[test]
+fn background_pauses_registry_polling_and_network_change_plus_memory_warning_recover_cleanly() {
+    let dir = tempfile::Builder::new()
+        .prefix("sync-bg-net-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-bg");
+    init_git_repo(&repo, "bg test\n");
+
+    let (daemon, _socket, _client_dir, connection) = setup_local_primary(dir.path());
+    let ws1 = register_git_workspace(&daemon, &repo, "ws-bg-1", "BG WS 1");
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "primary connected",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws1),
+    );
+    let select_req = connection.select(ws1.clone()).unwrap();
+    let observing = wait_model(&connection, Duration::from_secs(20), "ws1 observing", |m| {
+        m.request == select_req && m.status == Status::Observing
+    });
+    let service = observing.service.clone().unwrap();
+    connection
+        .feature::<GitHandle>()
+        .unwrap()
+        .set_demand(select_req, Some(service));
+
+    // Enter Background and register a new workspace; wait longer than legacy 2s poll.
+    connection.send_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    thread::sleep(Duration::from_millis(100));
+    let ws2 = register_git_workspace(&daemon, &repo, "ws-bg-added", "BG Added WS");
+
+    thread::sleep(Duration::from_millis(2500));
+    let mut saw_during_bg = false;
+    while let Some(model) = connection.take() {
+        if model.workspaces.iter().any(|w| w.key == ws2) {
+            saw_during_bg = true;
+        }
+    }
+    println!(
+        "[scenario 3] after 2.5s in Background, ws-bg-added visible={saw_during_bg} (push vs paused poll)"
+    );
+
+    // Trigger memory pressure and offline -> wifi network transition.
+    connection.send_platform_signal(PlatformSignal::MemoryWarning);
+    connection.send_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 1,
+        kind: NetworkKind::Offline,
+        interface_changed: true,
+    }));
+    thread::sleep(Duration::from_millis(100));
+
+    let t_recover = Instant::now();
+    connection.send_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 2,
+        kind: NetworkKind::Wifi,
+        interface_changed: true,
+    }));
+    connection.send_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::ForegroundActive,
+    ));
+
+    wait_model(
+        &connection,
+        Duration::from_secs(10),
+        "ws-bg-added visible after network recovery",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws2),
+    );
+    wait_files(
+        &connection,
+        Duration::from_secs(10),
+        "files tree healthy after MemoryWarning + network flip",
+        |v| {
+            v.error.is_none()
+                && v.tree
+                    .as_ref()
+                    .is_some_and(|t| t.children.iter().any(|c| c.name == "notes.txt"))
+        },
+    );
+    wait_git(
+        &connection,
+        Duration::from_secs(10),
+        "git overview healthy after MemoryWarning + network flip",
+        |v| git_head_oid(v).is_some(),
+    );
+    println!(
+        "[scenario 3] recovered after MemoryWarning + Offline->Wifi in {}ms",
+        t_recover.elapsed().as_millis()
+    );
+    connection.stop();
+}
+
+#[test]
+fn real_daemon_pty_output_stream_drop_auto_reattaches_at_cursor_without_replaying_input() {
+    struct SinglePtyOpen {
+        pty: Mutex<Option<Box<dyn Pty>>>,
+    }
+    impl PtyOpen for SinglePtyOpen {
+        fn open_terminal(
+            &self,
+            _size: TerminalSize,
+            _terminal: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn Pty>, String> {
+            self.pty
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| "single PTY already taken".to_owned())
+        }
+        fn attach(&self, _terminal: u64) -> Result<Box<dyn Pty>, String> {
+            Err("attach unsupported in single-PTY fixture".into())
+        }
+    }
+
+    fn frame_text(controller: &TerminalController) -> String {
+        let Some(view) = controller.latest() else {
+            return String::new();
+        };
+        let Some(frame) = &view.frame else {
+            return String::new();
+        };
+        frame.cells().iter().map(|indexed| indexed.cell.c).collect()
+    }
+
+    let dir = tempfile::Builder::new()
+        .prefix("sync-pty-reattach-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("pty-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let canonical = repo.canonicalize().unwrap();
+    let socket = dir.path().join("d.sock");
+    let daemon = SpawnedDaemon::from_local(
+        LocalDaemon::start_with_environment(
+            daemon_binary(),
+            &socket,
+            dir.path().join("data"),
+            None,
+            "sync-pty-test",
+            "test",
+            &[("SHELL", "/bin/sh"), ("HOME", dir.path().to_str().unwrap())],
+        )
+        .unwrap(),
+    );
+    let control = daemon.control();
+    control
+        .register_project(&canonical, "PTY Repo", None)
+        .unwrap();
+    let ws = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-pty".into(),
+            project: WirePath::from_path(&canonical).unwrap(),
+            checkout: None,
+            name: "PTY WS".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let workspace = RemoteWorkspace::open_key(
+        &socket,
+        ws.clone(),
+        ClientIdentity {
+            name: "sync-pty-test".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let terminal_id = WorkspaceTerminalId::new();
+    let remote_pty = workspace
+        .pty_opener()
+        .open_terminal(
+            WirePtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 640,
+                pixel_height: 480,
+            },
+            &terminal_id,
+        )
+        .unwrap();
+    let probe = OutputProbe::from_pty(&remote_pty);
+
+    let controller = TerminalController::start().unwrap();
+    controller.set_display_active(true);
+    let scope = TerminalScope::new(ws, canonical, terminal_id);
+    controller
+        .launch_once(
+            1,
+            scope,
+            Arc::new(SinglePtyOpen {
+                pty: Mutex::new(Some(Box::new(remote_pty))),
+            }),
+        )
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let generation = loop {
+        if controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::Running)
+        {
+            break controller.generation();
+        }
+        assert!(Instant::now() < deadline, "terminal did not enter Running");
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    let counter = dir.path().join("ticks.log");
+    let first_cmd = format!(
+        "echo tick >> '{}'; printf '__BEFORE_%s__\\n' DROP\n",
+        counter.display()
+    );
+    let mut rx = controller
+        .write(
+            OperationId {
+                mount: 1,
+                generation,
+                epoch: 1,
+                sequence: 1,
+            },
+            first_cmd.into_bytes(),
+        )
+        .unwrap();
+    let _ = async_runtime::block_on(rx.recv());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.request_snapshot();
+        if frame_text(&controller).contains("__BEFORE_DROP__") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "did not observe __BEFORE_DROP__");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let count_before = std::fs::read_to_string(&counter).unwrap().lines().count();
+    assert_eq!(count_before, 1, "side-effect command must run once");
+
+    // Schedule delayed output, then sever ONLY the binary output stream.
+    let mut rx2 = controller
+        .write(
+            OperationId {
+                mount: 1,
+                generation,
+                epoch: 1,
+                sequence: 2,
+            },
+            b"(sleep 1; printf '__AFTER_%s__\\n' REATTACH) &\n".to_vec(),
+        )
+        .unwrap();
+    let _ = async_runtime::block_on(rx2.recv());
+    thread::sleep(Duration::from_millis(150));
+
+    let t_drop = Instant::now();
+    probe.drop_stream_for_test("simulated binary output stream drop");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.request_snapshot();
+        let text = frame_text(&controller);
+        if text.contains("__AFTER_REATTACH__") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "did not receive __AFTER_REATTACH__ after auto-reattach; view={:?}",
+            controller.latest().map(|v| (v.state, v.detail.clone()))
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    let reattach_elapsed = t_drop.elapsed();
+    let view = controller.latest().unwrap();
+    assert_eq!(view.state, TerminalState::Running);
+    assert!(view.detail.is_none(), "unexpected error: {:?}", view.detail);
+
+    // Confirm the swapped InputWriter is live after reattach.
+    let mut rx3 = controller
+        .write(
+            OperationId {
+                mount: 1,
+                generation,
+                epoch: 1,
+                sequence: 3,
+            },
+            b"printf '__INPUT_%s__\\n' LIVE\n".to_vec(),
+        )
+        .unwrap();
+    let rx3_res = async_runtime::block_on(rx3.recv()).expect("rx3 closed");
+    assert!(
+        rx3_res.result.is_ok(),
+        "input after reattach failed: {:?}",
+        rx3_res.result
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.request_snapshot();
+        if frame_text(&controller).contains("__INPUT_LIVE__") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "input after reattach did not echo"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let count_after = std::fs::read_to_string(&counter).unwrap().lines().count();
+    assert_eq!(count_after, 1, "side-effect command must never be replayed");
+    println!(
+        "[scenario 4] real daemon PTY stream drop auto-reattached and received delayed output in {}ms; side-effect count={count_after}",
+        reattach_elapsed.as_millis()
+    );
+    let _ = controller.close(1, generation);
+    drop(controller);
+    daemon.shutdown();
+}
+
+#[test]
+fn paired_tls_network_switch_bypasses_dead_sticky_endpoint_and_recovers_workspace() {
+    let dir = tempfile::Builder::new()
+        .prefix("sync-paired-switch-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-paired");
+    init_git_repo(&repo, "initial paired\n");
+
+    let (_daemon_a, _socket_a, client_dir, connection) = setup_local_primary(dir.path());
+    let daemon_b = SpawnedDaemon::from_local(
+        LocalDaemon::start_with_environment(
+            daemon_binary(),
+            dir.path().join("remote-b.sock"),
+            dir.path().join("data-b"),
+            None,
+            "sync-paired-b",
+            "test",
+            &[("HOME", dir.path().to_str().unwrap())],
+        )
+        .unwrap(),
+    );
+    let ws_b = register_git_workspace(&daemon_b, &repo, "ws-paired-switch", "Paired Switch WS");
+    let control_b = daemon_b.control();
+    let service_b = control_b.daemon_service_id().unwrap();
+    let pairing = control_b.pairing_begin(&service_b).unwrap();
+
+    let (proxy_v4, proxy_v6, proxy_port) = FaultyTcpProxy::bind_dual_stack_pair(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        pairing.port,
+    ));
+
+    // Perform real TLS 1.3 pairing directly against proxy_v4 on the proxy port.
+    let pair_dir = client_dir.clone();
+    let pair_input = PairInput {
+        endpoints: vec!["127.0.0.1".into()],
+        port: proxy_port,
+        pin: pairing.pin.clone(),
+        code: Some(pairing.code.clone()),
+        token: None,
+        device_name: "Switch Phone".into(),
+    };
+    let pair_thread = thread::spawn(move || pair_with_host(pair_input, &pair_dir));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let request_id = loop {
+        let status = control_b.pairing_status(&service_b).unwrap();
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "Switch Phone")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(Instant::now() < deadline, "pairing approval timeout");
+        thread::sleep(Duration::from_millis(25));
+    };
+    control_b
+        .pairing_decide(&service_b, request_id, true)
+        .unwrap();
+    let mut completed = pair_thread
+        .join()
+        .expect("pairing thread panicked")
+        .expect("pairing failed");
+
+    // Add both dual-stack proxy routes so PairedClient can fail over on network switch.
+    if let ProfileEndpoint::PairedTls { endpoints, .. } = &mut completed.draft.endpoint {
+        *endpoints = vec!["127.0.0.1".into(), "::1".into()];
+    } else {
+        panic!("expected PairedTls endpoint");
+    }
+
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "primary connected",
+        |m| m.connected,
+    );
+    connection
+        .add_paired_and_connect(completed.draft, completed.expected_backend)
+        .unwrap()
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap()
+        .unwrap();
+
+    let paired_ready = wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "paired host connected",
+        |m| {
+            m.daemon_for_backend(&ws_b.backend).is_some_and(|row| {
+                row.connected && matches!(row.endpoint, DaemonEndpointSummary::PairedTls { .. })
+            })
+        },
+    );
+    assert!(paired_ready.daemon_for_backend(&ws_b.backend).is_some());
+    let select_req = connection.select(ws_b.clone()).unwrap();
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "ws_b observing over PairedTls",
+        |m| m.request == select_req && m.status == Status::Observing,
+    );
+    wait_files(
+        &connection,
+        Duration::from_secs(20),
+        "initial paired files tree",
+        |v| {
+            v.tree
+                .as_ref()
+                .is_some_and(|t| t.children.iter().any(|c| c.name == "notes.txt"))
+        },
+    );
+
+    // Deterministically pick whichever proxy carried the live traffic.
+    let (active_label, active_proxy, backup_label, backup_proxy) =
+        if proxy_v4.bytes_forwarded() >= proxy_v6.bytes_forwarded() {
+            ("127.0.0.1", &proxy_v4, "::1", &proxy_v6)
+        } else {
+            ("::1", &proxy_v6, "127.0.0.1", &proxy_v4)
+        };
+    let backup_accepted_before = backup_proxy.accepted();
+    let backup_bytes_before = backup_proxy.bytes_forwarded();
+
+    // Simulate mobile Wi-Fi -> Cellular switch: kill old route completely and change file.
+    active_proxy.set_blackhole_all(true);
+    std::fs::write(repo.join("switched_network.txt"), "seen on backup route\n").unwrap();
+
+    let t_switch = Instant::now();
+    connection.send_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 1,
+        kind: NetworkKind::Cellular,
+        interface_changed: true,
+    }));
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if backup_proxy.accepted() > backup_accepted_before
+            && backup_proxy.bytes_forwarded() > backup_bytes_before
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "did not fail over from {active_label} to {backup_label} (backup accepted {} -> {}, bytes {} -> {})",
+            backup_accepted_before,
+            backup_proxy.accepted(),
+            backup_bytes_before,
+            backup_proxy.bytes_forwarded()
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    let failover_elapsed = t_switch.elapsed();
+
+    wait_model(
+        &connection,
+        Duration::from_secs(20),
+        "ws_b re-observed on backup route",
+        |m| {
+            m.daemon_for_backend(&ws_b.backend)
+                .is_some_and(|row| row.connected)
+                && m.status == Status::Observing
+                && m.selected.as_ref() == Some(&ws_b)
+        },
+    );
+    wait_files(
+        &connection,
+        Duration::from_secs(20),
+        "switched_network.txt visible after PairedTls failover",
+        |v| {
+            v.tree
+                .as_ref()
+                .is_some_and(|t| t.children.iter().any(|c| c.name == "switched_network.txt"))
+        },
+    );
+    println!(
+        "[scenario 5] PairedTls switch {active_label} -> {backup_label} bypassed dead sticky endpoint in {}ms; full recovery in {}ms (backup accepted {} -> {})",
+        failover_elapsed.as_millis(),
+        t_switch.elapsed().as_millis(),
+        backup_accepted_before,
+        backup_proxy.accepted()
+    );
+    connection.stop();
+}

@@ -1,20 +1,23 @@
 //! Filesystem authority and bounded, connection-owned observation resources.
-#[cfg(unix)]
-pub(in crate::backend) mod create;
-#[cfg(test)]
-mod tests;
 use std::{
     collections::HashMap,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
+    thread::Builder,
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
-pub(crate) use create::wire::answer as answer_create;
+use octarium_protocol::{OperationRequest, Outcome};
+pub(in crate::backend) mod create;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use create::wire::answer_create;
 use octarium_api::WorkspaceKey;
-use octarium_domain::files::{FileOperationError, MAX_IMAGE_BYTES};
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceFileId};
+use octarium_domain::{
+    files::{FileOperationError, MAX_IMAGE_BYTES},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceFileId},
+};
 use octarium_store::{
     files::{StructureWatch, StructureWatchPool, WorkspaceError, WorkspaceService},
     workspaces::registry::ProjectIdExt as _,
@@ -53,7 +56,6 @@ struct Origin {
     images: HashMap<u64, Image>,
     watches: HashMap<u64, Watch>,
     scopes: HashMap<WorkspaceKey, u64>,
-    #[cfg(unix)]
     creates: HashMap<u64, create::Create>,
 }
 #[derive(Default)]
@@ -61,7 +63,6 @@ struct State {
     origins: HashMap<u64, Origin>,
     tree_holds: HashMap<WorkspaceKey, usize>,
     loading_images: HashMap<u64, u64>,
-    #[cfg(unix)]
     loading_creates: HashMap<u64, u64>,
     next: u64,
     stopping: bool,
@@ -111,7 +112,7 @@ impl FileService {
     }
     pub fn start_cleanup(&self) {
         let weak = Arc::downgrade(&self.state);
-        std::thread::Builder::new()
+        Builder::new()
             .name("daemon-file-resource-cleanup".into())
             .spawn(move || {
                 loop {
@@ -213,7 +214,6 @@ impl FileService {
     pub fn release_scope(&self, origin: u64, workspace: &WorkspaceKey) {
         if let Some(owner) = self.state.lock_or_recover().origins.get_mut(&origin) {
             owner.scopes.remove(workspace);
-            #[cfg(unix)]
             owner
                 .creates
                 .retain(|_, create| &create.workspace != workspace);
@@ -229,7 +229,6 @@ impl FileService {
         let mut state = self.state.lock_or_recover();
         for owner in state.origins.values_mut() {
             owner.scopes.remove(workspace);
-            #[cfg(unix)]
             owner
                 .creates
                 .retain(|_, create| &create.workspace != workspace);
@@ -291,8 +290,6 @@ impl FileService {
         service: impl FnOnce() -> Result<WorkspaceService, WireFileFailure>,
         operation: WireFileOperation,
     ) -> Result<WireFileValue, WireFileFailure> {
-        use WireFileOperation as Op;
-        use WireFileValue as Value;
         let generation = self
             .state
             .lock_or_recover()
@@ -302,20 +299,20 @@ impl FileService {
             .copied()
             .ok_or(WireFileFailure::Denied)?;
         match operation {
-            Op::Resolve { path } => {
+            WireFileOperation::Resolve { path } => {
                 let file = file_id(path)?;
                 let file = service()?
                     .editor_file_id(&file)
                     .map_err(workspace_failure)?;
-                Ok(Value::Resolved {
+                Ok(WireFileValue::Resolved {
                     path: wire_path(file.as_path())?,
                 })
             }
-            Op::Load { path } => {
+            WireFileOperation::Load { path } => {
                 let loaded = service()?
                     .load_editable_text(&workspace.workspace, &file_id(path)?)
                     .map_err(file_failure)?;
-                Ok(Value::Loaded {
+                Ok(WireFileValue::Loaded {
                     path: wire_path(loaded.file_id.as_path())?,
                     text: loaded.text,
                     fingerprint: (&loaded.fingerprint).into(),
@@ -323,13 +320,13 @@ impl FileService {
                     logical_lines: loaded.logical_lines as u64,
                 })
             }
-            Op::Stat { path } => Ok(Value::Fingerprint {
+            WireFileOperation::Stat { path } => Ok(WireFileValue::Fingerprint {
                 fingerprint: (&service()?
                     .stat_file(&workspace.workspace, &file_id(path)?)
                     .map_err(file_failure)?)
                     .into(),
             }),
-            Op::Save {
+            WireFileOperation::Save {
                 path,
                 text,
                 line_ending,
@@ -353,11 +350,11 @@ impl FileService {
                             .recreate_missing_file_confirmed(&workspace.workspace, &file, &encoded),
                     }
                     .map_err(file_failure)?;
-                Ok(Value::Fingerprint {
+                Ok(WireFileValue::Fingerprint {
                     fingerprint: (&fingerprint).into(),
                 })
             }
-            Op::List { path } => {
+            WireFileOperation::List { path } => {
                 let path = directory(path)?;
                 let nodes = service()?.list_dir(&path).map_err(workspace_failure)?;
                 let entries = nodes
@@ -373,23 +370,23 @@ impl FileService {
                         })
                     })
                     .collect::<Result<Vec<_>, WireFileFailure>>()?;
-                Ok(Value::Directory { entries })
+                Ok(WireFileValue::Directory { entries })
             }
-            Op::Rename { path, new_name } => {
+            WireFileOperation::Rename { path, new_name } => {
                 let file = relative_file_id(path)?;
                 let renamed = service()?
                     .rename_entry(&file, &new_name)
                     .map_err(file_failure)?;
-                Ok(Value::Renamed {
+                Ok(WireFileValue::Renamed {
                     path: wire_path(renamed.as_path())?,
                 })
             }
-            Op::Delete { path } => {
+            WireFileOperation::Delete { path } => {
                 let file = relative_file_id(path)?;
                 service()?.delete_entry(&file).map_err(file_failure)?;
-                Ok(Value::Deleted)
+                Ok(WireFileValue::Deleted)
             }
-            Op::ImageOpen { path } => {
+            WireFileOperation::ImageOpen { path } => {
                 let reservation = self.reserve_image(origin, workspace, generation)?;
                 let image = service()?
                     .load_image(&workspace.workspace, &file_id(path)?)
@@ -399,7 +396,7 @@ impl FileService {
                 let id = reservation.id;
                 state.loading_images.remove(&id);
                 let owner = owner_at(&mut state, origin, workspace, generation)?;
-                let value = Value::Image {
+                let value = WireFileValue::Image {
                     image: id,
                     path: wire_path(image.file_id().as_path())?,
                     fingerprint: image.fingerprint().into(),
@@ -417,7 +414,7 @@ impl FileService {
                 drop(reservation);
                 Ok(value)
             }
-            Op::ImageRead { image, offset } => {
+            WireFileOperation::ImageRead { image, offset } => {
                 let mut state = self.state.lock_or_recover();
                 expire(&mut state);
                 let image_data = state
@@ -434,13 +431,13 @@ impl FileService {
                 let end = start
                     .saturating_add(FILE_IMAGE_CHUNK_BYTES)
                     .min(image_data.bytes.len());
-                Ok(Value::ImageChunk {
+                Ok(WireFileValue::ImageChunk {
                     image,
                     offset,
                     bytes: image_data.bytes[start..end].to_vec(),
                 })
             }
-            Op::ImageClose { image } => {
+            WireFileOperation::ImageClose { image } => {
                 let mut state = self.state.lock_or_recover();
                 let owner = state
                     .origins
@@ -454,9 +451,9 @@ impl FileService {
                     return Err(WireFileFailure::Denied);
                 }
                 owner.images.remove(&image);
-                Ok(Value::Closed)
+                Ok(WireFileValue::Closed)
             }
-            Op::WatchOpen => {
+            WireFileOperation::WatchOpen => {
                 let service = service()?;
                 let mut state = self.state.lock_or_recover();
                 expire(&mut state);
@@ -488,9 +485,9 @@ impl FileService {
                         used: Instant::now(),
                     },
                 );
-                Ok(Value::Watch { watch: id })
+                Ok(WireFileValue::Watch { watch: id })
             }
-            Op::WatchPoll { watch, directories } => {
+            WireFileOperation::WatchPoll { watch, directories } => {
                 if directories.len() > MAX_FILE_WATCH_DIRECTORIES {
                     return Err(WireFileFailure::Denied);
                 }
@@ -528,9 +525,9 @@ impl FileService {
                         })
                     })
                     .transpose()?;
-                Ok(Value::Changes { changes })
+                Ok(WireFileValue::Changes { changes })
             }
-            Op::WatchClose { watch } => {
+            WireFileOperation::WatchClose { watch } => {
                 let mut state = self.state.lock_or_recover();
                 let owner = state
                     .origins
@@ -544,7 +541,7 @@ impl FileService {
                     return Err(WireFileFailure::Denied);
                 }
                 owner.watches.remove(&watch);
-                Ok(Value::Closed)
+                Ok(WireFileValue::Closed)
             }
         }
     }
@@ -586,7 +583,6 @@ fn owner_at<'a>(
 }
 fn expire(state: &mut State) {
     for owner in state.origins.values_mut() {
-        #[cfg(unix)]
         owner
             .creates
             .retain(|_, create| create.used.elapsed() < RESOURCE_IDLE);
@@ -636,7 +632,7 @@ fn file_id(path: WirePath) -> Result<WorkspaceFileId, WireFileFailure> {
     }
     .map_err(|_| WireFileFailure::Denied)
 }
-fn wire_path(path: &std::path::Path) -> Result<WirePath, WireFileFailure> {
+fn wire_path(path: &Path) -> Result<WirePath, WireFileFailure> {
     WirePath::from_path(path).map_err(|e| read_failure(e.detail))
 }
 fn workspace_failure(error: WorkspaceError) -> WireFileFailure {
@@ -667,11 +663,7 @@ fn file_failure(error: FileOperationError) -> WireFileFailure {
         FileOperationError::WriteFailed(detail) => WireFileFailure::WriteFailed { detail },
     }
 }
-pub fn answer(
-    state: &DaemonState,
-    origin: u64,
-    request: &octarium_protocol::OperationRequest,
-) -> octarium_protocol::Outcome {
+pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     use crate::ipc::outcome::{completed, failed};
     let payload: WireFileAccess = match serde_json::from_value(request.arguments.clone()) {
         Ok(p) => p,
@@ -706,11 +698,31 @@ pub fn answer(
         WorkspaceService::for_workspace(root, workspace.workspace.clone())
             .map_err(|e| read_failure(e.to_string()))
     };
+    let renamed_from = match &payload.operation {
+        WireFileOperation::Rename { path, .. } => relative_file_id(path.clone()).ok(),
+        _ => None,
+    };
+    let deleted_file = match &payload.operation {
+        WireFileOperation::Delete { path } => relative_file_id(path.clone()).ok(),
+        _ => None,
+    };
+    let outcome = state
+        .files
+        .run(origin, &workspace, service, payload.operation);
+    match (&outcome, renamed_from, deleted_file) {
+        (Ok(WireFileValue::Renamed { path }), Some(old_id), _) => {
+            if let Ok(new_id) = relative_file_id(path.clone()) {
+                state.surface.on_file_renamed(&workspace, &old_id, &new_id);
+            }
+        }
+        (Ok(WireFileValue::Deleted), _, Some(file_id)) => {
+            state.surface.on_file_deleted(&workspace, &file_id);
+        }
+        _ => {}
+    }
     completed(&WireFileReply {
         schema: WIRE_SCHEMA_VERSION,
         workspace: payload.workspace,
-        outcome: state
-            .files
-            .run(origin, &workspace, service, payload.operation),
+        outcome,
     })
 }

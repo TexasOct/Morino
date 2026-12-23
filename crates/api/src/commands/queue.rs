@@ -1,5 +1,6 @@
 //! Queue recovery, control and item-command payloads.
 use octarium_domain::session::prompt::PromptImage;
+use serde::{Deserialize, Serialize};
 
 use super::session::PromptMode;
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     identity::{QueueItemId, RequestId, RuntimeLease},
 };
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct QueueRecoveryKey {
     pub operation: RequestId,
     pub lease: RuntimeLease,
@@ -25,11 +26,16 @@ pub enum QueueControlKind {
     StopWork,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QueueItemAction {
     Edit,
+    ReplaceText {
+        text: String,
+    },
     Delete,
     Priority,
+    MoveUp,
+    MoveDown,
     /// Promote this exact item to the head of the pending queue and dispatch
     /// at the next available boundary: at the next steering boundary for
     /// steering-capable agents while a turn is active, otherwise at the next

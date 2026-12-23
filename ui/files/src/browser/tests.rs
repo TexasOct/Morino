@@ -22,8 +22,8 @@ fn scope(request: u64, incarnation: u64) -> FilesScope {
         incarnation,
     }
 }
-fn node(path: &str, directory: bool) -> WorkspaceNode {
-    WorkspaceNode {
+fn node(path: &str, directory: bool) -> DirectoryEntry {
+    DirectoryEntry {
         name: "equal caption".into(),
         relative_path: path.into(),
         is_directory: directory,
@@ -260,10 +260,10 @@ fn disposing_actor_does_not_wait_for_an_in_flight_listing() {
 #[test]
 fn denied_missing_unreadable_and_invalid_child_paths_are_not_empty_success() {
     for error in [
-        WorkspaceError::Denied,
-        WorkspaceError::Missing,
-        WorkspaceError::Unreadable("whole listing ReadFailed; unsupported filename".into()),
-        WorkspaceError::Unreadable("wrong workspace/schema or unknown transport".into()),
+        DirectoryFailure::Denied,
+        DirectoryFailure::Missing,
+        DirectoryFailure::Unreadable("whole listing ReadFailed; unsupported filename".into()),
+        DirectoryFailure::Unreadable("wrong workspace/schema or unknown transport".into()),
     ] {
         let expected = error.clone();
         let actor = FileBrowser::spawn(

@@ -1,14 +1,21 @@
 //! Bounded owner-index hydration. Artifact paths are not opened here.
-use std::{collections::HashSet, fs::OpenOptions, io::Read as _, path::Path};
+use std::{
+    collections::HashSet,
+    fs::OpenOptions,
+    io::{ErrorKind, Read as _},
+    path::Path,
+};
 
-use octarium_domain::session::subagents::observation::{
-    OBSERVATION_KIND, ObservationCoverage, ObservationFreshness, ObservationIdentity,
-    ObservationNode, ObservationOmitted, ObservationSavedDetail, ObservationSnapshot,
-    RetainedObservation,
+use octarium_domain::{
+    SessionId,
+    session::subagents::observation::{
+        OBSERVATION_KIND, ObservationCoverage, ObservationFreshness, ObservationIdentity,
+        ObservationNode, ObservationOmitted, ObservationSavedDetail, ObservationSnapshot,
+        RetainedObservation,
+    },
 };
 use serde::Deserialize;
-
-use crate::domain::SessionId;
+use serde_json::Value;
 const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -28,7 +35,7 @@ struct Index {
 #[derive(Deserialize)]
 struct Artifact {
     key: String,
-    value: serde_json::Value,
+    value: Value,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,7 +82,7 @@ fn load(parent: &Path, owner: &SessionId) -> Result<Option<RetainedObservation>,
         .join("index-v1.json");
     let metadata = match std::fs::symlink_metadata(&file) {
         Ok(value) => value,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     if !metadata.is_file()
@@ -133,7 +140,7 @@ fn load(parent: &Path, owner: &SessionId) -> Result<Option<RetainedObservation>,
             history: index.omitted_history,
         },
     };
-    crate::pi::protocol::subagents::observation::snapshot(&snapshot)?;
+    crate::protocol::subagents::observation::snapshot(&snapshot)?;
     let mut identities = HashSet::new();
     fn mark(nodes: &mut [ObservationNode], identities: &mut HashSet<ObservationIdentity>) {
         for node in nodes {
@@ -195,20 +202,19 @@ fn load(parent: &Path, owner: &SessionId) -> Result<Option<RetainedObservation>,
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::subagents::observation::{
-        ObservationEvent, ObservationFreshness, RetainedObservation,
+    use std::path::PathBuf;
+
+    use octarium_domain::{
+        SessionId,
+        session::subagents::observation::{
+            ObservationEvent, ObservationFreshness, RetainedObservation,
+        },
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{MAX_BYTES, read};
-    use crate::domain::SessionId;
 
-    fn fixture() -> (
-        tempfile::TempDir,
-        std::path::PathBuf,
-        std::path::PathBuf,
-        serde_json::Value,
-    ) {
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Value) {
         let dir = tempfile::tempdir().unwrap();
         let parent = dir.path().canonicalize().unwrap().join("parent.jsonl");
         std::fs::write(
@@ -235,8 +241,7 @@ mod tests {
         let (_dir, parent, file, _) = fixture();
         let before = std::fs::read(&file).unwrap();
         let saved =
-            crate::pi::history::saved::read_saved_history(&parent, &SessionId::new("owner"))
-                .unwrap();
+            crate::history::saved::read_saved_history(&parent, &SessionId::new("owner")).unwrap();
         let history = saved.observation;
         assert!(!history.connected);
         assert!(history.history_error.is_none());
@@ -272,8 +277,7 @@ mod tests {
         index["ownerSessionUuid"] = json!("foreign");
         std::fs::write(&file, index.to_string()).unwrap();
         let saved =
-            crate::pi::history::saved::read_saved_history(&parent, &SessionId::new("owner"))
-                .unwrap();
+            crate::history::saved::read_saved_history(&parent, &SessionId::new("owner")).unwrap();
         assert!(saved.observation.snapshot.is_none() && saved.observation.history_error.is_some());
         std::fs::remove_file(file).unwrap();
         let missing = read(&parent, &SessionId::new("owner"));

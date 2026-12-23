@@ -1,9 +1,7 @@
 //! Pure workspace/project navigator tree and activity-list projection.
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{
-    BackendId, ServiceId, WorkspaceKey, observe::summary::Activity as MemberActivity,
-};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, observe::summary::Activity};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
 
@@ -31,12 +29,11 @@ pub enum ActivityLevel {
 }
 
 impl ActivityLevel {
-    pub fn from_member_activity(activity: Option<MemberActivity>) -> Self {
+    pub fn from_member_activity(activity: Option<Activity>) -> Self {
         match activity {
-            Some(MemberActivity::Error) => Self::Error,
-            Some(MemberActivity::NeedsAttention | MemberActivity::Active) => Self::Running,
-            Some(MemberActivity::Completed | MemberActivity::Idle | MemberActivity::Unknown)
-            | None => Self::Normal,
+            Some(Activity::Error) => Self::Error,
+            Some(Activity::NeedsAttention | Activity::Active) => Self::Running,
+            Some(Activity::Completed | Activity::Idle | Activity::Unknown) | None => Self::Normal,
         }
     }
 
@@ -119,19 +116,20 @@ impl NavigatorRow {
 #[derive(Default)]
 pub struct WorkspaceNavigator {
     backend: Option<BackendId>,
-    collapsed: HashSet<ProjectId>,
+    collapsed: HashSet<(Option<BackendId>, ProjectId)>,
     last_selected: Option<WorkspaceKey>,
 }
 
 impl WorkspaceNavigator {
-    pub fn toggle(&mut self, project: &ProjectId) {
-        if !self.collapsed.remove(project) {
-            self.collapsed.insert(project.clone());
+    pub fn toggle(&mut self, backend: Option<&BackendId>, project: &ProjectId) {
+        let key = (backend.cloned(), project.clone());
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
         }
     }
 
-    pub fn expand(&mut self, project: &ProjectId) {
-        self.collapsed.remove(project);
+    pub fn expand(&mut self, backend: Option<&BackendId>, project: &ProjectId) {
+        self.collapsed.remove(&(backend.cloned(), project.clone()));
     }
 
     pub fn rows(
@@ -191,7 +189,9 @@ impl WorkspaceNavigator {
         let secondary_target =
             host_filter.and_then(|key| model.daemons.iter().find(|d| !d.primary && d.key == key));
         let include_primary = secondary_target.is_none()
-            && (primary_daemon.is_some() || !top_level_belongs_to_secondary);
+            && (primary_daemon.is_some()
+                || (!top_level_belongs_to_secondary
+                    && (model.daemons.is_empty() || model.registry_service.is_some())));
 
         let mut groups = Vec::new();
         let mut included_primary_service: Option<ServiceId> = None;
@@ -332,22 +332,58 @@ impl WorkspaceNavigator {
             }
         }
 
+        if mode == NavigatorMode::Projects
+            && let Some(store) = store
+        {
+            let global = store.read(&Selector::global_project_order()).value;
+            if !global.projects.is_empty() {
+                let rank: HashMap<ProjectKey, usize> = global
+                    .projects
+                    .iter()
+                    .enumerate()
+                    .map(|(i, key)| (key.clone(), i))
+                    .collect();
+                groups.sort_by_key(|(service, project, _, _)| {
+                    service
+                        .as_ref()
+                        .and_then(|s| {
+                            rank.get(&ProjectKey {
+                                backend: s.backend.clone(),
+                                project: project.id.clone(),
+                            })
+                            .copied()
+                        })
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
+
         if self.last_selected != model.selected
             && let Some(selected) = &model.selected
-            && let Some((_, parent, _, _)) = groups
+            && let Some((service, parent, _, _)) = groups
                 .iter()
                 .find(|(_, _, children, _)| children.iter().any(|w| &w.key == selected))
         {
-            self.collapsed.remove(&parent.id);
+            self.collapsed.remove(&(
+                service.as_ref().map(|s| s.backend.clone()),
+                parent.id.clone(),
+            ));
         }
         self.last_selected = model.selected.clone();
 
-        self.collapsed
-            .retain(|id| groups.iter().any(|(_, project, _, _)| &project.id == id));
+        self.collapsed.retain(|(backend, id)| {
+            groups.iter().any(|(service, project, _, _)| {
+                service.as_ref().map(|s| &s.backend) == backend.as_ref() && &project.id == id
+            })
+        });
 
         let mut rows = Vec::new();
         for (service, project, children, diagnostic) in groups {
-            let expanded = diagnostic.is_some() || !self.collapsed.contains(&project.id);
+            let expanded = diagnostic.is_some()
+                || !self.collapsed.contains(&(
+                    service.as_ref().map(|s| s.backend.clone()),
+                    project.id.clone(),
+                ));
             if mode == NavigatorMode::Projects {
                 rows.push(NavigatorRow {
                     service: service.clone(),
@@ -504,11 +540,15 @@ fn sort_workspaces_for_project(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
 
     use octarium_api::observe::summary::WorkspaceActivity;
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_core::store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
+    use tokio::runtime::Builder;
 
     use super::*;
     use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ReconnectSnapshot};
@@ -520,10 +560,10 @@ mod tests {
             backend: backend.clone(),
             epoch: 1,
         };
-        let p_empty = ProjectId::from_persisted_path(std::path::Path::new("/tmp/empty")).unwrap();
-        let p_full = ProjectId::from_persisted_path(std::path::Path::new("/tmp/full")).unwrap();
+        let p_empty = ProjectId::from_persisted_path(Path::new("/tmp/empty")).unwrap();
+        let p_full = ProjectId::from_persisted_path(Path::new("/tmp/full")).unwrap();
         let ws = WorkspaceKey {
-            backend,
+            backend: backend.clone(),
             workspace: WorkspaceId::parse("ws-1").unwrap(),
         };
 
@@ -563,7 +603,7 @@ mod tests {
             NavigatorTarget::Workspace(p_full.clone(), ws.clone())
         );
 
-        nav.toggle(&p_full);
+        nav.toggle(Some(&backend), &p_full);
         let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(collapsed.len(), 2);
 
@@ -576,8 +616,8 @@ mod tests {
     #[test]
     fn activity_mode_groups_by_status_rank_and_marks_diagnostics() {
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
-        let missing = ProjectId::from_persisted_path(std::path::Path::new("/tmp/missing")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
+        let missing = ProjectId::from_persisted_path(Path::new("/tmp/missing")).unwrap();
         let k_run = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("run").unwrap(),
@@ -595,14 +635,14 @@ mod tests {
         activity.insert(
             k_run.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Active,
+                activity: Activity::Active,
                 running: 1,
             },
         );
         activity.insert(
             k_err.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Error,
+                activity: Activity::Error,
                 running: 0,
             },
         );
@@ -671,9 +711,9 @@ mod tests {
             backend: secondary_backend.clone(),
             epoch: 2,
         };
-        let p_first = ProjectId::from_persisted_path(std::path::Path::new("/tmp/first")).unwrap();
-        let p_second = ProjectId::from_persisted_path(std::path::Path::new("/tmp/second")).unwrap();
-        let p_remote = ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote")).unwrap();
+        let p_first = ProjectId::from_persisted_path(Path::new("/tmp/first")).unwrap();
+        let p_second = ProjectId::from_persisted_path(Path::new("/tmp/second")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote")).unwrap();
         let ws_a = WorkspaceKey {
             backend: primary_backend.clone(),
             workspace: WorkspaceId::parse("ws-a").unwrap(),
@@ -687,7 +727,7 @@ mod tests {
             workspace: WorkspaceId::parse("ws-r").unwrap(),
         };
 
-        struct TempDir(std::path::PathBuf);
+        struct TempDir(PathBuf);
         impl Drop for TempDir {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
@@ -698,10 +738,7 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
         let store = ClientStore::prepare(&dir.0)
             .unwrap()
             .start_on(rt.handle())
@@ -808,6 +845,8 @@ mod tests {
             connecting: false,
             connected: true,
             connect_supported: true,
+            can_manage_host: false,
+            can_manage_pairing: false,
             member_feed: MemberFeedState::Live,
             link_health: None,
             reconnect: ReconnectSnapshot::default(),
@@ -836,7 +875,38 @@ mod tests {
         assert_eq!(ordered[2].title, "B");
         assert_eq!(ordered[3].title, "A");
         assert_eq!(ordered[4].title, "RemoteProj");
-        let _ = p_second;
+
+        // Global project order interleaves projects across primary and secondary daemons.
+        let global_rev = store.read(&Selector::global_project_order()).revision;
+        let k_first = ProjectKey {
+            backend: primary_backend.clone(),
+            project: model.projects[0].id.clone(),
+        };
+        let k_second = ProjectKey {
+            backend: primary_backend,
+            project: p_second,
+        };
+        let k_remote = ProjectKey {
+            backend: model.daemons[0].service.as_ref().unwrap().backend.clone(),
+            project: model.daemons[0].projects[0].id.clone(),
+        };
+        store
+            .submit(Patch::GlobalProjectOrder {
+                expected: global_rev,
+                intent: ProjectListOrderIntent::Move {
+                    moved: k_remote.clone(),
+                    before: Some(k_first.clone()),
+                    visible: vec![k_second, k_first, k_remote],
+                },
+            })
+            .unwrap();
+        let interleaved = nav.rows(&model, NavigatorMode::Projects, Some(&store), None);
+        assert_eq!(interleaved[0].title, "Second");
+        assert_eq!(interleaved[1].title, "RemoteProj");
+        assert_eq!(interleaved[2].title, "R");
+        assert_eq!(interleaved[3].title, "First");
+        assert_eq!(interleaved[4].title, "B");
+        assert_eq!(interleaved[5].title, "A");
 
         let filtered = nav.rows(&model, NavigatorMode::Projects, Some(&store), Some("sec"));
         assert_eq!(filtered.len(), 2);
@@ -847,8 +917,8 @@ mod tests {
     #[test]
     fn activity_mode_groups_done_section_from_status_overrides_and_ignores_invalid_rows() {
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
-        let missing = ProjectId::from_persisted_path(std::path::Path::new("/tmp/missing")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
+        let missing = ProjectId::from_persisted_path(Path::new("/tmp/missing")).unwrap();
         let k_run = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("run").unwrap(),
@@ -938,10 +1008,8 @@ mod tests {
             backend: backend_b.clone(),
             epoch: 1,
         };
-        let project_a =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-a")).unwrap();
-        let project_b =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-b")).unwrap();
+        let project_a = ProjectId::from_persisted_path(Path::new("/tmp/project-a")).unwrap();
+        let project_b = ProjectId::from_persisted_path(Path::new("/tmp/project-b")).unwrap();
         let row_a = ProjectRow {
             id: project_a.clone(),
             title: "Project A".into(),
@@ -975,6 +1043,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: Default::default(),
                 link_health: None,
                 reconnect: Default::default(),
@@ -998,6 +1068,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: Default::default(),
                 link_health: None,
                 reconnect: Default::default(),
@@ -1027,10 +1099,8 @@ mod tests {
             backend: remote_backend.clone(),
             epoch: 1,
         };
-        let p_local =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-proj")).unwrap();
-        let p_remote =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote-proj")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local-proj")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote-proj")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -1090,6 +1160,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1113,6 +1185,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1126,7 +1200,7 @@ mod tests {
         let mut nav = WorkspaceNavigator::default();
         let initial = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(initial.len(), 4);
-        nav.toggle(&p_local);
+        nav.toggle(Some(&local_backend), &p_local);
         let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(collapsed.len(), 3);
         assert_eq!(collapsed[0].title, "LocalProj");
@@ -1193,12 +1267,9 @@ mod tests {
             backend: ubuntu_backend.clone(),
             epoch: 1,
         };
-        let p_local =
-            ProjectId::from_persisted_path(std::path::Path::new("/Users/texas/local-app")).unwrap();
-        let p_shared =
-            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/app")).unwrap();
-        let p_missing =
-            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/missing")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/Users/texas/local-app")).unwrap();
+        let p_shared = ProjectId::from_persisted_path(Path::new("/home/texas/app")).unwrap();
+        let p_missing = ProjectId::from_persisted_path(Path::new("/home/texas/missing")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -1260,6 +1331,8 @@ mod tests {
                 connecting: true,
                 connected: false,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Stale,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1295,6 +1368,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1318,6 +1393,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1352,6 +1429,14 @@ mod tests {
         assert_eq!(rows[6].title, "FedoraOrphan");
         assert_eq!(rows[6].diagnostic, Some("Project authority unavailable"));
         assert_eq!(rows[2].target, NavigatorTarget::Project(p_shared.clone()));
-        assert_eq!(rows[4].target, NavigatorTarget::Project(p_shared));
+        assert_eq!(rows[4].target, NavigatorTarget::Project(p_shared.clone()));
+
+        let fedora_backend = model.daemons[1].verified_backend.clone().unwrap();
+        nav.toggle(Some(&fedora_backend), &p_shared);
+        let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(collapsed.len(), 6);
+        assert!(!collapsed[2].expanded);
+        assert!(collapsed[3].expanded);
+        assert_eq!(collapsed[4].title, "UbuntuWs");
     }
 }

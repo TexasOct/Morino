@@ -1,6 +1,26 @@
 //! Application shell controller: window chrome state, Surface frame ownership,
 //! layout persistence coordination, overlay arbitration, and close confirmation.
 
+use octarium_domain::workspace::ClientFormFactor;
+use octarium_ui_core::store::ClientStore;
+use octarium_ui_kit::design::{
+    FeedbackLevel,
+    breakpoint::{COMPACT, MOBILE_TYPING_KEYBOARD, SIDEBAR_OVERLAY, SINGLE_PANE},
+};
+use octarium_ui_surface::{
+    frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
+    plugin::{
+        FailureDisposition, GuardArbitrator, GuardKind, HostCommand, HostSnapshot, LinkPhase,
+        PlacementHint, RequestKind, ResourceKey, SearchEntry, SurfaceSlot, WorkspaceVcsProvider,
+        WorkspaceVcsService, evaluate_error_text,
+    },
+};
+use octarium_ui_workspace::hosts::HostConnectionPhase;
+
+use super::{
+    app::Locale,
+    app_host::{AppHost, ClientLink},
+};
 pub(in crate::nsh) mod closing;
 pub(in crate::nsh) mod commands;
 #[cfg(target_os = "macos")]
@@ -10,26 +30,18 @@ pub(in crate::nsh) mod material;
 pub(in crate::nsh) mod notifications;
 pub(in crate::nsh) mod overlays;
 pub(in crate::nsh) mod shortcuts;
+pub(in crate::nsh) mod surface_sync;
 pub(in crate::nsh) mod titlebar;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
 };
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_surface::{
-    frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
-    plugin::{
-        FailureDisposition, HostCommand, HostSnapshot, LinkPhase, PlacementHint, RequestKind,
-        ResourceKey, SearchEntry, SurfaceSlot, evaluate_error_text,
-    },
-};
 
-use super::app_host::{AppHost, ClientLink};
 use crate::persistence::{layout::SurfaceLayoutStore, shell::ShellPreferences};
 
 pub(in crate::nsh) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
@@ -51,12 +63,12 @@ pub(in crate::nsh) enum SidebarPresentation {
 pub(in crate::nsh) struct ShellState {
     pub(super) owner: Owner,
     pub notifications: notifications::WindowNotifications,
-    presentation: Option<octarium_ui_core::store::ClientStore>,
+    presentation: Option<ClientStore>,
     pub(super) layout_store: Option<SurfaceLayoutStore>,
     pub(super) layouts: Rc<RefCell<HashMap<String, FrameLayoutDocument>>>,
     pub(super) active_layout_scope: Rc<RefCell<Option<String>>>,
-    guards: octarium_ui_surface::plugin::GuardArbitrator,
-    vcs: Option<Rc<octarium_ui_surface::plugin::WorkspaceVcsService>>,
+    guards: GuardArbitrator,
+    vcs: Option<Rc<WorkspaceVcsService>>,
     pub(super) frame: Rc<RefCell<WorkspaceFrame>>,
     pub(super) revision: Signal<u64>,
     pub(super) pending_window_close: PendingWindowClose,
@@ -84,7 +96,7 @@ pub(in crate::nsh) struct ShellState {
 impl ShellState {
     #[cfg(test)]
     pub fn new(
-        copy: super::app::Locale,
+        copy: Locale,
         notifications: notifications::WindowNotifications,
         host: AppHost,
         connect: impl FnOnce(
@@ -96,10 +108,10 @@ impl ShellState {
     }
 
     pub fn with_presentation(
-        copy: super::app::Locale,
+        copy: Locale,
         notifications: notifications::WindowNotifications,
         mut host: AppHost,
-        presentation: Option<octarium_ui_core::store::ClientStore>,
+        presentation: Option<ClientStore>,
         connect: impl FnOnce(
             &mut AppHost,
             &mut HostSnapshot,
@@ -109,28 +121,20 @@ impl ShellState {
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
         let width = signal(1180.0);
         let height = signal(780.0);
-        let compact = computed(move || {
-            idiom() == nsh_core::platform::Idiom::Phone
-                || width.get() <= octarium_ui_kit::design::breakpoint::COMPACT
-        });
+        let compact =
+            computed(move || idiom() == nsh_core::platform::Idiom::Phone || width.get() <= COMPACT);
         let sidebar_mode = computed(move || {
             if compact.get() {
                 SidebarPresentation::FullScreen
-            } else if width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY {
+            } else if width.get() <= SIDEBAR_OVERLAY {
                 SidebarPresentation::Overlay
             } else {
                 SidebarPresentation::Docked
             }
         });
-        let sidebar_overlay = computed(move || {
-            compact.get() || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY
-        });
-        let single_pane = computed(move || {
-            compact.get() || width.get() <= octarium_ui_kit::design::breakpoint::SINGLE_PANE
-        });
-        let keyboard_visible = computed(move || {
-            keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD
-        });
+        let sidebar_overlay = computed(move || compact.get() || width.get() <= SIDEBAR_OVERLAY);
+        let single_pane = computed(move || compact.get() || width.get() <= SINGLE_PANE);
+        let keyboard_visible = computed(move || keyboard_height().0 > MOBILE_TYPING_KEYBOARD);
         let window_foreground = signal(true);
         let mut snapshot = HostSnapshot::new(copy);
         snapshot.compact = compact;
@@ -153,13 +157,17 @@ impl ShellState {
             .and_then(|store| store.load_all().ok())
             .unwrap_or_default();
         let writer = store.as_ref().map(SurfaceLayoutStore::writer);
-        let frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
+        let mut frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
+        let mobile_device = crate::ipc::surface::client_form_factor() == ClientFormFactor::Mobile;
+        frame
+            .state_mut()
+            .set_mobile_drawer_layout(mobile_device || compact.get_untracked());
         let guards = frame.state().guards().clone();
         let vcs = frame
             .state()
             .services()
             .services
-            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>();
+            .service::<WorkspaceVcsService>();
         let empty = frame.layout_document();
         let local_storage = ShellPreferences::load();
         let sidebar_visible = local_storage.sidebar_visible.unwrap_or(true);
@@ -239,13 +247,18 @@ impl ShellState {
         let sync_shell = shell.clone();
         let sync_compact = shell.compact;
         let sync_single = shell.single_pane;
-        let initialized = std::cell::Cell::new(false);
+        let initialized = Cell::new(false);
         effect(move || {
-            let _ = (sync_compact.get(), sync_single.get());
+            let compact = sync_compact.get();
+            sync_single.get();
             if !initialized.replace(true) {
                 return;
             }
-            sync_shell.mutate(|_| {});
+            sync_shell.mutate(|frame| {
+                frame
+                    .state_mut()
+                    .set_mobile_drawer_layout(mobile_device || compact)
+            });
         });
 
         let scrim_shell = shell.clone();
@@ -279,18 +292,11 @@ impl ShellState {
         }
         let link_phase = self.link.model.with_untracked(|m| {
             match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                    LinkPhase::Connected
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => LinkPhase::Syncing,
-                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                    LinkPhase::Connecting
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                    LinkPhase::Reconnecting
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                HostConnectionPhase::Connected => LinkPhase::Connected,
+                HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                HostConnectionPhase::Disconnected | HostConnectionPhase::Unsupported => {
                     LinkPhase::Disconnected
                 }
             }
@@ -342,7 +348,7 @@ impl ShellState {
         read(self.frame.borrow().state())
     }
 
-    pub fn presentation(&self) -> Option<&octarium_ui_core::store::ClientStore> {
+    pub fn presentation(&self) -> Option<&ClientStore> {
         self.presentation.as_ref()
     }
 
@@ -352,11 +358,11 @@ impl ShellState {
         }
     }
 
-    pub fn guards(&self) -> &octarium_ui_surface::plugin::GuardArbitrator {
+    pub fn guards(&self) -> &GuardArbitrator {
         &self.guards
     }
 
-    pub fn vcs(&self) -> Option<&dyn octarium_ui_surface::plugin::WorkspaceVcsProvider> {
+    pub fn vcs(&self) -> Option<&dyn WorkspaceVcsProvider> {
         self.vcs.as_deref().map(|service| service.0.as_ref())
     }
 
@@ -366,15 +372,14 @@ impl ShellState {
 
     pub fn unavailable(&self) -> bool {
         let guards = self.guards.snapshot().get();
-        guards.is_active(octarium_ui_surface::plugin::GuardKind::NavigationBlock)
-            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ModalConfirm)
+        guards.is_active(GuardKind::NavigationBlock)
+            || guards.is_active(GuardKind::ModalConfirm)
             || self.read(|s| s.close_queue().pending() != 0)
     }
 
     pub fn blocked(&self) -> bool {
         let guards = self.guards.snapshot().get();
-        self.unavailable()
-            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ImeComposition)
+        self.unavailable() || guards.is_active(GuardKind::ImeComposition)
     }
 
     pub fn checkpoint_for_install(&self) -> Result<(), String> {
@@ -389,8 +394,16 @@ impl ShellState {
         WorkspaceFrame::mount_tab_strip(self.frame.clone(), self.revision.read_only())
     }
 
-    pub fn mobile_tab_bar(&self) -> AnyElement {
-        WorkspaceFrame::mount_mobile_tab_bar(self.frame.clone(), self.revision.read_only())
+    pub fn mobile_tab_controls(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_tab_controls(self.frame.clone(), self.revision.read_only())
+    }
+
+    pub fn mobile_empty_workspace(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_empty_workspace(self.frame.clone(), self.revision.read_only())
+    }
+
+    pub fn mobile_drawer(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_drawer(self.frame.clone(), self.revision.read_only())
     }
 
     pub fn sidebar_sections(&self) -> Vec<AnyElement> {
@@ -406,15 +419,10 @@ impl ShellState {
     }
 
     pub fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
+        if query.trim().is_empty() {
             return Vec::new();
         }
         let mut entries = self.frame.borrow().state().search_entries(query);
-        let mut seen: HashSet<(WorkspaceKey, ResourceKey)> = entries
-            .iter()
-            .map(|entry| (entry.workspace.clone(), entry.resource.clone()))
-            .collect();
 
         let workspace_titles: HashMap<WorkspaceKey, (String, String)> =
             self.link.model.with_untracked(|m| {
@@ -432,48 +440,6 @@ impl ShellState {
             }
         }
 
-        let layouts = self.layouts.borrow();
-        let frame = self.frame.borrow();
-        let state = frame.state();
-        for (scope_str, doc) in layouts.iter() {
-            let Ok(ws_key) = serde_json::from_str::<WorkspaceKey>(scope_str) else {
-                continue;
-            };
-            let Some((ws_title, project_title)) = workspace_titles.get(&ws_key) else {
-                continue;
-            };
-            for pane in &doc.panes {
-                for persisted in &pane.items {
-                    let Some(kind) = state.registry().static_kind(&persisted.kind) else {
-                        continue;
-                    };
-                    let resource = persisted.to_resource(kind);
-                    if seen.contains(&(ws_key.clone(), resource.clone())) {
-                        continue;
-                    }
-                    let Some(title) =
-                        state.persisted_resource_title(&resource, persisted.label.as_deref())
-                    else {
-                        continue;
-                    };
-                    if !title.to_lowercase().contains(&needle)
-                        && !resource.key.to_lowercase().contains(&needle)
-                    {
-                        continue;
-                    }
-                    let icon = state.registry().descriptor(kind).and_then(|d| d.icon);
-                    seen.insert((ws_key.clone(), resource.clone()));
-                    entries.push(SearchEntry {
-                        workspace: ws_key.clone(),
-                        resource,
-                        title,
-                        subtitle: Some(format!("{project_title} · {ws_title}")),
-                        icon,
-                        status: octarium_ui_kit::style::StatusLight::Normal,
-                    });
-                }
-            }
-        }
         entries
     }
 
@@ -508,9 +474,10 @@ impl ShellState {
 
     pub fn mount(&self) -> impl IntoElement {
         let resize = self.clone();
+        let compact = self.compact;
         let content = WorkspaceFrame::mount(self.frame.clone(), self.revision.read_only());
         view()
-            .relative()
+            .style_when(move || !compact.get(), |s| s.relative())
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))

@@ -1,13 +1,17 @@
 //! Local registration and wire exchange for subscriptions on one control lane.
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Waker,
 };
 
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     lifecycle::{OPERATION_UNSUBSCRIBE, WireUnsubscribeRequest},
 };
+use serde_json::Value;
 
 use crate::ipc::{
     control_lane::ControlLane,
@@ -23,7 +27,7 @@ pub struct LocalSubscription {
 }
 
 impl LocalSubscription {
-    pub fn register(lane: &ControlLane, id: u64, waker: Option<&std::task::Waker>) -> Self {
+    pub fn register(lane: &ControlLane, id: u64, waker: Option<&Waker>) -> Self {
         Self {
             inbox: lane.inbox.clone(),
             id,
@@ -50,7 +54,7 @@ impl LocalSubscription {
         true
     }
 
-    pub fn unsubscribe_request(&self) -> (&'static str, serde_json::Value) {
+    pub fn unsubscribe_request(&self) -> (&'static str, Value) {
         let arguments = serde_json::to_value(WireUnsubscribeRequest {
             schema: WIRE_SCHEMA_VERSION,
             subscription: self.id,
@@ -82,7 +86,7 @@ impl BoundSubscription {
         self.local.id()
     }
 
-    pub fn register(requests: Arc<Requests>, id: u64, waker: Option<&std::task::Waker>) -> Self {
+    pub fn register(requests: Arc<Requests>, id: u64, waker: Option<&Waker>) -> Self {
         let local = LocalSubscription::register(requests.lane(), id, waker);
         Self { requests, local }
     }

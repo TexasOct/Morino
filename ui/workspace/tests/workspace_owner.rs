@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
 use octarium_ui_workspace::{
     Acquisition, WorkspaceLease, WorkspaceOwner,
     selection::{ObservedLease, Opening, SelectionRequest},
@@ -37,11 +38,11 @@ impl Drop for Lease {
 }
 
 fn lease(drops: &Arc<AtomicUsize>) -> Lease {
-    let backend = octarium_api::BackendId::parse("test").unwrap();
+    let backend = BackendId::parse("test").unwrap();
     Lease {
         key: WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("test").unwrap(),
+            workspace: WorkspaceId::parse("test").unwrap(),
         },
         daemon: ServiceId { backend, epoch: 1 },
         invalid: AtomicBool::new(false),

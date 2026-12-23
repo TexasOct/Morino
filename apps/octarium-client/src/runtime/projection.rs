@@ -1,8 +1,13 @@
 //! Core workspace observation intake and localization dispatch.
 
 use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_core::runtime::worker::WorkerEvent;
 
-use crate::runtime::{Worker, connection::Connection, failure::Failure};
+use crate::{
+    InvalidationReason,
+    logging::FailureCause,
+    runtime::{Worker, connection::Connection, failure::Failure, lifecycle::WorkerTurn},
+};
 
 impl Connection {
     /// Transcript rows are projected strings, so the locale has to reach feature
@@ -26,7 +31,7 @@ impl Worker {
         self.locale_applied = locale;
         self.with_workspace_runtime(|worker, ws| {
             let scope_healthy = worker.scope_healthy();
-            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+            let mut turn = WorkerTurn {
                 stop: &worker.stop,
                 request: &worker.request,
                 active_request: worker.model.request,
@@ -34,10 +39,8 @@ impl Worker {
                 tasks: &mut worker.tasks,
                 ui_wake: &worker.ui_wake,
             };
-            ws.workers_mut().event(
-                octarium_ui_core::runtime::worker::WorkerEvent::LocaleChanged(locale),
-                &mut turn,
-            );
+            ws.workers_mut()
+                .event(WorkerEvent::LocaleChanged(locale), &mut turn);
         });
     }
 
@@ -48,7 +51,7 @@ impl Worker {
         let mut changed = observation.observer.poll(&observation.backend);
         if observation.observer.is_released() {
             return Err(Failure::new(
-                crate::logging::FailureCause::Released,
+                FailureCause::Released,
                 "Workspace observation released. Select it again to reacquire.",
             ));
         }
@@ -58,16 +61,14 @@ impl Worker {
                 .workspace
                 .invalidation()
                 .map(|failure| {
-                    if failure.reason == crate::InvalidationReason::ObservationFailed {
-                        crate::logging::FailureCause::Observation(failure.error_code)
+                    if failure.reason == InvalidationReason::ObservationFailed {
+                        FailureCause::Observation(failure.error_code)
                     } else {
-                        crate::logging::FailureCause::Link(failure.reason, failure.error_code)
+                        FailureCause::Link(failure.reason, failure.error_code)
                     }
                 })
                 .unwrap_or_else(|| {
-                    crate::logging::FailureCause::Observation(
-                        state_error.as_ref().map(|error| error.code),
-                    )
+                    FailureCause::Observation(state_error.as_ref().map(|error| error.code))
                 });
             return Err(Failure::new(
                 cause,
@@ -116,35 +117,42 @@ impl Worker {
 mod tests {
     //! Production Worker projection/intent regressions without a daemon or native window.
     use std::{
-        sync::{Arc, atomic::Ordering},
+        path::{Path, PathBuf},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     };
 
     use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
-    use octarium_domain::settings::file_tree::{
-        FileTreePreferenceChange as Change, FileTreePreferences,
-        FileTreeSortDirection as Direction, FileTreeSortField as Field,
+    use octarium_client_store::ClientPreferenceStore;
+    use octarium_domain::{
+        settings::file_tree::{
+            FileTreePreferenceChange, FileTreePreferences, FileTreeSortDirection, FileTreeSortField,
+        },
+        workspace::WorkspaceId,
     };
-    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use octarium_ui_core::runtime::{scope::ScopeStamp, worker::RuntimeEnv};
     use octarium_ui_files::{
         DirectoryReplica, DirectoryUpdate, FilesTreePath, TreeProjectionKey,
         browser::{Disclosure, FileBrowser, FilesAction, FilesIntent, FilesScope, FilesView},
         runtime::{FilesHandle, FilesPublication},
     };
     use octarium_ui_settings::preferences::{Preferences, Update};
-
-    use crate::ipc::backend::RemoteWorkspace;
+    use tokio::{runtime::Builder, sync::Notify};
 
     use super::*;
+    use crate::{
+        ipc::backend::RemoteWorkspace,
+        persistence::preferences::{ClientDraftPersistenceHost, LocalFileTreePreferences},
+    };
 
-    fn store(path: &std::path::Path) -> octarium_client_store::ClientPreferenceStore {
-        octarium_client_store::ClientPreferenceStore::remote(
-            path,
-            BackendId::parse("close-custody").unwrap(),
-            None,
-            || Ok(RegistrySnapshot::default()),
-        )
+    fn store(path: &Path) -> ClientPreferenceStore {
+        ClientPreferenceStore::remote(path, BackendId::parse("close-custody").unwrap(), || {
+            Ok(RegistrySnapshot::default())
+        })
         .unwrap()
     }
     fn until(mut ready: impl FnMut() -> bool) {
@@ -158,7 +166,7 @@ mod tests {
         FilesScope {
             workspace: WorkspaceKey {
                 backend: BackendId::parse("close-custody").unwrap(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse("one").unwrap(),
+                workspace: WorkspaceId::parse("one").unwrap(),
             },
             request: 1,
             incarnation: 1,
@@ -170,7 +178,7 @@ mod tests {
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
     }
     impl DirectoryReplica for EmptyReplica {
-        fn set_interest(&mut self, dirs: Vec<(std::path::PathBuf, u64)>) {
+        fn set_interest(&mut self, dirs: Vec<(PathBuf, u64)>) {
             self.pending
                 .extend(dirs.into_iter().map(|(path, token)| DirectoryUpdate {
                     path,
@@ -189,16 +197,16 @@ mod tests {
         }
     }
     fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
-        let env = octarium_ui_core::runtime::worker::RuntimeEnv {
+        let env = RuntimeEnv {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
-            worker_notify: Arc::new(tokio::sync::Notify::new()),
+            worker_notify: Arc::new(Notify::new()),
             ui_wake: worker.ui_wake.clone(),
-            client_directory: std::path::PathBuf::new(),
+            client_directory: PathBuf::new(),
         };
         let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
             &env,
-            crate::persistence::preferences::ClientDraftPersistenceHost,
+            ClientDraftPersistenceHost,
         );
         worker.with_workspace_runtime(|_, ws| {
             ws.workers_mut().register(Box::new(files_feature));
@@ -238,15 +246,13 @@ mod tests {
         until(|| matches!(preferences.take(), Some(Update::Error(_))));
         let mut worker = crate::runtime::tests::worker();
         let files = install_files(&mut worker);
-        files.install_preferences(Arc::new(
-            crate::persistence::preferences::LocalFileTreePreferences(local),
-        ));
+        files.install_preferences(Arc::new(LocalFileTreePreferences(local)));
         files.install_browser_for_test(
             scope(),
             FileBrowser::subscribe(
                 scope(),
                 "root".into(),
-                || Err("tree observation failed".into()),
+                || Err("tree read failed".into()),
                 worker.request.clone(),
                 FileTreePreferences::default(),
                 Disclosure {
@@ -262,7 +268,7 @@ mod tests {
             files.snapshot().value.view.error.is_some()
         });
         let view = files.snapshot().value.view;
-        assert_eq!(view.error.as_deref(), Some("tree observation failed"));
+        assert_eq!(view.error.as_deref(), Some("tree read failed"));
         assert_eq!(
             view.preferences_error.as_deref(),
             Some("preference bootstrap refused")
@@ -277,9 +283,9 @@ mod tests {
     fn retryable_preference_recovery_clears_preferences_error_and_hydrates_file_tree() {
         let dir = tempfile::tempdir().unwrap();
         let original = store(&dir.path().join("client-state-v4.json"));
-        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
         let count = attempts.clone();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_time()
             .build()
@@ -302,9 +308,7 @@ mod tests {
         let local = preferences.local_state();
         let mut worker = crate::runtime::tests::worker();
         let files = install_files(&mut worker);
-        files.install_preferences(Arc::new(
-            crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
-        ));
+        files.install_preferences(Arc::new(LocalFileTreePreferences(local.clone())));
         files.publish_for_test(
             ScopeStamp {
                 request: 1,
@@ -356,19 +360,19 @@ mod tests {
         let local = preferences.local_state();
         let mut worker = crate::runtime::tests::worker();
         let files = install_files(&mut worker);
-        files.install_preferences(Arc::new(
-            crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
-        ));
+        files.install_preferences(Arc::new(LocalFileTreePreferences(local.clone())));
         actor(&mut worker, &files);
         std::fs::write(&path, b"corrupt input").unwrap();
         let expected = FileTreePreferences {
-            field: Field::Modified,
+            field: FileTreeSortField::Modified,
             ..Default::default()
         };
         let request = |key| FilesIntent {
             scope: scope(),
             key,
-            action: FilesAction::SetPreferences(Change::SortField(Field::Modified)),
+            action: FilesAction::SetPreferences(FileTreePreferenceChange::SortField(
+                FileTreeSortField::Modified,
+            )),
         };
         files
             .submit(request(TreeProjectionKey::Node(FilesTreePath::Root)))
@@ -403,9 +407,7 @@ mod tests {
         let local = preferences.local_state();
         let mut worker = crate::runtime::tests::worker();
         let files = install_files(&mut worker);
-        files.install_preferences(Arc::new(
-            crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
-        ));
+        files.install_preferences(Arc::new(LocalFileTreePreferences(local.clone())));
         actor(&mut worker, &files);
         let intent = |scope, key, change| FilesIntent {
             scope,
@@ -414,17 +416,17 @@ mod tests {
         };
         let root = TreeProjectionKey::Node(FilesTreePath::Root);
         for change in [
-            Change::SortField(Field::Type),
-            Change::ToggleDirection,
-            Change::ToggleHidden,
-            Change::ToggleHidden,
+            FileTreePreferenceChange::SortField(FileTreeSortField::Type),
+            FileTreePreferenceChange::ToggleDirection,
+            FileTreePreferenceChange::ToggleHidden,
+            FileTreePreferenceChange::ToggleHidden,
         ] {
             files.submit(intent(scope(), root.clone(), change)).unwrap();
         }
         worker.poll_features();
         let expected = FileTreePreferences {
-            field: Field::Type,
-            direction: Direction::Descending,
+            field: FileTreeSortField::Type,
+            direction: FileTreeSortDirection::Descending,
             show_hidden: true,
         };
         assert_eq!(local.file_tree(), Some(expected));
@@ -435,13 +437,13 @@ mod tests {
         let mut stale = scope();
         stale.incarnation += 1;
         files
-            .submit(intent(stale, root, Change::ToggleHidden))
+            .submit(intent(stale, root, FileTreePreferenceChange::ToggleHidden))
             .unwrap();
         files
             .submit(intent(
                 scope(),
                 TreeProjectionKey::Node(FilesTreePath::entry("foreign").unwrap()),
-                Change::ToggleHidden,
+                FileTreePreferenceChange::ToggleHidden,
             ))
             .unwrap();
         worker.poll_features();

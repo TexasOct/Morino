@@ -133,7 +133,6 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SubscriptionMode {
-    Metadata,
     WorkspaceControl,
     Full,
 }
@@ -141,7 +140,6 @@ pub(crate) enum SubscriptionMode {
 impl SubscriptionMode {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Metadata => "metadata",
             Self::WorkspaceControl => "workspace_control",
             Self::Full => "full",
         }
@@ -151,7 +149,6 @@ impl SubscriptionMode {
 impl From<WireSubscriptionMode> for SubscriptionMode {
     fn from(mode: WireSubscriptionMode) -> Self {
         match mode {
-            WireSubscriptionMode::Metadata => Self::Metadata,
             WireSubscriptionMode::WorkspaceControl => Self::WorkspaceControl,
             WireSubscriptionMode::Full => Self::Full,
         }
@@ -162,7 +159,6 @@ impl From<WireSubscriptionMode> for SubscriptionMode {
 pub(crate) enum UpdateKind {
     SessionChanged,
     SessionUpdated,
-    SessionMetadata,
     SessionRemoved,
     SessionReleased,
     Registry,
@@ -176,7 +172,6 @@ impl UpdateKind {
         match self {
             Self::SessionChanged => "session_changed",
             Self::SessionUpdated => "session_updated",
-            Self::SessionMetadata => "session_metadata",
             Self::SessionRemoved => "session_removed",
             Self::SessionReleased => "session_released",
             Self::Registry => "registry",
@@ -188,13 +183,13 @@ impl UpdateKind {
 
     pub(crate) fn of(body: &WireSubscriptionEventBody) -> Self {
         match body {
-            WireSubscriptionEventBody::SessionMetadataChanged { .. } => Self::SessionMetadata,
             WireSubscriptionEventBody::RegistryChanged { .. } => Self::Registry,
             WireSubscriptionEventBody::TerminalAgentsChanged { .. } => Self::TerminalAgents,
             WireSubscriptionEventBody::QueueRecoveriesChanged => Self::QueueRecoveries,
             WireSubscriptionEventBody::MemberObservation { .. }
             | WireSubscriptionEventBody::GitOverviewObservation { .. }
             | WireSubscriptionEventBody::SessionDetailObservation { .. }
+            | WireSubscriptionEventBody::SurfaceSnapshot(_)
             | WireSubscriptionEventBody::WorkspaceReleased { .. }
             | WireSubscriptionEventBody::FileDirectoryChanged { .. }
             | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,
@@ -433,7 +428,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey, events::SubscriptionQueueStats};
     use octarium_domain::workspace::WorkspaceId;
     use octarium_logging::{LoggingGuard, LoggingOptions};
     use octarium_wire::{
@@ -541,7 +536,7 @@ mod tests {
                 },
                 7,
                 9,
-                SubscriptionMode::Metadata,
+                SubscriptionMode::WorkspaceControl,
             ),
             (service.clone(), 8, 9, SubscriptionMode::Full),
         ];
@@ -592,7 +587,7 @@ mod tests {
         log.opened(SubscriptionMode::Full, 10, 2);
         log.snapshot_failed();
         log.update_delivered(11, UpdateKind::SessionUpdated);
-        log.queue_observed(octarium_api::events::SubscriptionQueueStats {
+        log.queue_observed(SubscriptionQueueStats {
             depth: 2,
             capacity: 256,
             high_water: 8,
@@ -707,7 +702,7 @@ mod tests {
         );
         log.update_delivered_at(
             12,
-            UpdateKind::SessionMetadata,
+            UpdateKind::SessionUpdated,
             started + Duration::from_secs(1),
         );
         assert_eq!(logger.health().invalid_fields(), 0);
@@ -720,7 +715,7 @@ mod tests {
         assert_eq!(update[0]["fields"]["kind"], "session_changed");
         assert_eq!(update[1]["fields"]["updates"], 3);
         assert_eq!(update[1]["fields"]["revision"], 12);
-        assert_eq!(update[1]["fields"]["kind"], "session_metadata");
+        assert_eq!(update[1]["fields"]["kind"], "session_updated");
     }
 
     #[test]
@@ -730,7 +725,7 @@ mod tests {
         let logger = guard.logger().clone();
         let directory = logger.directory().expect("file logger").to_owned();
         let mut log = SubscriptionLog::new(Some(logger.clone()), &service(), &workspace(), 7, 9);
-        let stats = octarium_api::events::SubscriptionQueueStats {
+        let stats = SubscriptionQueueStats {
             depth: 2,
             capacity: 256,
             high_water: 8,
@@ -743,7 +738,7 @@ mod tests {
         assert!(!log.queue_observation_due_at(started + Duration::from_millis(999)));
         assert!(log.queue_observation_due_at(started + Duration::from_secs(1)));
         log.queue_observed(stats);
-        let lagged = octarium_api::events::SubscriptionQueueStats {
+        let lagged = SubscriptionQueueStats {
             depth: 0,
             high_water: 256,
             overflows: 1,
@@ -787,7 +782,7 @@ mod tests {
         let guard = start(root.path());
         let logger = guard.logger().clone();
         let directory = logger.directory().unwrap().to_owned();
-        let stats = octarium_api::events::SubscriptionQueueStats {
+        let stats = SubscriptionQueueStats {
             depth: 0,
             capacity: 2,
             high_water: 2,
@@ -820,29 +815,20 @@ mod tests {
     #[test]
     fn bounded_label_sets_cover_every_enum_variant() {
         assert_eq!(
-            [
-                SubscriptionMode::Metadata,
-                SubscriptionMode::WorkspaceControl,
-                SubscriptionMode::Full
-            ]
-            .map(SubscriptionMode::label),
-            ["metadata", "workspace_control", "full"]
+            [SubscriptionMode::WorkspaceControl, SubscriptionMode::Full]
+                .map(SubscriptionMode::label),
+            ["workspace_control", "full"]
         );
         for mode in [
-            WireSubscriptionMode::Metadata,
             WireSubscriptionMode::WorkspaceControl,
             WireSubscriptionMode::Full,
         ] {
-            assert!(
-                ["metadata", "workspace_control", "full"]
-                    .contains(&SubscriptionMode::from(mode).label())
-            );
+            assert!(["workspace_control", "full"].contains(&SubscriptionMode::from(mode).label()));
         }
         assert_eq!(
             [
                 UpdateKind::SessionChanged,
                 UpdateKind::SessionUpdated,
-                UpdateKind::SessionMetadata,
                 UpdateKind::SessionRemoved,
                 UpdateKind::SessionReleased,
                 UpdateKind::Registry,
@@ -854,7 +840,6 @@ mod tests {
             [
                 "session_changed",
                 "session_updated",
-                "session_metadata",
                 "session_removed",
                 "session_released",
                 "registry",

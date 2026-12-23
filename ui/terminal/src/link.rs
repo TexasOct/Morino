@@ -41,23 +41,23 @@ impl TerminalLink {
 mod tests {
     use std::{any::Any, cell::RefCell, rc::Rc};
 
-    use nsh_core::element::reactive::Runtime;
-    use nsh_core::prelude::signal;
+    use nsh_core::{element::reactive::Runtime, prelude::signal};
     use octarium_ui_surface::plugin::{
         BinaryStream, DaemonBridge, DaemonTransport, LinkFacts, PendingRpc, RpcError,
         RpcSubscription,
     };
+    use serde_json::Value;
 
     use super::TerminalLink;
 
     struct NoTransport;
 
     impl DaemonTransport for NoTransport {
-        fn call(&self, _method: &str, _params: serde_json::Value) -> PendingRpc {
+        fn call(&self, _method: &str, _params: Value) -> PendingRpc {
             PendingRpc::failed(RpcError::unavailable())
         }
 
-        fn subscribe(&self, topic: &str, _params: serde_json::Value) -> RpcSubscription {
+        fn subscribe(&self, topic: &str, _params: Value) -> RpcSubscription {
             let events = signal(Vec::new());
             RpcSubscription::new(0, topic, events.read_only(), Rc::new(|| {}))
         }
@@ -65,7 +65,7 @@ mod tests {
         fn open_stream(
             &self,
             _endpoint: &str,
-            _params: serde_json::Value,
+            _params: Value,
         ) -> Result<Box<dyn BinaryStream>, RpcError> {
             Err(RpcError::unavailable())
         }

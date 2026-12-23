@@ -8,17 +8,20 @@ use nsh_core::prelude::*;
 use octarium_api::git::GitCommitFile;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
-    design::dimension,
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone},
     style::{self, ModernStyled, space},
 };
 
-use super::super::{
-    head,
-    patch_view::{PatchHeader, PatchPrefs, patch_parts},
-    tr,
+use super::{
+    super::{
+        head,
+        patch_view::{PatchHeader, PatchPrefs, patch_parts},
+        tr,
+    },
+    TileContext, icon_action,
 };
-use super::{TileContext, icon_action};
-use crate::pane::GitHistoryFile;
+use crate::pane::{GitHistoryFile, GitPaneView};
 
 pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -> AnyElement {
     let pane = ctx.pane.clone();
@@ -30,7 +33,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
 
     let open = computed({
         let pane = pane.clone();
-        move || pane.view() == crate::pane::GitPaneView::Graph && pane.state().preview_open
+        move || pane.view() == GitPaneView::Graph && pane.state().preview_open
     });
     let selected = computed({
         let pane = pane.clone();
@@ -303,8 +306,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         .gap(px(space::XS))
         .px(px(space::SM))
         .py(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(
             text(move || {
                 selected
@@ -369,11 +370,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
                 .px(px(space::MD))
                 .child(when(
                     move || loading.get(),
-                    move || {
-                        octarium_ui_kit::surface::loading_state(move || {
-                            tr(copy, MessageId::GitLoading)
-                        })
-                    },
+                    move || ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
                 ))
                 .child(when(
                     move || {
@@ -393,15 +390,12 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
                             .gap(px(space::XS))
                             .child(text(move || error.get().unwrap_or_default()).modern_secondary())
                             .child(
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Ghost,
-                                    octarium_ui_kit::button::ButtonSize::Compact,
-                                )
-                                .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
-                                .child(
-                                    text(move || tr(copy, MessageId::GitDiffRetry))
-                                        .modern_secondary(),
-                                ),
+                                ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
+                                    .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
+                                    .child(
+                                        text(move || tr(copy, MessageId::GitDiffRetry))
+                                            .modern_secondary(),
+                                    ),
                             )
                     },
                 )),
@@ -426,9 +420,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         .style_when(move || !ready.get() || has_patch.get(), |s| s.hidden())
         .child(when(
             move || !diff_missing.get() && loading.get(),
-            move || {
-                octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading))
-            },
+            move || ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
         ))
         .child(when(
             move || diff_missing.get() && error.get().is_some(),
@@ -441,8 +433,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::wash_surface())
         .style_when(move || !open.get(), |s| s.hidden())
         .style_when(move || narrow.get() || maximized.get(), |s| s.flex_1())
@@ -454,8 +444,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
             toolbar
                 .px(px(space::SM))
                 .py(px(space::XS))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .style_when(move || !ready.get(), |s| s.hidden()),
         )
         .child(patch_body)

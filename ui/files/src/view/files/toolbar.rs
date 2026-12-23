@@ -1,21 +1,35 @@
 //! One horizontally scrollable row; every command captures the root incarnation.
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_domain::settings::file_tree::{
-    FileTreePreferenceChange as Change, FileTreeSortDirection as Direction,
-    FileTreeSortField as Field,
+    FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
+    FileTreeSortField as SortField,
 };
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{
+        self, ColorRole, ModernStyled,
+        dimension::{COMPACT_CONTROL_HEIGHT, FILE_TREE_ICON, MOBILE_ICON_MD, MOBILE_ICON_XS},
+        shape::{CONTROL, MOBILE_CONTROL},
+        space,
+        typography::MOBILE_SEGMENT,
+    },
+};
 
 use super::{
     Create, FileCreateKind, ResourceTarget, Submit, TreeSource, refresh_available,
     refresh_available_without_ime, row_copy, shallow_item,
 };
-use crate::TreeProjectionKind;
-use crate::browser::{FilesAction, FilesIntent};
-use crate::view::FilesModel;
+use crate::{
+    TreeProjectionKind,
+    browser::{FilesAction, FilesIntent},
+    view::FilesModel,
+};
 
 /// A borderless tool; pointer feedback changes the foreground, not the surface.
 fn tool() -> nsh_core::element::View {
@@ -23,10 +37,15 @@ fn tool() -> nsh_core::element::View {
     style::menu_trigger()
         .role(AccessibilityRole::Button)
         .justify_center()
-        .w(px(style::dimension::COMPACT_CONTROL_HEIGHT))
-        .h(px(style::dimension::COMPACT_CONTROL_HEIGHT))
+        .w(px(COMPACT_CONTROL_HEIGHT))
+        .h(px(COMPACT_CONTROL_HEIGHT))
+        .style_when(style::is_touch_layout, |s| {
+            s.w(|| px(style::mobile_touch_target()))
+                .h(|| px(style::mobile_touch_target()))
+                .rounded(px(MOBILE_CONTROL))
+        })
         .px(px(0.0))
-        .rounded(px(style::shape::CONTROL))
+        .rounded(px(CONTROL))
         .bg(clear)
         .outline(px(0.0))
         .hover(|s| {
@@ -44,25 +63,28 @@ fn tool() -> nsh_core::element::View {
         .text_color(style::color(ColorRole::Muted))
 }
 fn small(name: &str) -> impl IntoElement {
-    style::icon(name).size(px(style::dimension::FILE_TREE_ICON))
+    style::adaptive_icon(name, FILE_TREE_ICON, MOBILE_ICON_MD)
+}
+fn sort_arrow(name: &str) -> impl IntoElement {
+    style::adaptive_icon(name, FILE_TREE_ICON, MOBILE_ICON_XS)
 }
 
-type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
+type CopySignal = ReadSignal<Rc<RefCell<I18n>>>;
 fn label(copy: CopySignal, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
-fn direction_id(direction: Direction) -> MessageId {
+fn direction_id(direction: SortDirection) -> MessageId {
     match direction {
-        Direction::Ascending => MessageId::FileSortAscending,
-        Direction::Descending => MessageId::FileSortDescending,
+        SortDirection::Ascending => MessageId::FileSortAscending,
+        SortDirection::Descending => MessageId::FileSortDescending,
     }
 }
 
-fn field_id(field: Field) -> MessageId {
+fn field_id(field: SortField) -> MessageId {
     match field {
-        Field::Name => MessageId::FileSortName,
-        Field::Type => MessageId::FileSortType,
-        Field::Modified => MessageId::FileSortModified,
+        SortField::Name => MessageId::FileSortName,
+        SortField::Type => MessageId::FileSortType,
+        SortField::Modified => MessageId::FileSortModified,
     }
 }
 
@@ -134,11 +156,14 @@ pub(super) fn toolbar(
                         )
                     })
                 };
-                octarium_ui_kit::row::pane_toolbar()
+                ui_kit::row::pane_toolbar()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.py(px(space::MOBILE_SECTION_GAP)).gap(px(space::XS))
+                    })
                     .child(
-                        octarium_ui_kit::occlusion::menu()
+                        ui_kit::occlusion::menu()
                             .placement(Placement::Bottom)
                             .align(Align::Start)
                             .offset(Points(space::XS))
@@ -148,6 +173,14 @@ pub(super) fn toolbar(
                                     .flex_none()
                                     .w(auto())
                                     .px(px(space::SM))
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.w(auto())
+                                            .h(|| px(style::mobile_touch_target()))
+                                            .px(px(space::MD))
+                                            .gap(px(space::SM))
+                                            .modern_type(MOBILE_SEGMENT)
+                                            .rounded(px(MOBILE_CONTROL))
+                                    })
                                     .bg(style::wash_surface())
                                     .label(move || {
                                         format!(
@@ -168,22 +201,22 @@ pub(super) fn toolbar(
                                     .child(text(move || label(copy, field_id(preferences().field))))
                                     .gap(px(space::XS))
                                     .child(dynamic(move || {
-                                        small(match preferences().direction {
-                                            Direction::Ascending => "arrow-up",
-                                            Direction::Descending => "arrow-down",
+                                        sort_arrow(match preferences().direction {
+                                            SortDirection::Ascending => "arrow-up",
+                                            SortDirection::Descending => "arrow-down",
                                         })
                                     })),
                             )
                             .child(each(
-                                || vec![Field::Name, Field::Type, Field::Modified],
+                                || vec![SortField::Name, SortField::Type, SortField::Modified],
                                 |field| *field as u8,
                                 move |field, _| {
                                     let field = field.get_untracked();
-                                    octarium_ui_kit::menu::reactive_menu_radio_item(
+                                    ui_kit::menu::reactive_menu_radio_item(
                                         Some(match field {
-                                            Field::Name => "file",
-                                            Field::Type => "folder",
-                                            Field::Modified => "clock",
+                                            SortField::Name => "file",
+                                            SortField::Type => "folder",
+                                            SortField::Modified => "clock",
                                         }),
                                         move || label(copy, field_id(field)),
                                         move || preferences().field == field,
@@ -200,14 +233,14 @@ pub(super) fn toolbar(
                                     .on_select(move || {
                                         dispatch.with(|dispatch| {
                                             dispatch(FilesAction::SetPreferences(
-                                                Change::SortField(field),
+                                                FileTreePreferenceChange::SortField(field),
                                             ))
                                         });
                                     })
                                 },
                             ))
                             .child(
-                                octarium_ui_kit::menu::reactive_menu_item(None, move || {
+                                ui_kit::menu::reactive_menu_item(None, move || {
                                     label(copy, direction_id(preferences().direction))
                                 })
                                 .disabled_style(move |s| {
@@ -222,7 +255,7 @@ pub(super) fn toolbar(
                                 .on_select(move || {
                                     dispatch.with(|dispatch| {
                                         dispatch(FilesAction::SetPreferences(
-                                            Change::ToggleDirection,
+                                            FileTreePreferenceChange::ToggleDirection,
                                         ))
                                     });
                                 }),
@@ -311,7 +344,7 @@ pub(super) fn toolbar(
                             .style_when(
                                 move || preferences().show_hidden,
                                 |s| {
-                                    s.rounded(px(style::shape::CONTROL))
+                                    s.rounded(px(CONTROL))
                                         .bg(style::selection_surface())
                                         .text_color(style::color(ColorRole::Link))
                                 },
@@ -324,7 +357,9 @@ pub(super) fn toolbar(
                             .disabled(move || !available.get())
                             .on_press(move || {
                                 dispatch.with(|dispatch| {
-                                    dispatch(FilesAction::SetPreferences(Change::ToggleHidden))
+                                    dispatch(FilesAction::SetPreferences(
+                                        FileTreePreferenceChange::ToggleHidden,
+                                    ))
                                 });
                             })
                             .child(dynamic(move || {
@@ -356,7 +391,17 @@ pub(super) fn toolbar(
                             .on_press(move || {
                                 dispatch.with(|dispatch| dispatch(FilesAction::Refresh))
                             })
-                            .child(small("refresh-cw")),
+                            .child(
+                                style::adaptive_icon("refresh-cw", FILE_TREE_ICON, MOBILE_ICON_MD)
+                                    .style_when(
+                                        move || {
+                                            model.with(|m| m.files().loading.is_some())
+                                                && style::animations_active()
+                                        },
+                                        |s| s.animate_spin(),
+                                    )
+                                    .accessibility_elements_hidden(true),
+                            ),
                     )
             },
         ))

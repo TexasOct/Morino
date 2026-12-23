@@ -4,18 +4,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
-    BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey,
+    BackendError, Command, ErrorCode, RequestId, RequestPoll, SessionCloseOwner, SessionKey,
+    WorkspaceKey,
+    commands::CapturedRegistryAuthority,
+    identity::RuntimeLease,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
 };
-use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
+use octarium_domain::{
+    SessionId,
+    workspace::{ProjectMetadata, WorkspaceDefinition},
+};
+use octarium_sessions::service::CaptureAttemptError;
+use octarium_store::workspaces::RegistryAccess;
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
-use crate::REQUEST_CAPACITY;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::CaptureAttemptError;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{LocalBackendWorker, queue::completion::CommandCompletion},
+};
 
 const PROBE_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -39,12 +47,18 @@ impl PreparationAdmission {
     }
 }
 
+enum RegistrySnapshot {
+    NotNeeded,
+    Pending,
+    Captured((WorkspaceDefinition, ProjectMetadata)),
+}
+
 struct Pending {
     command: Command,
     completion: CommandCompletion,
     witness: Vec<SessionWitness>,
     draining: HashMap<SessionId, u64>,
-    registry: Option<(WorkspaceDefinition, ProjectMetadata)>,
+    registry: RegistrySnapshot,
     authority: RegistryWitness,
     deadline: Instant,
     next_probe: Instant,
@@ -58,16 +72,16 @@ enum Draft {
     },
     Workspace {
         captures: Vec<SessionCapture>,
-        leases: Vec<octarium_api::identity::RuntimeLease>,
+        leases: Vec<RuntimeLease>,
     },
 }
 
 enum RegistryWitness {
     Session,
-    Workspace(octarium_api::commands::CapturedRegistryAuthority),
+    Workspace(CapturedRegistryAuthority),
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     fn preparation_workspace<'a>(&self, command: &'a Command) -> &'a WorkspaceKey {
         match command {
             Command::PrepareSessionClose { session }
@@ -152,7 +166,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ids.sort_by(|a, b| a.0.cmp(&b.0));
                 ids.into_iter()
                     .map(|session| {
-                        self.preparation_witness(&octarium_api::SessionKey {
+                        self.preparation_witness(&SessionKey {
                             workspace: workspace.clone(),
                             session,
                         })
@@ -163,22 +177,29 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn preparation_registry(
+    fn preparation_registry_access(
         &self,
         command: &Command,
-    ) -> Result<(WorkspaceDefinition, ProjectMetadata), BackendError> {
+    ) -> Result<(WorkspaceDefinition, ProjectMetadata), CaptureAttemptError> {
         let workspace = self.preparation_workspace(command);
-        let (mut definition, project) = self
+        let registered = match self
             .state
             .services
             .registry
-            .try_registered(&workspace.workspace)?
-            .ok_or_else(|| {
-                BackendError::new(
+            .try_registered_access(&workspace.workspace)
+            .map_err(CaptureAttemptError::Refused)?
+        {
+            RegistryAccess::Ready(Some(registered)) => registered,
+            RegistryAccess::Ready(None) => {
+                return Err(BackendError::new(
                     ErrorCode::NotFound,
                     "preparation workspace is not registered",
                 )
-            })?;
+                .into());
+            }
+            RegistryAccess::WouldBlock => return Err(CaptureAttemptError::MutexWouldBlock),
+        };
+        let (mut definition, project) = registered;
         if let Command::PrepareSessionClose { session }
         | Command::PrepareSessionCloseAt { session, .. }
         | Command::PrepareSessionCloseAtBy { session, .. } = command
@@ -214,14 +235,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .registry
                 .with_release_authority(authority, || Ok(()))?;
         }
-        if let Some(registry) = &entry.registry
-            && &self.preparation_registry(&entry.command)? != registry
-        {
-            return Err(BackendError::new(
-                ErrorCode::StaleRevision,
-                "preparation registry identity changed",
-            )
-            .into());
+        match &entry.registry {
+            RegistrySnapshot::NotNeeded => {}
+            RegistrySnapshot::Pending => {
+                let snapshot = self.preparation_registry_access(&entry.command)?;
+                entry.registry = RegistrySnapshot::Captured(snapshot);
+            }
+            RegistrySnapshot::Captured(expected) => {
+                if &self.preparation_registry_access(&entry.command)? != expected {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleRevision,
+                        "preparation registry identity changed",
+                    )
+                    .into());
+                }
+            }
         }
         let current = self.logical_preparation_with_drain(&entry.command, &entry.draining)?;
         let witness_matches = current.len() == entry.witness.len()
@@ -313,6 +341,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
         now: Instant,
     ) -> bool {
+        self.abandon_session_closes();
         let (supplied, plain_prepare) = match command {
             Command::CommitSessionClose { token } => {
                 // Observers of an already admitted release use its existing owner.
@@ -366,9 +395,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             let witness = self.logical_preparation(command)?;
             let registry = if commit {
-                None
+                RegistrySnapshot::NotNeeded
             } else {
-                Some(self.preparation_registry(command)?)
+                match self.preparation_registry_access(command) {
+                    Ok(snapshot) => RegistrySnapshot::Captured(snapshot),
+                    Err(CaptureAttemptError::MutexWouldBlock) => RegistrySnapshot::Pending,
+                    Err(CaptureAttemptError::Draining { .. }) => unreachable!(),
+                    Err(CaptureAttemptError::Refused(error)) => return Err(error),
+                }
             };
             let authority = match command {
                 Command::PrepareWorkspaceRelease { .. }
@@ -557,7 +591,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     || entry
                         .completion
                         .close_owner()
-                        .is_some_and(octarium_api::SessionCloseOwner::is_revoked)
+                        .is_some_and(SessionCloseOwner::is_revoked)
                     || now >= entry.deadline
                     || entry
                         .completion

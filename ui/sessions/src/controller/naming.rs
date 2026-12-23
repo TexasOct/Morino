@@ -6,12 +6,14 @@ use std::{
     time::Duration,
 };
 
-use crate::reading::row::SessionRow;
 use octarium_api::{
-    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
-    SessionKey, WorkspaceKey,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
+    ServiceId, SessionKey, WorkspaceKey,
 };
 use octarium_sync::PoisonExt;
+use tokio::runtime::Handle;
+
+use crate::reading::row::SessionRow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenamePhase {
@@ -20,8 +22,6 @@ pub enum RenamePhase {
     Failed(String),
     Unknown(String),
 }
-
-use self::RenamePhase as Phase;
 
 /// Captured from the current observed row, not the currently selected tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +70,7 @@ impl SessionCapture {
 pub struct SessionTicket(Arc<Mutex<State>>);
 
 struct State {
-    phase: Phase,
+    phase: RenamePhase,
     original: Option<Original>,
 }
 
@@ -83,25 +83,25 @@ struct Original {
 impl Default for SessionTicket {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(State {
-            phase: Phase::Pending,
+            phase: RenamePhase::Pending,
             original: None,
         })))
     }
 }
 
 impl SessionTicket {
-    pub fn phase(&self) -> Phase {
+    pub fn phase(&self) -> RenamePhase {
         self.0.lock_or_recover().phase.clone()
     }
 
     pub fn fail_before_dispatch(&self, error: String) {
-        self.0.lock_or_recover().phase = Phase::Failed(error);
+        self.0.lock_or_recover().phase = RenamePhase::Failed(error);
     }
 
     /// Probe only the original handle.
     pub fn check(&self) -> Result<(), String> {
         let mut state = self.0.lock_or_recover();
-        if !matches!(state.phase, Phase::Unknown(_)) {
+        if !matches!(state.phase, RenamePhase::Unknown(_)) {
             return Err("The original rename is not available for observation".into());
         }
         let original = state
@@ -119,14 +119,18 @@ pub struct Renames(HashMap<SessionKey, SessionTicket>);
 impl Renames {
     pub fn start(
         &mut self,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
         capture: SessionCapture,
         name: String,
         ticket: SessionTicket,
         original: impl FnOnce() -> Option<(BackendHandle, Arc<dyn Send + Sync>)>,
     ) -> Result<(), String> {
-        self.0
-            .retain(|_, ticket| matches!(ticket.phase(), Phase::Pending | Phase::Unknown(_)));
+        self.0.retain(|_, ticket| {
+            matches!(
+                ticket.phase(),
+                RenamePhase::Pending | RenamePhase::Unknown(_)
+            )
+        });
         let key = capture.session.clone();
         if self.0.contains_key(&key) {
             return Err("An original session rename is still unresolved".into());
@@ -166,12 +170,12 @@ impl Renames {
     }
 }
 
-fn session_phase(result: Result<RequestPoll<CommandResult>, octarium_api::BackendError>) -> Phase {
+fn session_phase(result: Result<RequestPoll<CommandResult>, BackendError>) -> RenamePhase {
     match result {
-        Ok(RequestPoll::Pending) => Phase::Pending,
-        Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => Phase::Completed,
+        Ok(RequestPoll::Pending) => RenamePhase::Pending,
+        Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => RenamePhase::Completed,
         Ok(RequestPoll::Ready(Ok(_))) => {
-            Phase::Unknown("The original reply does not prove this session rename".into())
+            RenamePhase::Unknown("The original reply does not prove this session rename".into())
         }
         Ok(RequestPoll::Ready(Err(error)))
             if matches!(
@@ -186,17 +190,20 @@ fn session_phase(result: Result<RequestPoll<CommandResult>, octarium_api::Backen
                     | ErrorCode::QueueFull
             ) =>
         {
-            Phase::Failed(error.to_string())
+            RenamePhase::Failed(error.to_string())
         }
-        Ok(RequestPoll::Ready(Err(error))) | Err(error) => Phase::Unknown(error.to_string()),
+        Ok(RequestPoll::Ready(Err(error))) | Err(error) => RenamePhase::Unknown(error.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_api::{BackendError, BackendId};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+    use tokio::runtime::Handle;
+
+    use super::*;
+    use crate::reading::row::RowRecord;
 
     fn capture() -> SessionCapture {
         let backend = BackendId::parse("naming").unwrap();
@@ -220,8 +227,11 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn pending_or_unknown_session_rename_refuses_only_the_same_session() {
         let capture = capture();
-        let runtime = tokio::runtime::Handle::current();
-        for phase in [Phase::Pending, Phase::Unknown("lost reply".into())] {
+        let runtime = Handle::current();
+        for phase in [
+            RenamePhase::Pending,
+            RenamePhase::Unknown("lost reply".into()),
+        ] {
             let original = SessionTicket::default();
             original.0.lock().unwrap().phase = phase;
             let mut renames = Renames::default();
@@ -255,18 +265,21 @@ mod tests {
 
     #[test]
     fn session_reply_maps_a_registry_applied_receipt_to_completion() {
-        assert_eq!(session_phase(Ok(RequestPoll::Pending)), Phase::Pending);
+        assert_eq!(
+            session_phase(Ok(RequestPoll::Pending)),
+            RenamePhase::Pending
+        );
         assert_eq!(
             session_phase(Ok(RequestPoll::Ready(Ok(CommandResult::Applied {
                 revision: 9
             })))),
-            Phase::Completed
+            RenamePhase::Completed
         );
         let ambiguous = [CommandResult::SessionOpened(capture().session)];
         for result in ambiguous {
             assert!(matches!(
                 session_phase(Ok(RequestPoll::Ready(Ok(result)))),
-                Phase::Unknown(_)
+                RenamePhase::Unknown(_)
             ));
         }
         for code in [
@@ -282,7 +295,7 @@ mod tests {
                 session_phase(Ok(RequestPoll::Ready(Err(BackendError::new(
                     code, "refused"
                 ))))),
-                Phase::Failed(_)
+                RenamePhase::Failed(_)
             ));
         }
         for result in [
@@ -292,16 +305,16 @@ mod tests {
             )))),
             Err(BackendError::new(ErrorCode::Closed, "gone")),
         ] {
-            assert!(matches!(session_phase(result), Phase::Unknown(_)));
+            assert!(matches!(session_phase(result), RenamePhase::Unknown(_)));
         }
     }
 
     fn session_row(key: SessionKey, incarnation: Option<u64>) -> SessionRow {
-        SessionRow::from_record(crate::reading::row::RowRecord {
+        SessionRow::from_record(RowRecord {
             reading_namespace: 0,
             key,
             title: "Session A".into(),
-            state: octarium_domain::RuntimeState::Running,
+            state: RuntimeState::Running,
             revision: 1,
             generation: Some(1),
             incarnation,

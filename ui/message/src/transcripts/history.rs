@@ -2,7 +2,10 @@
 use std::collections::HashMap;
 
 use octarium_api::snapshots::SessionSnapshot;
-use octarium_domain::{TimelineItem, session::history::SessionEntry};
+use octarium_domain::{
+    TimelineItem,
+    session::history::{EntryMeta, SessionEntry},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryJoin {
@@ -83,7 +86,7 @@ impl Trail {
     pub(super) fn retain_bookmark(
         &mut self,
         snapshot: &SessionSnapshot,
-        meta: &octarium_domain::session::history::EntryMeta,
+        meta: &EntryMeta,
         reader: u64,
     ) {
         self.retain_observed(snapshot, &[], reader);

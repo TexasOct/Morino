@@ -12,10 +12,9 @@ use octarium_agent_protocol::{
     AgentStartResult, AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply,
     NativeSessionIdentity, NativeSessionRef, PromptDelivery, QueueCustody, Receipt, SessionIntent,
 };
+use octarium_agents::AgentDirectory;
 use octarium_domain::SessionId;
 use octarium_store::persistence::SessionBinding;
-
-use octarium_agents::AgentDirectory;
 
 use crate::test_support::{Fake, Fixture, Trace, fixture};
 

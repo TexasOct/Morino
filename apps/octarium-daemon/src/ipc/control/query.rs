@@ -10,6 +10,7 @@ use octarium_wire::{
     catalog::BorrowedQueryResult,
     error::{WireBackendError, WireErrorCode},
 };
+use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::{serve::retain_outcome, tasks::run_blocking, writer::Writer};
@@ -38,8 +39,10 @@ impl QueryJob {
         request: OperationRequest,
         history: bool,
     ) -> Self {
-        let paged_delivery =
-            request.arguments["query"]["kind"].as_str() == Some("session_history_page");
+        let paged_delivery = matches!(
+            request.arguments["query"]["kind"].as_str(),
+            Some("session_history_page" | "session_history_around")
+        );
         Self {
             paged_delivery,
             state,
@@ -111,7 +114,7 @@ impl QueryJob {
 
     fn send_history_payload(
         &self,
-        payload: &(impl serde::Serialize + ?Sized),
+        payload: &(impl Serialize + ?Sized),
     ) -> Result<(), WireBackendError> {
         if self.paged_delivery {
             self.writer.send_history_page(&self.request.id, payload);

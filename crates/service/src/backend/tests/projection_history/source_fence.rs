@@ -6,11 +6,11 @@ use octarium_api::{
     SessionKey,
     commands::{Command, SettingsIntent},
 };
-use octarium_domain::SessionId;
+use octarium_domain::{SessionId, TimelineItem};
+use octarium_pi::protocol::DecodedRecord;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{domain::TimelineItem, pi::protocol::DecodedRecord};
 
 fn body_rows(h: &Harness, key: &SessionKey) -> Vec<String> {
     h.worker.state.sessions.sessions[&key.session]
@@ -27,7 +27,7 @@ fn body_rows(h: &Harness, key: &SessionKey) -> Vec<String> {
 }
 
 fn message_end(key: &SessionKey, generation: u64, text: &str) -> RuntimeEvent {
-    let DecodedRecord::Event(decoded) = crate::pi::protocol::decode_record(json!({
+    let DecodedRecord::Event(decoded) = octarium_pi::protocol::decode_record(json!({
         "type":"message_end",
         "message":{"role":"assistant","content":text}
     })) else {
@@ -549,7 +549,8 @@ fn raw_runtime_history_without_worker_scope_is_rejected_fail_closed() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            octarium_pi::agent::commands::intent_from_command(json!({"type":"get_entries"}))
+                .unwrap(),
         )
         .unwrap();
     let reads = h.command_count("get_entries");

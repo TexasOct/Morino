@@ -1,11 +1,13 @@
-//! Live Unix directory custody for one journalled exclusive file or folder create.
+//! Live directory custody for one journalled exclusive file or folder create.
 //! Serialized directory identities cannot construct this grant. Daemon admission
 //! must still hold its workspace-removal fence and supply its current service.
+#[cfg(unix)]
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
 use octarium_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
@@ -15,7 +17,9 @@ use octarium_api::{
     },
 };
 
+#[cfg(unix)]
 use super::{WorkspaceService, unix_file};
+#[cfg(unix)]
 use crate::persistence::FileOperationLease;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -25,6 +29,7 @@ mod directory;
 /// resolved once: this retains its canonical destination, never the alias text.
 /// Parent/root replacement is refused, not silently reacquired from its path.
 /// Consumption does not cancel or undo an uncertain operation.
+#[cfg(unix)]
 pub struct FileCreateGrant {
     service: WorkspaceService,
     service_id: ServiceId,
@@ -34,6 +39,7 @@ pub struct FileCreateGrant {
     authority: FileOperationAuthority,
 }
 
+#[cfg(unix)]
 impl WorkspaceService {
     /// Blocking daemon/worker API. Capture only after exact workspace admission;
     /// the supplied service is correlation evidence, not authentication itself.
@@ -90,6 +96,7 @@ impl WorkspaceService {
     }
 }
 
+#[cfg(unix)]
 impl FileCreateGrant {
     /// Correlation evidence only. This never reconstructs the live directory
     /// handles or grants permission to execute an operation.
@@ -353,6 +360,7 @@ impl FileCreateGrant {
     }
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy)]
 enum Stage {
     BeforeEffect,
@@ -361,6 +369,7 @@ enum Stage {
     BeforeReceipt,
 }
 
+#[cfg(unix)]
 fn identity(metadata: &fs::Metadata) -> FileObjectIdentity {
     use std::os::unix::fs::MetadataExt as _;
     FileObjectIdentity::Unix {
@@ -368,6 +377,7 @@ fn identity(metadata: &fs::Metadata) -> FileObjectIdentity {
         inode: metadata.ino(),
     }
 }
+#[cfg(unix)]
 fn record(lease: &FileOperationLease) -> Result<FileOperationRecord, BackendError> {
     lease.record()?.cloned().ok_or_else(|| {
         failure(
@@ -376,12 +386,15 @@ fn record(lease: &FileOperationLease) -> Result<FileOperationRecord, BackendErro
         )
     })
 }
+#[cfg(unix)]
 fn read_error(error: io::Error) -> BackendError {
     failure(ErrorCode::ReadFailed, error)
 }
+#[cfg(unix)]
 fn failure(code: ErrorCode, detail: impl std::fmt::Display) -> BackendError {
     BackendError::new(code, format!("live file create: {detail}"))
 }
+#[cfg(unix)]
 fn detail(context: &str, error: impl std::fmt::Display) -> String {
     let mut value = format!("{context}: {error}");
     let mut end = value.len().min(4096);
@@ -392,5 +405,10 @@ fn detail(context: &str, error: impl std::fmt::Display) -> String {
     value
 }
 
-#[cfg(test)]
+#[cfg(not(unix))]
+mod portable;
+#[cfg(not(unix))]
+pub use portable::FileCreateGrant;
+
+#[cfg(all(test, unix))]
 mod tests;

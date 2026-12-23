@@ -1,22 +1,36 @@
 //! Original observers and saved-open requests for process attachment.
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use std::{
+    sync::mpsc::Sender,
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{AgentRuntimeHost, SessionIntent, SettingsDiscovery};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode,
     events::BackendEvent,
-    identity::{RequestId, RuntimeLease, ServiceId, SessionKey},
-    requests::RetainedOutcome,
+    identity::{RequestId, ResourceKey, RuntimeLease, ServiceId, SessionKey},
+    requests::{RequestPhase, RetainedOutcome},
+};
+use octarium_domain::{RuntimeState, SessionId};
+use octarium_sessions::{
+    resource::RetainedOwner,
+    service::{ExecutionFeedback, START_TIMEOUT},
 };
 
 use super::super::feedback_error;
-use crate::REQUEST_CAPACITY;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::ExecutionFeedback;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{
+        LocalBackendWorker,
+        lifecycle::admission::{AdmissionPolicyDecision, SessionOperationKind},
+        queue::completion::CommandCompletion,
+    },
+};
 
 pub(in crate::backend) struct PendingRuntimeIntent {
     key: SessionKey,
     opening: Option<(u64, u64)>,
-    owner: crate::sessions::resource::RetainedOwner,
+    owner: RetainedOwner,
     attempt: Option<u64>,
     starting_published: bool,
     failure_published: bool,
@@ -27,7 +41,7 @@ pub(in crate::backend) struct PendingRuntimeIntent {
 #[derive(Clone)]
 enum RuntimeCompletion {
     Command(CommandCompletion),
-    Reserved(std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>),
+    Reserved(Sender<Result<RuntimeLease, BackendError>>),
     /// An attachment with no client receipt: saved opens that need a live
     /// session and sessions created for agents that discover settings only
     /// after connecting.
@@ -52,7 +66,7 @@ impl RuntimeCompletion {
 struct RuntimeIntentObserver {
     completion: RuntimeCompletion,
     continuation: RuntimeContinuation,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<Instant>,
 }
 
 enum RuntimeContinuation {
@@ -75,7 +89,7 @@ impl RuntimeContinuation {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn retire_runtime_intents(&mut self) {
         let slots = std::mem::take(&mut self.state.sessions.runtime_intents);
         for slot in slots.into_values() {
@@ -100,9 +114,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .any(|o| o.completion.id() == Some(request))
             })
-            .then_some(RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing,
-            ))
+            .then_some(RetainedOutcome::Pending(RequestPhase::Executing))
     }
 
     #[cfg(test)]
@@ -118,7 +130,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     && matches!(observer.continuation, RuntimeContinuation::Rename { .. })
             })
             .expect("retained rename observer");
-        observer.deadline = Some(std::time::Instant::now());
+        observer.deadline = Some(Instant::now());
     }
 
     pub(in crate::backend) fn admit_runtime_intent(
@@ -126,11 +138,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         completion: CommandCompletion,
     ) {
-        if let crate::backend::lifecycle::admission::AdmissionPolicyDecision::Reject(error) = self
-            .classify_operation_admission(
-                &key,
-                crate::backend::lifecycle::admission::SessionOperationKind::EnsureSessionRuntime,
-            )
+        if let AdmissionPolicyDecision::Reject(error) =
+            self.classify_operation_admission(&key, SessionOperationKind::EnsureSessionRuntime)
             && error.code == ErrorCode::Denied
         {
             completion.mark_no_effect();
@@ -178,9 +187,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(id)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            })
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session)
     }
 
     fn admit_background_connect(&mut self, key: &SessionKey, fresh: bool) {
@@ -292,7 +299,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .runtime
                 .validate_intent(
                     &key.session,
-                    &octarium_agent_protocol::SessionIntent::RenameSession {
+                    &SessionIntent::RenameSession {
                         name: Some(name.clone()),
                     },
                 )
@@ -326,14 +333,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             RuntimeContinuation::Reserved => {
                 unreachable!("private reserved admission owns its deadline")
             }
-            RuntimeContinuation::Rename { .. } => {
-                Some(std::time::Instant::now() + crate::sessions::service::START_TIMEOUT)
+            RuntimeContinuation::Rename { .. } => Some(Instant::now() + START_TIMEOUT),
+            RuntimeContinuation::DiscoverCommands => {
+                Some(Instant::now() + START_TIMEOUT + Duration::from_secs(10))
             }
-            RuntimeContinuation::DiscoverCommands => Some(
-                std::time::Instant::now()
-                    + crate::sessions::service::START_TIMEOUT
-                    + std::time::Duration::from_secs(10),
-            ),
         };
         self.admit_runtime_observer(
             key,
@@ -348,8 +351,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_reserved_runtime_intent(
         &mut self,
         key: SessionKey,
-        deadline: std::time::Instant,
-        completion: std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>,
+        deadline: Instant,
+        completion: Sender<Result<RuntimeLease, BackendError>>,
     ) {
         self.admit_runtime_observer(
             key,
@@ -391,7 +394,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     && !self.prompt_prepared(&key)
                 {
                     let _ = self.inner.hub.publish(|_| BackendEvent::Diagnostic {
-                        resource: octarium_api::identity::ResourceKey::Session(key),
+                        resource: ResourceKey::Session(key),
                         error,
                     });
                 }
@@ -402,7 +405,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn cancel_reserved_runtime_intent(
         &mut self,
         key: &SessionKey,
-        owner: &crate::sessions::resource::RetainedOwner,
+        owner: &RetainedOwner,
         error: &BackendError,
     ) {
         if self
@@ -514,7 +517,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .cloned()
             .collect();
         for id in ids {
-            let now = std::time::Instant::now();
+            let now = Instant::now();
             let mut expired = Vec::new();
             self.state
                 .sessions
@@ -763,7 +766,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .sessions
                 .get_mut(id)
                 .expect("retained session")
-                .set_runtime_state(crate::domain::RuntimeState::Starting);
+                .set_runtime_state(RuntimeState::Starting);
             self.invalidate_opening_transition(id);
             match self.publish_session(id) {
                 Ok(()) => {
@@ -835,7 +838,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 )));
             }
             if let Some(Err(failure)) = &attempt.terminal {
-                use crate::sessions::service::StartAttemptFailure;
+                use octarium_sessions::service::StartAttemptFailure;
                 let message = match failure {
                     StartAttemptFailure::Retired => {
                         return Some(Err(BackendError::new(
@@ -855,7 +858,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .sessions
                         .get_mut(id)
                         .expect("retained session")
-                        .set_runtime_state(crate::domain::RuntimeState::Crashed {
+                        .set_runtime_state(RuntimeState::Crashed {
                             reason: message.clone(),
                         });
                     match self.publish_session(id) {
@@ -877,11 +880,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 if !self.state.sessions.runtime_intents[id].diagnostic_published {
                     let error = BackendError::new(ErrorCode::WorkerFailed, message.clone());
-                    match self.inner.hub.publish(|_| {
-                        octarium_api::events::BackendEvent::Diagnostic {
-                            resource: octarium_api::identity::ResourceKey::Session(key.clone()),
-                            error,
-                        }
+                    match self.inner.hub.publish(|_| BackendEvent::Diagnostic {
+                        resource: ResourceKey::Session(key.clone()),
+                        error,
                     }) {
                         Ok(_) => {
                             self.state

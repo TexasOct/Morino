@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
-    limits::{Limits, LimitsError, negotiate},
+    limits::{Limits, LimitsError, intersect},
     version::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible},
     wire_schema::{WireSchemaRange, WireSchemaRefusal},
 };
@@ -115,8 +115,7 @@ pub struct ServerIdentity {
     /// Changes whenever retained state is rebuilt; caches keyed by it are void.
     pub epoch: Epoch,
     /// Daemon-reported machine name for display only, never a trust or identity key.
-    /// Older peers omit this metadata; absence must not imply the client host.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub hostname: Option<String>,
 }
 
@@ -173,7 +172,8 @@ impl Ready {
             .map_err(Refusal::invalid_request)?;
         self.limits.validate().map_err(invalid_request)?;
         self.server.check_display_metadata()?;
-        negotiate(*client, self.limits).map_err(invalid_request)
+        client.validate().map_err(invalid_request)?;
+        Ok(intersect(*client, self.limits))
     }
 
     /// The highest payload schema both peers can decode.
@@ -326,16 +326,22 @@ mod tests {
     #[test]
     fn optional_hostname_is_additive_display_metadata() {
         let mut value = serde_json::to_value(ready(PROTOCOL_VERSION, Limits::default())).unwrap();
-        assert!(value["server"].get("hostname").is_none());
-        let legacy: Ready = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(legacy.server.hostname, None);
+        assert!(value["server"]["hostname"].is_null());
+        let null_host: Ready = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(null_host.server.hostname, None);
+        let mut missing = value.clone();
+        missing["server"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hostname");
+        assert!(serde_json::from_value::<Ready>(missing).is_err());
         value["server"]["hostname"] = json!("工作机");
         value["server"]["future_display_field"] = json!(true);
         let current: Ready = serde_json::from_value(value).unwrap();
         assert_eq!(current.server.hostname.as_deref(), Some("工作机"));
         assert!(current.check(&Limits::default()).is_ok());
-        assert_eq!(current.server.backend_id, legacy.server.backend_id);
-        assert_eq!(current.server.epoch, legacy.server.epoch);
+        assert_eq!(current.server.backend_id, null_host.server.backend_id);
+        assert_eq!(current.server.epoch, null_host.server.epoch);
     }
 
     #[test]

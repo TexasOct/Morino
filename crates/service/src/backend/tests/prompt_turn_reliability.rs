@@ -1,14 +1,18 @@
 //! Deterministic P3 prompt delivery state, duplicate suppression & queue recovery tests.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use octarium_agent_protocol::{
-    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
-    AgentProfile, AgentResponse, Capability, ClearedQueue, ResponsePayload, SessionOperation,
-    SessionRecoverySupport,
+    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentLaunchRequest,
+    AgentObservation, AgentProfile, AgentResponse, Capability, ClearedQueue, ResponsePayload,
+    SessionOperation, SessionRecoverySupport,
 };
-use octarium_api::{CommandResult, ErrorCode, commands::PromptMode};
+use octarium_api::{CommandResult, ErrorCode, commands::PromptMode, identity::SessionKey};
 use octarium_domain::session::queue::{QueuePauseReason, QueueState};
+use octarium_pi::process::RuntimeEventKind;
 
 use super::*;
 
@@ -44,14 +48,14 @@ fn harness_p3() -> Harness {
     harness_with_agent_policy(None, None, None, None, Arc::new(P3RecoverableProfile))
 }
 
-fn enter_pending_exit(h: &mut Harness, key: &octarium_api::identity::SessionKey, generation: u64) {
+fn enter_pending_exit(h: &mut Harness, key: &SessionKey, generation: u64) {
     let rt_arc = h.worker.state.services.runtime.test_runtime();
     rt_arc.lock().unwrap().running.remove(&key.session);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(7) },
+        kind: RuntimeEventKind::Exited { code: Some(7) },
     });
 }
 
@@ -203,8 +207,7 @@ fn p3_unsent_prompt_replaced_by_another_live_generation_is_rejected_as_stale() {
     {
         let rt_arc = h.worker.state.services.runtime.test_runtime();
         let mut rt = rt_arc.lock().unwrap();
-        let mut req =
-            octarium_agent_protocol::AgentLaunchRequest::new(key.session.clone(), &h.project_root);
+        let mut req = AgentLaunchRequest::new(key.session.clone(), &h.project_root);
         req.storage_root = Some(h.worker.state.services.runtime.session_root().to_path_buf());
         let g2 = rt.start(req).unwrap().generation;
         assert!(g2 > g1);
@@ -215,7 +218,7 @@ fn p3_unsent_prompt_replaced_by_another_live_generation_is_rejected_as_stale() {
             .runtime
             .attach_started_runtime(&key.session, g2);
     }
-    h.worker.inner.advance_prompts(std::time::Instant::now());
+    h.worker.inner.advance_prompts(Instant::now());
     assert!(matches!(
         prompt.try_poll().unwrap(),
         RequestPoll::Ready(Err(err)) if err.code == ErrorCode::StaleGeneration

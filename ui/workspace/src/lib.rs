@@ -2,10 +2,12 @@
 use std::{
     collections::HashMap,
     future::Future,
+    path::PathBuf,
     sync::{Arc, Mutex, Weak},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
 pub mod archive;
@@ -95,12 +97,10 @@ pub enum Acquisition<W> {
 /// Match the exact registered workspace and, for provisioned destinations,
 /// its original project before acquiring the lease.
 pub fn resolve_root(
-    registry: &octarium_api::snapshots::RegistrySnapshot,
+    registry: &RegistrySnapshot,
     key: &WorkspaceKey,
-    project: Option<&octarium_domain::workspace::ProjectId>,
-) -> Result<std::path::PathBuf, octarium_api::BackendError> {
-    use octarium_api::{BackendError, ErrorCode};
-
+    project: Option<&ProjectId>,
+) -> Result<PathBuf, BackendError> {
     let definition = registry
         .workspaces
         .iter()

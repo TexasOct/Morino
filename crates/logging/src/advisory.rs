@@ -1,6 +1,6 @@
 //! Optional bounded coalescing for recurrent advisory warnings, never terminal errors.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     time::{Duration, Instant},
 };
@@ -46,7 +46,7 @@ impl Advisories {
         context: &LogContext,
         now: Instant,
     ) -> bool {
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        let mut hash = DefaultHasher::new();
         context.hash(&mut hash);
         let key = Key {
             event: std::ptr::from_ref(spec) as usize,
@@ -101,8 +101,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::Advisories;
-    use crate::event::{EventSpec, Level};
-    use crate::identity::{Identities, IdentityKind, LogContext};
+    use crate::{
+        event::{EventSpec, Level},
+        identity::{Identities, IdentityKind, LogContext},
+    };
 
     static WARN: EventSpec = EventSpec::new(
         "octarium::runtime",

@@ -1,14 +1,15 @@
 //! Deterministic P0 exit-window regression tests at the LocalBackend business seam.
 
-use octarium_api::CommandResult;
+use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use octarium_api::{
+    CommandResult,
+    identity::{RuntimeLease, SessionKey},
+};
+use octarium_pi::process::RuntimeEventKind;
 
 use super::*;
 
-fn enter_exit_window(
-    h: &mut Harness,
-    key: &octarium_api::identity::SessionKey,
-    pre_polled: bool,
-) -> octarium_api::identity::RuntimeLease {
+fn enter_exit_window(h: &mut Harness, key: &SessionKey, pre_polled: bool) -> RuntimeLease {
     let lease = h
         .worker
         .state
@@ -26,10 +27,10 @@ fn enter_exit_window(
         .running
         .remove(&key.session);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(7) },
+        kind: RuntimeEventKind::Exited { code: Some(7) },
     });
     if pre_polled {
         assert!(h.worker.state.services.runtime.request_poll());
@@ -247,8 +248,7 @@ fn p0_release_session_during_exit_window_settles_with_proven_exit_and_rejects_re
     let mut h = harness();
     let key = open_and_attach(&mut h, "release-replaced");
     let g1_lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    let mut g2_req =
-        octarium_agent_protocol::AgentLaunchRequest::new(key.session.clone(), &h.project_root);
+    let mut g2_req = AgentLaunchRequest::new(key.session.clone(), &h.project_root);
     g2_req.storage_root = Some(h.worker.state.services.runtime.session_root().to_path_buf());
     let g2 = h
         .worker
@@ -336,8 +336,7 @@ fn p0_prepare_workspace_release_token_invalidated_when_session_replaced_before_c
     exact_approve(&mut h, &preparation);
 
     // Replace runtime directly before commit -> must fail StaleGeneration!
-    let mut g2_req =
-        octarium_agent_protocol::AgentLaunchRequest::new(key.session.clone(), &h.project_root);
+    let mut g2_req = AgentLaunchRequest::new(key.session.clone(), &h.project_root);
     g2_req.storage_root = Some(h.worker.state.services.runtime.session_root().to_path_buf());
     let _g2 = h
         .worker

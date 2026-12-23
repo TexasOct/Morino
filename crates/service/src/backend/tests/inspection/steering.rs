@@ -1,6 +1,11 @@
 //! Child steering and shared inspection/control ownership.
 
+use std::time::{Duration, Instant};
+
+use octarium_agent_protocol::{AgentEvent, AgentObservation};
 use octarium_api::{BackendError, CommandResult};
+use octarium_domain::session::subagents::SubagentState;
+use octarium_pi::{self as pi, process::RuntimeEventKind};
 
 use super::*;
 
@@ -26,11 +31,9 @@ fn child_steering_dispatches_exact_target_without_parent_draft_or_conversation_c
         .phase
         .clone();
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::observation::new_steer_request(
-        target,
-        " exact child 😀\n".into(),
-    )
-    .unwrap();
+    let request =
+        pi::protocol::subagents::observation::new_steer_request(target, " exact child 😀\n".into())
+            .unwrap();
     let handle = h
         .backend
         .command(Command::SteerSubagentObservation {
@@ -58,7 +61,7 @@ fn child_steering_dispatches_exact_target_without_parent_draft_or_conversation_c
     assert_eq!(original, request);
     assert_eq!(
         h.trace.lock().unwrap().commands.last().unwrap().2,
-        crate::pi::protocol::subagents::observation::steer_command(&request).unwrap()
+        pi::protocol::subagents::observation::steer_command(&request).unwrap()
     );
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session].drafts(),
@@ -79,7 +82,7 @@ fn child_steering_retains_original_completion_across_both_unsent_lock_phases() {
     seed(&mut h, &key);
     let target = seed_control(&mut h, &key);
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::observation::new_steer_request(
+    let request = pi::protocol::subagents::observation::new_steer_request(
         target,
         "deliver exactly once".into(),
     )
@@ -97,24 +100,22 @@ fn child_steering_retains_original_completion_across_both_unsent_lock_phases() {
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.command_count("get_commands"), 0);
     drop(held);
-    h.worker.expire_inspections(std::time::Instant::now());
+    h.worker.expire_inspections(Instant::now());
     let receipt = h.issued("get_commands");
     assert_eq!(h.command_count("get_commands"), 1);
-    let event = crate::pi::agent::runtime::normalize_event(
+    let event = pi::agent::runtime::normalize_event(
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
-                serde_json::json!({
-                    "type":"response", "id":receipt, "command":"get_commands", "success":true,
-                    "data":{"commands":[{"name":"octarium-subagents-steer","source":"extension"}]}
-                }),
-            )),
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({
+                "type":"response", "id":receipt, "command":"get_commands", "success":true,
+                "data":{"commands":[{"name":"octarium-subagents-steer","source":"extension"}]}
+            }))),
         },
         Some("get_commands"),
     );
-    let octarium_agent_protocol::AgentEvent::Response(response) = event.kind else {
+    let AgentEvent::Response(response) = event.kind else {
         panic!("a discovery response");
     };
     let before = h.trace.lock().unwrap().commands.len();
@@ -124,12 +125,12 @@ fn child_steering_retains_original_completion_across_both_unsent_lock_phases() {
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.trace.lock().unwrap().commands.len(), before);
     drop(held);
-    h.worker.expire_inspections(std::time::Instant::now());
+    h.worker.expire_inspections(Instant::now());
     assert!(matches!(handle.try_poll().unwrap(),
         RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched { request: returned, .. }))
         if returned == request));
     assert_eq!(h.trace.lock().unwrap().commands.len(), before + 1);
-    h.worker.expire_inspections(std::time::Instant::now());
+    h.worker.expire_inspections(Instant::now());
     assert_eq!(h.trace.lock().unwrap().commands.len(), before + 1);
     assert_eq!(h.command_count("get_commands"), 1);
 }
@@ -141,11 +142,9 @@ fn child_steering_unsent_deadline_never_dispatches_late() {
     seed(&mut h, &key);
     let target = seed_control(&mut h, &key);
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::observation::new_steer_request(
-        target,
-        "must not send".into(),
-    )
-    .unwrap();
+    let request =
+        pi::protocol::subagents::observation::new_steer_request(target, "must not send".into())
+            .unwrap();
     let runtime = h.worker.state.services.runtime.test_runtime();
     let held = runtime.lock().unwrap();
     let handle = h
@@ -154,7 +153,7 @@ fn child_steering_unsent_deadline_never_dispatches_late() {
         .unwrap();
     h.worker.run_once();
     h.worker
-        .expire_inspections(std::time::Instant::now() + std::time::Duration::from_secs(11));
+        .expire_inspections(Instant::now() + Duration::from_secs(11));
     assert!(matches!(
         handle.try_poll().unwrap(),
         RequestPoll::Ready(Err(BackendError {
@@ -163,7 +162,7 @@ fn child_steering_unsent_deadline_never_dispatches_late() {
         }))
     ));
     drop(held);
-    h.worker.expire_inspections(std::time::Instant::now());
+    h.worker.expire_inspections(Instant::now());
     assert_eq!(h.command_count("get_commands"), 0);
 }
 
@@ -208,7 +207,7 @@ fn child_steering_rejects_foreign_terminal_unsupported_and_stale_targets_before_
                     .as_mut()
                     .unwrap()
                     .roots[0]
-                    .state = octarium_domain::session::subagents::SubagentState::Complete
+                    .state = SubagentState::Complete
             }
             _ => h
                 .worker
@@ -222,8 +221,7 @@ fn child_steering_rejects_foreign_terminal_unsupported_and_stale_targets_before_
                 .disconnect(),
         }
         let request =
-            crate::pi::protocol::subagents::observation::new_steer_request(target, "text".into())
-                .unwrap();
+            pi::protocol::subagents::observation::new_steer_request(target, "text".into()).unwrap();
         let before = h.command_count("prompt");
         let handle = h
             .backend
@@ -247,8 +245,7 @@ fn independent_inspections_and_steering_share_owner_without_cross_cancellation_o
     let target = seed_control(&mut h, &key);
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let inspection =
-        crate::pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100)
-            .unwrap();
+        pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100).unwrap();
     let read = h
         .backend
         .command(Command::InspectSubagentObservation {
@@ -259,7 +256,7 @@ fn independent_inspections_and_steering_share_owner_without_cross_cancellation_o
     h.worker.run_once();
     let read_discovery = h.issued("get_commands");
     let request =
-        crate::pi::protocol::subagents::observation::new_steer_request(target, "one child".into())
+        pi::protocol::subagents::observation::new_steer_request(target, "one child".into())
             .unwrap();
     let control = h
         .backend
@@ -315,7 +312,7 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
     let target = seed_control(&mut h, &key);
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let mut request =
-        crate::pi::protocol::subagents::observation::new_steer_request(target, "kept draft".into())
+        pi::protocol::subagents::observation::new_steer_request(target, "kept draft".into())
             .unwrap();
     let handle = h
         .backend

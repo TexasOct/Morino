@@ -6,6 +6,7 @@ use octarium_wire::{
         WirePermissionAcquireRequest, WirePermissionReleaseRequest, WireRecoveryAcquireRequest,
         WireRecoveryReleaseRequest,
     },
+    schema_is_supported,
 };
 
 use super::schema_mismatch;
@@ -28,7 +29,7 @@ pub(super) fn permission_acquire(
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match payload.workspace.to_api() {
@@ -54,7 +55,7 @@ pub(super) fn permission_release(
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.release_permission(origin, payload.grant) {
@@ -77,7 +78,7 @@ pub(super) fn recovery_acquire(
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match payload.workspace.to_api() {
@@ -103,7 +104,7 @@ pub(super) fn recovery_release(
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.release_recovery(origin, payload.grant) {

@@ -11,9 +11,11 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::requests::RequestPhase;
+use octarium_api::{WorkspaceKey, requests::RequestPhase};
 use octarium_protocol::RequestId;
 use octarium_sync::PoisonExt;
+use octarium_wire::error::{WireBackendError, WireErrorCode};
+use serde_json::Value;
 use tokio::sync::oneshot;
 
 /// Operations retained per daemon epoch. Older completed outcomes are evicted
@@ -37,7 +39,7 @@ pub enum WorkKind {
 /// One retained entry as seen by `request.outcome`.
 pub enum Retained {
     Pending(RequestPhase),
-    Completed(serde_json::Value, WorkKind),
+    Completed(Value, WorkKind),
     TransientCompleted,
 }
 
@@ -46,11 +48,11 @@ pub enum Admission {
     /// This id has not been seen: execute the operation.
     Fresh,
     /// The operation is running; wait for its retained outcome.
-    Attached(oneshot::Receiver<serde_json::Value>),
+    Attached(oneshot::Receiver<Value>),
     /// A same-lane history reply will already arrive for this sequence.
     HistoryInProgress,
     /// The operation already finished; replay this outcome.
-    Completed(serde_json::Value, WorkKind),
+    Completed(Value, WorkKind),
     /// The ledger cannot retain another operation.
     Full,
     TransientCompleted,
@@ -59,13 +61,13 @@ pub enum Admission {
 enum Entry {
     TransientCompleted,
     Pending {
-        waiters: Vec<oneshot::Sender<serde_json::Value>>,
+        waiters: Vec<oneshot::Sender<Value>>,
         kind: WorkKind,
         phase: RequestPhase,
         api: Option<ApiRequest>,
     },
     Completed {
-        value: serde_json::Value,
+        value: Value,
         kind: WorkKind,
         api: Option<ApiRequest>,
     },
@@ -74,7 +76,7 @@ enum Entry {
 #[derive(Clone)]
 struct ApiRequest {
     external: octarium_api::RequestId,
-    workspace: octarium_api::WorkspaceKey,
+    workspace: WorkspaceKey,
     internal: octarium_api::RequestId,
 }
 
@@ -145,9 +147,8 @@ impl Ledger {
         &self,
         origin: u64,
         id: &RequestId,
-        issue: impl FnOnce() -> Result<T, octarium_wire::error::WireBackendError>,
-    ) -> Result<T, octarium_wire::error::WireBackendError> {
-        use octarium_wire::error::{WireBackendError, WireErrorCode};
+        issue: impl FnOnce() -> Result<T, WireBackendError>,
+    ) -> Result<T, WireBackendError> {
         let mut inner = self.inner.lock_or_recover();
         let key = (origin, id.clone());
         if inner.entries.contains_key(&key) {
@@ -184,7 +185,7 @@ impl Ledger {
         origin: u64,
         id: &RequestId,
         external: octarium_api::RequestId,
-        workspace: octarium_api::WorkspaceKey,
+        workspace: WorkspaceKey,
         internal: octarium_api::RequestId,
     ) {
         let mut inner = self.inner.lock_or_recover();
@@ -201,7 +202,7 @@ impl Ledger {
         &self,
         origin: u64,
         external: &octarium_api::RequestId,
-        workspace: &octarium_api::WorkspaceKey,
+        workspace: &WorkspaceKey,
     ) -> Option<octarium_api::RequestId> {
         let inner = self.inner.lock_or_recover();
         inner.entries.iter().find_map(|((owner, _), entry)| {
@@ -218,7 +219,7 @@ impl Ledger {
         &self,
         origin: u64,
         internal: &octarium_api::RequestId,
-        workspace: &octarium_api::WorkspaceKey,
+        workspace: &WorkspaceKey,
     ) -> Option<octarium_api::RequestId> {
         let inner = self.inner.lock_or_recover();
         inner.entries.iter().find_map(|((owner, _), entry)| {
@@ -236,7 +237,7 @@ impl Ledger {
     /// An outcome is only retained while its origin still has the ledger entry.
     /// Releasing a disconnected origin removes pending work, and a late finish
     /// from that origin's executor must not recreate a retained entry.
-    pub fn finish(&self, origin: u64, id: &RequestId, outcome: serde_json::Value) {
+    pub fn finish(&self, origin: u64, id: &RequestId, outcome: Value) {
         let waiters = {
             let mut inner = self.inner.lock_or_recover();
             let key = (origin, id.clone());

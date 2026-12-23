@@ -2,7 +2,7 @@
 use std::{cmp::Ordering, path::Path};
 
 use octarium_domain::settings::file_tree::{
-    FileTreePreferences, FileTreeSortDirection, FileTreeSortField,
+    FileTreePreferences, FileTreeSortDirection as SortDirection, FileTreeSortField as SortField,
 };
 
 use crate::{FileNode, FileNodeKind};
@@ -13,13 +13,13 @@ pub(super) fn compare(a: &FileNode, b: &FileNode, preferences: FileTreePreferenc
         return directories;
     }
     let reverse = |ordering: Ordering| match preferences.direction {
-        FileTreeSortDirection::Ascending => ordering,
-        FileTreeSortDirection::Descending => ordering.reverse(),
+        SortDirection::Ascending => ordering,
+        SortDirection::Descending => ordering.reverse(),
     };
     let primary = match preferences.field {
-        FileTreeSortField::Name => reverse(a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-        FileTreeSortField::Type => reverse(category(a).cmp(&category(b))),
-        FileTreeSortField::Modified => match (a.modified, b.modified) {
+        SortField::Name => reverse(a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        SortField::Type => reverse(category(a).cmp(&category(b))),
+        SortField::Modified => match (a.modified, b.modified) {
             (Some(a), Some(b)) => reverse(a.cmp(&b)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,

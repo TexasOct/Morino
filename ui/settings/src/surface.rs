@@ -3,14 +3,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed};
-
-use octarium_ui_surface::plugin::{
-    GuardKind, HostBridge, LifecycleEvent, MountMode, OctariumPlugin, PanelDescriptor,
-    PanelInstance, PanelProvider, PluginRegistry, SurfaceSlot,
-};
 use octarium_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
-    plugin::ResourceKey,
+    plugin::{
+        GuardKind, HostBridge, HostCommand, LifecycleEvent, MountMode, OctariumPlugin,
+        PanelDescriptor, PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot,
+    },
 };
 
 use crate::view::panel::SettingsPanel;
@@ -114,9 +112,7 @@ impl PanelInstance for SettingsInstance {
         });
         nsh_core::prelude::effect(move || {
             if !open.get() && !disposed.get() {
-                host.dispatch(octarium_ui_surface::plugin::HostCommand::ClosePanel(
-                    resource.clone(),
-                ));
+                host.dispatch(HostCommand::ClosePanel(resource.clone()));
             }
         });
         Some(self.panel.sidebar().into_element())
@@ -158,8 +154,8 @@ mod tests {
     use octarium_ui_surface::{
         frame::close::CloseKind,
         plugin::{
-            FontTokens, HostBridge, HostDependencies, HostSnapshot, MountMode, PluginRegistry,
-            ResourceKey, SurfaceSlot,
+            FontTokens, HostBridge, HostDependencies, HostSnapshot, LifecycleEvent, LinkPhase,
+            MountMode, PluginRegistry, ResourceKey, SurfaceSlot,
         },
     };
 
@@ -177,7 +173,7 @@ mod tests {
             single_pane: computed(|| false),
             keyboard_visible: computed(|| false),
             connected: computed(|| true),
-            link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
+            link_phase: computed(|| LinkPhase::Connected),
             visible: computed(|| true),
             focused: computed(|| true),
             window_foreground: computed(|| true),
@@ -238,7 +234,7 @@ mod tests {
             commands.borrow().is_empty(),
             "settings dispatches no command"
         );
-        instance.on_lifecycle(octarium_ui_surface::plugin::LifecycleEvent::Disposed);
+        instance.on_lifecycle(LifecycleEvent::Disposed);
         assert!(!open.get());
         element
     }

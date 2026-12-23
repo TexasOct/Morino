@@ -1,5 +1,8 @@
 //! Reviewed, bounded event definitions. No API accepts arbitrary payload text.
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    fmt::{Display, Formatter},
+};
 
 use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 
@@ -88,8 +91,8 @@ pub enum SchemaError {
     InventoryTooLarge,
 }
 
-impl std::fmt::Display for SchemaError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for SchemaError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }

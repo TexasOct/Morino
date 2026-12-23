@@ -5,8 +5,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+use tokio::sync::mpsc::UnboundedSender;
+
 mod exchange;
-use exchange as permission;
 pub use exchange::{acquire, release, release_without_wait};
 use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
 use octarium_domain::session::permission::{
@@ -14,7 +15,6 @@ use octarium_domain::session::permission::{
 };
 use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::ids::WireWorkspaceKey;
-use tokio::sync::mpsc as async_mpsc;
 
 enum Registration {
     Pending,
@@ -30,7 +30,7 @@ enum Operation {
 }
 
 pub struct Permissions {
-    sender: async_mpsc::UnboundedSender<Operation>,
+    sender: UnboundedSender<Operation>,
     active: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
 }
@@ -43,7 +43,7 @@ impl Permissions {
         stop: Arc<AtomicBool>,
         failed: fn(RequestError) -> BackendError,
     ) -> Self {
-        let (sender, mut receiver) = async_mpsc::unbounded_channel();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let active = Arc::new(AtomicU64::new(0));
         let releases = Arc::new(Mutex::new(Vec::new()));
         let task_sender = sender.clone();
@@ -195,7 +195,7 @@ async fn register_async(
     workspace: &WireWorkspaceKey,
     failed: fn(RequestError) -> BackendError,
 ) -> Result<u64, BackendError> {
-    let result = permission::acquire_async(client, workspace).await;
+    let result = exchange::acquire_async(client, workspace).await;
     let result = match result {
         Ok(grant) if grant.grant != 0 && grant.workspace == *workspace => Ok(grant.grant),
         Ok(_) => Err(BackendError::new(
@@ -213,7 +213,7 @@ async fn register_async(
 async fn flush_releases_async(client: &Requests, releases: &Mutex<Vec<u64>>) {
     let pending = std::mem::take(&mut *releases.lock().unwrap_or_else(|e| e.into_inner()));
     for grant in pending {
-        let result = permission::release_async(client, grant).await;
+        let result = exchange::release_async(client, grant).await;
         if !matches!(result, Ok(reply) if reply.grant == grant) {
             client.disconnect("permission withdrawal could not be acknowledged");
         }

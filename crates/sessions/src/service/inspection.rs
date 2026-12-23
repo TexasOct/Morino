@@ -2,16 +2,14 @@
 
 use std::{sync::TryLockError, time::Instant};
 
-use octarium_agent_protocol::SessionIntent;
+use octarium_agent_protocol::{Capability, ExtensionReply, SessionIntent, SubagentAction};
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::SessionId;
 
-use super::{InspectionAttemptError, InspectionTransport, RuntimeAdapter, RuntimeService};
-use crate::{
-    domain::SessionId,
-    runtime::{RuntimeCommandError, RuntimeStatus},
-};
+use super::{AgentRuntimeHost, InspectionAttemptError, InspectionTransport, RuntimeService};
+use crate::runtime::{AgentCommandError, AgentStatus};
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Status and the original absolute deadline are checked at transport admission.
     pub fn send_inspection_command(
         &mut self,
@@ -103,15 +101,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )),
             })?;
             match runtime.status(id) {
-                RuntimeStatus::Running { generation } if generation == lease.generation => {}
-                RuntimeStatus::NotRunning => {
+                AgentStatus::Running { generation } if generation == lease.generation => {}
+                AgentStatus::NotRunning => {
                     return Err(BackendError::new(
                         ErrorCode::NotRunning,
                         "inspection runtime disappeared",
                     )
                     .into());
                 }
-                RuntimeStatus::Stopping { generation } if generation == lease.generation => {
+                AgentStatus::Stopping { generation } if generation == lease.generation => {
                     return Err(BackendError::new(
                         ErrorCode::Stopping,
                         "inspection runtime stopping",
@@ -147,7 +145,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         InspectionTransport::Subagent(action) => {
                             port.validate(id, &action).map_err(|error| {
                                 InspectionAttemptError::Refused(BackendError::new(
-                                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                                    if matches!(error, AgentCommandError::Unsupported { .. }) {
                                         ErrorCode::Unsupported
                                     } else {
                                         ErrorCode::InvalidInput
@@ -156,15 +154,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 ))
                             })?;
                             match action {
-                                octarium_agent_protocol::SubagentAction::Refresh => {
-                                    port.refresh(id)
-                                }
-                                octarium_agent_protocol::SubagentAction::Inspect(request) => {
-                                    port.inspect(id, request)
-                                }
-                                octarium_agent_protocol::SubagentAction::Steer(request) => {
-                                    port.steer(id, request)
-                                }
+                                SubagentAction::Refresh => port.refresh(id),
+                                SubagentAction::Inspect(request) => port.inspect(id, request),
+                                SubagentAction::Steer(request) => port.steer(id, request),
                             }
                         }
                         InspectionTransport::Session(_) => unreachable!(),
@@ -173,12 +165,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             };
             sent.map(|receipt| receipt.0).map_err(|error| {
                 let code = match error {
-                    RuntimeCommandError::NotRunning { .. }
-                    | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
-                    RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
-                    RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                    RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
-                    RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
+                    AgentCommandError::NotRunning { .. }
+                    | AgentCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                    AgentCommandError::Stopping { .. } => ErrorCode::Stopping,
+                    AgentCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                    AgentCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                    AgentCommandError::InvalidCommand | AgentCommandError::Rejected { .. } => {
                         ErrorCode::InvalidInput
                     }
                 };
@@ -214,7 +206,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn deliver_extension_response(
         &mut self,
         lease: &RuntimeLease,
-        response: octarium_agent_protocol::ExtensionReply,
+        response: ExtensionReply,
         deadline: Option<Instant>,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
@@ -254,33 +246,33 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         };
         match runtime.status(id) {
-            RuntimeStatus::Running { generation } if generation == lease.generation => {}
-            RuntimeStatus::Running { .. } => {
+            AgentStatus::Running { generation } if generation == lease.generation => {}
+            AgentStatus::Running { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "actual runtime generation changed",
                 ));
             }
-            RuntimeStatus::Stopping { generation } if generation == lease.generation => {
+            AgentStatus::Stopping { generation } if generation == lease.generation => {
                 return Err(BackendError::new(
                     ErrorCode::Stopping,
                     "actual runtime is stopping",
                 ));
             }
-            RuntimeStatus::Stopping { .. } => {
+            AgentStatus::Stopping { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "actual stopping generation changed",
                 ));
             }
-            RuntimeStatus::NotRunning => {
+            AgentStatus::NotRunning => {
                 return Err(BackendError::new(
                     ErrorCode::NotRunning,
                     "actual runtime disappeared",
                 ));
             }
         }
-        self.validate_capability(id, octarium_agent_protocol::Capability::ExtensionUi)
+        self.validate_capability(id, Capability::ExtensionUi)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(BackendError::new(
@@ -292,12 +284,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         drop(runtime);
         let result = sent.map_err(|error| {
             let code = match error {
-                RuntimeCommandError::NotRunning { .. }
-                | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
-                RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
-                RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
-                RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
+                AgentCommandError::NotRunning { .. } | AgentCommandError::Disconnected { .. } => {
+                    ErrorCode::NotRunning
+                }
+                AgentCommandError::Stopping { .. } => ErrorCode::Stopping,
+                AgentCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                AgentCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                AgentCommandError::InvalidCommand | AgentCommandError::Rejected { .. } => {
                     ErrorCode::InvalidInput
                 }
             };

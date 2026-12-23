@@ -1,3 +1,10 @@
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use octarium_api::{BackendError, ErrorCode};
+
 use super::*;
 
 #[test]
@@ -193,8 +200,6 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
 
 #[test]
 fn reader_sliding_window_pages_both_older_and_newer_commits() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use crate::{
         port::{GitService, PreparedGit},
         reader::{GitReader, LOG_WINDOW_MAX},
@@ -298,7 +303,7 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
             if reader.tick() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
         panic!("GitReader job timed out");
     };
@@ -377,8 +382,6 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
 
 #[test]
 fn reader_repaints_a_revisited_project_from_its_warm_reads() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use crate::{
         port::{GitService, PreparedGit},
         reader::{GitReader, GitScope},
@@ -393,8 +396,8 @@ fn reader_repaints_a_revisited_project_from_its_warm_reads() {
     impl WarmService {
         fn prepare(&self, operation: GitOperation) -> PreparedGit {
             let GitOperation::Graph(query) = operation else {
-                let error = octarium_api::BackendError::new(
-                    octarium_api::ErrorCode::Unsupported,
+                let error = BackendError::new(
+                    ErrorCode::Unsupported,
                     "the warm-reader fixture only answers graph reads",
                 );
                 return PreparedGit::new(Arc::new(|| {}), move || {
@@ -500,7 +503,7 @@ fn reader_repaints_a_revisited_project_from_its_warm_reads() {
             if reader.tick() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
         panic!("GitReader job timed out");
     };
@@ -553,8 +556,6 @@ fn reader_repaints_a_revisited_project_from_its_warm_reads() {
 
 #[test]
 fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_change() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use crate::{
         port::{GitService, PreparedGit},
         reader::{GitReader, GitScope},
@@ -639,8 +640,8 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
                         value: changes,
                     }))
                 }
-                _ => Err(octarium_api::BackendError::new(
-                    octarium_api::ErrorCode::Unsupported,
+                _ => Err(BackendError::new(
+                    ErrorCode::Unsupported,
                     "timeline fixture only answers timeline and commit reads",
                 )),
             };
@@ -695,7 +696,7 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
             if reader.tick() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
         panic!("GitReader job timed out");
     };
@@ -869,7 +870,7 @@ fn observed_controller_service_keeps_a_range_target_when_lane_service_differs() 
         if reader.tick() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(reader.view.target, Some(target));
 }

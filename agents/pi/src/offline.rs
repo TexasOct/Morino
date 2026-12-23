@@ -1,11 +1,19 @@
 //! Session-free SDK catalog boundary. Tests inject this reader at the controller.
-use std::{path::Path, sync::Arc};
+use std::{
+    ffi::OsStr,
+    path::Path,
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::pi::{
+use crate::{
+    assets::OFFLINE_SETTINGS,
     history::saved::RecordedSelection,
-    protocol::{AvailableModel, ModelIdentity, ThinkingLevel},
+    protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel},
 };
 
 #[derive(Clone, Debug, Deserialize)]
@@ -56,7 +64,7 @@ impl OfflineSettings {
         default: &OfflineDefault,
         recorded: Option<&RecordedSelection>,
         session: &str,
-    ) -> crate::pi::protocol::SelectionSnapshot {
+    ) -> SelectionSnapshot {
         let recorded_identity = Self::recorded_identity(capabilities, recorded);
         let identity = recorded_identity.or(default.model.as_ref());
         let model = models
@@ -66,7 +74,7 @@ impl OfflineSettings {
         let capability = model
             .as_ref()
             .and_then(|m| capabilities.iter().find(|c| c.model == m.identity()));
-        crate::pi::protocol::SelectionSnapshot {
+        SelectionSnapshot {
             session_id: session.to_owned(),
             model,
             thinking_level: recorded.and_then(|s| s.thinking.clone()).or_else(|| {
@@ -91,35 +99,28 @@ pub fn read_settings(workspace: &Path) -> Result<OfflineSettings, String> {
     serde_json::from_slice(&output).map_err(|e| format!("Invalid Pi SDK settings: {e}"))
 }
 
-pub(crate) fn normalize_saved(
-    path: &Path,
-    session: &str,
-) -> Result<Vec<serde_json::Value>, String> {
+pub(crate) fn normalize_saved(path: &Path, session: &str) -> Result<Vec<Value>, String> {
     let output = run_helper(
         path.parent().unwrap_or(Path::new(".")),
         &[
-            std::ffi::OsStr::new("--history"),
+            OsStr::new("--history"),
             path.as_os_str(),
-            std::ffi::OsStr::new(session),
+            OsStr::new(session),
         ],
     )?;
     #[derive(Deserialize)]
     struct Entries {
-        entries: Vec<serde_json::Value>,
+        entries: Vec<Value>,
     }
     serde_json::from_slice::<Entries>(&output)
         .map(|result| result.entries)
         .map_err(|e| e.to_string())
 }
 
-fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
+fn run_helper(workspace: &Path, arguments: &[&OsStr]) -> Result<Vec<u8>, String> {
     let mut command = crate::runtime::shared()?.helper_command();
     command
-        .args([
-            "--input-type=module",
-            "--eval",
-            crate::assets::OFFLINE_SETTINGS,
-        ])
+        .args(["--input-type=module", "--eval", OFFLINE_SETTINGS])
         .arg("--")
         .args(arguments)
         .current_dir(workspace);
@@ -127,7 +128,7 @@ fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8
 }
 
 /// Bounded one-shot Node execution shared by resolution and SDK reads.
-pub(crate) fn run_command(mut command: std::process::Command) -> Result<Vec<u8>, String> {
+pub(crate) fn run_command(mut command: Command) -> Result<Vec<u8>, String> {
     use std::{io::Read as _, process::Stdio};
     let mut child = command
         .stdin(Stdio::null())
@@ -147,13 +148,11 @@ pub(crate) fn run_command(mut command: std::process::Command) -> Result<Vec<u8>,
     };
     let out = read(Box::new(stdout));
     let err = read(Box::new(stderr));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(25);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10))
-            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             result => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -180,10 +179,12 @@ pub(crate) fn run_command(mut command: std::process::Command) -> Result<Vec<u8>,
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
 
     use super::OfflineSettings;
-    use crate::pi::{history::saved::RecordedSelection, protocol::ThinkingLevel};
+    use crate::{history::saved::RecordedSelection, protocol::ThinkingLevel};
 
     #[test]
     fn installed_sdk_discovery_regressions() {
@@ -220,7 +221,7 @@ mod tests {
         };
         let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
         let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut timed_out = false;
         loop {
             if child
@@ -230,12 +231,12 @@ mod tests {
             {
                 break;
             }
-            if std::time::Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 let _ = child.kill();
                 timed_out = true;
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         let status = child.wait().expect("could not collect Node tests");
         let stdout = stdout.join().expect("Node stdout reader failed");

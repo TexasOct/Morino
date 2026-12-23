@@ -9,19 +9,20 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use octarium_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentCapabilities, AgentCatalog, AgentCatalogError,
-    AgentEnvelope, AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest,
-    AgentProfile, AgentRegistration, AgentRuntimeHost, AgentStartError, AgentStartResult,
-    AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, CapturedHistory, ExtensionReply,
-    ModelCatalog, NativeSessionIdentity, NativeSessionRef, ObservationOrigin, Receipt,
-    SavedOpening, SavedSession, SessionIntent, observation::ObservationProducer,
+    AgentCommandError, AgentEnvelope, AgentEvent, AgentFactory, AgentIdentity, AgentKey,
+    AgentLaunchRequest, AgentProfile, AgentRegistration, AgentRegistry, AgentRuntimeHost,
+    AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, BoundedPoll,
+    BoundedPollBatch, CapturedHistory, ExtensionReply, ModelCatalog, NativeSessionIdentity,
+    NativeSessionRef, ObservationOrigin, Receipt, SavedOpening, SavedSession, SessionIntent,
+    observation::ObservationProducer,
 };
-use octarium_domain::SessionId;
-
 use octarium_agents::AgentDirectory;
+use octarium_domain::SessionId;
 
 use crate::test_support::{Fixture, fixture};
 
@@ -144,11 +145,7 @@ impl AgentRuntimeHost for ScriptedHost {
         ))
     }
 
-    fn send(
-        &mut self,
-        _: &SessionId,
-        _: SessionIntent,
-    ) -> Result<Receipt, octarium_agent_protocol::AgentCommandError> {
+    fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
     }
 
@@ -156,11 +153,11 @@ impl AgentRuntimeHost for ScriptedHost {
         &mut self,
         _: &SessionId,
         _: ExtensionReply,
-    ) -> Result<(), octarium_agent_protocol::AgentCommandError> {
+    ) -> Result<(), AgentCommandError> {
         Ok(())
     }
 
-    fn stop(&mut self, id: &SessionId, _: std::time::Duration) -> AgentStopOutcome {
+    fn stop(&mut self, id: &SessionId, _: Duration) -> AgentStopOutcome {
         AgentStopOutcome::NotRunning {
             session_id: id.clone(),
         }
@@ -296,8 +293,8 @@ impl AccountedPoll for ScriptedHost {
     }
 }
 
-fn registry(agents: Vec<FakeAgent>) -> octarium_agent_protocol::AgentRegistry {
-    let mut registry = octarium_agent_protocol::AgentRegistry::new();
+fn registry(agents: Vec<FakeAgent>) -> AgentRegistry {
+    let mut registry = AgentRegistry::new();
     for agent in agents {
         let agent = Arc::new(agent);
         registry

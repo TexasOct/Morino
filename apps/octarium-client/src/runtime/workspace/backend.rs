@@ -12,11 +12,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity};
+use octarium_api::{
+    ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity, snapshots::RegistrySnapshot,
+};
+use octarium_domain::workspace::ClientFormFactor;
+use octarium_ui_workspace::{snapshot::DaemonEndpointSummary, workspace::Members};
+use octarium_wire::surface::WireSurfaceSnapshot;
 
 use crate::{
+    LinkHealthSnapshot,
     daemon::{DaemonLink, DaemonTarget},
-    ipc::ClientControl,
+    ipc::{ClientControl, surface::SurfaceStream},
+    management::LocalProfile,
     runtime::failure::Failure,
 };
 
@@ -26,15 +33,25 @@ pub(in crate::runtime) enum MemberUpdate {
     Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
 }
 
+pub(in crate::runtime) enum SurfaceUpdate {
+    Unchanged,
+    Unavailable,
+    Snapshot(WireSurfaceSnapshot),
+}
+
 pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
-    members: Option<octarium_ui_workspace::workspace::Members>,
-    next_members: Option<std::time::Instant>,
+    members: Option<Members>,
+    next_members: Option<Instant>,
+    surface: Option<SurfaceStream>,
+    next_surface: Option<Instant>,
+    surface_supported: bool,
+    form_factor: ClientFormFactor,
 }
 
 impl BackendOwner {
-    pub(crate) fn new(profile: crate::management::LocalProfile, client_directory: PathBuf) -> Self {
+    pub(crate) fn new(profile: LocalProfile, client_directory: PathBuf) -> Self {
         Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
 
@@ -52,6 +69,10 @@ impl BackendOwner {
             client_directory,
             members: None,
             next_members: None,
+            surface: None,
+            next_surface: None,
+            surface_supported: false,
+            form_factor: crate::ipc::surface::client_form_factor(),
         }
     }
 
@@ -63,6 +84,9 @@ impl BackendOwner {
     pub(crate) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
+        self.surface = None;
+        self.next_surface = None;
+        self.surface_supported = false;
         self.link.disconnect();
     }
 
@@ -77,20 +101,24 @@ impl BackendOwner {
     pub(in crate::runtime) fn read_initial_registry(
         &mut self,
         service: &ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, Failure> {
+    ) -> Result<RegistrySnapshot, Failure> {
         let registry = self
             .link
             .control()?
             .registry_snapshot_at(service)
             .map_err(Failure::from)?;
-        self.next_members = Some(std::time::Instant::now());
+        self.next_members = Some(Instant::now());
+        self.surface_supported = self.link.control().ok().is_some_and(|control| {
+            crate::ipc::surface::daemon_supports_surface_sync(control.bootstrap())
+        });
+        if self.surface_supported {
+            self.next_surface = Some(Instant::now());
+        }
         Ok(registry)
     }
 
     #[cfg(feature = "service-tests")]
-    pub(in crate::runtime) fn connect(
-        &mut self,
-    ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
+    pub(in crate::runtime) fn connect(&mut self) -> Result<(RegistrySnapshot, ServiceId), Failure> {
         let service = self.connect_link()?;
         let registry = self
             .read_initial_registry(&service)
@@ -103,10 +131,10 @@ impl BackendOwner {
         &mut self,
         service: Option<&ServiceId>,
     ) -> MemberUpdate {
-        let Some(lane) = service
-            .and(self.link.control().ok())
-            .map(ClientControl::client)
-            .filter(|lane| lane.closed_reason().is_none())
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
         else {
             self.members = None;
             return MemberUpdate::Unavailable;
@@ -122,9 +150,7 @@ impl BackendOwner {
                 }
             };
         }
-        if let Some(service) = service
-            && self.next_members.is_some_and(|next| next <= Instant::now())
-        {
+        if self.next_members.is_some_and(|next| next <= Instant::now()) {
             self.next_members = None;
             self.members = lane.register_members(service).ok();
             if self.members.is_none() {
@@ -132,6 +158,49 @@ impl BackendOwner {
             }
         }
         MemberUpdate::Unchanged
+    }
+
+    pub(in crate::runtime) fn supports_surface_sync(&self) -> bool {
+        self.surface_supported
+    }
+
+    /// Poll this owner's `observe.surface` stream on its original control lane.
+    pub(in crate::runtime) fn poll_surface(
+        &mut self,
+        service: Option<&ServiceId>,
+    ) -> SurfaceUpdate {
+        if !self.surface_supported {
+            self.surface = None;
+            self.next_surface = None;
+            return SurfaceUpdate::Unavailable;
+        }
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
+        else {
+            self.surface = None;
+            return SurfaceUpdate::Unavailable;
+        };
+        if let Some(stream) = &mut self.surface {
+            return match stream.poll() {
+                Ok(None) => SurfaceUpdate::Unchanged,
+                Ok(Some(snapshot)) => SurfaceUpdate::Snapshot(snapshot),
+                Err(()) => {
+                    self.surface = None;
+                    self.next_surface = Some(Instant::now() + Duration::from_secs(1));
+                    SurfaceUpdate::Unavailable
+                }
+            };
+        }
+        if self.next_surface.is_some_and(|next| next <= Instant::now()) {
+            self.next_surface = None;
+            self.surface = lane.register_surface(service, self.form_factor).ok();
+            if self.surface.is_none() {
+                self.next_surface = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
+        SurfaceUpdate::Unchanged
     }
 
     pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {
@@ -150,14 +219,16 @@ impl BackendOwner {
         self.link.supports_host_pairing()
     }
 
-    pub(in crate::runtime) fn endpoint_summary(
-        &self,
-    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+    pub(in crate::runtime) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         self.link.endpoint_summary()
     }
 
-    pub(in crate::runtime) fn link_health(&self) -> Option<crate::LinkHealthSnapshot> {
+    pub(in crate::runtime) fn link_health(&self) -> Option<LinkHealthSnapshot> {
         self.link.link_health()
+    }
+
+    pub(in crate::runtime) fn probe_wake_now(&self) {
+        self.link.probe_wake_now();
     }
 
     pub(in crate::runtime) fn server_hostname(&self) -> Option<Option<String>> {
@@ -173,9 +244,7 @@ impl BackendOwner {
 /// `Failure` into a plain detail string so nothing private leaks into the seam.
 #[cfg(feature = "service-tests")]
 impl BackendOwner {
-    pub(crate) fn service_connect(
-        &mut self,
-    ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), String> {
+    pub(crate) fn service_connect(&mut self) -> Result<(RegistrySnapshot, ServiceId), String> {
         self.connect().map_err(|error| error.detail)
     }
 
@@ -186,7 +255,7 @@ impl BackendOwner {
     pub(crate) fn service_read_initial_registry(
         &mut self,
         service: &ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, String> {
+    ) -> Result<RegistrySnapshot, String> {
         self.read_initial_registry(service)
             .map_err(|error| error.detail)
     }

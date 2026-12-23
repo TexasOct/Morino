@@ -5,12 +5,18 @@
 //! whole; the client then falls back to its default layout. There is no
 //! migration path by design.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{
     frame::{
         stage::{StageId, StageState},
-        state::{FrameState, LeafId, PaneState, SplitAxis, TilingNode},
+        state::{DrawerState, FrameState, LeafId, PaneState, SplitAxis, TilingNode},
     },
     plugin::ResourceKey,
 };
@@ -23,7 +29,7 @@ pub const MAX_PERSISTED_LABEL_BYTES: usize = 2048;
 
 /// One resource in the document; `kind` is resolved to `&'static str` from
 /// the registry when the document is read.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedResource {
     pub kind: String,
     pub key: String,
@@ -53,7 +59,7 @@ impl From<&ResourceKey> for PersistedResource {
 }
 
 /// Serialized tiling tree.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TilingSnapshot {
     Leaf {
         leaf_id: LeafId,
@@ -107,7 +113,7 @@ impl TilingSnapshot {
 }
 
 /// One leaf's persisted tabs.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneSnapshot {
     pub leaf_id: LeafId,
     pub items: Vec<PersistedResource>,
@@ -115,15 +121,16 @@ pub struct PaneSnapshot {
 }
 
 /// The drawer's persisted state.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DrawerSnapshot {
     pub active_id: Option<String>,
+    /// Only desktop drawers persist their open state.
     pub visible: bool,
     pub width: Option<f32>,
 }
 
 /// One serialized stage (a standalone tab or split group).
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StageSnapshot {
     pub stage_id: StageId,
     pub tiling: TilingSnapshot,
@@ -134,7 +141,7 @@ pub struct StageSnapshot {
 }
 
 /// The whole frame layout.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrameLayoutDocument {
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,13 +150,12 @@ pub struct FrameLayoutDocument {
     pub panes: Vec<PaneSnapshot>,
     pub active_leaf: Option<LeafId>,
     pub drawer: DrawerSnapshot,
-    /// The kernel's maximized leaf; older V2 documents default to `None`.
+    /// The kernel's maximized leaf.
     #[serde(default)]
     pub maximized_leaf: Option<LeafId>,
-    /// Ordered top-level workspace stages; older V2 documents leave this empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Ordered top-level workspace stages.
     pub stages: Vec<StageSnapshot>,
-    /// Active top-level stage id; older V2 documents default to `None`.
+    /// Active top-level stage id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_stage: Option<StageId>,
 }
@@ -164,8 +170,8 @@ pub enum PersistError {
     InvalidDocument(&'static str),
 }
 
-impl std::fmt::Display for PersistError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for PersistError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsupportedVersion(version) => {
                 write!(formatter, "unsupported layout schema: {version}")
@@ -178,7 +184,7 @@ impl std::fmt::Display for PersistError {
     }
 }
 
-impl std::error::Error for PersistError {}
+impl Error for PersistError {}
 
 impl FrameLayoutDocument {
     fn capture_panes(frame: &FrameState, panes: &BTreeMap<LeafId, PaneState>) -> Vec<PaneSnapshot> {
@@ -198,20 +204,12 @@ impl FrameLayoutDocument {
                         persisted
                     })
                     .collect();
-                let selected = pane
-                    .selected
-                    .as_ref()
-                    .filter(|selected| {
-                        items
-                            .iter()
-                            .any(|item| item.kind == selected.kind && item.key == selected.key)
-                    })
-                    .and_then(|selected| {
-                        items
-                            .iter()
-                            .find(|item| item.kind == selected.kind && item.key == selected.key)
-                            .cloned()
-                    });
+                let selected = pane.selected.as_ref().and_then(|selected| {
+                    items
+                        .iter()
+                        .find(|item| item.kind == selected.kind && item.key == selected.key)
+                        .cloned()
+                });
                 PaneSnapshot {
                     leaf_id: *leaf,
                     items,
@@ -247,7 +245,9 @@ impl FrameLayoutDocument {
                     .active
                     .or(frame.drawer().last_active)
                     .map(str::to_owned),
-                visible: frame.drawer().is_visible(),
+                visible: frame
+                    .desktop_drawer_visible
+                    .unwrap_or_else(|| frame.drawer().is_visible()),
                 width: frame.drawer().width,
             },
             maximized_leaf: frame.maximized_leaf(),
@@ -266,12 +266,17 @@ impl FrameLayoutDocument {
         maximized_leaf: Option<LeafId>,
         seen_leaves: &mut BTreeSet<LeafId>,
         labels: &mut BTreeMap<ResourceKey, String>,
-    ) -> Result<(StageState, Vec<(LeafId, Vec<ResourceKey>, Option<ResourceKey>)>, Vec<LeafId>), PersistError> {
+    ) -> Result<
+        (
+            StageState,
+            Vec<(LeafId, Vec<ResourceKey>, Option<ResourceKey>)>,
+            Vec<LeafId>,
+        ),
+        PersistError,
+    > {
         let tiling = tiling_snapshot.to_node();
         let leaves = tiling.leaves();
-        if leaves.is_empty()
-            || leaves.len() != leaves.iter().collect::<BTreeSet<_>>().len()
-        {
+        if leaves.is_empty() || leaves.len() != leaves.iter().collect::<BTreeSet<_>>().len() {
             return Err(PersistError::InvalidTiling);
         }
         for leaf in &leaves {
@@ -344,8 +349,8 @@ impl FrameLayoutDocument {
         let active_leaf = active_leaf
             .filter(|leaf| panes.contains_key(leaf))
             .unwrap_or(leaves[0]);
-        let maximized_leaf = maximized_leaf
-            .filter(|leaf| panes.contains_key(leaf) && leaves.len() > 1);
+        let maximized_leaf =
+            maximized_leaf.filter(|leaf| panes.contains_key(leaf) && leaves.len() > 1);
 
         Ok((
             StageState {
@@ -387,64 +392,27 @@ impl FrameLayoutDocument {
         let mut all_emptied_leaves = Vec::new();
 
         if document.stages.is_empty() {
+            return Err(PersistError::InvalidDocument("missing stages"));
+        }
+        let mut seen_stages = BTreeSet::new();
+        for stage_snap in &document.stages {
+            if !seen_stages.insert(stage_snap.stage_id) {
+                return Err(PersistError::InvalidDocument("duplicate stage id"));
+            }
             let (stage, resolved, emptied) = Self::resolve_stage(
                 frame,
                 target_scope.as_deref(),
-                0,
-                &document.tiling,
-                &document.panes,
-                document.active_leaf,
-                document.maximized_leaf,
+                stage_snap.stage_id,
+                &stage_snap.tiling,
+                &stage_snap.panes,
+                stage_snap.active_leaf,
+                stage_snap.maximized_leaf,
                 &mut seen_leaves,
                 &mut labels,
             )?;
             stages.push(stage);
-            let mut next_stage_id: StageId = 1;
-            let mut next_leaf_id: LeafId =
-                seen_leaves.iter().copied().max().unwrap_or(0) + 1;
-            for (leaf, mut items, selected) in resolved {
-                if items.len() <= 1 {
-                    all_resolved.push((leaf, items, selected));
-                    continue;
-                }
-                let primary = selected
-                    .clone()
-                    .filter(|sel| items.contains(sel))
-                    .unwrap_or_else(|| items[0].clone());
-                let extras: Vec<ResourceKey> =
-                    items.drain(..).filter(|item| *item != primary).collect();
-                all_resolved.push((leaf, vec![primary.clone()], Some(primary)));
-                for extra in extras {
-                    let stage_id = next_stage_id;
-                    next_stage_id += 1;
-                    let fresh_leaf = next_leaf_id;
-                    next_leaf_id += 1;
-                    stages.push(StageState::single(stage_id, fresh_leaf));
-                    all_resolved.push((fresh_leaf, vec![extra.clone()], Some(extra)));
-                }
-            }
+            all_resolved.extend(resolved);
             all_emptied_leaves.extend(emptied);
-        } else {
-            let mut seen_stages = BTreeSet::new();
-            for stage_snap in &document.stages {
-                if !seen_stages.insert(stage_snap.stage_id) {
-                    return Err(PersistError::InvalidDocument("duplicate stage id"));
-                }
-                let (stage, resolved, emptied) = Self::resolve_stage(
-                    frame,
-                    target_scope.as_deref(),
-                    stage_snap.stage_id,
-                    &stage_snap.tiling,
-                    &stage_snap.panes,
-                    stage_snap.active_leaf,
-                    stage_snap.maximized_leaf,
-                    &mut seen_leaves,
-                    &mut labels,
-                )?;
-                stages.push(stage);
-                all_resolved.extend(resolved);
-                all_emptied_leaves.extend(emptied);
-            }
         }
 
         let active_stage = document
@@ -462,8 +430,14 @@ impl FrameLayoutDocument {
                 .active_id
                 .as_deref()
                 .and_then(|id| frame.registry().drawer_static_id(id));
-            match (document.drawer.visible, active) {
-                (true, Some(id)) => crate::frame::state::DrawerState {
+            let visible = if let Some(desktop) = &mut frame.desktop_drawer_visible {
+                *desktop = document.drawer.visible && active.is_some();
+                false
+            } else {
+                document.drawer.visible
+            };
+            match (visible, active) {
+                (true, Some(id)) => DrawerState {
                     active: Some(id),
                     last_active: Some(id),
                     docked_open: true,
@@ -473,10 +447,10 @@ impl FrameLayoutDocument {
                     reveal: 1.0,
                     close_seq: 0,
                 },
-                _ => crate::frame::state::DrawerState {
+                _ => DrawerState {
                     last_active: active,
                     width: sanitized_drawer_width,
-                    ..crate::frame::state::DrawerState::default()
+                    ..DrawerState::default()
                 },
             }
         };

@@ -2,7 +2,10 @@
 use octarium_domain::session::conversation::ConversationDrafts;
 
 use crate::{
-    commands::QueueRecoveryKey, error::BackendError, identity::SessionKey, requests::RequestHandle,
+    commands::QueueRecoveryKey,
+    error::{BackendError, ErrorCode},
+    identity::SessionKey,
+    requests::RequestHandle,
 };
 
 /// One atomic draft document. Import receipts survive clearing/sending payloads.
@@ -66,7 +69,7 @@ pub trait SessionDraftPersistence: Send + Sync {
     ) -> Result<RequestHandle<SessionDraft>, BackendError> {
         if !document.receipt_imported().is_empty() || !document.claimed_imported().is_empty() {
             return Err(BackendError::new(
-                crate::error::ErrorCode::Unsupported,
+                ErrorCode::Unsupported,
                 "draft persistence does not support queue receipt imports",
             ));
         }

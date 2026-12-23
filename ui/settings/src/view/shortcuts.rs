@@ -1,271 +1,512 @@
-//! Live keyboard shortcuts and per-command preference edits.
+//! Live keyboard shortcuts with direct click-to-record and inline conflict resolution.
 use std::cell::Cell;
 
 use nsh_core::{
     keyboard::{KeyCapture, KeyEvent},
     keymap::Keystroke,
-    overlay::Align,
     prelude::*,
 };
 use octarium_domain::settings::shortcuts::{
     Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
 };
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
-    dialog::{self, DialogAction},
-    menu::reactive_menu_item,
-};
-use octarium_ui_kit::{
-    occlusion,
-    style::{self, ColorRole, ModernStyled, dimension, space},
+    style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
-use super::{copy::Copy as CopyHandle, panel::SettingsPanel};
+use super::{copy::Copy, panel::SettingsPanel};
+use crate::style::typography::SETTINGS_ROW;
 
-fn caption(action: Shortcut) -> T {
+fn caption(action: Shortcut) -> MessageId {
     match action {
-        Shortcut::ComposerSend => T::SettingsShortcutSend,
-        Shortcut::ToggleSidebar => T::SettingsShortcutSidebar,
-        Shortcut::ToggleInspector => T::SettingsShortcutInspector,
-        Shortcut::OpenSettings => T::SettingsShortcutOpenSettings,
-        Shortcut::SaveActiveFile => T::SettingsShortcutSaveFile,
+        Shortcut::ComposerSend => MessageId::SettingsShortcutSend,
+        Shortcut::ToggleSidebar => MessageId::SettingsShortcutSidebar,
+        Shortcut::ToggleInspector => MessageId::SettingsShortcutInspector,
+        Shortcut::OpenSettings => MessageId::SettingsShortcutOpenSettings,
+        Shortcut::SaveActiveFile => MessageId::SettingsShortcutSaveFile,
         _ => unreachable!("only editable shortcuts are shown"),
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConflictState {
+    source: Shortcut,
+    other: Shortcut,
+    stroke: String,
+}
+
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
+    let active_recording = signal(None::<Shortcut>);
+    let conflict = signal(None::<ConflictState>);
     view().flex_col().children(
         Shortcut::EDITABLE
             .iter()
             .enumerate()
-            .map(|(index, &action)| row(panel.clone(), action, index != 0)),
+            .map(|(index, &action)| row(panel.clone(), action, index, active_recording, conflict)),
     )
 }
 
-fn row(panel: SettingsPanel, action: Shortcut, divided: bool) -> impl IntoElement {
+fn row(
+    panel: SettingsPanel,
+    action: Shortcut,
+    index: usize,
+    active_recording: Signal<Option<Shortcut>>,
+    conflict: Signal<Option<ConflictState>>,
+) -> impl IntoElement {
     let copy = panel.copy;
     let keys = panel.shortcuts();
     let blocked = panel.interaction_blocked();
     let platform = Platform::current();
-    let recording = signal(false);
     let error = signal(None::<ShortcutError>);
     let trigger = element_ref();
-    let unbind = panel.clone();
-    let reset = panel.clone();
+    let capture_ref = element_ref();
+    let is_recording = computed(move || active_recording.get() == Some(action));
+    let is_overridden = computed(move || keys.get().override_for(action).is_some());
+    let is_conflict_target = computed(move || {
+        conflict
+            .get()
+            .is_some_and(|state| state.other == action && state.source != action)
+    });
+    let row_conflict = computed(move || {
+        conflict
+            .get()
+            .filter(|state| state.source == action && is_recording.get())
+    });
+
+    let reset_panel = panel.clone();
+    let record_panel = panel.clone();
+    let clear_panel = panel.clone();
+    let replace_panel = panel.clone();
+
+    let stop_recording = move || {
+        style::animate_disclosure();
+        active_recording.set(None);
+        conflict.set(None);
+        error.set(None);
+        trigger.focus();
+    };
+
     view()
         .flex_col()
         .gap(px(space::XS))
         .py(px(space::SM))
-        .style_when(move || divided, |s| s.border_t(px(dimension::BORDER)))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .px(px(space::XS))
+        .mx(px(-space::XS))
+        .rounded(px(shape::CONTROL))
+        .style_when(
+            move || is_conflict_target.get(),
+            |s| s.bg(style::color(ColorRole::DangerWash)),
+        )
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(space::SM))
                 .child(
-                    text(move || copy.text(caption(action)))
+                    view()
+                        .flex_row()
+                        .items_center()
                         .flex_1()
                         .min_w(px(0.0))
-                        .modern_type(style::typography::SETTINGS_ROW)
-                        .text_color(style::color(ColorRole::Text)),
+                        .gap(px(6.0))
+                        .child(
+                            text(move || copy.text(caption(action)))
+                                .modern_type(SETTINGS_ROW)
+                                .text_color(style::color(ColorRole::Text))
+                                .truncate(),
+                        )
+                        .child(
+                            view()
+                                .w(px(5.0))
+                                .h(px(5.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(style::color(ColorRole::Accent))
+                                .style_when(
+                                    move || !is_overridden.get() || is_recording.get(),
+                                    |s| s.hidden(),
+                                )
+                                .accessibility_elements_hidden(true),
+                        ),
                 )
-                .child(dynamic(move || {
-                    key_hint(copy, keys.get().hint(action, platform))
-                }))
-                .child(
-                    occlusion::menu()
-                        .placement(Placement::Bottom)
-                        .align(Align::End)
-                        .offset(Points(space::XS))
-                        .popup_style(|s| s.modern_menu_card())
-                        .trigger(
-                            icon_button(ButtonTone::Ghost, ButtonSize::Dense, "ellipsis")
-                                .element_ref(&trigger)
-                                .accessibility_label(move || {
-                                    Some(
-                                        copy.format(
-                                            T::SettingsShortcutOptions,
-                                            &[("action", copy.text(caption(action)))],
+                .child(when(
+                    move || !is_recording.get(),
+                    move || {
+                        let reset_panel = reset_panel.clone();
+                        let hint_text = move || keys.get().hint(action, platform);
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .child(
+                                icon_button(ButtonTone::Ghost, ButtonSize::Dense, "undo-2")
+                                    .flex_none()
+                                    .style_when(move || !is_overridden.get(), |s| s.hidden())
+                                    .accessibility_label(move || {
+                                        Some(
+                                            format!(
+                                                "{} — {}",
+                                                copy.text(caption(action)),
+                                                copy.text(MessageId::SettingsShortcutReset)
+                                            )
+                                            .into(),
                                         )
-                                        .into(),
+                                    })
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .disabled(move || blocked.get())
+                                    .on_press(move || {
+                                        if blocked.get() {
+                                            return;
+                                        }
+                                        let patch = [(action, None)].into();
+                                        match validate_patch(keys.get_untracked(), platform, &patch)
+                                        {
+                                            Ok(()) => {
+                                                style::animate_disclosure();
+                                                reset_panel.choose_shortcuts(patch);
+                                                error.set(None);
+                                            }
+                                            Err(reason) => error.set(Some(reason)),
+                                        }
+                                    }),
+                            )
+                            .child(
+                                nsh_base::button()
+                                    .element_ref(&trigger)
+                                    .test_id(&format!("shortcut-pill-{index}"))
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .min_h(px(28.0))
+                                    .px(px(space::XS))
+                                    .rounded(px(shape::CONTROL))
+                                    .hover(|s| s.bg(style::wash_surface()))
+                                    .focus_visible(|s| s.bg(style::focus_surface()))
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .disabled(move || blocked.get())
+                                    .accessibility_label(move || {
+                                        let value = hint_text().unwrap_or_else(|| {
+                                            copy.text(MessageId::SettingsShortcutUnbound)
+                                        });
+                                        Some(
+                                            format!("{}: {value}", copy.text(caption(action)))
+                                                .into(),
+                                        )
+                                    })
+                                    .on_press(move || {
+                                        if blocked.get() {
+                                            return;
+                                        }
+                                        style::animate_disclosure();
+                                        conflict.set(None);
+                                        error.set(None);
+                                        active_recording.set(Some(action));
+                                    })
+                                    .child(dynamic(move || key_hint(copy, hint_text()))),
+                            )
+                    },
+                ))
+                .child(when(
+                    move || is_recording.get(),
+                    move || {
+                        let focused = Cell::new(false);
+                        let record_panel = record_panel.clone();
+                        let clear_panel = clear_panel.clone();
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(space::XS))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_h(px(30.0))
+                                    .px(px(space::SM))
+                                    .rounded(px(shape::CONTROL))
+                                    .bg(move || {
+                                        if row_conflict.get().is_some() || error.get().is_some() {
+                                            style::color(ColorRole::DangerWash)
+                                        } else {
+                                            style::selection_surface()
+                                        }
+                                    })
+                                    .test_id("settings-shortcut-capture")
+                                    .focusable(true)
+                                    .element_ref(&capture_ref)
+                                    .label(move || {
+                                        SharedString::from(
+                                            copy.text(MessageId::SettingsShortcutPressKeys),
+                                        )
+                                    })
+                                    .capture_keys(recording_keys(platform))
+                                    .on_layout(move |_: &Bounds<Points>| {
+                                        if !focused.replace(true) {
+                                            capture_ref.focus();
+                                        }
+                                    })
+                                    .on_key_down(move |event: &KeyEvent| {
+                                        let key_name = event.key.as_ref();
+                                        if key_name == "Escape" {
+                                            stop_recording();
+                                            return;
+                                        }
+                                        if matches!(key_name, "Backspace" | "Delete")
+                                            && !event.modifiers.cmd
+                                            && !event.modifiers.ctrl
+                                            && !event.modifiers.alt
+                                            && !event.modifiers.shift
+                                        {
+                                            record_panel.choose_shortcuts(
+                                                [(action, Some(ShortcutOverride::Unbound))].into(),
+                                            );
+                                            stop_recording();
+                                            return;
+                                        }
+                                        let Some(chord) = recorded_chord(event, platform) else {
+                                            return;
+                                        };
+                                        match chord {
+                                            Err(reason) => {
+                                                style::animate_disclosure();
+                                                conflict.set(None);
+                                                error.set(Some(reason));
+                                            }
+                                            Ok(stroke) => {
+                                                let patch = binding_patch(action, stroke.clone());
+                                                match validate_patch(
+                                                    keys.get_untracked(),
+                                                    platform,
+                                                    &patch,
+                                                ) {
+                                                    Ok(()) => {
+                                                        record_panel.choose_shortcuts(patch);
+                                                        stop_recording();
+                                                    }
+                                                    Err(ShortcutError::Conflict(other)) => {
+                                                        style::animate_disclosure();
+                                                        error.set(None);
+                                                        conflict.set(Some(ConflictState {
+                                                            source: action,
+                                                            other,
+                                                            stroke,
+                                                        }));
+                                                    }
+                                                    Err(reason) => {
+                                                        style::animate_disclosure();
+                                                        conflict.set(None);
+                                                        error.set(Some(reason));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    })
+                                    .child(
+                                        view()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(move || {
+                                                if row_conflict.get().is_some()
+                                                    || error.get().is_some()
+                                                {
+                                                    style::color(ColorRole::Danger)
+                                                } else {
+                                                    style::color(ColorRole::Accent)
+                                                }
+                                            })
+                                            .style_when(
+                                                move || {
+                                                    row_conflict.get().is_none()
+                                                        && style::animations_active()
+                                                },
+                                                |s| s.animate_pulse(),
+                                            )
+                                            .accessibility_elements_hidden(true),
                                     )
+                                    .child(dynamic(move || {
+                                        if let Some(state) = row_conflict.get() {
+                                            let mut preview = ShortcutPreferences::default();
+                                            preview.apply(&binding_patch(action, state.stroke));
+                                            key_hint(copy, preview.hint(action, platform))
+                                        } else {
+                                            text(move || {
+                                                copy.text(MessageId::SettingsShortcutPressKeys)
+                                            })
+                                            .modern_type(typography::SETTINGS_NOTE)
+                                            .font_weight(weight::EMPHASIS)
+                                            .text_color(style::color(ColorRole::Accent))
+                                            .into_element()
+                                        }
+                                    })),
+                            )
+                            .child(
+                                labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "close")
+                                    .accessibility_label(move || {
+                                        Some(copy.text(MessageId::SettingsShortcutClear).into())
+                                    })
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .disabled(move || blocked.get())
+                                    .on_press(move || {
+                                        if blocked.get() {
+                                            return;
+                                        }
+                                        clear_panel.choose_shortcuts(
+                                            [(action, Some(ShortcutOverride::Unbound))].into(),
+                                        );
+                                        stop_recording();
+                                    })
+                                    .child(text(move || {
+                                        copy.text(MessageId::SettingsShortcutClear)
+                                    })),
+                            )
+                            .child(
+                                labeled_button(
+                                    ButtonTone::Secondary,
+                                    ButtonSize::Compact,
+                                    "undo-2",
+                                )
+                                .accessibility_label(move || {
+                                    Some(copy.text(MessageId::SettingsShortcutCancel).into())
                                 })
                                 .disabled_style(|s| s.opacity(1.0))
-                                .disabled(move || blocked.get()),
-                        )
-                        .child(
-                            reactive_menu_item(Some("pencil"), move || {
-                                copy.text(T::SettingsShortcutRebind)
-                            })
-                            .on_select(move || {
-                                error.set(None);
-                                recording.set(true);
-                            }),
-                        )
-                        .child(
-                            reactive_menu_item(Some("close"), move || {
-                                copy.text(T::SettingsShortcutUnbind)
-                            })
-                            .disabled(move || keys.get().stroke(action, platform).is_none())
-                            .on_select(move || {
-                                unbind.choose_shortcuts(
-                                    [(action, Some(ShortcutOverride::Unbound))].into(),
-                                );
-                                error.set(None);
-                            }),
-                        )
-                        .child(
-                            reactive_menu_item(Some("undo-2"), move || {
-                                copy.text(T::SettingsShortcutReset)
-                            })
-                            .disabled(move || keys.get().override_for(action).is_none())
-                            .on_select(move || {
-                                let patch = [(action, None)].into();
-                                match validate_patch(keys.get_untracked(), platform, &patch) {
-                                    Ok(()) => {
-                                        reset.choose_shortcuts(patch);
-                                        error.set(None);
+                                .disabled(move || blocked.get())
+                                .on_press(move || {
+                                    if !blocked.get() {
+                                        stop_recording();
                                     }
-                                    Err(reason) => error.set(Some(reason)),
-                                }
-                            }),
-                        ),
-                ),
+                                })
+                                .child(text(move || copy.text(MessageId::SettingsShortcutCancel))),
+                            )
+                    },
+                )),
         )
+        .child(when(
+            move || is_recording.get() && row_conflict.get().is_none() && error.get().is_none(),
+            move || {
+                text(move || copy.text(MessageId::SettingsShortcutHint))
+                    .modern_type(typography::SETTINGS_NOTE)
+                    .text_color(style::color(ColorRole::Quiet))
+                    .text_right()
+            },
+        ))
         .child(error_label(copy, error))
         .child(when(
-            move || recording.get(),
+            move || row_conflict.get().is_some(),
             move || {
-                recorder(panel.clone(), action, move || {
-                    recording.set(false);
-                    trigger.focus();
-                })
+                let replace_panel = replace_panel.clone();
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(space::SM))
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .rounded(px(shape::CONTROL))
+                    .bg(style::color(ColorRole::DangerWash))
+                    .test_id("settings-shortcut-conflict-banner")
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap(px(6.0))
+                            .child(
+                                style::icon("triangle-alert")
+                                    .w(px(13.0))
+                                    .h(px(13.0))
+                                    .flex_none()
+                                    .text_color(style::color(ColorRole::Danger)),
+                            )
+                            .child(
+                                text(move || {
+                                    row_conflict.get().map_or_else(String::new, |state| {
+                                        copy.format(
+                                            MessageId::SettingsShortcutConflict,
+                                            &[("action", copy.text(caption(state.other)))],
+                                        )
+                                    })
+                                })
+                                .modern_type(typography::SETTINGS_NOTE)
+                                .text_color(style::color(ColorRole::Danger))
+                                .flex_1()
+                                .min_w(px(0.0)),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .child(
+                                labeled_button(ButtonTone::Primary, ButtonSize::Compact, "check")
+                                    .test_id("settings-shortcut-replace")
+                                    .accessibility_label(move || {
+                                        Some(copy.text(MessageId::SettingsShortcutReplace).into())
+                                    })
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .disabled(move || blocked.get())
+                                    .on_press(move || {
+                                        if blocked.get() {
+                                            return;
+                                        }
+                                        let Some(state) = row_conflict.get_untracked() else {
+                                            return;
+                                        };
+                                        let patch: ShortcutPatch = [
+                                            (state.other, Some(ShortcutOverride::Unbound)),
+                                            (action, Some(ShortcutOverride::Bound(state.stroke))),
+                                        ]
+                                        .into();
+                                        match validate_patch(keys.get_untracked(), platform, &patch)
+                                        {
+                                            Ok(()) => {
+                                                replace_panel.choose_shortcuts(patch);
+                                                stop_recording();
+                                            }
+                                            Err(reason) => error.set(Some(reason)),
+                                        }
+                                    })
+                                    .child(text(move || {
+                                        copy.text(MessageId::SettingsShortcutReplace)
+                                    })),
+                            )
+                            .child(
+                                labeled_button(
+                                    ButtonTone::Secondary,
+                                    ButtonSize::Compact,
+                                    "refresh-cw",
+                                )
+                                .accessibility_label(move || {
+                                    Some(copy.text(MessageId::SettingsShortcutRecordAgain).into())
+                                })
+                                .disabled_style(|s| s.opacity(1.0))
+                                .disabled(move || blocked.get())
+                                .on_press(move || {
+                                    if !blocked.get() {
+                                        conflict.set(None);
+                                        error.set(None);
+                                        capture_ref.focus();
+                                    }
+                                })
+                                .child(text(move || {
+                                    copy.text(MessageId::SettingsShortcutRecordAgain)
+                                })),
+                            ),
+                    )
             },
         ))
 }
 
-fn recorder(
-    panel: SettingsPanel,
-    action: Shortcut,
-    close: impl Fn() + Clone + 'static,
-) -> impl IntoElement {
-    occlusion::modal();
-    let copy = panel.copy;
-    let keys = panel.shortcuts();
-    let draft = signal(None::<String>);
-    let error = signal(None::<ShortcutError>);
-    let field = element_ref();
-    let focused = Cell::new(false);
-    let platform = Platform::current();
-    let title = move || {
-        copy.format(
-            T::SettingsShortcutRecordingTitle,
-            &[("action", copy.text(caption(action)))],
-        )
-    };
-    let cancel = close.clone();
-    let dismiss = close.clone();
-    let cancel_button = close.clone();
-    nsh_base::dialog()
-        .test_id("settings-shortcut-recorder")
-        .label(title)
-        .close_on_escape(true)
-        .close_on_backdrop_press(true)
-        .close_on_swipe(false)
-        .on_cancel(cancel)
-        .on_close(dismiss)
-        .child(
-            dialog::card(dimension::SETTINGS_SHORTCUT_DIALOG_WIDTH)
-                .gap(px(space::MD))
-                .p(px(space::MD))
-                .child(dialog::heading("keyboard", title))
-                .child(
-                    view()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .min_h(px(ButtonSize::Default.height()))
-                        .p(px(space::SM))
-                        .rounded(px(style::shape::CONTROL))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
-                        .focus(|s| s.border_color(style::focus_border()))
-                        .bg(style::color(ColorRole::Inset))
-                        .test_id("settings-shortcut-capture")
-                        .focusable(true)
-                        .element_ref(&field)
-                        .label(move || SharedString::from(copy.text(T::SettingsShortcutFormat)))
-                        .capture_keys(recording_keys(platform))
-                        .on_layout(move |_: &Bounds<Points>| {
-                            if !focused.replace(true) {
-                                field.focus();
-                            }
-                        })
-                        .on_key_down(move |event: &KeyEvent| {
-                            let Some(chord) = recorded_chord(event, platform) else {
-                                return;
-                            };
-                            let validation =
-                                chord.as_ref().map_err(|reason| *reason).and_then(|stroke| {
-                                    validate_patch(
-                                        keys.get_untracked(),
-                                        platform,
-                                        &binding_patch(action, stroke.clone()),
-                                    )
-                                });
-                            error.set(validation.err());
-                            draft.set(chord.ok());
-                        })
-                        .child(dynamic(move || {
-                            if let Some(stroke) = draft.get() {
-                                let mut preview = ShortcutPreferences::default();
-                                preview.apply(&binding_patch(action, stroke));
-                                key_hint(copy, preview.hint(action, platform))
-                            } else {
-                                text(move || copy.text(T::SettingsShortcutFormat))
-                                    .modern_type(style::typography::SETTINGS_NOTE)
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .into_element()
-                            }
-                        })),
-                )
-                .child(error_label(copy, error))
-                .child(
-                    dialog::actions()
-                        .child(
-                            dialog::text_action(|| DialogAction::Neutral)
-                                .on_press(cancel_button)
-                                .child(text(move || copy.text(T::SettingsShortcutCancel))),
-                        )
-                        .child(
-                            labeled_button(ButtonTone::Primary, ButtonSize::Default, "check")
-                                .test_id("settings-shortcut-save")
-                                .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsShortcutApply).into())
-                                })
-                                .disabled(move || draft.get().is_none() || error.get().is_some())
-                                .on_press(move || {
-                                    let Some(stroke) = draft.get_untracked() else {
-                                        return;
-                                    };
-                                    let patch = binding_patch(action, stroke);
-                                    match validate_patch(keys.get_untracked(), platform, &patch) {
-                                        Ok(()) => {
-                                            panel.choose_shortcuts(patch);
-                                            close();
-                                        }
-                                        Err(reason) => error.set(Some(reason)),
-                                    }
-                                })
-                                .child(text(move || copy.text(T::SettingsShortcutApply))),
-                        ),
-                ),
-        )
-}
-
-fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
+fn key_hint(copy: Copy, binding: Option<String>) -> AnyElement {
     match binding {
         Some(binding) => view()
             .flex_row()
@@ -278,24 +519,41 @@ fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
                     .map(|part| style::kbd(part.to_owned())),
             )
             .into_element(),
-        None => text(move || copy.text(T::SettingsShortcutUnbound))
-            .modern_type(style::typography::SETTINGS_NOTE)
-            .text_color(style::color(ColorRole::Quiet))
+        None => view()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .px(px(space::SM))
+            .py(px(3.0))
+            .rounded(px(shape::CONTROL))
+            .child(
+                style::icon("plus")
+                    .w(px(11.0))
+                    .h(px(11.0))
+                    .text_color(style::color(ColorRole::Quiet)),
+            )
+            .child(
+                text(move || copy.text(MessageId::SettingsShortcutUnbound))
+                    .modern_type(typography::SETTINGS_NOTE)
+                    .text_color(style::color(ColorRole::Quiet)),
+            )
             .into_element(),
     }
 }
 
-fn error_label(copy: CopyHandle, error: Signal<Option<ShortcutError>>) -> impl IntoElement {
+fn error_label(copy: Copy, error: Signal<Option<ShortcutError>>) -> impl IntoElement {
     text(move || match error.get() {
         Some(ShortcutError::Conflict(other)) => copy.format(
-            T::SettingsShortcutConflict,
+            MessageId::SettingsShortcutConflict,
             &[("action", copy.text(caption(other)))],
         ),
-        Some(_) => copy.text(T::SettingsShortcutInvalid),
+        Some(ShortcutError::Unsupported) => copy.text(MessageId::SettingsShortcutNeedModifier),
+        Some(_) => copy.text(MessageId::SettingsShortcutInvalid),
         None => String::new(),
     })
-    .modern_type(style::typography::SETTINGS_NOTE)
+    .modern_type(typography::SETTINGS_NOTE)
     .text_color(style::color(ColorRole::Danger))
+    .text_right()
     .style_when(move || error.get().is_none(), |s| s.hidden())
 }
 
@@ -320,8 +578,8 @@ fn primary(platform: Platform) -> &'static str {
 }
 
 fn recording_keys(platform: Platform) -> KeyCapture {
-    // Leave bare Tab and Escape to the native dialog. Consume bindable chords
-    // (and bare Enter/Space) before the platform can perform defaults.
+    // Capture bindable chords plus Escape/Backspace/Delete and bare Enter/Space
+    // so inline recording resolves cleanly without bubbling to window shortcuts.
     let apple = platform == Platform::MacOs;
     KeyCapture::keys(
         ["", "-alt", "-shift", "-alt-shift"]
@@ -338,7 +596,7 @@ fn recording_keys(platform: Platform) -> KeyCapture {
                     })
             })
             .chain(
-                ["enter", "space"]
+                ["enter", "space", "escape", "backspace", "delete"]
                     .into_iter()
                     .filter_map(|key| Keystroke::parse_with(key, apple).ok()),
             ),

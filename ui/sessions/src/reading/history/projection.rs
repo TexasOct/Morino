@@ -8,13 +8,11 @@ use octarium_api::{ServiceId, SessionKey};
 use octarium_sync::PoisonExt;
 use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
+use super::HistoryStatus;
 use crate::{
     controller::{SessionController, details::DemandSlot, mailbox::SessionInbox},
-    reading::row::SessionRow,
-    reading::viewport_cache,
+    reading::{row::SessionRow, viewport_cache},
 };
-
-use super::HistoryStatus;
 
 #[derive(Clone, PartialEq)]
 pub struct HistoryView {

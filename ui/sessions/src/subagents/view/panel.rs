@@ -13,15 +13,29 @@ use octarium_domain::settings::locale::SupportedLocale;
 #[cfg(test)]
 use octarium_i18n::I18n;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        motion::FEEDBACK_MS,
+        space, typography,
+        weight::{MEDIUM, SELECTED_ROW},
+    },
+};
 
 use super::{
     copy::{SubagentsCopy, args, tr},
     details,
 };
-use crate::subagents::{
-    model::{Row, inventory_rows},
-    view_model::{InspectionIntent, SubagentsView},
+use crate::{
+    style::{
+        dimension::{AGENT_LIST_INSET_X, AGENT_ROW_INSET_X, AGENT_STEP_ICON, AGENT_TITLE_GAP},
+        typography::{AGENT_META, AGENT_TITLE},
+    },
+    subagents::{
+        model::{Row, inventory_rows},
+        view_model::{InspectionIntent, SubagentsView},
+    },
 };
 
 /// The exact selected source the pane reads. The caller derives it from its
@@ -323,9 +337,9 @@ impl Panel {
                         .collect::<Vec<_>>()
                         .join(" · ")
                 })
-                .modern_type(typography::AGENT_META)
+                .modern_type(AGENT_META)
                 .text_color(style::color(ColorRole::Muted))
-                .px(px(dimension::AGENT_LIST_INSET_X))
+                .px(px(AGENT_LIST_INSET_X))
                 .py(px(dimension::AGENT_FACT_INSET_Y))
                 .style_when(
                     move || availability(self.source.get().as_ref()).is_empty(),
@@ -333,7 +347,7 @@ impl Panel {
                 ),
             )
             .child(
-                octarium_ui_kit::style::quiet_scroll()
+                ui_kit::style::quiet_scroll()
                     .flex_1()
                     .min_h(px(0.0))
                     .min_w(px(0.0))
@@ -346,7 +360,12 @@ impl Panel {
                                 view()
                                     .flex_col()
                                     .min_w(px(0.0))
-                                    .px(px(dimension::AGENT_LIST_INSET_X))
+                                    .px(px(AGENT_LIST_INSET_X))
+                                    .style_when(style::is_mobile_layout, |s| {
+                                        s.px(px(space::MOBILE_PAGE_X))
+                                            .py(px(space::MOBILE_SECTION_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    })
                                     .child(each(
                                         move || self.rows.get(),
                                         |row| (row.identity.clone(), row.generation),
@@ -360,7 +379,7 @@ impl Panel {
                                         && availability(self.source.get().as_ref()).is_empty()
                                 },
                                 move || {
-                                    octarium_ui_kit::surface::empty_state(
+                                    ui_kit::surface::empty_state(
                                         "bot",
                                         move || empty_copy.get().0,
                                         move || empty_copy.get().1,
@@ -400,6 +419,10 @@ impl Panel {
                 style::row()
                     .flex_none()
                     .w(px(dimension::CONTROL_HEIGHT))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
+                    })
                     .px(px(0.0))
                     .justify_center()
                     .role(AccessibilityRole::Button)
@@ -427,30 +450,36 @@ impl Panel {
                         }
                     })
                     .child(
-                        style::icon("chevron-right")
-                            .rotate(move || deg(if expanded.get() { 90.0 } else { 0.0 }))
-                            .style_when(style::animations_active, |s| {
-                                s.transition()
-                                    .duration(style::motion::FEEDBACK_MS)
-                                    .ease_out()
-                            }),
+                        style::adaptive_icon(
+                            "chevron-right",
+                            dimension::ICON,
+                            dimension::MOBILE_ICON_XS,
+                        )
+                        .rotate(move || deg(if expanded.get() { 90.0 } else { 0.0 }))
+                        .style_when(style::animations_active, |s| {
+                            s.transition().duration(FEEDBACK_MS).ease_out()
+                        }),
                     ),
             )
             .child(
-                style::agent_row()
+                crate::style::agent_row()
                     .relative()
                     .flex_col()
                     .items_start()
                     .flex_1()
                     .h(auto())
-                    .style_when(
-                        style::is_touch_layout,
-                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
-                    )
+                    .style_when(style::is_touch_layout, |s| {
+                        s.min_h(px(dimension::MOBILE_ROW_TALL_HEIGHT))
+                    })
                     .min_w(px(0.0))
-                    .px(px(dimension::AGENT_ROW_INSET_X))
+                    .px(px(AGENT_ROW_INSET_X))
                     .py(px(space::SM))
-                    .gap(px(dimension::AGENT_TITLE_GAP))
+                    .gap(px(AGENT_TITLE_GAP))
+                    .style_when(style::is_mobile_layout, |s| {
+                        s.px(px(space::MOBILE_ROW_INSET_X))
+                            .py(px(space::MOBILE_ROW_INSET_Y))
+                            .gap(px(space::MOBILE_ROW_TEXT_GAP))
+                    })
                     .style_when(
                         move || selected.get(),
                         |s| {
@@ -492,12 +521,12 @@ impl Panel {
                     )
                     .child(
                         text(move || row.get().label)
-                            .modern_type(typography::AGENT_TITLE)
-                            .font_weight(style::weight::MEDIUM)
-                            .style_when(
-                                move || selected.get(),
-                                |s| s.font_weight(style::weight::SELECTED_ROW),
-                            )
+                            .modern_type(AGENT_TITLE)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_UI)
+                            })
+                            .font_weight(MEDIUM)
+                            .style_when(move || selected.get(), |s| s.font_weight(SELECTED_ROW))
                             .text_color(style::color(ColorRole::Text)),
                     )
                     .child(
@@ -505,14 +534,27 @@ impl Panel {
                             .flex_row()
                             .items_center()
                             .gap(px(space::XS))
-                            .modern_type(typography::AGENT_META)
+                            .modern_type(AGENT_META)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_META)
+                            })
                             .text_color(style::color(ColorRole::Muted))
                             .child(dynamic(move || {
                                 let row = row.get();
-                                style::icon(state_icon.get())
-                                    .w(px(dimension::AGENT_STEP_ICON))
-                                    .h(px(dimension::AGENT_STEP_ICON))
-                                    .text_color(style::color(state_tone(row.state, row.attention)))
+                                style::adaptive_icon(
+                                    state_icon.get(),
+                                    AGENT_STEP_ICON,
+                                    dimension::MOBILE_ICON_SM,
+                                )
+                                .style_when(
+                                    move || {
+                                        row.state == SubagentState::Running
+                                            && !row.attention
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
+                                .text_color(style::color(state_tone(row.state, row.attention)))
                             }))
                             .child(text(move || {
                                 let row = row.get();
@@ -532,9 +574,9 @@ impl Panel {
         view()
             .flex_col()
             .min_w(px(0.0))
-            .px(px(dimension::AGENT_LIST_INSET_X))
+            .px(px(AGENT_LIST_INSET_X))
             .child(
-                octarium_ui_kit::button::disclosure_view(
+                ui_kit::button::disclosure_view(
                     move || expanded.get(),
                     move || tr(copy, MessageId::SubagentsObservation),
                     move || {
@@ -544,18 +586,17 @@ impl Panel {
                     },
                 )
                 .h(auto())
-                .style_when(
-                    style::is_touch_layout,
-                    |s| s.min_h(px(dimension::MOBILE_TOUCH)),
-                )
+                .style_when(style::is_touch_layout, |s| {
+                    s.min_h(px(dimension::MOBILE_TOUCH))
+                })
                 .py(px(dimension::AGENT_FACT_INSET_Y))
-                .modern_type(typography::AGENT_META)
+                .modern_type(AGENT_META)
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || composing.get()),
             )
             .child(
                 text(move || status(copy, self.source.get().as_ref()))
-                    .modern_type(typography::AGENT_META)
+                    .modern_type(AGENT_META)
                     .text_color(style::color(ColorRole::Muted))
                     .style_when(move || !expanded.get(), |style| style.hidden()),
             )
@@ -746,6 +787,10 @@ pub fn subagents_panel_localized(
 #[cfg(test)]
 mod tests {
     //! Headless view checks; canonical child reading remains covered by its owner.
+    use crate::subagents::{
+        evidence::ChildEvidence,
+        view_model::{InspectionScope, InspectionView},
+    };
     mod scope_callbacks {
         //! Migrated scope-callback regression: real mounted Press handlers and queued
         //! callbacks must name the current selection, not the first mounted session.
@@ -913,7 +958,6 @@ mod tests {
     use octarium_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
-    use crate::subagents::view_model::{InspectionScope, InspectionView};
 
     type Step = Box<dyn FnOnce()>;
     thread_local! {
@@ -1214,14 +1258,13 @@ mod tests {
             change_source(|source| {
                 let target = INTENTS.with(|slot| slot.borrow()[0].1.target.clone());
                 source.view.inspection.target = Some(target);
-                source.view.inspection.evidence =
-                    Some(Arc::new(crate::subagents::evidence::ChildEvidence {
-                        facts: "exact facts".into(),
-                        task: "exact task".into(),
-                        transcript: "bounded transcript".into(),
-                        output: "exact output".into(),
-                        source: "界".repeat(16_385),
-                    }));
+                source.view.inspection.evidence = Some(Arc::new(ChildEvidence {
+                    facts: "exact facts".into(),
+                    task: "exact task".into(),
+                    transcript: "bounded transcript".into(),
+                    output: "exact output".into(),
+                    source: "界".repeat(16_385),
+                }));
             })
         });
         assert!(ui.has("exact facts"));

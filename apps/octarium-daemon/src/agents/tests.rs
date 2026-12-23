@@ -1,3 +1,31 @@
+use std::{
+    fs::Permissions,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{
+    AgentEvent, AgentLaunchRequest, AgentRuntimeHost, Capability, PromptDelivery, SessionIntent,
+    process_host::ProcessHost,
+};
+use octarium_claude::{ClaudeConfig, ClaudeHost};
+use octarium_codex::{CodexConfig, CodexHost};
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        message::ContentBlock,
+        subagents::{
+            SubagentInspectionTarget,
+            observation::{ObservationIdentity, ObservationTarget},
+        },
+    },
+};
+use octarium_pi::process::RuntimeSupervisor;
+use serde_json::Value;
+use tokio::{runtime::Handle, sync::watch::Sender, task::JoinHandle};
+
 use super::*;
 
 #[test]
@@ -13,10 +41,7 @@ fn the_daemon_registers_every_built_in_agent() {
         let key = AgentKey::new(key);
         assert!(registry.contains(&key), "{} is registered", key.as_str());
         let profile = &registry.registration(&key).unwrap().profile;
-        for capability in [
-            octarium_agent_protocol::Capability::QueueFollowUp,
-            octarium_agent_protocol::Capability::QueueControl,
-        ] {
+        for capability in [Capability::QueueFollowUp, Capability::QueueControl] {
             assert!(
                 profile.capabilities().supports(capability),
                 "{} must support {capability:?}",
@@ -42,12 +67,12 @@ fn the_claude_product_ships_its_catalog_profile_and_observation_port() {
     );
     let capabilities = registration.profile.capabilities();
     for capability in [
-        octarium_agent_protocol::Capability::StreamingDeltas,
-        octarium_agent_protocol::Capability::SavedHistory,
-        octarium_agent_protocol::Capability::Approvals,
-        octarium_agent_protocol::Capability::OfflineModelCatalog,
-        octarium_agent_protocol::Capability::SubagentEvents,
-        octarium_agent_protocol::Capability::SubagentControl,
+        Capability::StreamingDeltas,
+        Capability::SavedHistory,
+        Capability::Approvals,
+        Capability::OfflineModelCatalog,
+        Capability::SubagentEvents,
+        Capability::SubagentControl,
     ] {
         assert!(
             capabilities.supports(capability),
@@ -56,8 +81,8 @@ fn the_claude_product_ships_its_catalog_profile_and_observation_port() {
     }
     assert_eq!(registration.profile.identity().display_name, "Claude Code");
     // The profile allocates its own inspection requests and refuses steering.
-    let target = octarium_domain::session::subagents::observation::ObservationTarget {
-        identity: octarium_domain::session::subagents::observation::ObservationIdentity {
+    let target = ObservationTarget {
+        identity: ObservationIdentity {
             owner_session_uuid: "native-session".into(),
             provider_id: "claude".into(),
             run_id: "run".into(),
@@ -67,12 +92,7 @@ fn the_claude_product_ships_its_catalog_profile_and_observation_port() {
     };
     let request = registration
         .profile
-        .new_subagent_inspection(
-            octarium_domain::session::subagents::SubagentInspectionTarget::Observation(
-                target.clone(),
-            ),
-            25,
-        )
+        .new_subagent_inspection(SubagentInspectionTarget::Observation(target.clone()), 25)
         .expect("inspection request");
     assert!(request.request_id().len() > 8);
     let steering = registration
@@ -97,7 +117,7 @@ fn antigravity_exposes_host_enforced_turbo_auto_approve_mode() {
         registration
             .profile
             .capabilities()
-            .supports(octarium_agent_protocol::Capability::AutoApproveMode)
+            .supports(Capability::AutoApproveMode)
     );
     let auto = registration
         .profile
@@ -109,13 +129,7 @@ fn antigravity_exposes_host_enforced_turbo_auto_approve_mode() {
     assert_eq!(auto.restricted_modes, vec!["plan"]);
 }
 
-fn start_test_container(
-    dir: &std::path::Path,
-) -> (
-    std::path::PathBuf,
-    tokio::sync::watch::Sender<bool>,
-    tokio::task::JoinHandle<()>,
-) {
+fn start_test_container(dir: &Path) -> (PathBuf, Sender<bool>, JoinHandle<()>) {
     use process_supervisor::container::{
         process::ContainerRegistry,
         protocol::{PROTOCOL_VERSION, WorkerHealth, WorkerStatus},
@@ -142,13 +156,13 @@ fn start_test_container(
 }
 
 fn drain_host_until(
-    host: &mut dyn octarium_agent_protocol::AgentRuntimeHost,
-    until: impl Fn(&octarium_agent_protocol::AgentEvent) -> bool,
+    host: &mut dyn AgentRuntimeHost,
+    until: impl Fn(&AgentEvent) -> bool,
     label: &str,
-) -> Vec<octarium_agent_protocol::AgentEvent> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+) -> Vec<AgentEvent> {
+    let deadline = Instant::now() + Duration::from_secs(15);
     let mut seen = Vec::new();
-    while std::time::Instant::now() < deadline {
+    while Instant::now() < deadline {
         for envelope in host.poll() {
             let done = until(&envelope.kind);
             seen.push(envelope.kind);
@@ -156,38 +170,34 @@ fn drain_host_until(
                 return seen;
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     panic!("timed out waiting for {label}: {seen:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() {
-    use octarium_agent_protocol::{
-        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
-        process_host::ProcessHost,
-    };
-    use octarium_domain::{SessionId, session::event::SessionEvent};
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let (sock, shutdown_tx, server) = start_test_container(dir.path());
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agents/claude/tests/support/claude.mjs")
         .canonicalize()
         .unwrap();
     let launcher = dir.path().join("claude");
     std::fs::write(
         &launcher,
-        format!("#!/bin/sh\nexec node '{}' normal \"$@\"\n", script.display()),
+        format!(
+            "#!/bin/sh\nexec node '{}' normal \"$@\"\n",
+            script.display()
+        ),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o755)).unwrap();
 
     let client = process_supervisor::container::client::ContainerClient::connect(&sock);
-    let rt_handle = tokio::runtime::Handle::current();
+    let rt_handle = Handle::current();
     let session_id = SessionId::new("claude-sup-test");
 
     // Daemon v1: spawn Claude under supervisor and complete Turn 1.
@@ -195,11 +205,11 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
         client.clone(),
         rt_handle.clone(),
     ));
-    let config1 = octarium_claude::ClaudeConfig::new(&launcher)
+    let config1 = ClaudeConfig::new(&launcher)
         .with_native_home(home.path())
-        .with_startup_timeout(std::time::Duration::from_secs(15))
+        .with_startup_timeout(Duration::from_secs(15))
         .with_process_host(Arc::clone(&ph1) as Arc<dyn ProcessHost>);
-    let mut host1 = octarium_claude::ClaudeHost::new(config1);
+    let mut host1 = ClaudeHost::new(config1);
     let req1 = AgentLaunchRequest::new(session_id.clone(), workspace.path());
     let started1 = tokio::task::spawn_blocking(move || {
         let res = host1.start(req1).expect("start claude v1");
@@ -234,7 +244,7 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
     let ph1_handoff = Arc::clone(&ph1);
     let host1 = tokio::task::spawn_blocking(move || {
         ph1_handoff.begin_handoff();
-        let _ = host1.stop(&session_id, std::time::Duration::from_secs(2));
+        let _ = host1.stop(&session_id, Duration::from_secs(2));
         host1
     })
     .await
@@ -254,11 +264,11 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
         rt_handle,
     ));
     assert_eq!(ph2.load_handoff_inventory().await, 1);
-    let config2 = octarium_claude::ClaudeConfig::new(&launcher)
+    let config2 = ClaudeConfig::new(&launcher)
         .with_native_home(home.path())
-        .with_startup_timeout(std::time::Duration::from_secs(15))
+        .with_startup_timeout(Duration::from_secs(15))
         .with_process_host(Arc::clone(&ph2) as Arc<dyn ProcessHost>);
-    let mut host2 = octarium_claude::ClaudeHost::new(config2);
+    let mut host2 = ClaudeHost::new(config2);
     let session_id2 = SessionId::new("claude-sup-test");
     let req2 = AgentLaunchRequest::new(session_id2.clone(), workspace.path())
         .resuming(started1.native.locator.clone());
@@ -287,11 +297,14 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same Claude PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same Claude PID"
+    );
 
     // Explicit stop terminates the supervised child.
     tokio::task::spawn_blocking(move || {
-        let _ = host2.stop(&session_id2, std::time::Duration::from_secs(2));
+        let _ = host2.stop(&session_id2, Duration::from_secs(2));
     })
     .await
     .unwrap();
@@ -307,28 +320,26 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
         AcpAgentConfig,
         agent::{AcpHost, Product},
     };
-    use octarium_agent_protocol::{
-        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
-        process_host::ProcessHost,
-    };
-    use octarium_domain::{SessionId, session::event::SessionEvent};
 
     let dir = tempfile::tempdir().unwrap();
     let (sock, shutdown_tx, server) = start_test_container(dir.path());
     let workspace = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("methods.log");
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agents/acp/tests/support/agent.py")
         .canonicalize()
         .unwrap();
     let config = AcpAgentConfig::new("python3")
         .arg(script.display().to_string())
         .arg("normal")
-        .env("MORINO_ACP_FIXTURE_METHOD_LOG", method_log.display().to_string());
+        .env(
+            "MORINO_ACP_FIXTURE_METHOD_LOG",
+            method_log.display().to_string(),
+        );
     const TEST_PRODUCT: Product = Product::new("acp-sup-test", ".acp-sup-test", None, &["PATH"]);
 
     let client = process_supervisor::container::client::ContainerClient::connect(&sock);
-    let rt_handle = tokio::runtime::Handle::current();
+    let rt_handle = Handle::current();
     let session_id = SessionId::new("acp-sup-session");
 
     // Daemon v1: spawn ACP under supervisor and complete Turn 1.
@@ -371,7 +382,7 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
     let ph1_handoff = Arc::clone(&ph1);
     tokio::task::spawn_blocking(move || {
         ph1_handoff.begin_handoff();
-        let _ = host1.stop(&session_id, std::time::Duration::from_secs(2));
+        let _ = host1.stop(&session_id, Duration::from_secs(2));
     })
     .await
     .unwrap();
@@ -420,26 +431,35 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same ACP PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same ACP PID"
+    );
 
     let methods = std::fs::read_to_string(&method_log).unwrap_or_default();
     let parsed_methods: Vec<String> = methods
         .lines()
         .filter_map(|line| {
-            serde_json::from_str::<serde_json::Value>(line)
+            serde_json::from_str::<Value>(line)
                 .ok()
-                .and_then(|v| v.get("method").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_owned))
         })
         .collect();
-    let init_count = parsed_methods.iter().filter(|m| m.as_str() == "initialize").count();
-    assert_eq!(init_count, 1, "adopted ACP session must not re-initialize: {methods}");
+    let init_count = parsed_methods
+        .iter()
+        .filter(|m| m.as_str() == "initialize")
+        .count();
+    assert_eq!(
+        init_count, 1,
+        "adopted ACP session must not re-initialize: {methods}"
+    );
     assert!(
         !parsed_methods.iter().any(|m| m.contains("cancel")),
         "handoff freeze must prevent $/cancel_request on retiring drop: {methods}"
     );
 
     tokio::task::spawn_blocking(move || {
-        let _ = host2.stop(&session_id2, std::time::Duration::from_secs(2));
+        let _ = host2.stop(&session_id2, Duration::from_secs(2));
     })
     .await
     .unwrap();
@@ -473,10 +493,7 @@ async fn unplanned_crash_reaps_orphan_pipes_safely() {
     assert_eq!(client.proc_list().await.unwrap().len(), 1);
     assert!(!client.proc_list().await.unwrap()[0].clean_handoff);
 
-    let ph = process_host::SupervisorProcessHost::new(
-        client.clone(),
-        tokio::runtime::Handle::current(),
-    );
+    let ph = process_host::SupervisorProcessHost::new(client.clone(), Handle::current());
     assert_eq!(ph.load_handoff_inventory().await, 0);
     assert!(
         client.proc_list().await.unwrap().is_empty(),
@@ -489,30 +506,26 @@ async fn unplanned_crash_reaps_orphan_pipes_safely() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
-    use octarium_agent_protocol::{
-        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
-        process_host::ProcessHost,
-    };
-    use octarium_domain::{SessionId, session::event::SessionEvent};
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let (sock, shutdown_tx, server) = start_test_container(dir.path());
     let workspace = tempfile::tempdir().unwrap();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agents/codex/tests/support/app-server.mjs")
         .canonicalize()
         .unwrap();
     let launcher = dir.path().join("codex");
     std::fs::write(
         &launcher,
-        format!("#!/bin/sh\nexec node '{}' normal \"$@\"\n", script.display()),
+        format!(
+            "#!/bin/sh\nexec node '{}' normal \"$@\"\n",
+            script.display()
+        ),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o755)).unwrap();
 
     let client = process_supervisor::container::client::ContainerClient::connect(&sock);
-    let rt_handle = tokio::runtime::Handle::current();
+    let rt_handle = Handle::current();
     let session_id = SessionId::new("codex-sup-test");
     let canonical_ws = std::fs::canonicalize(workspace.path()).unwrap();
 
@@ -521,11 +534,11 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
         client.clone(),
         rt_handle.clone(),
     ));
-    let config1 = octarium_codex::CodexConfig::new(&launcher)
+    let config1 = CodexConfig::new(&launcher)
         .with_native_home(&canonical_ws)
-        .with_startup_timeout(std::time::Duration::from_secs(15))
+        .with_startup_timeout(Duration::from_secs(15))
         .with_process_host(Arc::clone(&ph1) as Arc<dyn ProcessHost>);
-    let mut host1 = octarium_codex::CodexHost::new(config1).with_runtime(rt_handle.clone());
+    let mut host1 = CodexHost::new(config1).with_runtime(rt_handle.clone());
     let req1 = AgentLaunchRequest::new(session_id.clone(), &canonical_ws);
     let (mut host1, started1) = tokio::task::spawn_blocking(move || {
         let res = host1.start(req1).expect("start codex v1");
@@ -559,7 +572,7 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
     let ph1_handoff = Arc::clone(&ph1);
     let host1 = tokio::task::spawn_blocking(move || {
         ph1_handoff.begin_handoff();
-        let _ = host1.stop(&session_id, std::time::Duration::from_secs(2));
+        let _ = host1.stop(&session_id, Duration::from_secs(2));
         host1
     })
     .await
@@ -579,11 +592,11 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
         rt_handle.clone(),
     ));
     assert_eq!(ph2.load_handoff_inventory().await, 1);
-    let config2 = octarium_codex::CodexConfig::new(&launcher)
+    let config2 = CodexConfig::new(&launcher)
         .with_native_home(&canonical_ws)
-        .with_startup_timeout(std::time::Duration::from_secs(15))
+        .with_startup_timeout(Duration::from_secs(15))
         .with_process_host(Arc::clone(&ph2) as Arc<dyn ProcessHost>);
-    let mut host2 = octarium_codex::CodexHost::new(config2).with_runtime(rt_handle);
+    let mut host2 = CodexHost::new(config2).with_runtime(rt_handle);
     let session_id2 = SessionId::new("codex-sup-test");
     let req2 = AgentLaunchRequest::new(session_id2.clone(), &canonical_ws)
         .resuming(started1.native.locator.clone());
@@ -618,7 +631,7 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
     );
 
     tokio::task::spawn_blocking(move || {
-        let _ = host2.stop(&session_id2, std::time::Duration::from_secs(2));
+        let _ = host2.stop(&session_id2, Duration::from_secs(2));
     })
     .await
     .unwrap();
@@ -630,16 +643,6 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervised_pi_survives_daemon_handoff_and_continues_live_session() {
-    use octarium_agent_protocol::{
-        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
-        process_host::ProcessHost,
-    };
-    use octarium_domain::{
-        SessionId,
-        session::{event::SessionEvent, message::ContentBlock},
-    };
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let (sock, shutdown_tx, server) = start_test_container(dir.path());
     let workspace = tempfile::tempdir().unwrap();
@@ -705,10 +708,10 @@ for line in sys.stdin:
         print(json.dumps({"type": "agent_end", "messages": []}), flush=True)
 "#;
     std::fs::write(&launcher, fixture).unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o755)).unwrap();
 
     let client = process_supervisor::container::client::ContainerClient::connect(&sock);
-    let rt_handle = tokio::runtime::Handle::current();
+    let rt_handle = Handle::current();
     let session_id = SessionId::new("pi-sup-test");
 
     // Daemon v1: spawn Pi under supervisor and complete Turn 1.
@@ -716,7 +719,7 @@ for line in sys.stdin:
         client.clone(),
         rt_handle.clone(),
     ));
-    let mut host1 = octarium_pi::process::RuntimeSupervisor::new(&launcher)
+    let mut host1 = RuntimeSupervisor::new(&launcher)
         .with_runtime(rt_handle.clone())
         .with_process_host(Arc::clone(&ph1) as Arc<dyn ProcessHost>);
     let mut req1 = AgentLaunchRequest::new(session_id.clone(), workspace.path());
@@ -753,7 +756,7 @@ for line in sys.stdin:
     let ph1_handoff = Arc::clone(&ph1);
     let host1 = tokio::task::spawn_blocking(move || {
         ph1_handoff.begin_handoff();
-        let _ = host1.stop(&session_id, std::time::Duration::from_secs(2));
+        let _ = host1.stop(&session_id, Duration::from_secs(2));
         host1
     })
     .await
@@ -773,7 +776,7 @@ for line in sys.stdin:
         rt_handle.clone(),
     ));
     assert_eq!(ph2.load_handoff_inventory().await, 1);
-    let mut host2 = octarium_pi::process::RuntimeSupervisor::new(&launcher)
+    let mut host2 = RuntimeSupervisor::new(&launcher)
         .with_runtime(rt_handle)
         .with_process_host(Arc::clone(&ph2) as Arc<dyn ProcessHost>);
     let session_id2 = SessionId::new("pi-sup-test");
@@ -820,10 +823,13 @@ for line in sys.stdin:
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same Pi PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same Pi PID"
+    );
 
     tokio::task::spawn_blocking(move || {
-        let _ = host2.stop(&session_id2, std::time::Duration::from_secs(2));
+        let _ = host2.stop(&session_id2, Duration::from_secs(2));
     })
     .await
     .unwrap();

@@ -1,12 +1,26 @@
-use octarium_api::CommandResult;
+use std::time::Instant;
+
+use octarium_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use octarium_api::{
+    CommandResult,
+    commands::{PromptMode, SettingsIntent},
+};
+use octarium_domain::RuntimeState;
+use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions, start};
+use octarium_pi::{
+    process::RuntimeEventKind,
+    protocol::{DecodedRecord, RpcResponse},
+};
+use serde_json::Value;
 
 use super::*;
+use crate::OUTCOME_CAPACITY;
 mod daily;
 #[test]
 fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -28,7 +42,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
     let submit = |text: &str| Command::Prompt {
         session: key.clone(),
         text: text.into(),
-        mode: octarium_api::commands::PromptMode::Prompt,
+        mode: PromptMode::Prompt,
     };
     let first = h
         .backend
@@ -89,7 +103,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -100,8 +114,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
         (second.id(), "runtime.prompt.delivered"),
     ] {
         let context =
-            serde_json::to_value(crate::instrumentation::request_context(&logger, request))
-                .unwrap();
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request)).unwrap();
         let terminal: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -125,7 +138,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
             };
             assert_eq!(
                 terminal[0]["context"],
-                serde_json::to_value(crate::instrumentation::delivered_context(&logger, &receipt))
+                serde_json::to_value(octarium_telemetry::delivered_context(&logger, &receipt))
                     .unwrap()
             );
         } else {
@@ -141,11 +154,8 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
             .iter()
             .any(|r| r["event"] == "runtime.prompt.delivery_failed")
     );
-    let context = serde_json::to_value(crate::instrumentation::request_context(
-        &logger,
-        cancelled.id(),
-    ))
-    .unwrap();
+    let context =
+        serde_json::to_value(octarium_telemetry::request_context(&logger, cancelled.id())).unwrap();
     assert_eq!(
         records
             .iter()
@@ -159,8 +169,8 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
 #[test]
 fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_lease() {
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -249,18 +259,15 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
     }
     let ids = [&first, &duplicate, &missing, &cancelled].map(|request| {
-        serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap()["request_ref"]
-            .clone()
+        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap()["request_ref"]
+                .clone()
     });
     assert!(!records.iter().any(|r| {
         ids.contains(&r["context"]["request_ref"])
@@ -269,11 +276,9 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
                 .is_some_and(|event| event.starts_with("runtime.prompt."))
     }));
     for request in [&first, &duplicate] {
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
+        let context =
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap();
         let terminal: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -284,7 +289,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
         assert_eq!(terminal.len(), 1);
         assert_eq!(
             terminal[0]["context"],
-            serde_json::to_value(crate::instrumentation::attached_context(
+            serde_json::to_value(octarium_telemetry::attached_context(
                 &logger,
                 request.id(),
                 &lease
@@ -305,12 +310,12 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
     let key = h.session_key("PRIVATE_TIMING_SENTINEL");
     h.worker.open_session(key.clone()).unwrap();
     // Real dormant refresh uses deferred opening completion, not immediate apply_command.
-    for _ in 0..(crate::OUTCOME_CAPACITY + 8) {
+    for _ in 0..(OUTCOME_CAPACITY + 8) {
         let request = h
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Refresh,
+                intent: SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.run_once();
@@ -321,8 +326,8 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
         );
     }
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -341,7 +346,7 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
         .command(Command::Prompt {
             session: key,
             text: "PRIVATE_CONTENT_SENTINEL".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
@@ -360,7 +365,7 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
                 fs::read_to_string(path)
                     .unwrap()
                     .lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap()),
             );
         }
     }
@@ -379,15 +384,15 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
-    for _ in 0..(crate::OUTCOME_CAPACITY + 8) {
+    for _ in 0..(OUTCOME_CAPACITY + 8) {
         let cancelled = h
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Refresh,
+                intent: SettingsIntent::Refresh,
             })
             .unwrap();
         assert_eq!(
@@ -405,8 +410,8 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
     let key = open_and_attach(&mut h, "PRIVATE_ATTACHED_READ_SENTINEL");
     h.settle_attached_settings(&key);
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -423,7 +428,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
         .backend
         .command(Command::Settings {
             session: key,
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.run_once();
@@ -433,16 +438,13 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
     ));
     assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-    let context = serde_json::to_value(crate::instrumentation::request_context(
-        &logger,
-        request.id(),
-    ))
-    .unwrap();
+    let context =
+        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "jsonl") {
             for line in fs::read_to_string(path).unwrap().lines() {
-                let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                let record: Value = serde_json::from_str(line).unwrap();
                 assert!(
                     !(record["level"] == "INFO"
                         && record["context"]["request_ref"] == context["request_ref"]),
@@ -467,8 +469,8 @@ fn ensure_runtime_actual_start_failure_has_original_operation_not_prompt_failure
         .unwrap()
         .start_error = Some("PRIVATE_NATIVE_ERROR_SENTINEL".into());
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -492,11 +494,8 @@ fn ensure_runtime_actual_start_failure_has_original_operation_not_prompt_failure
         RequestPoll::Ready(Err(_))
     ));
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-    let context = serde_json::to_value(crate::instrumentation::request_context(
-        &logger,
-        request.id(),
-    ))
-    .unwrap();
+    let context =
+        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
     let mut records = Vec::new();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         let path = entry.path();
@@ -506,7 +505,7 @@ fn ensure_runtime_actual_start_failure_has_original_operation_not_prompt_failure
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -552,8 +551,8 @@ fn runtime_intent_retirement_releases_timing_without_fabricating_prompt_failure(
 #[test]
 fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -603,7 +602,7 @@ fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
             session: key,
             incarnation: 1,
             lease: None,
-            admission_deadline: std::time::Instant::now() - Duration::from_millis(1),
+            admission_deadline: Instant::now() - Duration::from_millis(1),
         })
         .unwrap();
     h.worker.run_once();
@@ -620,7 +619,7 @@ fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
             assert!(!text.contains("PRIVATE"));
             records.extend(
                 text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap()),
             );
         }
     }
@@ -629,11 +628,9 @@ fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
         (&cancel, "runtime.request.disposition", "none"),
         (&refusal, "runtime.operation.failed", "none"),
     ] {
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
+        let context =
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap();
         let own: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -684,7 +681,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
             .sessions
             .get_mut(&key.session)
             .unwrap()
-            .set_runtime_state(crate::domain::RuntimeState::Idle);
+            .set_runtime_state(RuntimeState::Idle);
         eprintln!("guard case {cause}");
         let request = match cause {
             "native_correlation" => {
@@ -725,13 +722,13 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
                 .sessions
                 .get_mut(&key.session)
                 .unwrap()
-                .set_runtime_state(crate::domain::RuntimeState::Crashed {
+                .set_runtime_state(RuntimeState::Crashed {
                     reason: "PRIVATE_CRASH".into(),
                 });
         }
         let logs = tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -743,12 +740,10 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
         let directory = logger.directory().unwrap().to_path_buf();
         logger
             .start_diagnostic(
-                octarium_logging::DiagnosticOptions::new(&[
-                    octarium_logging::DiagnosticScope::Wire,
-                ])
-                .unwrap()
-                .with_level(octarium_logging::Level::Trace)
-                .unwrap(),
+                DiagnosticOptions::new(&[DiagnosticScope::Wire])
+                    .unwrap()
+                    .with_level(Level::Trace)
+                    .unwrap(),
             )
             .unwrap();
         h.worker
@@ -756,12 +751,11 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
             .services
             .runtime
             .set_test_logger(logger.clone());
-        let observation = octarium_agent_protocol::observation::ObservationProducer::default()
-            .observe(octarium_agent_protocol::ObservationOrigin::Stdout);
+        let observation = ObservationProducer::default().observe(ObservationOrigin::Stdout);
         let context =
             serde_json::to_value(observation.context(&logger, &key.session.0, lease.generation))
                 .unwrap();
-        let response = crate::pi::protocol::RpcResponse {
+        let response = RpcResponse {
             id: request,
             command: Some("PRIVATE_UNKNOWN_COMMAND".into()),
             success: true,
@@ -781,9 +775,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
                 observation,
                 session_id: key.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::process::RuntimeEventKind::Record(
-                    crate::pi::protocol::DecodedRecord::Response(response),
-                ),
+                kind: RuntimeEventKind::Record(DecodedRecord::Response(response)),
             });
             h.drain_runtime();
         }
@@ -796,7 +788,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
                 assert!(!text.contains("PRIVATE"));
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -826,8 +818,8 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
             open_and_attach(&mut h, &key.session.0);
         }
         let logs = tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -874,7 +866,7 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
                 .stop_outcomes
                 .insert(
                     key.session.clone(),
-                    RuntimeStopOutcome::TimedOut {
+                    AgentStopOutcome::TimedOut {
                         session_id: key.session.clone(),
                         generation: lease.generation,
                     },
@@ -893,11 +885,9 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
         }
         assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
+        let context =
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap();
         let mut records = Vec::new();
         for entry in fs::read_dir(directory).unwrap().flatten() {
             if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -905,7 +895,7 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
                 assert!(!text.contains("PRIVATE"));
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -943,8 +933,8 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
     let key = open_and_attach(&mut h, "PRIVATE_QUEUE_ERROR");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -975,11 +965,8 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
         h.worker.pump();
     }
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-    let context = serde_json::to_value(crate::instrumentation::request_context(
-        &logger,
-        request.id(),
-    ))
-    .unwrap();
+    let context =
+        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
     let mut own = Vec::new();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -987,7 +974,7 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
             assert!(!text.contains("PRIVATE"));
             own.extend(
                 text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
                     .filter(|r| r["context"]["request_ref"] == context["request_ref"]),
             );
         }
@@ -1003,13 +990,13 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
 /// One prompt-failure scenario. `None` means the bounded, non-blocking sink
 /// dropped the record and reported it in health; the caller retries instead of
 /// reading transport contention as a semantic failure.
-fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
+fn prompt_failure_records(cancelled: bool) -> Option<Vec<Value>> {
     let mut h = harness();
     let key = open_and_attach(&mut h, "PRIVATE_PROMPT_FAILURE");
     h.settle_attached_settings(&key);
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -1035,7 +1022,7 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
             } else {
                 "".into()
             },
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -1058,15 +1045,12 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
             assert!(!text.contains("PRIVATE"));
             records.extend(
                 text.lines()
-                    .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()),
+                    .map(|l| serde_json::from_str::<Value>(l).unwrap()),
             );
         }
     }
-    let context = serde_json::to_value(crate::instrumentation::request_context(
-        &logger,
-        request.id(),
-    ))
-    .unwrap();
+    let context =
+        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
     let own: Vec<_> = records
         .into_iter()
         .filter(|r| r["context"]["request_ref"] == context["request_ref"])

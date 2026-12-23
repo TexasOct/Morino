@@ -3,7 +3,7 @@
 //! Registration is checked: a duplicate plugin id, panel kind or drawer id is
 //! refused instead of silently shadowing the earlier contribution.
 
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use std::{collections::BTreeMap, error::Error, fmt, rc::Rc};
 
 use crate::plugin::{
     HostBridge,
@@ -37,7 +37,7 @@ impl fmt::Display for RegistryError {
     }
 }
 
-impl std::error::Error for RegistryError {}
+impl Error for RegistryError {}
 
 /// The installed plugin catalog.
 #[derive(Default)]

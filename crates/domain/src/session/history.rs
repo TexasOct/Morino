@@ -1,14 +1,20 @@
 use std::{
     borrow::Cow,
+    collections::{HashMap, HashSet},
     io::{Read as _, Write as _},
     ops::{Deref, DerefMut},
     sync::Arc,
 };
 
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, value::RawValue};
 
-use super::message::NormalizedMessage;
+use super::{
+    hook::{HookObservation, HookRetention},
+    message::NormalizedMessage,
+    usage::UsageSnapshot,
+};
 
 mod raw_json;
 
@@ -17,18 +23,18 @@ pub struct HistoryBatch {
     pub entries: Vec<SessionEntry>,
     pub leaf_id: Option<String>,
     /// Absolute non-transcript metadata; absence is not a usage-clear observation.
-    pub usage: Option<super::usage::UsageSnapshot>,
+    pub usage: Option<UsageSnapshot>,
     /// Read-only lifecycle observations, not native transcript entries/cursors.
     /// An empty set does not erase newer live observations.
-    pub hooks: Vec<super::hook::HookObservation>,
-    pub hook_retention: Option<super::hook::HookRetention>,
+    pub hooks: Vec<HookObservation>,
+    pub hook_retention: Option<HookRetention>,
 }
 
 impl HistoryBatch {
     /// Select exact active ancestry, rejecting duplicate IDs and cycles. An
     /// omitted ancestor ends a bounded prefix; an unknown leaf selects no rows.
     pub fn child_ancestry(&self) -> Result<Self, String> {
-        let mut entries = std::collections::HashMap::new();
+        let mut entries = HashMap::new();
         for entry in &self.entries {
             if matches!(entry.kind, SessionEntryKind::SessionHeader) {
                 continue;
@@ -44,7 +50,7 @@ impl HistoryBatch {
             }
         }
         let mut selected = Vec::new();
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = HashSet::new();
         let mut current = self.leaf_id.as_ref();
         while let Some(id) = current {
             if !visited.insert(id) {
@@ -218,8 +224,8 @@ impl PartialEq<Value> for HistoryRaw {
     }
 }
 
-impl serde::Serialize for HistoryRaw {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+impl Serialize for HistoryRaw {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0.as_deref() {
             Some(RawStorage::Json(json)) => json.serialize(serializer),
             Some(RawStorage::Deflate(bytes)) => {
@@ -235,8 +241,8 @@ impl serde::Serialize for HistoryRaw {
     }
 }
 
-impl<'de> serde::Deserialize<'de> for HistoryRaw {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl<'de> Deserialize<'de> for HistoryRaw {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         raw_json::deserialize(deserializer)
     }
 }
@@ -252,7 +258,7 @@ impl PartialEq for EntryMeta {
 }
 
 /// Proven classification of a native entry relative to the chat transcript.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CanonicalEntryKind {
     /// The producer type was not recognized, so branch completeness is unproven.
@@ -270,7 +276,7 @@ pub enum CanonicalEntryKind {
 /// index is certified by the adapter within this pinned view to carry complete,
 /// source-owned `(meta.id, meta.parent_id)` predecessor links, without relying
 /// on transport order or omitting uncertified sibling fragments.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HistoryPageContinuity {
     /// Strictly increasing 0-based indices into the enclosing page's `entries`.
     pub certified_entries: Vec<u16>,

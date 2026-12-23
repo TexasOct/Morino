@@ -1,4 +1,6 @@
 //! The real processing footer under a deterministic monotonic NSH clock.
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::SystemTime};
+
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, element::Root};
 
 use super::*;
@@ -22,7 +24,7 @@ fn ClockFooter() -> impl IntoElement {
         rows
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -77,8 +79,8 @@ fn ClockFooter() -> impl IntoElement {
 struct Mounted {
     texts: HashMap<NodeId, String>,
     labels: HashMap<String, NodeId>,
-    spinners: std::collections::HashSet<NodeId>,
-    removed: std::collections::HashSet<NodeId>,
+    spinners: HashSet<NodeId>,
+    removed: HashSet<NodeId>,
     styles: HashMap<NodeId, nsh_core::ViewStyle>,
     motions: HashMap<NodeId, nsh_core::transition::Live>,
     colors: Vec<nsh_core::Color>,
@@ -124,7 +126,7 @@ impl Mounted {
 
 #[test]
 fn live_work_clock_advances_in_whole_seconds_without_recreating_its_spinner() {
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let initial = clock.now();
     let mut core = Core::new(
@@ -213,7 +215,7 @@ fn live_work_clock_advances_in_whole_seconds_without_recreating_its_spinner() {
 
 #[test]
 fn reduced_motion_keeps_a_primary_colored_readable_clock_without_spin() {
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut core = Core::new(
         ApproxTextEngine,

@@ -1,9 +1,10 @@
 //! Bounded admission; writer I/O never holds a producer/health lock.
 use std::{
     collections::VecDeque,
+    io::{Error, ErrorKind},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -36,11 +37,11 @@ pub enum SinkFailure {
 }
 
 impl SinkFailure {
-    pub(crate) fn from_io(error: &std::io::Error) -> Self {
+    pub(crate) fn from_io(error: &Error) -> Self {
         match error.kind() {
-            std::io::ErrorKind::PermissionDenied => Self::PermissionDenied,
-            std::io::ErrorKind::StorageFull => Self::DiskFull,
-            std::io::ErrorKind::BrokenPipe => Self::BrokenPipe,
+            ErrorKind::PermissionDenied => Self::PermissionDenied,
+            ErrorKind::StorageFull => Self::DiskFull,
+            ErrorKind::BrokenPipe => Self::BrokenPipe,
             _ => Self::Io,
         }
     }
@@ -117,7 +118,7 @@ impl SinkHealth {
 pub(crate) struct SinkState {
     pub(crate) enabled: bool,
     pub(crate) failed: AtomicBool,
-    failure: std::sync::atomic::AtomicU8,
+    failure: AtomicU8,
     closed: AtomicBool,
     accepted: AtomicU64,
     written: AtomicU64,
@@ -136,7 +137,7 @@ impl SinkState {
         Arc::new(Self {
             enabled,
             failed: AtomicBool::new(false),
-            failure: std::sync::atomic::AtomicU8::new(0),
+            failure: AtomicU8::new(0),
             closed: AtomicBool::new(false),
             accepted: AtomicU64::new(0),
             written: AtomicU64::new(0),
@@ -192,7 +193,7 @@ impl SinkState {
         self.failure.store(failure as u8, Ordering::Relaxed);
         self.failed.store(true, Ordering::Release);
     }
-    pub(crate) fn fail(&self, error: &std::io::Error) {
+    pub(crate) fn fail(&self, error: &Error) {
         self.mark_failed(SinkFailure::from_io(error));
         self.write_failed.fetch_add(1, Ordering::Relaxed);
         self.failed.store(true, Ordering::Release);
@@ -394,8 +395,7 @@ mod tests {
     };
 
     use super::{Delivery, SinkState, stderr_worker};
-    use crate::event::Level;
-    use crate::record::Record;
+    use crate::{event::Level, record::Record};
 
     fn record(sequence: u64, level: Level) -> Arc<Record> {
         Arc::new(Record {

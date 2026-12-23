@@ -26,6 +26,7 @@ pub use extension::{
     ExtensionUiResponsePayload, KnownExtensionMethodWire,
 };
 pub use message::{KnownMessageRoleWire, MessageContentWire, MessageRoleWire, MessageWire};
+use octarium_domain::session::event::SessionEvent;
 pub use response::{ClearedQueue, RpcResponseWire, decode_cleared_queue};
 pub(crate) use rpc::MAX_IMAGE_RPC_RECORD_BYTES;
 pub use rpc::{DecodedRecord, FrameResult, JsonlDecoder, MAX_RPC_RECORD_BYTES, RpcResponse};
@@ -33,8 +34,6 @@ pub use settings::{
     AvailableModel, ModelCatalog, ModelIdentity, SelectionSnapshot, ThinkingLevel, ThinkingLevels,
     decode_levels, decode_model, decode_models, decode_payload, decode_selection,
 };
-
-use crate::domain::session::event::SessionEvent;
 
 impl From<PiEvent> for SessionEvent {
     fn from(event: PiEvent) -> Self {

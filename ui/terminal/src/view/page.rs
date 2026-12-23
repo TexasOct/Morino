@@ -61,78 +61,78 @@ pub(super) fn state_copy(state: TerminalState, exit: Option<u32>) -> TerminalPag
     }
 }
 pub fn localize_terminal_page_text(copy: &mut I18n, message: TerminalPageText) -> String {
-    use MessageId as M;
-    use TerminalPageText as T;
     let mut args = Vec::new();
     let id = match message {
-        T::Title => M::TerminalTitle,
-        T::NotStarted => M::TerminalNotStarted,
-        T::Starting => M::TerminalStarting,
-        T::Running => M::TerminalRunning,
-        T::ProgramStatus(state) => {
-            use crate::pty::ProgramState as S;
+        TerminalPageText::Title => MessageId::TerminalTitle,
+        TerminalPageText::NotStarted => MessageId::TerminalNotStarted,
+        TerminalPageText::Starting => MessageId::TerminalStarting,
+        TerminalPageText::Running => MessageId::TerminalRunning,
+        TerminalPageText::ProgramStatus(state) => {
+            use crate::pty::ProgramState;
             match state {
-                S::Idle => M::TerminalAgentReady,
-                S::Working => M::TerminalAgentWorking,
-                S::WaitingForInput => M::TerminalAgentWaitingForInput,
-                S::WaitingForPermission => M::TerminalAgentWaitingForPermission,
-                S::WaitingForAuth => M::TerminalProgramWaitingForAuth,
-                S::Done => M::TerminalProgramDone,
-                S::Error => M::TerminalProgramError,
+                ProgramState::Idle => MessageId::TerminalAgentReady,
+                ProgramState::Working => MessageId::TerminalAgentWorking,
+                ProgramState::WaitingForInput => MessageId::TerminalAgentWaitingForInput,
+                ProgramState::WaitingForPermission => MessageId::TerminalAgentWaitingForPermission,
+                ProgramState::WaitingForAuth => MessageId::TerminalProgramWaitingForAuth,
+                ProgramState::Done => MessageId::TerminalProgramDone,
+                ProgramState::Error => MessageId::TerminalProgramError,
             }
         }
-        T::Exited(None) => M::TerminalExited,
-        T::Exited(Some(code)) => {
+        TerminalPageText::Exited(None) => MessageId::TerminalExited,
+        TerminalPageText::Exited(Some(code)) => {
             args.push(("code", UiValue::Unsigned(code.into())));
-            M::TerminalExitedCode
+            MessageId::TerminalExitedCode
         }
-        T::Closing => M::TerminalClosing,
-        T::Closed => M::TerminalClosed,
-        T::CloseFailed => M::TerminalCloseFailed,
-        T::Failed => M::TerminalObservationFailed,
-        T::RestoreUnavailable => M::TerminalRestoreUnavailable,
-        T::RestoreMissingSessionDetail => M::TerminalRestoreMissingSessionDetail,
-        T::Start => M::TerminalStartAction,
-        T::Attach => M::TerminalAttachAction,
-        T::Resume => M::TerminalResumeAction,
-        T::Close => M::TerminalCloseAction,
-        T::Cancel => M::NoticeCancel,
-        T::ConfirmCloseTitle => M::TerminalConfirmCloseTitle,
-        T::ConfirmCloseDetail => M::TerminalConfirmCloseDetail,
-        T::IdleDetail => M::TerminalIdleDetail,
-        T::AttachDetail => M::TerminalAttachDetail,
-        T::StartingDetail => M::TerminalStartingDetail,
-        T::EndedDetail => M::TerminalEndedDetail,
-        T::Unavailable => M::TerminalUnavailable,
-        T::InputPaused => M::TerminalInputPaused,
-        T::EscapeKey => M::TerminalKeyEscape,
-        T::TabKey => M::TerminalKeyTab,
-        T::ControlKey => M::TerminalKeyControl,
-        T::UpKey => M::TerminalKeyUp,
-        T::DownKey => M::TerminalKeyDown,
-        T::LeftKey => M::TerminalKeyLeft,
-        T::RightKey => M::TerminalKeyRight,
-        T::PasteKey => M::TerminalKeyPaste,
-        T::WaitingForInputOwner => M::TerminalWaitingForInputOwner,
-        T::WaitingForInputOperation => M::TerminalWaitingForInputOperation,
-        T::Error(reason) => {
+        TerminalPageText::Closing => MessageId::TerminalClosing,
+        TerminalPageText::Closed => MessageId::TerminalClosed,
+        TerminalPageText::CloseFailed => MessageId::TerminalCloseFailed,
+        TerminalPageText::Failed => MessageId::TerminalObservationFailed,
+        TerminalPageText::RestoreUnavailable => MessageId::TerminalRestoreUnavailable,
+        TerminalPageText::RestoreMissingSessionDetail => {
+            MessageId::TerminalRestoreMissingSessionDetail
+        }
+        TerminalPageText::Start => MessageId::TerminalStartAction,
+        TerminalPageText::Attach => MessageId::TerminalAttachAction,
+        TerminalPageText::Resume => MessageId::TerminalResumeAction,
+        TerminalPageText::Close => MessageId::TerminalCloseAction,
+        TerminalPageText::Cancel => MessageId::NoticeCancel,
+        TerminalPageText::ConfirmCloseTitle => MessageId::TerminalConfirmCloseTitle,
+        TerminalPageText::ConfirmCloseDetail => MessageId::TerminalConfirmCloseDetail,
+        TerminalPageText::IdleDetail => MessageId::TerminalIdleDetail,
+        TerminalPageText::AttachDetail => MessageId::TerminalAttachDetail,
+        TerminalPageText::StartingDetail => MessageId::TerminalStartingDetail,
+        TerminalPageText::EndedDetail => MessageId::TerminalEndedDetail,
+        TerminalPageText::Unavailable => MessageId::TerminalUnavailable,
+        TerminalPageText::InputPaused => MessageId::TerminalInputPaused,
+        TerminalPageText::EscapeKey => MessageId::TerminalKeyEscape,
+        TerminalPageText::TabKey => MessageId::TerminalKeyTab,
+        TerminalPageText::ControlKey => MessageId::TerminalKeyControl,
+        TerminalPageText::UpKey => MessageId::TerminalKeyUp,
+        TerminalPageText::DownKey => MessageId::TerminalKeyDown,
+        TerminalPageText::LeftKey => MessageId::TerminalKeyLeft,
+        TerminalPageText::RightKey => MessageId::TerminalKeyRight,
+        TerminalPageText::PasteKey => MessageId::TerminalKeyPaste,
+        TerminalPageText::WaitingForInputOwner => MessageId::TerminalWaitingForInputOwner,
+        TerminalPageText::WaitingForInputOperation => MessageId::TerminalWaitingForInputOperation,
+        TerminalPageText::Error(reason) => {
             args.push(("reason", UiValue::Text(reason)));
-            M::TerminalFailed
+            MessageId::TerminalFailed
         }
-        T::Receipt(receipt) => {
+        TerminalPageText::Receipt(receipt) => {
             let operation = match receipt.kind {
-                TerminalReceiptKind::Launch => M::TerminalReceiptLaunch,
-                TerminalReceiptKind::Attach => M::TerminalReceiptAttach,
-                TerminalReceiptKind::Close => M::TerminalReceiptClose,
+                TerminalReceiptKind::Launch => MessageId::TerminalReceiptLaunch,
+                TerminalReceiptKind::Attach => MessageId::TerminalReceiptAttach,
+                TerminalReceiptKind::Close => MessageId::TerminalReceiptClose,
             };
             args.push(("operation", UiValue::Text(copy.tr(operation, &[]))));
             args.push(("request", UiValue::Unsigned(receipt.request)));
             args.push(("generation", UiValue::Unsigned(receipt.generation)));
             match receipt.result {
-                Ok(()) => M::TerminalReceiptAccepted,
+                Ok(()) => MessageId::TerminalReceiptAccepted,
                 Err(reason) => {
                     args.push(("reason", UiValue::Text(reason)));
-                    M::TerminalReceiptRejected
+                    MessageId::TerminalReceiptRejected
                 }
             }
         }

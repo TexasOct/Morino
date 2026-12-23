@@ -1,30 +1,32 @@
 //! Exact, read-only member observation bound to the original control lane.
+use std::{collections::HashMap, sync::Arc, thread, time::Duration};
+
 use octarium_api::{
     ServiceId, WorkspaceKey,
     observe::{
-        Baseline, Status,
+        Baseline, Interest, Status,
         summary::{Inventory, WorkspaceActivity, reduce_activity},
     },
 };
-use octarium_ui_core::ipc::{
-    inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
-    observe::{OpenAck, PreparedOpen},
-    request::{RequestError, Requests},
-    subscription::BoundSubscription,
+use octarium_ui_core::{
+    ipc::{
+        inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+        observe::{OpenAck, PreparedOpen},
+        request::{RequestError, Requests},
+        subscription::BoundSubscription,
+    },
+    runtime::clock::AwakeDeadline,
 };
-use octarium_wire::{lifecycle::WireSubscriptionEventBody, observe::Receiver};
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
+use octarium_wire::{
+    lifecycle::WireSubscriptionEventBody,
+    observe::{OPERATION_OBSERVE_MEMBERS, Receiver},
 };
 
 pub struct Members {
     stream: BoundSubscription,
     receiver: Receiver,
     pending: Option<OpenAck>,
-    baseline_deadline: Option<Instant>,
+    baseline_deadline: Option<AwakeDeadline>,
     _owner: Arc<dyn Send + Sync>,
 }
 
@@ -59,10 +61,10 @@ impl Members {
         let open = PreparedOpen::new(
             &requests,
             service,
-            octarium_api::observe::Interest::MemberSummaries {
+            Interest::MemberSummaries {
                 backend: service.backend.clone(),
             },
-            octarium_wire::observe::OPERATION_OBSERVE_MEMBERS,
+            OPERATION_OBSERVE_MEMBERS,
         )?;
         let stream = BoundSubscription::register(requests.clone(), open.subscription(), None);
         let (receiver, pending) = open.send(Some(thread::current()))?;
@@ -83,7 +85,7 @@ impl Members {
                 None => return Ok(None),
                 Some(()) => {
                     self.pending = None;
-                    self.baseline_deadline = Some(Instant::now() + Duration::from_secs(5));
+                    self.baseline_deadline = Some(AwakeDeadline::after(Duration::from_secs(5)));
                 }
             }
         }
@@ -104,7 +106,7 @@ impl Members {
         if !changed {
             return if self
                 .baseline_deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
+                .is_some_and(|deadline| deadline.is_expired())
             {
                 Err(())
             } else {

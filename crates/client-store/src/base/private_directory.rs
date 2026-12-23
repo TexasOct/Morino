@@ -1,4 +1,5 @@
 //! Shared private document IO only. No operation state machine or execution grant.
+use std::fmt::Display;
 #[cfg(all(test, unix))]
 mod tests;
 use octarium_api::{BackendError, ErrorCode};
@@ -12,6 +13,6 @@ mod unsupported;
 #[cfg(not(unix))]
 pub use unsupported::Directory;
 
-fn storage(code: ErrorCode, detail: impl std::fmt::Display) -> BackendError {
+fn storage(code: ErrorCode, detail: impl Display) -> BackendError {
     BackendError::new(code, detail.to_string())
 }

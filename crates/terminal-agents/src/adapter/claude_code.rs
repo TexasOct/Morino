@@ -1,14 +1,21 @@
 //! Claude Code hook adapter.
 
-use std::{ffi::OsString, fs};
+use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
 
-use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{
+    TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
+};
 use serde_json::{Value, json};
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
-use crate::version_at_least;
+use crate::{
+    hooks::Frame,
+    names::{Cache, CurrentName, Name, Source},
+    restore::{Context, NativeSession},
+    version_at_least,
+};
 
 pub(super) struct ClaudeCode;
 
@@ -63,28 +70,26 @@ impl TerminalAgentAdapter for ClaudeCode {
         }
     }
 
-    fn validate_resume(
-        &self,
-        context: &crate::restore::Context,
-        session: &crate::restore::NativeSession,
-    ) -> Result<(), String> {
+    fn validate_resume(&self, context: &Context, session: &NativeSession) -> Result<(), String> {
         context.transcript(session, |record| record.get("sessionId")?.as_str())
     }
 
-    fn observation(&self, event: &str) -> Option<O> {
+    fn observation(&self, event: &str) -> Option<Observation> {
         match event {
-            "UserPromptSubmit" | "PreToolUse" => Some(O::Working),
-            "PermissionRequest" => Some(O::WaitingForPermission {
+            "UserPromptSubmit" | "PreToolUse" => Some(Observation::Working),
+            "PermissionRequest" => Some(Observation::WaitingForPermission {
                 request: String::new(),
             }),
-            "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => Some(O::RequestResolved {
-                request: String::new(),
-            }),
-            "Stop" => Some(O::StopAttempt),
-            "SessionEnd" => Some(O::SessionEnded),
-            "SessionReady" | "NotificationIdle" => Some(O::Idle),
-            "StopFailure" => Some(O::Ready {
-                turn: TerminalAgentTurn::Failed,
+            "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
+                Some(Observation::RequestResolved {
+                    request: String::new(),
+                })
+            }
+            "Stop" => Some(Observation::StopAttempt),
+            "SessionEnd" => Some(Observation::SessionEnded),
+            "SessionReady" | "NotificationIdle" => Some(Observation::Idle),
+            "StopFailure" => Some(Observation::Ready {
+                turn: AgentTurn::Failed,
             }),
             _ => None,
         }
@@ -94,31 +99,27 @@ impl TerminalAgentAdapter for ClaudeCode {
         matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
     }
 
-    fn hook_session_name(&self, frame: &crate::hooks::Frame) -> crate::names::Name {
+    fn hook_session_name(&self, frame: &Frame) -> Name {
         frame.name.clone()
     }
 
     fn session_name_source(
         &self,
-        transcript: Option<&std::path::Path>,
-        _configured: Option<&crate::names::Source>,
-    ) -> Option<crate::names::Source> {
+        transcript: Option<&Path>,
+        _configured: Option<&Source>,
+    ) -> Option<Source> {
         transcript
             .filter(|path| path.is_absolute())
-            .map(|path| crate::names::Source::index(path.to_owned()))
+            .map(|path| Source::index(path.to_owned()))
     }
 
-    fn current_session_name(
-        &self,
-        source: &crate::names::Source,
-        session: &str,
-    ) -> Option<crate::names::CurrentName> {
+    fn current_session_name(&self, source: &Source, session: &str) -> Option<CurrentName> {
         use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _, path::Component};
         let path = source.index.as_deref()?;
         // Native Claude also writes a title-only sidecar, including when the
         // transcript has not been created yet. Never treat a session ID as a
         // path: it must be exactly one ordinary directory component.
-        let mut components = std::path::Path::new(session).components();
+        let mut components = Path::new(session).components();
         if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
             return None;
         }
@@ -129,8 +130,8 @@ impl TerminalAgentAdapter for ClaudeCode {
             .open(sidecar)
         {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Some(crate::names::CurrentName {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Some(CurrentName {
                     explicit: None,
                     automatic: None,
                     use_index_automatic: true,
@@ -149,19 +150,14 @@ impl TerminalAgentAdapter for ClaudeCode {
         }
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         let name = crate::names::clean(value.get("customTitle")?.as_str()?);
-        Some(crate::names::CurrentName {
+        Some(CurrentName {
             explicit: Some(name),
             automatic: None,
             use_index_automatic: true,
         })
     }
 
-    fn session_name(
-        &self,
-        bytes: &[u8],
-        session: &str,
-        cache: &mut crate::names::Cache,
-    ) -> crate::names::Name {
+    fn session_name(&self, bytes: &[u8], session: &str, cache: &mut Cache) -> Name {
         let mut custom = None;
         let mut automatic = None;
         let mut summary = None;
@@ -259,13 +255,16 @@ mod tests {
     use octarium_domain::workspace::TerminalAgentKind;
 
     use super::*;
-    use crate::adapter::{adapter, resume};
+    use crate::{
+        adapter::{adapter, resume},
+        names::Cache,
+    };
 
     #[test]
     fn unnamed_session_uses_native_display_fallbacks_without_overriding_titles() {
         let reader = adapter(TerminalAgentKind::ClaudeCode);
         let record = |value: Value| format!("{value}\n").into_bytes();
-        let mut cache = crate::names::Cache::default();
+        let mut cache = Cache::default();
         let bytes = [
             record(json!({"type":"user","sessionId":"s1","isMeta":true,"message":{"content":"Hidden metadata"}})),
             record(json!({"type":"user","sessionId":"other","message":{"content":"Foreign"}})),
@@ -325,27 +324,33 @@ mod tests {
     #[test]
     fn maps_hook_lifecycle_without_treating_stop_as_ready() {
         let adapter = adapter(TerminalAgentKind::ClaudeCode);
-        assert_eq!(adapter.observation("UserPromptSubmit"), Some(O::Working));
+        assert_eq!(
+            adapter.observation("UserPromptSubmit"),
+            Some(Observation::Working)
+        );
         assert_eq!(
             adapter.observation("PermissionRequest"),
-            Some(O::WaitingForPermission {
+            Some(Observation::WaitingForPermission {
                 request: String::new()
             })
         );
         assert_eq!(
             adapter.observation("PostToolUse"),
-            Some(O::RequestResolved {
+            Some(Observation::RequestResolved {
                 request: String::new()
             })
         );
-        assert_eq!(adapter.observation("Stop"), Some(O::StopAttempt));
+        assert_eq!(adapter.observation("Stop"), Some(Observation::StopAttempt));
         assert_eq!(
             adapter.observation("StopFailure"),
-            Some(O::Ready {
-                turn: TerminalAgentTurn::Failed
+            Some(Observation::Ready {
+                turn: AgentTurn::Failed
             })
         );
-        assert_eq!(adapter.observation("SessionEnd"), Some(O::SessionEnded));
+        assert_eq!(
+            adapter.observation("SessionEnd"),
+            Some(Observation::SessionEnded)
+        );
         assert!(adapter.adopts_session("SessionStart"));
         assert!(adapter.adopts_session("UserPromptSubmit"));
         assert!(!adapter.adopts_session("Stop"));

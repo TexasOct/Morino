@@ -1,7 +1,7 @@
 //! Select a small, display-only excerpt from an already projected reading.
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use octarium_api::snapshots::SessionSnapshot;
+use octarium_api::{MessageKey, snapshots::SessionSnapshot};
 use octarium_domain::{
     TimelineItem,
     session::{
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     groups::ActivityGroups,
     input::TranscriptRead,
-    navigation::{MAX_VIEWPORT_ROWS, ViewportSample},
+    navigation::{MAX_VIEWPORT_ROWS, ViewportAnchor, ViewportSample},
     presentation::{DisplayBody, DisplayRow},
     rows::{RowId, TranscriptRow},
 };
@@ -56,12 +56,10 @@ pub struct CapturedRow {
 /// A local excerpt candidate, not a daemon source proof. Contains no `RowId`.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct CapturedViewport {
-    /// Intent at capture. Legacy excerpts have no intent: use normal open policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Intent at capture.
     pub following: Option<bool>,
     /// Identity only; old publication stamps are never promoted to durable evidence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bookmark: Option<octarium_api::MessageKey>,
+    pub bookmark: Option<MessageKey>,
     pub rows: Vec<CapturedRow>,
     pub anchor: ProseLocation,
     pub intra: f32,
@@ -130,7 +128,7 @@ impl CapturedViewport {
 
     /// Walk only the admitted suffix from the service-proven latest message.
     /// Missing links, conflicting IDs or a sibling branch never resolve a bookmark.
-    pub fn current_bookmark(&self, detail: &SessionSnapshot) -> Option<octarium_api::MessageKey> {
+    pub fn current_bookmark(&self, detail: &SessionSnapshot) -> Option<MessageKey> {
         let latest = detail.read_state.latest.as_ref()?;
         if latest.session != detail.key || latest.source_epoch == 0 {
             return None;
@@ -150,11 +148,9 @@ impl CapturedViewport {
                 return None;
             }
             if id == self.anchor.entry_id.as_ref() {
-                return (meta.canonical_kind == CanonicalEntryKind::Message).then(|| {
-                    octarium_api::MessageKey {
-                        entry_id: id.to_owned(),
-                        ..latest.clone()
-                    }
+                return (meta.canonical_kind == CanonicalEntryKind::Message).then(|| MessageKey {
+                    entry_id: id.to_owned(),
+                    ..latest.clone()
                 });
             }
             id = meta.parent_id.as_deref()?;
@@ -240,17 +236,14 @@ pub(super) fn committed<'a>(
 }
 
 impl ProseIndex {
-    pub(super) fn resolve(
-        &self,
-        capture: &CapturedViewport,
-    ) -> Option<crate::navigation::ViewportAnchor> {
+    pub(super) fn resolve(&self, capture: &CapturedViewport) -> Option<ViewportAnchor> {
         let mut hits = self.verified.iter().filter(|(_, source)| {
             source.entry == capture.anchor.entry_id
                 && source.first_block == capture.anchor.block_index
         });
         let (&row, _) = hits.next()?;
         (hits.next().is_none() && capture.intra.is_finite() && capture.intra >= 0.0).then_some(
-            crate::navigation::ViewportAnchor {
+            ViewportAnchor {
                 row,
                 intra: capture.intra,
             },
@@ -377,7 +370,7 @@ pub(super) fn measured_range(
     rows: &[TranscriptRow],
     prose: &ProseIndex,
     sample: &ViewportSample,
-) -> Option<std::ops::Range<usize>> {
+) -> Option<Range<usize>> {
     if sample.visible.len() > MAX_VIEWPORT_ROWS || !sample.anchor.intra.is_finite() {
         return None;
     }
@@ -401,7 +394,7 @@ pub(super) fn capture(
     prose: &ProseIndex,
     sample: &ViewportSample,
 ) -> Option<CapturedViewport> {
-    let std::ops::Range { start, end } = measured_range(rows, prose, sample)?;
+    let Range { start, end } = measured_range(rows, prose, sample)?;
     let anchor = prose.verified.get(&sample.anchor.row)?;
     let mut excerpt = Vec::new();
     let mut remaining = MAX_BYTES;

@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use octarium_api::{SessionKey, commands::PromptMode};
 use octarium_ui_message::view::SendFlightHost;
 
-use crate::window::SessionComposerHost as SessionHost;
+use crate::window::SessionComposerHost;
 
 /// Frames a prompted rise is kept armed for, after which the next user row is
 /// no longer treated as its subject. A send whose row never lands (a refused
@@ -105,7 +105,7 @@ struct Observation {
 /// mounted by earlier commits read the same signal this effect writes.
 pub(super) fn observe(
     host: SendFlightHost,
-    hosts: Memo<Vec<SessionHost>>,
+    hosts: Memo<Vec<SessionComposerHost>>,
     session_key: Memo<Option<SessionKey>>,
     reading_visible: Memo<bool>,
 ) {

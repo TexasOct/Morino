@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    net::Shutdown,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
         net::UnixStream,
@@ -11,12 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::{
     FailureKind, LocalLaunch, LocalProfile, ManagementError, ManagementSnapshot, RuntimeState,
 };
-use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 
 /// Companion executables ship beside the client that runs them.
 pub(crate) const DAEMON: &str = "morino-daemon";
@@ -117,7 +118,10 @@ pub(crate) fn config(profile: &LocalProfile) -> Result<Config, ManagementError> 
         launch,
     })
 }
-pub(crate) fn rpc(profile: &LocalProfile, request: &str) -> Result<ManagementSnapshot, ManagementError> {
+pub(crate) fn rpc(
+    profile: &LocalProfile,
+    request: &str,
+) -> Result<ManagementSnapshot, ManagementError> {
     let directory = profile.directory()?;
     let result = match request {
         "observe" => process_supervisor::control::observe(&directory),
@@ -212,7 +216,7 @@ pub(crate) fn shutdown(profile: &LocalProfile, timeout: Duration) -> Result<(), 
         if let Ok(mut stream) = UnixStream::connect(&control) {
             let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
             let _ = stream.write_all(b"v1 stop");
-            let _ = stream.shutdown(std::net::Shutdown::Write);
+            let _ = stream.shutdown(Shutdown::Write);
         }
         let supervised = !supervisor_exited(&lock);
         if !supervised && listening(&worker) {
@@ -336,11 +340,6 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
             Err(e) => return Err(e.into()),
         }
     };
-    // Earlier versions pinned absolute launch paths and the ambient environment
-    // in this file. A deployment holds no host-specific state any more, so the
-    // document is dead weight that could only block a moved or upgraded
-    // installation.
-    let _ = fs::remove_file(directory.join("deployment.json"));
     match rpc(profile, "ensure") {
         Ok(snapshot) => return check_snapshot(snapshot),
         Err(e) if e.kind() == FailureKind::Unavailable => {}
@@ -492,6 +491,7 @@ mod tests {
         fs::{self, OpenOptions},
         io::Read as _,
         os::unix::net::UnixListener,
+        path::Path,
         sync::{
             atomic::{AtomicUsize, Ordering},
             mpsc,
@@ -500,14 +500,14 @@ mod tests {
         time::Duration,
     };
 
+    use octarium_paths::private::DeploymentLock;
+
+    use super::{diagnostic_file, read_json};
     use crate::{
         Connector, DaemonManager,
         model::{FailureKind, LocalLaunch, LocalProfile, ManagementError},
         shutdown_local, stop_local,
     };
-    use octarium_paths::private::DeploymentLock;
-
-    use super::{diagnostic_file, ensure, read_json};
 
     struct Fake {
         calls: AtomicUsize,
@@ -515,7 +515,7 @@ mod tests {
     }
     impl Connector for Fake {
         type Connection = usize;
-        fn connect(&self, _: &std::path::Path) -> Result<(usize, String), ManagementError> {
+        fn connect(&self, _: &Path) -> Result<(usize, String), ManagementError> {
             let count = self.calls.fetch_add(1, Ordering::Relaxed);
             if let Some(kind) = self.fail {
                 return Err(ManagementError::new(kind, "probe", "fixture refusal"));
@@ -597,34 +597,6 @@ mod tests {
             !directory.join("deployment.json").exists(),
             "no endpoint, executable or environment is written next to the user data"
         );
-    }
-
-    #[test]
-    fn launching_drops_a_legacy_pin_before_spawning() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
-        let data = root.join("data");
-        let profile = LocalProfile::managed(
-            root.join("daemon.sock"),
-            LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions")),
-        );
-        let directory = profile.directory().unwrap();
-        fs::create_dir_all(&directory).unwrap();
-        let legacy = directory.join("deployment.json");
-        // What an earlier version wrote: absolute launch paths of another install.
-        fs::write(
-            &legacy,
-            br#"{"socket":"/elsewhere/daemon.sock","launch":{"daemon":"/old/daemon","supervisor":"/old/supervisor","data":"/old/data","sessions":"/old/sessions","environment":{"PATH":"/old/bin"}}}"#,
-        )
-        .unwrap();
-        let error = ensure(&profile).unwrap_err();
-        assert_eq!(error.kind(), FailureKind::Startup);
-        assert!(
-            error.detail().starts_with("/no/supervisor"),
-            "the recorded path is never reused: {}",
-            error.detail()
-        );
-        assert!(!legacy.exists(), "host-specific launch state is not kept");
     }
 
     #[test]

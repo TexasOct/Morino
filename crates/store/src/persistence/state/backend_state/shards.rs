@@ -6,14 +6,26 @@
 
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{BackendId, MessageKey};
+use octarium_api::{
+    BackendId, MessageKey,
+    workspace::provisioning::{
+        MAX_BACKEND_REGISTRY_BYTES, WorkspaceDispatchArmed, WorkspaceNativeAckReceipt,
+        WorkspaceReservationRecord,
+    },
+};
 use octarium_domain::{
     SessionId,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
+    workspace::{
+        ProjectId, ProjectMetadata, SharedBrowserLink, WorkspaceDefinition, WorkspaceId,
+        WorkspaceNaming,
+    },
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV6, SessionBinding};
+use super::{
+    BACKEND_STATE_VERSION, BackendState, BackendStateError, SessionBinding, SessionComposerSettings,
+};
 use crate::persistence::MigrationError;
 
 pub const BACKEND_REGISTRY_SHARD_VERSION: u32 = 2;
@@ -34,11 +46,11 @@ pub struct BackendRegistryShardV1 {
     pub archived_projects: HashSet<ProjectId>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub browser_links: HashMap<WorkspaceId, Vec<octarium_domain::workspace::SharedBrowserLink>>,
+    pub browser_links: HashMap<WorkspaceId, Vec<SharedBrowserLink>>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_workspaces: HashSet<WorkspaceId>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
-    pub extra: serde_json::Map<String, serde_json::Value>,
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,16 +73,17 @@ pub struct SessionBindingsShardV1 {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_titles: HashMap<SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_composer: HashMap<SessionId, super::SessionComposerSettings>,
+    pub session_composer: HashMap<SessionId, SessionComposerSettings>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub open_sessions: HashSet<SessionId>,
     #[serde(default)]
-    pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
+    pub provisioning: Vec<WorkspaceReservationRecord>,
     #[serde(default)]
-    pub provisioning_dispatch: Vec<octarium_api::workspace::provisioning::WorkspaceDispatchArmed>,
+    pub provisioning_dispatch: Vec<WorkspaceDispatchArmed>,
     #[serde(default)]
-    pub provisioning_native_acks:
-        Vec<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt>,
+    pub provisioning_native_acks: Vec<WorkspaceNativeAckReceipt>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
-    pub extra: serde_json::Map<String, serde_json::Value>,
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,7 +95,7 @@ pub struct WorkspaceNamingShardV1 {
     pub revision: u64,
     pub workspace_naming: HashMap<WorkspaceId, WorkspaceNaming>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
-    pub extra: serde_json::Map<String, serde_json::Value>,
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +105,7 @@ pub struct BackendStateShards {
     pub naming: WorkspaceNamingShardV1,
 }
 
-pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
+pub fn shards_from_backend_state(state: &BackendState) -> BackendStateShards {
     BackendStateShards {
         registry: BackendRegistryShardV1 {
             version: BACKEND_REGISTRY_SHARD_VERSION,
@@ -119,6 +132,7 @@ pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
             session_read_cursors: state.session_read_cursors.clone(),
             session_titles: state.session_titles.clone(),
             session_composer: state.session_composer.clone(),
+            open_sessions: state.open_sessions.clone(),
             provisioning: state.provisioning.clone(),
             provisioning_dispatch: state.provisioning_dispatch.clone(),
             provisioning_native_acks: state.provisioning_native_acks.clone(),
@@ -137,13 +151,13 @@ pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
 
 pub fn backend_state_from_shards(
     shards: BackendStateShards,
-) -> Result<BackendStateV6, MigrationError> {
+) -> Result<BackendState, MigrationError> {
     let BackendStateShards {
         registry,
         bindings,
         naming,
     } = shards;
-    if !matches!(registry.version, 1 | BACKEND_REGISTRY_SHARD_VERSION) {
+    if registry.version != BACKEND_REGISTRY_SHARD_VERSION {
         return Err(MigrationError::BackendValidation(
             BackendStateError::UnsupportedVersion(registry.version),
         ));
@@ -172,7 +186,7 @@ pub fn backend_state_from_shards(
             BackendStateError::StaleRegistryRevision,
         ));
     }
-    let state = BackendStateV6 {
+    let state = BackendState {
         version: BACKEND_STATE_VERSION,
         generation: registry.generation,
         backend_id: registry.backend_id,
@@ -191,6 +205,7 @@ pub fn backend_state_from_shards(
         session_read_cursors: bindings.session_read_cursors,
         session_titles: bindings.session_titles,
         session_composer: bindings.session_composer,
+        open_sessions: bindings.open_sessions,
         provisioning: bindings.provisioning,
         provisioning_dispatch: bindings.provisioning_dispatch,
         provisioning_native_acks: bindings.provisioning_native_acks,
@@ -202,9 +217,7 @@ pub fn backend_state_from_shards(
 }
 
 pub fn decode_registry_shard(bytes: &[u8]) -> Result<BackendRegistryShardV1, MigrationError> {
-    decode_versioned_shard(bytes, |version| {
-        matches!(version, 1 | BACKEND_REGISTRY_SHARD_VERSION)
-    })
+    decode_versioned_shard(bytes, |version| version == BACKEND_REGISTRY_SHARD_VERSION)
 }
 
 pub fn decode_bindings_shard(bytes: &[u8]) -> Result<SessionBindingsShardV1, MigrationError> {
@@ -219,16 +232,16 @@ fn decode_versioned_shard<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
     accepts_version: impl FnOnce(u32) -> bool,
 ) -> Result<T, MigrationError> {
-    if bytes.len() > octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES {
+    if bytes.len() > MAX_BACKEND_REGISTRY_BYTES {
         return Err(MigrationError::Encoding(
             "backend shard exceeds byte budget".into(),
         ));
     }
-    let value: serde_json::Value = serde_json::from_slice(bytes)
+    let value: Value = serde_json::from_slice(bytes)
         .map_err(|error| MigrationError::Encoding(error.to_string()))?;
     let version = value
         .get("version")
-        .and_then(serde_json::Value::as_u64)
+        .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| MigrationError::Encoding("invalid backend shard version".into()))?;
     if !accepts_version(version) {

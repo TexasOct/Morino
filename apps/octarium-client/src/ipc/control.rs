@@ -7,11 +7,20 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
+use octarium_api::{
+    BackendError, BackendId, Command, CommandResult, ErrorCode, ServiceId, WorkspaceKey,
+    commands::CapturedRegistryAuthority,
+    git::GitBranch,
+    snapshots::{ProjectAgentSettings, RegistrySnapshot, RegistryVersion},
+};
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
+use octarium_ui_workspace::{registry::RegistryCommand, shared_observation::SharedObservations};
 use octarium_wire::{
     catalog::{
-        WireProjectRegistered, WireRegistrySnapshot, WireWorkspaceDefinition,
+        WireBootstrap, WireProjectRegistered, WireRegistrySnapshot, WireWorkspaceDefinition,
         WireWorkspaceRegistered,
     },
     ids::{WirePath, WireWorkspaceKey},
@@ -41,10 +50,9 @@ mod tests;
 pub struct ClientControl {
     client: Arc<RemoteClient>,
     control_lane: Arc<Mutex<Arc<RemoteClient>>>,
-    bootstrap: octarium_wire::catalog::WireBootstrap,
+    bootstrap: WireBootstrap,
     connector: Arc<dyn BusinessConnector>,
-    observations:
-        Arc<octarium_ui_workspace::shared_observation::SharedObservations<RemoteWorkspace>>,
+    observations: Arc<SharedObservations<RemoteWorkspace>>,
 }
 
 impl ClientControl {
@@ -67,12 +75,12 @@ impl ClientControl {
         self.connector.clone()
     }
 
-    pub fn bootstrap(&self) -> &octarium_wire::catalog::WireBootstrap {
+    pub fn bootstrap(&self) -> &WireBootstrap {
         &self.bootstrap
     }
 
     /// Identity of the daemon control lane, not an acquired workspace service.
-    pub fn daemon_service_id(&self) -> Result<octarium_api::ServiceId, RemoteError> {
+    pub fn daemon_service_id(&self) -> Result<ServiceId, RemoteError> {
         self.bootstrap
             .service
             .to_api()
@@ -101,24 +109,6 @@ impl ClientControl {
         &self.client
     }
 
-    /// Fetch the migration artifact through the original control lane.
-    pub fn client_import(&self, backend: &octarium_api::BackendId) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_ui_core::store::client_import::fetch(
-            &self.client.requests,
-            backend,
-        )?)
-    }
-
-    pub(crate) async fn client_import_async(
-        &self,
-        backend: &octarium_api::BackendId,
-    ) -> Result<Vec<u8>, RemoteError> {
-        Ok(
-            octarium_ui_core::store::client_import::fetch_async(&self.client.requests, backend)
-                .await?,
-        )
-    }
-
     /// Select a live control lane before admitting a NEW operation. This is a
     /// background-only handshake, shared across clones. No failed call is replayed.
     pub fn control_client(&self) -> Result<Arc<RemoteClient>, RemoteError> {
@@ -145,25 +135,20 @@ impl ClientControl {
     }
 
     /// Read the registry without exposing its transport representation.
-    pub fn registry_snapshot(
-        &self,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+    pub fn registry_snapshot(&self) -> Result<RegistrySnapshot, RemoteError> {
         self.registry()?
             .to_api()
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
     /// Pin a captured registry action to its original lane. No reconnect or replay.
-    pub fn registry_client_at(
-        &self,
-        expected: &octarium_api::ServiceId,
-    ) -> Result<&RemoteClient, RemoteError> {
+    pub fn registry_client_at(&self, expected: &ServiceId) -> Result<&RemoteClient, RemoteError> {
         if &self.daemon_service_id()? != expected
             || self.client.server().backend_id != expected.backend.as_str()
             || self.client.server().epoch.0 != expected.epoch
         {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::StaleService,
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
                 "registry belongs to a different daemon service",
             )));
         }
@@ -173,24 +158,22 @@ impl ClientControl {
     /// Read the registry on the original control lane without reconnecting.
     pub fn registry_snapshot_at(
         &self,
-        expected: &octarium_api::ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+        expected: &ServiceId,
+    ) -> Result<RegistrySnapshot, RemoteError> {
         let registry = self.registry_client_at(expected)?.registry()?;
         Ok(registry.to_api()?)
     }
 
     /// Capture daemon registry identity for a background transaction. A UI may
     /// retain this value, but the daemon revalidates it before any mutation.
-    pub fn registry_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
+    pub fn registry_authority(&self) -> Result<CapturedRegistryAuthority, RemoteError> {
         let client = self.control_client()?;
         Self::read_registry_authority(&client)
     }
 
     fn read_registry_authority(
         client: &RemoteClient,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
+    ) -> Result<CapturedRegistryAuthority, RemoteError> {
         let authority = client.registry_authority()?;
         Ok(authority.to_api()?)
     }
@@ -199,9 +182,9 @@ impl ClientControl {
     /// active-only navigation snapshot. Archiving does not remove definitions.
     pub(crate) fn preference_registry(
         &self,
-        backend: &octarium_api::BackendId,
+        backend: &BackendId,
         pinned: bool,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+    ) -> Result<RegistrySnapshot, RemoteError> {
         let authority = if pinned {
             Self::read_registry_authority(self.registry_client_at(&self.daemon_service_id()?)?)?
         } else {
@@ -215,8 +198,8 @@ impl ClientControl {
                 "invalid preference registry identity".into(),
             ));
         }
-        Ok(octarium_api::snapshots::RegistrySnapshot {
-            version: Some(octarium_api::snapshots::RegistryVersion {
+        Ok(RegistrySnapshot {
+            version: Some(RegistryVersion {
                 generation: authority.generation,
                 revision: authority.revision,
             }),
@@ -230,18 +213,12 @@ impl ClientControl {
 
     /// Mutate registry definitions before any workspace has been selected.
     /// The daemon rejects runtime and unfenced removal commands here.
-    pub fn registry_command(
-        &self,
-        command: &octarium_api::Command,
-    ) -> Result<octarium_api::CommandResult, RemoteError> {
+    pub fn registry_command(&self, command: &Command) -> Result<CommandResult, RemoteError> {
         self.control_client()?.registry_command(command)
     }
 
     /// Validate a chosen directory without registering it or reading its files here.
-    pub fn validate_project(
-        &self,
-        path: impl AsRef<Path>,
-    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+    pub fn validate_project(&self, path: impl AsRef<Path>) -> Result<ProjectMetadata, RemoteError> {
         self.control_client()?.validate_project(path.as_ref())
     }
 
@@ -258,19 +235,12 @@ impl ClientControl {
 }
 
 impl RemoteClient {
-    pub(crate) fn registry_command(
-        &self,
-        command: &octarium_api::Command,
-    ) -> Result<octarium_api::CommandResult, RemoteError> {
-        let result = octarium_ui_workspace::registry::RegistryCommand::encode(command)?
-            .call(&self.requests)?;
+    pub(crate) fn registry_command(&self, command: &Command) -> Result<CommandResult, RemoteError> {
+        let result = RegistryCommand::encode(command)?.call(&self.requests)?;
         Ok(result.to_api()?)
     }
 
-    pub(crate) fn validate_project(
-        &self,
-        path: &Path,
-    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+    pub(crate) fn validate_project(&self, path: &Path) -> Result<ProjectMetadata, RemoteError> {
         let project = octarium_ui_workspace::registry::validate_project(
             &self.requests,
             WirePath::from_path(path)?,
@@ -311,7 +281,7 @@ impl ClientControl {
         root: impl AsRef<Path>,
         display_name: impl Into<String>,
         description: Option<String>,
-    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+    ) -> Result<ProjectMetadata, RemoteError> {
         self.register_project(root, display_name, description)?
             .project
             .to_api()
@@ -321,8 +291,8 @@ impl ClientControl {
     /// Register a domain definition without making callers encode Wire values.
     pub fn register_workspace_definition(
         &self,
-        definition: &octarium_domain::workspace::WorkspaceDefinition,
-    ) -> Result<octarium_api::WorkspaceKey, RemoteError> {
+        definition: &WorkspaceDefinition,
+    ) -> Result<WorkspaceKey, RemoteError> {
         self.register_workspace(definition.into())?
             .workspace
             .to_api()
@@ -331,12 +301,12 @@ impl ClientControl {
 
     pub(crate) fn project_branches_at(
         &self,
-        expected: &octarium_api::ServiceId,
-        project: &octarium_domain::workspace::ProjectId,
-    ) -> Result<Vec<octarium_api::git::GitBranch>, RemoteError> {
+        expected: &ServiceId,
+        project: &ProjectId,
+    ) -> Result<Vec<GitBranch>, RemoteError> {
         if &self.daemon_service_id()? != expected {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::StaleService,
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
                 "project branches belong to a different daemon service",
             )));
         }
@@ -349,13 +319,13 @@ impl ClientControl {
     /// Register on the captured daemon lane; never reconnect a stale mutation.
     pub(crate) fn register_workspace_at(
         &self,
-        expected: &octarium_api::ServiceId,
-        definition: &octarium_domain::workspace::WorkspaceDefinition,
+        expected: &ServiceId,
+        definition: &WorkspaceDefinition,
         worktree_base: Option<String>,
-    ) -> Result<octarium_api::WorkspaceKey, RemoteError> {
+    ) -> Result<WorkspaceKey, RemoteError> {
         if &self.daemon_service_id()? != expected {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::StaleService,
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
                 "workspace registry belongs to a different daemon service",
             )));
         }
@@ -381,10 +351,10 @@ impl ClientControl {
 
     pub(crate) fn project_settings_at(
         &self,
-        expected: &octarium_api::ServiceId,
+        expected: &ServiceId,
         project: &Path,
         agent: Option<String>,
-    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, RemoteError> {
+    ) -> Result<ProjectAgentSettings, RemoteError> {
         let lane = self.registry_client_at(expected)?;
         let project = WirePath::from_path(project)?;
         Ok(
@@ -398,7 +368,7 @@ impl ClientControl {
         &self,
         project: impl AsRef<Path>,
         agent: Option<String>,
-    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, RemoteError> {
+    ) -> Result<ProjectAgentSettings, RemoteError> {
         self.project_settings(project, agent)?
             .to_api()
             .map_err(|error| RemoteError::Closed(error.to_string()))
@@ -421,7 +391,7 @@ impl ClientControl {
     pub fn acquire_workspace(
         &self,
         workspace: &WireWorkspaceKey,
-    ) -> Result<octarium_api::ServiceId, RemoteError> {
+    ) -> Result<ServiceId, RemoteError> {
         self.client.acquire_workspace(workspace)
     }
 
@@ -433,16 +403,17 @@ impl ClientControl {
     /// Open the exact registered workspace, including when roots are shared.
     pub fn open_workspace_key(
         &self,
-        key: octarium_api::WorkspaceKey,
+        key: WorkspaceKey,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
         crate::RemoteWorkspace::open_key_with_connector(self.connector.clone(), key)
     }
 
+    #[cfg(test)]
     pub(crate) async fn open_workspace_key_async<F: std::future::Future<Output = ()>>(
         &self,
-        key: octarium_api::WorkspaceKey,
+        key: WorkspaceKey,
         selection_id: Option<u64>,
-        sleep: impl FnMut(std::time::Duration) -> F,
+        sleep: impl FnMut(Duration) -> F,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
         crate::RemoteWorkspace::open_key_with_connector_async(
             self.connector.clone(),
@@ -455,11 +426,11 @@ impl ClientControl {
 
     pub(crate) async fn open_workspace_key_at_async<F: std::future::Future<Output = ()>>(
         &self,
-        key: octarium_api::WorkspaceKey,
-        expected: &octarium_api::ServiceId,
-        project: &octarium_domain::workspace::ProjectId,
+        key: WorkspaceKey,
+        expected: &ServiceId,
+        project: &ProjectId,
         selection_id: u64,
-        sleep: impl FnMut(std::time::Duration) -> F,
+        sleep: impl FnMut(Duration) -> F,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
         crate::RemoteWorkspace::open_key_at_async(
             self.connector.clone(),
@@ -474,38 +445,16 @@ impl ClientControl {
 
     pub(crate) async fn select_workspace_async<F: std::future::Future<Output = ()>>(
         &self,
-        key: octarium_api::WorkspaceKey,
-        expected: Option<(
-            &octarium_api::ServiceId,
-            &octarium_domain::workspace::ProjectId,
-        )>,
+        key: WorkspaceKey,
+        expected: Option<(&ServiceId, &ProjectId)>,
         selection_id: u64,
-        sleep: impl FnMut(std::time::Duration) -> F,
+        _sleep: impl FnMut(Duration) -> F,
     ) -> Result<Arc<crate::RemoteWorkspace>, RemoteError> {
-        if !self
-            .bootstrap
-            .capabilities
-            .features
-            .iter()
-            .any(|feature| feature == octarium_wire::catalog::FEATURE_SHARED_WORKSPACE_OBSERVATION)
-        {
-            return match expected {
-                Some((daemon, project)) => {
-                    self.open_workspace_key_at_async(key, daemon, project, selection_id, sleep)
-                        .await
-                }
-                None => {
-                    self.open_workspace_key_async(key, Some(selection_id), sleep)
-                        .await
-                }
-            }
-            .map(Arc::new);
-        }
         if let Some((expected, _)) = expected
             && self.daemon_service_id()? != *expected
         {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::StaleService,
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
                 "workspace destination belongs to a different daemon service",
             )));
         }

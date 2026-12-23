@@ -3,19 +3,19 @@
 //! Contains zero business, wire, UI, or application logic. The caller supplies
 //! the private state directory, the worker binary (or optional `--endpoint`),
 //! and any worker arguments after `--`.
-use std::{ffi::OsString, path::PathBuf};
+use std::{error::Error, ffi::OsString, path::PathBuf};
 
 use process_supervisor::{
     CONTAINER_SOCKET_ENV, EnvMode, SupervisorConfig, WorkerSpec, WorkerState, control, serve,
 };
 
 const USAGE: &str = "\
-usage: morino-supervisor --state-dir <private-directory> [--endpoint <path>] [--worker <path>] [--autostart] [--container-env <NAME>] [-- <worker-args...>]
+usage: morino-supervisor --state-dir <private-directory> [--endpoint <path>] --worker <path> [--autostart] [--container-env <NAME>] [-- <worker-args...>]
        morino-supervisor reload --state-dir <private-directory>
 
-aliases: --deployment -> --state-dir, --socket -> --endpoint, --daemon -> --worker";
+aliases: --deployment -> --state-dir, --socket -> --endpoint";
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let Some(first) = arguments.next() else {
         return Err(USAGE.into());
@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or_else(|| format!("{flag:?}: expected a path"))?;
                 endpoint = Some(PathBuf::from(value));
             }
-            Some("--worker") | Some("--daemon") => {
+            Some("--worker") => {
                 let value = arguments
                     .next()
                     .ok_or_else(|| format!("{flag:?}: expected a path"))?;
@@ -111,19 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let state_dir = state_dir.ok_or(USAGE)?;
-    let worker_program = match worker_program {
-        Some(path) => path,
-        None => {
-            if endpoint.is_none() {
-                return Err("--worker <path> or --endpoint <path> is required".into());
-            }
-            // Compatibility fallback for older launchers that omit --worker.
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|dir| dir.join("morino-daemon")))
-                .unwrap_or_else(|| PathBuf::from("morino-daemon"))
-        }
-    };
+    let worker_program = worker_program.ok_or("--worker <path> is required")?;
     if worker_args.is_empty()
         && let Some(ref endpoint_path) = endpoint
     {

@@ -7,25 +7,28 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    fmt::{Debug, Formatter},
     rc::{Rc, Weak},
 };
+
+use serde_json::Value;
 
 /// One fact on the bus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DomainEvent {
     pub topic: &'static str,
-    pub payload: serde_json::Value,
+    pub payload: Value,
 }
 
 impl DomainEvent {
-    pub fn new(topic: &'static str, payload: serde_json::Value) -> Self {
+    pub fn new(topic: &'static str, payload: Value) -> Self {
         Self { topic, payload }
     }
 
     pub fn empty(topic: &'static str) -> Self {
         Self {
             topic,
-            payload: serde_json::Value::Null,
+            payload: Value::Null,
         }
     }
 }
@@ -33,10 +36,10 @@ impl DomainEvent {
 struct Subscriber {
     id: u64,
     active: Rc<Cell<bool>>,
-    handler: Rc<dyn Fn(&serde_json::Value)>,
+    handler: Rc<dyn Fn(&Value)>,
 }
 
-type Handlers = Vec<(Rc<Cell<bool>>, Rc<dyn Fn(&serde_json::Value)>)>;
+type Handlers = Vec<(Rc<Cell<bool>>, Rc<dyn Fn(&Value)>)>;
 
 #[derive(Default)]
 struct BusInner {
@@ -78,7 +81,7 @@ impl EventBus {
     pub fn subscribe(
         &self,
         topic: &'static str,
-        handler: impl Fn(&serde_json::Value) + 'static,
+        handler: impl Fn(&Value) + 'static,
     ) -> EventSubscription {
         let active = Rc::new(Cell::new(true));
         let id = {
@@ -148,8 +151,8 @@ impl Drop for EventSubscription {
     }
 }
 
-impl std::fmt::Debug for EventSubscription {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for EventSubscription {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("EventSubscription")
             .field("topic", &self.topic)

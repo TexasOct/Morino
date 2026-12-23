@@ -1,11 +1,21 @@
 //! Shell command draining and top-level navigation/panel actions.
 
-use nsh_core::prelude::*;
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_surface::plugin::{HostCommand, PlacementHint, ResourceKey, SurfaceSlot};
+use std::{path::Path, sync::TryLockError, time::Duration};
 
-use super::ShellState;
-use crate::nsh::app_host::ClientLink;
+use nsh_core::prelude::*;
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_kit::design::FeedbackLevel;
+use octarium_ui_sessions::surface::WorkspaceInitialSession;
+use octarium_ui_settings::surface::SETTINGS_KIND;
+use octarium_ui_surface::plugin::{
+    FailureDisposition, HostCommand, LinkPhase, PlacementHint, RequestKind, ResourceKey,
+    SurfaceSlot,
+};
+use octarium_ui_workspace::hosts::HostConnectionPhase;
+
+use super::{ShellState, SidebarPresentation};
+use crate::{nsh::app_host::ClientLink, runtime::WorkspaceHandle};
 
 pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
     let current = shell.clone();
@@ -24,7 +34,7 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                 let before_drawer = frame.state().drawer_stage().visible;
                 let before_drawer_active = frame.state().drawer().active;
                 let before_page = frame.state().main_page().cloned();
-                for _ in frame.state_mut().drain_commands() {}
+                let (_, has_user_command) = frame.state_mut().drain_commands_with_navigation();
                 let after_stage = frame.state().active_stage();
                 let after_leaf = frame.state().active_leaf();
                 let after_selected = frame
@@ -35,10 +45,11 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                 let after_drawer = after_drawer_stage.visible;
                 let after_drawer_active = frame.state().drawer().active;
                 let after_page = frame.state().main_page().cloned();
-                let workspace_navigated = before_stage != after_stage
-                    || before_leaf != after_leaf
-                    || before_selected != after_selected
-                    || before_page != after_page;
+                let workspace_navigated = has_user_command
+                    && (before_stage != after_stage
+                        || before_leaf != after_leaf
+                        || before_selected != after_selected
+                        || before_page != after_page);
                 if before_drawer
                     && after_drawer
                     && after_drawer_stage.mode.is_overlay()
@@ -51,7 +62,7 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                         frame.state_mut().begin_close_drawer();
                     }
                 }
-                if current.sidebar_mode.get_untracked() == super::SidebarPresentation::FullScreen
+                if current.sidebar_mode.get_untracked() == SidebarPresentation::FullScreen
                     && current.overlay.get_untracked()
                     && (workspace_navigated || (!before_drawer && after_drawer))
                 {
@@ -69,7 +80,7 @@ pub(super) fn handle_workspace_switch(link: &ClientLink, path: &str) {
     let Some(connection) = &link.connection else {
         return;
     };
-    let target = std::path::Path::new(path);
+    let target = Path::new(path);
     let existing = link
         .model
         .with_untracked(|m| m.unique_workspace_for_project_path(target));
@@ -88,7 +99,7 @@ pub(super) fn handle_workspace_switch(link: &ClientLink, path: &str) {
 }
 
 impl ShellState {
-    pub fn select_workspace(&self, key: octarium_api::WorkspaceKey) {
+    pub fn select_workspace(&self, key: WorkspaceKey) {
         if self.blocked() {
             return;
         }
@@ -121,7 +132,6 @@ impl ShellState {
         if self.blocked() {
             return;
         }
-        octarium_ui_kit::style::animate_disclosure();
         if self.sidebar_overlay.get_untracked() {
             let opening = !self.overlay.get_untracked();
             if opening
@@ -134,6 +144,7 @@ impl ShellState {
             }
             self.overlay.set(opening);
         } else {
+            octarium_ui_kit::style::animate_disclosure();
             self.navigation.update(|open| *open = !*open);
         }
     }
@@ -193,7 +204,7 @@ impl ShellState {
     }
 
     pub fn settings(&self) {
-        self.open_page(octarium_ui_settings::surface::SETTINGS_KIND);
+        self.open_page(SETTINGS_KIND);
     }
 
     /// Create a default-named workspace under `project` on its owning backend,
@@ -201,8 +212,8 @@ impl ShellState {
     /// it reaches observation.
     pub(in crate::nsh) fn create_default_workspace(
         &self,
-        backend: Option<octarium_api::BackendId>,
-        project: octarium_domain::workspace::ProjectId,
+        backend: Option<BackendId>,
+        project: ProjectId,
         title: String,
         pending: Option<Signal<bool>>,
     ) {
@@ -218,7 +229,7 @@ impl ShellState {
         let Some(connection) = self.link.connection.clone() else {
             return;
         };
-        let Some(worker) = connection.feature::<crate::runtime::WorkspaceHandle>() else {
+        let Some(worker) = connection.feature::<WorkspaceHandle>() else {
             return;
         };
         let receipt =
@@ -243,7 +254,7 @@ impl ShellState {
                         }
                         let resolved = match receipt.try_lock() {
                             Ok(mut slot) => slot.take(),
-                            Err(std::sync::TryLockError::WouldBlock) => None,
+                            Err(TryLockError::WouldBlock) => None,
                             Err(_) => return Err("Workspace creation stopped".into()),
                         };
                         if let Some(result) = resolved {
@@ -257,16 +268,14 @@ impl ShellState {
                                 service,
                                 parent,
                             )?;
-                            if let Some(initial) =
-                                shell.service::<octarium_ui_sessions::surface::WorkspaceInitialSession>()
-                            {
+                            if let Some(initial) = shell.service::<WorkspaceInitialSession>() {
                                 initial.queue(key, select_request);
                             }
                             shell.close_page();
                             let _ = overlay.try_set(false);
                             return Ok(());
                         }
-                        nsh_core::element::timer(std::time::Duration::from_millis(30)).await;
+                        nsh_core::element::timer(Duration::from_millis(30)).await;
                     }
                 }
                 .await;
@@ -276,42 +285,32 @@ impl ShellState {
                 if let Err(reason) = result {
                     let phase = shell.link.model.with_untracked(|m| {
                         match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                                octarium_ui_surface::plugin::LinkPhase::Connected
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                                octarium_ui_surface::plugin::LinkPhase::Syncing
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Connecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                                octarium_ui_surface::plugin::LinkPhase::Disconnected
-                            }
+                            HostConnectionPhase::Connected => LinkPhase::Connected,
+                            HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                            HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                            HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                            HostConnectionPhase::Disconnected
+                            | HostConnectionPhase::Unsupported => LinkPhase::Disconnected,
                         }
                     });
                     match octarium_ui_surface::plugin::evaluate_error_text(
-                        octarium_ui_surface::plugin::RequestKind::Mutation,
+                        RequestKind::Mutation,
                         &reason,
                         phase,
                     ) {
-                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                        FailureDisposition::Silent => {}
+                        FailureDisposition::WakeSilently => {
                             if let Some(connection) = &shell.link.connection {
                                 connection.probe_offline_daemons();
                             }
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                        FailureDisposition::WakeAndNotify(text) => {
                             if let Some(connection) = &shell.link.connection {
                                 connection.probe_offline_daemons();
                             }
                             notifications.try_publish_at(text, FeedbackLevel::Error);
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                        FailureDisposition::Notify(text) => {
                             notifications.try_publish_at(text, FeedbackLevel::Error);
                         }
                     }

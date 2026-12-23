@@ -1,7 +1,7 @@
 //! Daemon-owned checkout provisioning for workspaces in an existing project.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use octarium_api::{CommandResult, ErrorCode, WorkspaceKey, git::GitMutation};
+use octarium_api::{BackendError, CommandResult, ErrorCode, WorkspaceKey, git::GitMutation};
 use octarium_domain::workspace::{ProjectId, WorkspaceId};
 use octarium_git::{GitCancellation, GitController};
 use octarium_wire::{
@@ -115,7 +115,7 @@ impl DaemonState {
 
 pub(super) struct ManagedCheckout {
     controller: GitController,
-    pub(super) path: std::path::PathBuf,
+    pub(super) path: PathBuf,
 }
 impl ManagedCheckout {
     pub(super) fn discard(self) -> Result<(), WireBackendError> {
@@ -127,10 +127,7 @@ impl ManagedCheckout {
             .map_err(|e| WireBackendError::from(&e))?;
         Ok(())
     }
-    pub(super) fn rejected(
-        self,
-        error: &octarium_api::BackendError,
-    ) -> Result<(), WireBackendError> {
+    pub(super) fn rejected(self, error: &BackendError) -> Result<(), WireBackendError> {
         // Publication may precede a write failure. Only remove a checkout
         // after a definite rejection before publication.
         if matches!(

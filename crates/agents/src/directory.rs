@@ -3,7 +3,7 @@
 //!
 //! [`AgentDirectory`] is a cloneable handle over the registered implementations. A
 //! workspace-scoped directory reads durable state from the workspace registry; an
-//! injected one-adapter legacy host reads it from the in-memory maps. Native
+//! injected one-adapter host reads it from the in-memory maps. Native
 //! identity adoption lives in `native`, candidate selection and durable binding in
 //! `binding`, and the paged-history catalog and runtime host adapters in `catalog`
 //! and `host`.
@@ -16,9 +16,12 @@ use std::{
 use octarium_agent_protocol::{
     AgentAvailability, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
     AgentRegistration, AgentRegistry, AgentStartError, ModelCatalog, NativeSessionIdentity,
-    PreparedStart, RegistryError, StartPreparation,
+    PreparedStart, RegistryError, SettingsDiscovery, StartPreparation,
 };
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    snapshots::{AgentOption, ProjectAgentSettings, SettingsSnapshot},
+};
 use octarium_domain::{SessionId, workspace::ProjectId};
 use octarium_store::workspaces::WorkspaceRegistryAdapter;
 use octarium_sync::PoisonExt;
@@ -36,7 +39,7 @@ use crate::settings::settings_snapshot;
 #[derive(Clone)]
 pub struct AgentDirectory {
     registry: Arc<AgentRegistry>,
-    legacy: AgentKey,
+    default_agent: AgentKey,
     scope: Option<(WorkspaceRegistryAdapter, WorkspaceKey)>,
     bindings: Arc<Mutex<HashMap<SessionId, AgentKey>>>,
     storage_override: Option<PathBuf>,
@@ -45,14 +48,14 @@ pub struct AgentDirectory {
 }
 
 impl AgentDirectory {
-    pub fn new(registry: AgentRegistry, legacy: AgentKey) -> Result<Self, RegistryError> {
-        registry.registration(&legacy)?;
+    pub fn new(registry: AgentRegistry, default_agent: AgentKey) -> Result<Self, RegistryError> {
+        registry.registration(&default_agent)?;
         for key in registry.keys() {
             registry.catalog(key)?;
         }
         Ok(Self {
             registry: Arc::new(registry),
-            legacy,
+            default_agent,
             scope: None,
             bindings: Default::default(),
             storage_override: None,
@@ -63,7 +66,7 @@ impl AgentDirectory {
     pub fn scoped(&self, registry: WorkspaceRegistryAdapter, workspace: WorkspaceKey) -> Self {
         Self {
             registry: self.registry.clone(),
-            legacy: self.legacy.clone(),
+            default_agent: self.default_agent.clone(),
             scope: Some((registry, workspace)),
             bindings: Default::default(),
             storage_override: self.storage_override.clone(),
@@ -80,7 +83,7 @@ impl AgentDirectory {
             .profile(&AgentKey::new(key))
             .is_ok_and(|profile| !matches!(profile.availability(), AgentAvailability::Unknown))
     }
-    pub fn descriptors(&self) -> Vec<octarium_api::snapshots::AgentOption> {
+    pub fn descriptors(&self) -> Vec<AgentOption> {
         let mut options = self
             .registry
             .keys()
@@ -97,7 +100,7 @@ impl AgentDirectory {
                     ),
                     _ => None,
                 };
-                octarium_api::snapshots::AgentOption::new(
+                AgentOption::new(
                     identity.key.as_str(),
                     identity.display_name,
                     !matches!(availability, AgentAvailability::Unavailable(_)),
@@ -114,13 +117,13 @@ impl AgentDirectory {
             .map_err(|_| BackendError::new(ErrorCode::Unsupported, "Agent is not registered"))
     }
     pub fn default_key(&self) -> AgentKey {
-        self.legacy.clone()
+        self.default_agent.clone()
     }
 
     pub fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
         if let Some((registry, workspace)) = &self.scope {
             return registry
-                .session_agent(&workspace.workspace, id, self.legacy.as_str())?
+                .session_agent(&workspace.workspace, id, self.default_agent.as_str())?
                 .map(AgentKey::new)
                 .ok_or_else(|| {
                     BackendError::new(ErrorCode::NotFound, "session is not registered")
@@ -136,7 +139,7 @@ impl AgentDirectory {
             .lock_or_recover()
             .get(id)
             .cloned()
-            .unwrap_or_else(|| self.legacy.clone()))
+            .unwrap_or_else(|| self.default_agent.clone()))
     }
     /// Prepare a slow start without the runtime host's writer lock. An adapter
     /// participates by answering with a prepared payload (ACP's handshake is the
@@ -195,7 +198,7 @@ impl AgentDirectory {
         project: &ProjectId,
     ) -> Result<ModelCatalog, String> {
         let key = registry
-            .project_agent(project, self.legacy.as_str())
+            .project_agent(project, self.default_agent.as_str())
             .map_err(|error| error.to_string())?;
         self.read_project_catalog(project, &key)
     }
@@ -204,25 +207,25 @@ impl AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
         agent: Option<&str>,
-    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, String> {
+    ) -> Result<ProjectAgentSettings, String> {
         let selected = registry
-            .project_agent(project, self.legacy.as_str())
+            .project_agent(project, self.default_agent.as_str())
             .map_err(|e| e.to_string())?;
         let key = agent.unwrap_or(&selected);
         let registration = self.registration(key).map_err(|e| e.to_string())?;
-        let session_settings_required = registration.profile.settings_discovery()
-            == octarium_agent_protocol::SettingsDiscovery::Session;
+        let session_settings_required =
+            registration.profile.settings_discovery() == SettingsDiscovery::Session;
         let settings = match self.read_project_catalog(project, key) {
             Ok(catalog) => settings_snapshot(&catalog),
-            Err(error) => octarium_api::snapshots::SettingsSnapshot {
+            Err(error) => SettingsSnapshot {
                 catalog_error: Some(error.to_string()),
                 ..Default::default()
             },
         };
-        Ok(octarium_api::snapshots::ProjectAgentSettings::new(
+        Ok(ProjectAgentSettings::new(
             self.descriptors(),
             key,
-            octarium_api::snapshots::SettingsSnapshot {
+            SettingsSnapshot {
                 agent: Some(key.into()),
                 project_agent: Some(selected.clone()),
                 project: Some(project.clone()),
@@ -239,7 +242,7 @@ impl AgentDirectory {
         key: &str,
     ) -> Result<(), BackendError> {
         self.registration(key)?;
-        registry.set_project_agent(project, key.to_owned(), self.legacy.as_str())?;
+        registry.set_project_agent(project, key.to_owned(), self.default_agent.as_str())?;
         Ok(())
     }
 }

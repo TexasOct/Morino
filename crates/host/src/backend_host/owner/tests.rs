@@ -1,26 +1,29 @@
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Condvar, Mutex, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
 
-use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
+use octarium_agent_protocol::{
+    AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply,
+    ModelCatalog, ModelDefaults, Receipt, SessionIntent,
+};
+use octarium_api::{
+    Command, CommandResult, Query, QueryResult, RequestPoll,
+    workspace::drafts::{WorkspaceDraftPayload, WorkspaceDraftSettings},
+};
+use octarium_domain::{
+    SessionId,
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+};
+use octarium_store::workspaces::RegistryAccess;
 
 use super::*;
-use crate::domain::SessionId;
-use crate::domain::workspace::ProjectId;
-use crate::domain::workspace::ProjectMetadata;
-use crate::domain::workspace::WorkspaceDefinition;
-use crate::domain::workspace::WorkspaceId;
-use crate::persistence::UiStateV3;
-use crate::runtime::RuntimeCommandError;
-use crate::runtime::RuntimeStatus;
-use crate::runtime::RuntimeStopOutcome;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome};
 
 #[test]
 fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings() {
     let (_directory, owner, keys, count) = fixture(2);
-    let octarium_store::workspaces::RegistryAccess::Ready((before_revision, registry)) =
+    let RegistryAccess::Ready((before_revision, registry)) =
         owner.registry().try_snapshot_with_revision().unwrap()
     else {
         panic!("isolated fixture registry must be immediately readable");
@@ -36,8 +39,8 @@ fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings
     let port = owner.workspace_reservation_preflight(&project);
     let result = port.validate_session(
         "pi",
-        &octarium_api::workspace::drafts::WorkspaceDraftSettings::default(),
-        &octarium_api::workspace::drafts::WorkspaceDraftPayload {
+        &WorkspaceDraftSettings::default(),
+        &WorkspaceDraftPayload {
             text: "original".into(),
             attachments: vec![],
         },
@@ -45,7 +48,7 @@ fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings
     assert_eq!(result.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(count.load(Ordering::SeqCst), 0);
     assert!(owner.workspace_tokens().is_empty());
-    let octarium_store::workspaces::RegistryAccess::Ready((after_revision, after)) =
+    let RegistryAccess::Ready((after_revision, after)) =
         owner.registry().try_snapshot_with_revision().unwrap()
     else {
         panic!("preflight must leave the registry immediately readable");
@@ -55,36 +58,28 @@ fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings
 }
 
 struct DormantRuntime;
-impl RuntimeAdapter for DormantRuntime {
-    fn status(&self, _: &SessionId) -> RuntimeStatus {
-        RuntimeStatus::NotRunning
+impl AgentRuntimeHost for DormantRuntime {
+    fn status(&self, _: &SessionId) -> AgentStatus {
+        AgentStatus::NotRunning
     }
-    fn start(
-        &mut self,
-        _request: octarium_agent_protocol::AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
-    {
+    fn start(&mut self, _request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         panic!("acquisition cannot start Pi")
     }
-    fn send(
-        &mut self,
-        _: &SessionId,
-        _: octarium_agent_protocol::SessionIntent,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+    fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         panic!("acquisition cannot send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: octarium_agent_protocol::ExtensionReply,
-    ) -> Result<(), RuntimeCommandError> {
+        _: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
         panic!("acquisition cannot answer extensions")
     }
-    fn stop(&mut self, _: &SessionId, _: Duration) -> RuntimeStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> AgentStopOutcome {
         panic!("acquisition cannot stop")
     }
-    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::process::RuntimeEvent> = vec![];
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        let events: Vec<octarium_pi::process::RuntimeEvent> = vec![];
         events.into_iter().map(Into::into).collect()
     }
 }
@@ -98,43 +93,11 @@ fn fixture(
     Arc<AtomicUsize>,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = UiStateV3::default();
+    let paths = SplitStorePaths::new(dir.path());
     let ids = [
         WorkspaceId::parse("owner-a").unwrap(),
         WorkspaceId::parse("owner-b").unwrap(),
     ];
-    for (index, id) in ids.iter().enumerate() {
-        let root = dir.path().join(format!("project-{index}"));
-        std::fs::create_dir(&root).unwrap();
-        let project = ProjectId::from_persisted_path(&root).unwrap();
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: format!("Project {index}"),
-                description: None,
-            },
-        );
-        state.project_order.push(project.clone());
-        state.workspaces.insert(
-            id.clone(),
-            WorkspaceDefinition {
-                id: id.clone(),
-                project_id: project,
-                checkout: None,
-                name: format!("Workspace {index}"),
-                session_ids: vec![],
-            },
-        );
-        state.workspace_order.push(id.clone());
-        state.snapshots.insert(
-            id.clone(),
-            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(id.clone(), &root),
-        );
-    }
-    let store = UiMetadataStore::new(dir.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
     let count = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&count);
     let dependencies = RuntimeDependencies::new(
@@ -145,13 +108,30 @@ fn fixture(
         Arc::new(|_| panic!("acquisition cannot read SDK")),
     );
     let owner = LocalBackendOwner::open(
-        &store,
-        &drafts,
+        &paths,
         Some(dir.path().join("sessions")),
         dependencies,
         NonZeroUsize::new(capacity).unwrap(),
     )
     .unwrap();
+    let registry = owner.registry();
+    for (index, id) in ids.iter().enumerate() {
+        let root = dir.path().join(format!("project-{index}"));
+        std::fs::create_dir(&root).unwrap();
+        let project = ProjectId::from_persisted_path(&root).unwrap();
+        registry
+            .register_project(root, format!("Project {index}"), None)
+            .unwrap();
+        registry
+            .register_workspace(WorkspaceDefinition {
+                id: id.clone(),
+                project_id: project,
+                checkout: None,
+                name: format!("Workspace {index}"),
+                session_ids: vec![],
+            })
+            .unwrap();
+    }
     let keys = ids.map(|workspace| WorkspaceKey {
         backend: owner.backend_id().clone(),
         workspace,
@@ -308,15 +288,6 @@ fn reacquisition_keeps_both_original_services_and_hidden_requests() {
     let SlotState::Ready(host_b) = &owner.slots[&keys[1]].state else {
         panic!("ready slot lost");
     };
-    assert!(
-        host_b
-            .shared_registry
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .projects
-            .contains(&project)
-    );
     assert_eq!(
         host_b.session_root_override,
         Some(dir.path().join("sessions"))
@@ -389,11 +360,7 @@ fn missing_workspace_settles_as_the_original_failure_without_new_composition() {
 struct ReleaseGate(Arc<(Mutex<bool>, Condvar)>);
 impl Drop for ReleaseGate {
     fn drop(&mut self) {
-        *self
-            .0
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.0.1.notify_all();
     }
 }
@@ -576,10 +543,10 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
         || Box::new(DormantRuntime),
         Arc::new(move |root| {
             read_roots.lock().unwrap().push(root.to_path_buf());
-            Ok(octarium_agent_protocol::ModelCatalog {
+            Ok(ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: octarium_agent_protocol::ModelDefaults {
+                default: ModelDefaults {
                     model: None,
                     thinking: None,
                 },

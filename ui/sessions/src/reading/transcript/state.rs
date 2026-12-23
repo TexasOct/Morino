@@ -8,12 +8,12 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-
-use super::ReadingSource;
 use octarium_ui_message::{
     rows::{RowId, TranscriptRow, find_row},
     view::Disclosures,
 };
+
+use super::ReadingSource;
 
 /// Admit only an actually selected reading. Once visited, keep its mounted
 /// selection/scroll owner until the complete source changes. Composer custody
@@ -158,15 +158,19 @@ pub(super) fn set_follow(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use nsh_core::element::reactive::{Runtime, create_root};
     use octarium_api::{BackendId, SessionKey, WorkspaceKey};
     use octarium_domain::{SessionId, session::message::MessageRole, workspace::WorkspaceId};
+    use octarium_ui_message::rows;
 
     use super::*;
     use crate::test_transcript::projected_with_roles;
-    use octarium_ui_message::rows;
 
     fn source(name: &str) -> ReadingSource {
         (
@@ -353,8 +357,6 @@ mod tests {
 
     #[test]
     fn dormant_zero_grace_unmounts_on_hide_and_restores_on_show() {
-        use std::time::Duration;
-
         let runtime = Runtime::default();
         let _entered = runtime.enter();
         let (owner, ()) = create_root(|| {
@@ -389,8 +391,6 @@ mod tests {
 
     #[test]
     fn dormant_nonzero_grace_keeps_mounted_before_deadline_and_cancels_on_reshow() {
-        use std::{cell::RefCell, rc::Rc, time::Duration};
-
         use nsh_core::{ApproxTextEngine, Core, MountItem, Size, element::Root, prelude::*};
 
         thread_local! {

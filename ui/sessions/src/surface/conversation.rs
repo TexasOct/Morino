@@ -1,12 +1,27 @@
 //! One retained reading. The composer is keyed separately by opening incarnation.
-mod flight;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use super::worker::SessionBinding;
-use crate::window::{ComposerHostContext, HostModel};
+use octarium_api::{ErrorCode, ServiceId, SessionKey};
+use octarium_ui_kit::{
+    design::{FeedbackLevel, breakpoint, dimension},
+    file_links::FileOpenHost,
+};
+use octarium_ui_surface::{
+    frame::dialog::{Action, ConnectHostTrigger},
+    plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind},
+};
+use octarium_ui_text::markdown::ImageSourceHost;
+
 use crate::{
-    composer::view::{ComposerCardRef, panel},
+    composer::view::{
+        ComposerCardRef, ComposerFeedback, ComposerFocus, ComposerFont, ComposerOptions,
+        ComposerPaneActive, panel,
+    },
     reading::{
-        history::{HistoryDemand as SessionHistoryDemand, HistoryLoad as SessionHistoryLoad},
+        history::{self, HistoryDemand},
         history_feedback::history_feedback,
         transcript::{
             DORMANT_GRACE, HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus,
@@ -14,22 +29,24 @@ use crate::{
             captured_reading, jump_latest, scroll_to_latest, transcript_with_handoff_autofill,
         },
     },
+    window::{ComposerHostContext, HOST_SOFT_LIMIT, HostModel, SessionComposerHost},
 };
+mod flight;
+
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::design::{breakpoint, dimension};
 use octarium_ui_message::navigation::PublishedProjection;
-use octarium_ui_surface::plugin::HostBridge;
-use std::rc::Rc;
+
+use super::worker::SessionBinding;
 
 pub(super) struct ConversationContext {
-    pub key: octarium_api::SessionKey,
+    pub key: SessionKey,
     pub binding: Rc<SessionBinding>,
     pub host: HostBridge,
 }
 
 impl ConversationContext {
-    pub(super) fn composers(&self) -> Memo<Vec<crate::window::SessionComposerHost>> {
+    pub(super) fn composers(&self) -> Memo<Vec<SessionComposerHost>> {
         let window = self.binding.window.clone();
         let store = window.store;
         let scope = self.binding.scope;
@@ -41,7 +58,7 @@ impl ConversationContext {
         let hosts = window.hosts;
         let host = self.host.clone();
         let visible = self.host.snapshot.visible;
-        let marked_visible = std::rc::Rc::new(std::cell::Cell::new(false));
+        let marked_visible = Rc::new(Cell::new(false));
         {
             let visible_window = window.clone();
             let visible_key = key.clone();
@@ -84,7 +101,7 @@ impl ConversationContext {
             published.set(model);
             let should_ensure = is_visible
                 || (!window.has_composer(&key, incarnation)
-                    && window.composer_count() < crate::window::HOST_SOFT_LIMIT);
+                    && window.composer_count() < HOST_SOFT_LIMIT);
             if should_ensure {
                 let required_key = key.clone();
                 let required_window = window.clone();
@@ -114,34 +131,26 @@ impl ConversationContext {
                             publish_error: Rc::new(move |message| {
                                 let phase = feedback.snapshot.link_phase.get_untracked();
                                 match octarium_ui_surface::plugin::evaluate_error_text(
-                                    octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                                    RequestKind::BackgroundRead,
                                     &message,
                                     phase,
                                 ) {
-                                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
-                                        feedback.dispatch(
-                                            octarium_ui_surface::plugin::HostCommand::RequestReconnect,
-                                        );
+                                    FailureDisposition::Silent => {}
+                                    FailureDisposition::WakeSilently => {
+                                        feedback.dispatch(HostCommand::RequestReconnect);
                                     }
-                                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
-                                        feedback.dispatch(
-                                            octarium_ui_surface::plugin::HostCommand::RequestReconnect,
-                                        );
-                                        feedback.dispatch(
-                                            octarium_ui_surface::plugin::HostCommand::ShowToast {
-                                                message: text,
-                                                level: octarium_ui_kit::design::FeedbackLevel::Error,
-                                            },
-                                        );
+                                    FailureDisposition::WakeAndNotify(text) => {
+                                        feedback.dispatch(HostCommand::RequestReconnect);
+                                        feedback.dispatch(HostCommand::ShowToast {
+                                            message: text,
+                                            level: FeedbackLevel::Error,
+                                        });
                                     }
-                                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
-                                        feedback.dispatch(
-                                            octarium_ui_surface::plugin::HostCommand::ShowToast {
-                                                message: text,
-                                                level: octarium_ui_kit::design::FeedbackLevel::Error,
-                                            },
-                                        );
+                                    FailureDisposition::Notify(text) => {
+                                        feedback.dispatch(HostCommand::ShowToast {
+                                            message: text,
+                                            level: FeedbackLevel::Error,
+                                        });
                                     }
                                 }
                             }),
@@ -168,25 +177,16 @@ impl ConversationContext {
 
 pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let feedback = context.host.clone();
-    provide_context(crate::composer::view::ComposerFeedback(Rc::new(
-        move |message, level| {
-            feedback
-                .dispatch(octarium_ui_surface::plugin::HostCommand::ShowToast { message, level });
-        },
-    )));
-    if let Some(image_host) = context
-        .host
-        .service::<octarium_ui_text::markdown::ImageSourceHost>()
-    {
+    provide_context(ComposerFeedback(Rc::new(move |message, level| {
+        feedback.dispatch(HostCommand::ShowToast { message, level });
+    })));
+    if let Some(image_host) = context.host.service::<ImageSourceHost>() {
         provide_context((*image_host).clone());
     }
-    if let Some(file_host) = context
-        .host
-        .service::<octarium_ui_kit::file_links::FileOpenHost>()
-    {
+    if let Some(file_host) = context.host.service::<FileOpenHost>() {
         provide_context((*file_host).clone());
     }
-    let ui_font_family = use_context::<crate::composer::view::ComposerFont>()
+    let ui_font_family = use_context::<ComposerFont>()
         .map(|font| font.0)
         .unwrap_or_else(|| computed(|| None));
     let hosts = context.composers();
@@ -198,7 +198,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let compact = context.host.snapshot.compact;
     let inset = computed(move || {
         if compact.get() {
-            dimension::MOBILE_READING_INSET_X
+            // Mobile transcript and composer columns already supply their own inset.
+            0.0
         } else {
             dimension::pane_inset(bounds.get().map_or(0.0, |r| r[2]))
         }
@@ -244,10 +245,10 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
 
     let handle = context.binding.handle.clone();
     let live = handle.is_some();
-    type FocusStamp = (u64, octarium_api::ServiceId, Option<u64>);
+    type FocusStamp = (u64, ServiceId, Option<u64>);
 
     if let Some(focus_handle) = handle.clone() {
-        let last_focused: std::rc::Rc<std::cell::RefCell<Option<FocusStamp>>> = Default::default();
+        let last_focused: Rc<RefCell<Option<FocusStamp>>> = Default::default();
         effect(move || {
             if !reading_visible.get() || !connected.get() {
                 return;
@@ -259,25 +260,17 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             if scope.workspace.as_ref() != Some(&focus_key.workspace) {
                 return;
             }
-            match session.get() {
-                Some(row) => {
-                    let stamp = (scope.request, service, row.incarnation);
-                    if last_focused.borrow().as_ref() == Some(&stamp) {
-                        return;
-                    }
-                    if focus_handle
-                        .mailbox()
-                        .focus(scope.request, focus_key.clone())
-                        .is_ok()
-                    {
-                        *last_focused.borrow_mut() = Some(stamp);
-                    }
+            if let Some(row) = session.get() {
+                let stamp = (scope.request, service, row.incarnation);
+                if last_focused.borrow().as_ref() == Some(&stamp) {
+                    return;
                 }
-                None => {
-                    let _ =
-                        focus_handle
-                            .mailbox()
-                            .restore(scope.request, service, focus_key.clone());
+                if focus_handle
+                    .mailbox()
+                    .focus(scope.request, focus_key.clone())
+                    .is_ok()
+                {
+                    *last_focused.borrow_mut() = Some(stamp);
                 }
             }
         });
@@ -379,12 +372,14 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         status: computed(move || {
             history_status.get().map(|status| HistoryReadStatus {
                 load: match status.load {
-                    SessionHistoryLoad::NotLoaded | SessionHistoryLoad::Ready => HistoryLoad::Idle,
-                    SessionHistoryLoad::LoadingTail | SessionHistoryLoad::LoadingOlder => {
+                    history::HistoryLoad::NotLoaded | history::HistoryLoad::Ready => {
+                        HistoryLoad::Idle
+                    }
+                    history::HistoryLoad::LoadingTail | history::HistoryLoad::LoadingOlder => {
                         HistoryLoad::Loading
                     }
-                    SessionHistoryLoad::LoadingNewer => HistoryLoad::LoadingNewer,
-                    SessionHistoryLoad::Failed(code) => HistoryLoad::Failed(code),
+                    history::HistoryLoad::LoadingNewer => HistoryLoad::LoadingNewer,
+                    history::HistoryLoad::Failed(code) => HistoryLoad::Failed(code),
                 },
                 stale: status.stale,
                 cache_revision: status.cache_revision,
@@ -399,23 +394,21 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         request_generation,
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
-        request: std::rc::Rc::new(move |generation, trigger, direction| {
+        request: Rc::new(move |generation, trigger, direction| {
             let Some(source) = history_key
                 .get_untracked()
                 .filter(|_| reading_active.get_untracked())
             else {
-                return Err(octarium_api::ErrorCode::StaleGeneration);
+                return Err(ErrorCode::StaleGeneration);
             };
             let status = history_status.get_untracked();
             // A newer demand reads history the pager already parked, so it never
             // falls back to reopening the tail.
             let demand = match direction {
-                HistoryDirection::Newer => SessionHistoryDemand::Newer,
+                HistoryDirection::Newer => HistoryDemand::Newer,
                 HistoryDirection::Earlier => match status {
-                    Some(status) if !status.stale && status.pages > 0 => {
-                        SessionHistoryDemand::Older
-                    }
-                    _ => SessionHistoryDemand::Tail,
+                    Some(status) if !status.stale && status.pages > 0 => HistoryDemand::Older,
+                    _ => HistoryDemand::Tail,
                 },
             };
 
@@ -451,8 +444,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 session.get().is_none() && !connected.get() && !link_phase.get().is_recovering()
             },
             move || {
-                let connect =
-                    use_context::<octarium_ui_surface::frame::dialog::ConnectHostTrigger>();
+                let connect = use_context::<ConnectHostTrigger>();
                 let has_connect = connect.is_some();
                 octarium_ui_kit::surface::empty_state(
                     "message-square",
@@ -469,21 +461,18 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     move || has_connect,
                     move || {
                         let connect = connect.clone();
-                        octarium_ui_surface::frame::dialog::action(
-                            "link",
-                            octarium_ui_surface::frame::dialog::Action::Primary,
-                        )
-                        .test_id("session-connect-host")
-                        .on_press(move || {
-                            if let Some(trigger) = &connect {
-                                (trigger.0)();
-                            }
-                        })
-                        .child(text(move || {
-                            copy.with(|i| {
-                                i.borrow_mut().tr(MessageId::NavigatorPairConnectHost, &[])
+                        octarium_ui_surface::frame::dialog::action("link", Action::Primary)
+                            .test_id("session-connect-host")
+                            .on_press(move || {
+                                if let Some(trigger) = &connect {
+                                    (trigger.0)();
+                                }
                             })
-                        }))
+                            .child(text(move || {
+                                copy.with(|i| {
+                                    i.borrow_mut().tr(MessageId::NavigatorPairConnectHost, &[])
+                                })
+                            }))
                     },
                 ))
             },
@@ -576,7 +565,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         true,
         move |host| {
             let submission = host.composer.submission_sequence();
-            let last_submission = std::cell::Cell::new(submission.get_untracked());
+            let last_submission = Cell::new(submission.get_untracked());
             let sending_host = host.id.clone();
             let send_navigation = message_navigation.clone();
             effect(move || {
@@ -600,7 +589,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 }
             });
             let focus_incarnation = host.id.incarnation;
-            let focus = crate::composer::view::ComposerFocus {
+            let focus = ComposerFocus {
                 ready: computed(move || {
                     reading_visible.get()
                         && session.with(|row| {
@@ -613,7 +602,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             let card_ref = element_ref();
             provide_context(ComposerCardRef(card_ref));
 
-            provide_context(crate::composer::view::ComposerPaneActive(pane_active));
+            provide_context(ComposerPaneActive(pane_active));
             view()
                 .flex_none()
                 .min_w(px(0.0))
@@ -626,7 +615,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     },
                     |s| s.hidden(),
                 )
-                .px(move || px(if compact.get() { 0.0 } else { inset.get() }))
+                .px(move || px(inset.get()))
                 .child(panel(
                     host.composer.clone(),
                     view()
@@ -642,7 +631,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     available_height,
                     short,
                     copy,
-                    crate::composer::view::ComposerOptions {
+                    ComposerOptions {
                         ui_font_family,
                         focus: Some(focus),
                     },

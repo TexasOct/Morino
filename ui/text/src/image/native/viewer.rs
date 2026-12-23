@@ -7,7 +7,10 @@ use nsh_core::{
     element::{StyleRefinement, set_clipboard_image},
     prelude::*,
 };
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 
 use super::{ImageLabels, NativeRaster, NativeStatus, load};
 use crate::image::{ImageRequest, Resolution};
@@ -134,7 +137,7 @@ fn build_overlay(
     close: impl Fn() + Clone + 'static,
     in_portal: bool,
 ) -> AnyElement {
-    octarium_ui_kit::occlusion::modal();
+    ui_kit::occlusion::modal();
 
     let title = computed(move || {
         if name.is_empty() {
@@ -413,19 +416,19 @@ fn build_overlay(
         .test_id("image-viewer")
         .label(move || title.get())
         .accessibility_description(move || details.get())
-        .element_ref(&octarium_ui_kit::occlusion::region(|| true))
+        .element_ref(&ui_kit::occlusion::region(|| true))
         .absolute()
         .inset_0()
         .z_index(45)
         .child(
-            octarium_ui_kit::occlusion::context_menu(|_| {})
+            ui_kit::occlusion::context_menu(|_| {})
                 .disabled(move || !ready.get())
                 .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
                 .on_open(move || context_open.set(true))
                 .on_close(move || context_open.set(false))
                 .popup_style(viewer_menu_card)
                 .trigger(canvas)
-                .child(when(|| true, octarium_ui_kit::occlusion::modal))
+                .child(when(|| true, ui_kit::occlusion::modal))
                 .child(
                     view()
                         .flex_col()
@@ -441,7 +444,7 @@ fn build_overlay(
                                 }
                             },
                         ))
-                        .child(octarium_ui_kit::menu::menu_separator())
+                        .child(ui_kit::menu::menu_separator())
                         .child(viewer_menu_item(
                             "plus",
                             move || labels.get().zoom_in,
@@ -466,7 +469,7 @@ fn build_overlay(
                             move || ready.get(),
                             move || geometry.update(Geometry::initial),
                         ))
-                        .child(octarium_ui_kit::menu::menu_separator())
+                        .child(ui_kit::menu::menu_separator())
                         .child(viewer_menu_item(
                             "close",
                             move || labels.get().close,
@@ -489,7 +492,7 @@ fn viewer_menu_item(
     on_select: impl Fn() + 'static,
 ) -> impl IntoElement {
     let disabled = computed(move || !enabled());
-    octarium_ui_kit::menu::reactive_menu_item(Some(icon_name), label)
+    ui_kit::menu::reactive_menu_item(Some(icon_name), label)
         .disabled(move || disabled.get())
         .on_select(on_select)
 }

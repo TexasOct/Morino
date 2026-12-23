@@ -1,21 +1,46 @@
 //! Captured rename receipts, not optimistic labels or current selection.
-use octarium_api::{BackendError, ErrorCode, snapshots::RegistrySnapshot};
+use std::{
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    BackendError, ErrorCode,
+    snapshots::{RegistrySnapshot, RegistryVersion},
+    workspace::drafts::WorkspaceProvisioningId,
+};
 use octarium_domain::workspace::{
     ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
 };
-use octarium_protocol::{OperationRequest, Outcome};
-use octarium_wire::{
-    catalog::{WireCommandResult, WireRegistryCommandRequest, WireRegistrySnapshot},
-    registry::WireClientImport,
-};
-
+use octarium_protocol::{ErrorBody, OperationRequest, Outcome};
+use octarium_ui_core::runtime::worker::RuntimeEnv;
 use octarium_ui_workspace::{
-    registry::rename::{self as registry_rename, Capture as _},
+    registry::rename::{self, Capture as _},
     runtime::rename::{
-        NameError, ProjectCapture, RegistryCapture, RenameTicket, WorkspaceCapture as Capture,
-        queue_rename, validate_name,
+        NameError, ProjectCapture, RegistryCapture, RenameTicket, WorkspaceCapture, queue_rename,
+        validate_name,
     },
     snapshot::{self, Snapshot, WorkspaceRow},
+    workers::WorkspaceWorkers,
+};
+use octarium_wire::{
+    catalog::{
+        OPERATION_REGISTRY_COMMAND, WireCommandResult, WireRegistryCommandRequest,
+        WireRegistrySnapshot,
+    },
+    lifecycle::OPERATION_REGISTRY_SNAPSHOT,
+};
+use serde::Serialize;
+use tokio::sync::{
+    Notify,
+    oneshot::{Receiver, Sender},
 };
 
 use super::super::*;
@@ -23,12 +48,6 @@ use crate::{
     ClientControl,
     ipc::{RegistryCommandObservation, fixtures::ScriptedControl},
     runtime::{Connection, Worker, WorkspaceHandle, WorkspaceRuntime},
-};
-use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
-use std::{
-    sync::{Arc, Mutex, atomic::Ordering, mpsc},
-    thread,
-    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +64,10 @@ struct Ticket(RenameTicket<RegistryCommandObservation>);
 impl Ticket {
     fn phase(&self) -> Phase {
         match self.0.phase() {
-            registry_rename::Phase::Pending => Phase::Pending,
-            registry_rename::Phase::Completed => Phase::Completed,
-            registry_rename::Phase::Failed(reason) => Phase::Failed(reason),
-            registry_rename::Phase::Unknown(reason) => Phase::Unknown(reason),
+            rename::Phase::Pending => Phase::Pending,
+            rename::Phase::Completed => Phase::Completed,
+            rename::Phase::Failed(reason) => Phase::Failed(reason),
+            rename::Phase::Unknown(reason) => Phase::Unknown(reason),
         }
     }
 
@@ -58,7 +77,7 @@ impl Ticket {
     }
 }
 
-fn begin_workspace_rename(worker: &mut Worker, capture: Capture, name: String) -> Ticket {
+fn begin_workspace_rename(worker: &mut Worker, capture: WorkspaceCapture, name: String) -> Ticket {
     let (queued, ticket) = queue_rename(RegistryCapture::Workspace(capture), name);
     let mut rt = worker.workspace_runtime.take().unwrap();
     rt.begin_rename(queued, worker);
@@ -75,7 +94,7 @@ fn poll_workspace_rename(worker: &mut Worker) -> bool {
 
 mod backends;
 
-pub(crate) fn model() -> (Snapshot, Capture) {
+pub(crate) fn model() -> (Snapshot, WorkspaceCapture) {
     let service = ServiceId {
         backend: octarium_api::BackendId::parse("settings-import").unwrap(),
         epoch: 7,
@@ -86,9 +105,9 @@ pub(crate) fn model() -> (Snapshot, Capture) {
     };
     let naming = WorkspaceNaming {
         revision: 3,
-        ..WorkspaceNaming::legacy_preserved()
+        ..WorkspaceNaming::user()
     };
-    let capture = Capture {
+    let capture = WorkspaceCapture {
         request: 1,
         service: service.clone(),
         workspace: workspace.clone(),
@@ -113,17 +132,7 @@ pub(crate) fn model() -> (Snapshot, Capture) {
 pub(crate) fn peer(
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
-    ScriptedControl::with_registry(
-        WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId {
-                value: "settings-import".into(),
-            },
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        operations,
-    )
+    ScriptedControl::with_registry(operations)
 }
 
 fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
@@ -137,12 +146,12 @@ fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
     };
     WireRegistrySnapshot::from(&RegistrySnapshot {
         workspaces: vec![definition.clone()],
-        workspace_naming: [(definition.id, WorkspaceNaming::legacy_preserved())].into(),
+        workspace_naming: [(definition.id, WorkspaceNaming::user())].into(),
         ..Default::default()
     })
 }
 
-fn completed(value: impl serde::Serialize) -> Outcome {
+fn completed(value: impl Serialize) -> Outcome {
     Outcome::Completed {
         body: serde_json::to_value(value).unwrap(),
     }
@@ -174,18 +183,18 @@ impl Harness {
         install_registry_control(&mut worker, control);
         let (panes, inbox) = mpsc::sync_channel(16);
         worker.pane_intents = inbox;
-        let worker_notify = Arc::new(tokio::sync::Notify::new());
+        let worker_notify = Arc::new(Notify::new());
         let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
         worker.ui_wake = ui_wake.clone();
-        let env = octarium_ui_core::runtime::worker::RuntimeEnv {
+        let env = RuntimeEnv {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
             worker_notify: worker_notify.clone(),
             ui_wake,
-            client_directory: std::path::PathBuf::new(),
+            client_directory: PathBuf::new(),
         };
         let mut feature_owner = FeatureOwner::default();
-        let workers = octarium_ui_workspace::workers::WorkspaceWorkers::default();
+        let workers = WorkspaceWorkers::default();
         let (ws_handle, ws_runtime) = WorkspaceRuntime::install(&env, workers);
         feature_owner.workspace = Some(ws_handle);
         worker.workspace_runtime = Some(ws_runtime);
@@ -203,6 +212,7 @@ impl Harness {
             registry_refreshes: Default::default(),
             projects: mpsc::sync_channel(1).0,
             workspace_lanes: worker.workspace_lanes.clone(),
+            surface_mutations: worker.surface_mutations.clone(),
         };
         Self {
             worker,
@@ -223,7 +233,7 @@ impl Harness {
     }
 }
 
-fn receipt(capture: &Capture) -> CommandResult {
+fn receipt(capture: &WorkspaceCapture) -> CommandResult {
     CommandResult::WorkspaceRenamed {
         workspace: capture.workspace.clone(),
         name: "New name".into(),
@@ -243,12 +253,10 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         (5, "Renamed again", false, 0),
         (4, "New project", true, 1),
     ] {
-        use std::sync::atomic::AtomicUsize;
-
         let reads = Arc::new(AtomicUsize::new(0));
         let counter = reads.clone();
         let peer = peer(move |request| {
-            if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+            if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             None
@@ -268,7 +276,7 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         }
         let project =
             ProjectId::from_persisted_path(std::path::Path::new("/rename-fixture")).unwrap();
-        let version = octarium_api::snapshots::RegistryVersion {
+        let version = RegistryVersion {
             generation: "registry-1".into(),
             revision: 3,
         };
@@ -283,7 +291,7 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
             id: project.clone(),
             title: projected_name.into(),
             archived: false,
-            version: Some(octarium_api::snapshots::RegistryVersion {
+            version: Some(RegistryVersion {
                 revision: projected_revision,
                 ..version.clone()
             }),
@@ -295,7 +303,7 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         );
         complete(
             delivery,
-            RegistryCommandOutcome::Completed(Box::new(CommandResult::ProjectRenamed {
+            rename::Outcome::Completed(Box::new(CommandResult::ProjectRenamed {
                 backend: scope.service.backend.clone(),
                 project,
                 generation: version.generation,
@@ -315,16 +323,14 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
 
 #[test]
 fn duplicate_draft_registry_refreshes_share_one_read_and_can_retry_after_busy() {
-    use std::sync::atomic::AtomicUsize;
-
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = reads.clone();
     let peer = peer(move |request| {
-        if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT
+        if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT
             && counter.fetch_add(1, Ordering::Relaxed) == 0
         {
             return Some(Outcome::Failed {
-                error: octarium_protocol::ErrorBody::new("busy", "workspace registry contended"),
+                error: ErrorBody::new("busy", "workspace registry contended"),
             });
         }
         None
@@ -332,7 +338,7 @@ fn duplicate_draft_registry_refreshes_share_one_read_and_can_retry_after_busy() 
     let mut harness = Harness::new(peer.control.clone());
     let connection = harness.detach();
     let (_, scope) = model();
-    let operation = octarium_api::workspace::drafts::WorkspaceProvisioningId::generate().unwrap();
+    let operation = WorkspaceProvisioningId::generate().unwrap();
     for _ in 0..8 {
         connection.refresh_draft_registry(scope.request, scope.service.clone(), operation.clone());
     }
@@ -346,12 +352,10 @@ fn duplicate_draft_registry_refreshes_share_one_read_and_can_retry_after_busy() 
 
 #[test]
 fn separate_provisioning_operations_do_not_share_an_older_refresh() {
-    use std::sync::atomic::AtomicUsize;
-
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = reads.clone();
     let peer = peer(move |request| {
-        if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+        if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
             counter.fetch_add(1, Ordering::Relaxed);
         }
         None
@@ -360,8 +364,7 @@ fn separate_provisioning_operations_do_not_share_an_older_refresh() {
     let connection = harness.detach();
     let (_, scope) = model();
     for _ in 0..2 {
-        let operation =
-            octarium_api::workspace::drafts::WorkspaceProvisioningId::generate().unwrap();
+        let operation = WorkspaceProvisioningId::generate().unwrap();
         connection.refresh_draft_registry(scope.request, scope.service.clone(), operation);
     }
     harness.pump();
@@ -377,12 +380,12 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
         let observe_reads = reads.clone();
         let (_, scope) = model();
         let mut incoming = registry(&scope.workspace).to_api().unwrap();
-        incoming.version = Some(octarium_api::snapshots::RegistryVersion {
+        incoming.version = Some(RegistryVersion {
             generation: "registry-1".into(),
             revision: if navigate { 6 } else { 4 },
         });
         let peer = peer(move |request| {
-            if request.name.as_str() != octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+            if request.name.as_str() != OPERATION_REGISTRY_SNAPSHOT {
                 return None;
             }
             observe_reads.fetch_add(1, Ordering::Relaxed);
@@ -393,7 +396,7 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
         });
         let mut harness = Harness::new(peer.control.clone());
         harness.worker.request = navigation;
-        harness.worker.model.registry_version = Some(octarium_api::snapshots::RegistryVersion {
+        harness.worker.model.registry_version = Some(RegistryVersion {
             generation: "registry-1".into(),
             revision: 5,
         });
@@ -418,24 +421,24 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
 
 struct ScriptedRename {
     observation: RegistryCommandObservation,
-    result: tokio::sync::oneshot::Receiver<RegistryCommandOutcome>,
+    result: Receiver<rename::Outcome>,
 }
 
-impl registry_rename::PreparedRename for ScriptedRename {
+impl rename::PreparedRename for ScriptedRename {
     type Observation = RegistryCommandObservation;
 
     fn observation(&self) -> Self::Observation {
         self.observation.clone()
     }
 
-    async fn execute(self) -> RegistryCommandOutcome {
+    async fn execute(self) -> rename::Outcome {
         self.result.await.expect("fixture delivers the receipt")
     }
 }
 
 struct Delivery {
-    result: tokio::sync::oneshot::Sender<RegistryCommandOutcome>,
-    task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+    result: Sender<rename::Outcome>,
+    task: Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
     _peer: ScriptedControl,
 }
 
@@ -487,7 +490,7 @@ fn scripted_rename(
     )
 }
 
-fn pending() -> (Worker, Ticket, Capture, Delivery) {
+fn pending() -> (Worker, Ticket, WorkspaceCapture, Delivery) {
     let (model, capture) = model();
     let mut worker = crate::runtime::tests::worker();
     worker.model = model;
@@ -499,7 +502,7 @@ fn pending() -> (Worker, Ticket, Capture, Delivery) {
     (worker, ticket, capture, delivery)
 }
 
-fn complete(delivery: Delivery, outcome: RegistryCommandOutcome) {
+fn complete(delivery: Delivery, outcome: rename::Outcome) {
     delivery.result.send(outcome).unwrap();
     crate::async_runtime::block_on(delivery.task);
 }
@@ -521,7 +524,7 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
     worker.model.selected = Some(other.clone());
     complete(
         delivery,
-        RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
+        rename::Outcome::Completed(Box::new(receipt(&capture))),
     );
     assert!(poll_workspace_rename(&mut worker));
     assert_eq!(ticket.phase(), Phase::Completed);
@@ -546,7 +549,7 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
         }
         complete(
             delivery,
-            RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
+            rename::Outcome::Completed(Box::new(receipt(&capture))),
         );
         poll_workspace_rename(&mut worker);
         assert_eq!(worker.model.workspaces[0].title, "Newer name");
@@ -576,15 +579,15 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
             0 => workspace.workspace = WorkspaceId::parse("other").unwrap(),
             1 => *name = "Another name".into(),
             2 => naming.revision = 5,
-            3 => naming.provenance = WorkspaceNameProvenance::LegacyPreserved,
+            3 => naming.provenance = WorkspaceNameProvenance::FirstUserText,
             4 => naming.auto_name_settled = false,
             5 => *revision = 3,
             _ => {}
         }
         let outcome = match kind {
-            6 => RegistryCommandOutcome::Pending,
-            7 => RegistryCommandOutcome::Unknown("lost reply".into()),
-            _ => RegistryCommandOutcome::Completed(Box::new(result)),
+            6 => rename::Outcome::Pending,
+            7 => rename::Outcome::Unknown("lost reply".into()),
+            _ => rename::Outcome::Completed(Box::new(result)),
         };
         complete(delivery, outcome);
         poll_workspace_rename(&mut worker);
@@ -614,7 +617,7 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
     let (mut worker, ticket, _, delivery) = pending();
     complete(
         delivery,
-        RegistryCommandOutcome::Failed(BackendError::new(ErrorCode::StaleRevision, "name changed")),
+        rename::Outcome::Failed(BackendError::new(ErrorCode::StaleRevision, "name changed")),
     );
     poll_workspace_rename(&mut worker);
     assert!(matches!(ticket.phase(), Phase::Failed(_)));
@@ -636,7 +639,7 @@ fn stale_capture_and_ambiguous_identity_are_refused_before_any_rpc() {
         let calls = Arc::new(Mutex::new(0));
         let captured = calls.clone();
         let peer = peer(move |request| {
-            if request.name.as_str() == octarium_wire::catalog::OPERATION_REGISTRY_COMMAND {
+            if request.name.as_str() == OPERATION_REGISTRY_COMMAND {
                 *captured.lock().unwrap() += 1;
             }
             None
@@ -680,7 +683,7 @@ fn original_execution_is_nonblocking_and_selection_changes_never_retarget_it() {
     let expected = model().1;
     let result = WireCommandResult::try_from(&receipt(&expected)).unwrap();
     let peer = peer(move |request| {
-        if request.name.as_str() != octarium_wire::catalog::OPERATION_REGISTRY_COMMAND {
+        if request.name.as_str() != OPERATION_REGISTRY_COMMAND {
             return None;
         }
         let request: WireRegistryCommandRequest =

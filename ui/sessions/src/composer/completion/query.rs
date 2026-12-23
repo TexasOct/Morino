@@ -1,5 +1,7 @@
 //! Exact UTF-16 completion token bounds (`/` slash command or `@` workspace
 //! file mention) in one unchanged native snapshot.
+use octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES;
+
 use super::super::protocol::EditorSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +60,7 @@ impl Query {
             });
         }
         if let Some(prefix) = token.strip_prefix('@') {
-            if prefix.contains('@')
-                || prefix.len() > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES
-            {
+            if prefix.contains('@') || prefix.len() > MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
                 return None;
             }
             return Some(Self {

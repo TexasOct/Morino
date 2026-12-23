@@ -1,6 +1,7 @@
 //! A popup's exact mounted lease and committed lifecycle, not a focus owner.
 use std::{cell::RefCell, rc::Rc};
 
+use nsh_base::{MenuElement, MenuEvent};
 use nsh_core::{
     element::ParentElement,
     prelude::{Bounds, IntoElement, Points, Signal, cleanup, signal, untracked, use_context, when},
@@ -125,8 +126,8 @@ impl Popup {
         owner.0.try_get().is_none_or(|count| count > own)
     }
     /// Committed popup bounds in window coordinates, not the trigger bounds.
-    pub fn positioned(&self, event: &nsh_base::MenuEvent) {
-        if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
+    pub fn positioned(&self, event: &MenuEvent) {
+        if let MenuEvent::Position(_, bounds, _) = event {
             self.set_bounds(bounds);
         }
     }
@@ -173,7 +174,7 @@ impl Popup {
             },
         )
     }
-    pub fn menu(&self) -> nsh_base::MenuElement {
+    pub fn menu(&self) -> MenuElement {
         let opened = self.clone();
         let closed = self.clone();
         let canceled = self.clone();

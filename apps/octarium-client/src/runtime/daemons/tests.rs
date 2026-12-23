@@ -1,20 +1,32 @@
 use std::{
+    path::Path,
     task::Waker,
     thread,
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendId, ServiceId};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_ui_core::{
     ipc::outbound::{LinkHealth, LinkHealthSnapshot},
-    runtime::reconnect::ReconnectState,
+    runtime::{
+        activity::{ClientActivityMode, PlatformSignal, PlatformSyncPolicy},
+        reconnect::ReconnectState,
+    },
 };
 use octarium_ui_workspace::snapshot::{Snapshot, Status};
+use octarium_wire::{
+    catalog::WireRegistrySnapshot,
+    ids::{WireBackendId, WireServiceId},
+    lifecycle::OPERATION_REGISTRY_SNAPSHOT,
+};
+use tokio::runtime::Builder;
 
-use super::commands::Command;
-use super::*;
+use super::{commands::Command, *};
 use crate::{
     daemon::{ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId, ProfileStore},
+    ipc::fixtures::ScriptedControl,
+    management::LocalProfile,
     runtime::{connection::Connection, workspace::backend::BackendOwner},
 };
 
@@ -38,6 +50,8 @@ fn dead_link_requires_suspect_and_three_misses() {
             health,
             consecutive_misses: misses,
             last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
         })
     };
     assert!(!is_dead_link(None));
@@ -63,6 +77,8 @@ fn settle_pool_until(
             None,
             &ReconnectState::default(),
             None,
+            ClientActivityMode::ForegroundActive,
+            &PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -76,8 +92,6 @@ fn settle_pool_until(
 
 #[test]
 fn secondary_dial_does_not_publish_after_registration_is_replaced() {
-    use octarium_wire::ids::{WireBackendId, WireServiceId};
-
     for pinned in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let client_directory = root.path().join("client");
@@ -86,7 +100,7 @@ fn secondary_dial_does_not_publish_after_registration_is_replaced() {
         let backend = BackendId::parse("secondary-backend").unwrap();
         let service = ServiceId { backend, epoch: 7 };
         let mut primary = BackendOwner::new(
-            crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+            LocalProfile::attach(root.path().join("primary.sock")),
             client_directory,
         );
         let (socket_dir, socket, server) = crate::ipc::fixtures::scripted_registry_daemon(
@@ -173,13 +187,11 @@ fn secondary_dial_does_not_publish_after_registration_is_replaced() {
 fn stalled_secondary_dial_does_not_block_other_hosts_or_publish_after_disconnect() {
     use std::sync::mpsc::sync_channel;
 
-    use octarium_wire::ids::{WireBackendId, WireServiceId};
-
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
     let store = ProfileStore::new(client_directory.clone()).unwrap();
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let wire_service = |name: &str| WireServiceId {
@@ -326,8 +338,6 @@ fn host_profile_crud_works_offline_and_refuses_stale_edits() {
 
 #[test]
 fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
-    use octarium_wire::ids::{WireBackendId, WireServiceId};
-
     let directory = tempfile::tempdir().unwrap();
     let service = WireServiceId {
         backend: WireBackendId {
@@ -339,13 +349,10 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
         crate::ipc::fixtures::scripted_registry_daemon(service, || {});
     let mut worker = crate::runtime::tests::worker();
     worker.backend = BackendOwner::new(
-        crate::management::LocalProfile::attach(socket),
+        LocalProfile::attach(socket),
         directory.path().join("client"),
     );
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let _guard = runtime.enter();
     worker
         .connect(1)
@@ -357,6 +364,8 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
             health: LinkHealth::Suspect,
             consecutive_misses: DEAD_LINK_MISSES,
             last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
         }))
     );
     assert!(control.closed_reason().is_some());
@@ -375,11 +384,6 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
     use octarium_api::snapshots::{RegistrySnapshot, RegistryVersion};
     use octarium_domain::workspace::{ProjectId, ProjectMetadata};
     use octarium_protocol::Outcome;
-    use octarium_wire::{
-        catalog::WireRegistrySnapshot,
-        ids::{WireBackendId, WireServiceId},
-        lifecycle::OPERATION_REGISTRY_SNAPSHOT,
-    };
 
     let initial = RegistrySnapshot {
         version: Some(RegistryVersion {
@@ -388,8 +392,7 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
         }),
         ..Default::default()
     };
-    let project_id =
-        ProjectId::from_persisted_path(std::path::Path::new("/tmp/demo-repo")).unwrap();
+    let project_id = ProjectId::from_persisted_path(Path::new("/tmp/demo-repo")).unwrap();
     let updated = RegistrySnapshot {
         version: Some(RegistryVersion {
             generation: "gen-1".into(),
@@ -410,28 +413,17 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
         },
         epoch: 3,
     };
-    let peer = crate::ipc::fixtures::ScriptedControl::with_registry_at(
-        octarium_wire::registry::WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: WireBackendId {
-                value: "idle-sync".into(),
-            },
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        service_wire,
-        move |request| {
-            if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
-                let body = serde_json::to_value(served.lock().unwrap().clone()).unwrap();
-                return Some(Outcome::Completed { body });
-            }
-            None
-        },
-    );
+    let peer = ScriptedControl::with_registry_at(service_wire, move |request| {
+        if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
+            let body = serde_json::to_value(served.lock().unwrap().clone()).unwrap();
+            return Some(Outcome::Completed { body });
+        }
+        None
+    });
     let service = peer.control.daemon_service_id().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(peer.socket.clone()),
+        LocalProfile::attach(peer.socket.clone()),
         directory.path().join("client"),
     );
     primary.install_test_control(peer.control.clone());
@@ -446,10 +438,7 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
     *current.lock().unwrap() = WireRegistrySnapshot::from(&updated);
     pool.schedule_primary_registry_refresh_now();
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let _guard = runtime.enter();
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
@@ -458,6 +447,8 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
             None,
             &ReconnectState::default(),
             Some(&service.backend),
+            ClientActivityMode::ForegroundActive,
+            &PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -504,7 +495,7 @@ fn startup_sync_catalog_failure_schedules_keepalive_reconnect() {
         .validate_dial(added.get(&id).unwrap(), &backend)
         .unwrap();
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let mut pool = DaemonPool::default();
@@ -542,7 +533,7 @@ fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
         .validate_dial(added.get(&id).unwrap(), &backend)
         .unwrap();
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let mut pool = DaemonPool::default();
@@ -556,6 +547,8 @@ fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
             None,
             &ReconnectState::default(),
             None,
+            ClientActivityMode::ForegroundActive,
+            &PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -616,7 +609,7 @@ fn probe_offline_accelerates_verified_secondary_and_skips_explicit_disconnect() 
         .unwrap();
 
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let mut pool = DaemonPool::default();
@@ -662,7 +655,7 @@ fn probe_backend_now_wakes_only_matching_offline_verified_secondary() {
         .validate_dial(added.get(&id).unwrap(), &backend)
         .unwrap();
     let mut primary = BackendOwner::new(
-        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let mut pool = DaemonPool::default();
@@ -687,13 +680,13 @@ fn probe_backend_now_wakes_only_matching_offline_verified_secondary() {
 #[test]
 fn observation_lost_schedules_keepalive_retry_and_preserves_hints() {
     let mut worker = crate::runtime::tests::worker();
-    let workspace = octarium_api::WorkspaceKey {
+    let workspace = WorkspaceKey {
         backend: BackendId::parse("remote-b").unwrap(),
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
-    let hint = octarium_api::SessionKey {
+    let hint = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("sess-1"),
+        session: SessionId::new("sess-1"),
     };
     worker.model.selected = Some(workspace);
     worker.retained_hints = vec![hint.clone()];
@@ -702,4 +695,85 @@ fn observation_lost_schedules_keepalive_retry_and_preserves_hints() {
     assert!(worker.observation_retry.next_at.is_some());
     assert!(!worker.observation_retry.exhausted);
     assert_eq!(worker.retained_hints, vec![hint]);
+}
+
+#[test]
+fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_observation_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let id = ProfileId::parse("mobile-remote").unwrap();
+    let backend = BackendId::parse("mobile-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: id.clone(),
+                configuration: ProfileDraft {
+                    label: "Mobile Remote".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("missing-mobile.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&id).unwrap(), &backend)
+        .unwrap();
+
+    let mut worker = crate::runtime::tests::worker();
+    worker.backend = BackendOwner::new(
+        LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    worker.daemons.sync_catalog(&worker.backend);
+    settle_pool_until(&mut worker.daemons, &mut worker.backend, |pool| {
+        pool.dials.is_empty()
+    });
+    worker.model.selected = Some(WorkspaceKey {
+        backend,
+        workspace: WorkspaceId::new(),
+    });
+
+    // Desktop unfocused must record away_since so prolonged refocus can revalidate.
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::VisibleUnfocused,
+    ));
+    assert!(worker.away_since.is_some());
+    assert_eq!(
+        worker.last_ui_activity,
+        ClientActivityMode::VisibleUnfocused
+    );
+
+    // Dark-wake preserves last non-suspended UI activity mode.
+    worker.handle_platform_signal(PlatformSignal::PowerSleeping);
+    assert_eq!(worker.activity, ClientActivityMode::SystemSuspended);
+    worker.handle_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(5)),
+    });
+    assert_eq!(worker.activity, ClientActivityMode::VisibleUnfocused);
+
+    // Mobile graceful park suspends reconnect, marks ObservationUnavailable,
+    // and resumes secondary via unpark_all_secondary without arming observation_retry.
+    worker.policy = PlatformSyncPolicy::mobile();
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    assert!(worker.park_deadline.is_some());
+    worker.enter_graceful_park();
+    assert!(worker.parked);
+    assert_eq!(worker.model.status, Status::ObservationUnavailable);
+    assert!(!worker.model.connected);
+    assert!(worker.reconnect.suspended);
+    assert!(worker.observation_retry.suspended);
+
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::ForegroundActive,
+    ));
+    assert!(!worker.parked);
+    assert!(worker.park_deadline.is_none());
+    assert!(worker.observation_retry.next_at.is_none());
+    assert_eq!(
+        worker.last_ui_activity,
+        ClientActivityMode::ForegroundActive
+    );
 }

@@ -1,11 +1,19 @@
 //! Causal producer-accounting controls; no adapter-native barrier is invented.
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    mpsc,
+use std::{
+    num::NonZeroU64,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
+use octarium_agent_protocol::AgentResponse;
+use octarium_api::{ErrorCode, identity::QueueItemId};
+use octarium_domain::session::DraftMode;
+use octarium_pi::protocol::DecodedRecord;
+
 use super::*;
-use crate::service::RuntimeAdapter;
+use crate::{runtime::host::AcceptedPrompt, service::AgentRuntimeHost};
 
 #[test]
 fn claimed_empty_poll_waits_for_original_guard_then_leaves_a_maintenance_turn() {
@@ -110,12 +118,12 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
         h.service
             .detach_queue_receipts(&lease, owner.id().clone(), deadline)
     );
-    let crate::pi::protocol::DecodedRecord::Response(response) = crate::pi::protocol::decode_record(
+    let DecodedRecord::Response(response) = octarium_pi::protocol::decode_record(
         serde_json::json!({"type":"response","id":request,"command":"clear_queue","success":true,"data":{"steering":["foreign caption","foreign caption"],"followUp":[]}}),
     ) else {
         panic!("response fixture");
     };
-    let response: octarium_agent_protocol::AgentResponse = response.into();
+    let response: AgentResponse = response.into();
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)
@@ -173,7 +181,7 @@ fn unavailable_or_refused_custody_never_admits_a_destructive_queue_send() {
             .service
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err();
-        assert_eq!(error.code, octarium_api::ErrorCode::Backpressure);
+        assert_eq!(error.code, ErrorCode::Backpressure);
         assert_eq!(
             h.service
                 .test_runtime()
@@ -304,7 +312,7 @@ fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Backpressure
+        ErrorCode::Backpressure
     );
     assert_eq!(runtime.lock().unwrap().ordinary_commands.len(), before);
     assert_eq!(held.load(Ordering::SeqCst), 0);
@@ -324,17 +332,14 @@ fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release
         .host
         .pending
         .retain(|_, p| p.kind != "clear_queue");
-    let payload = crate::runtime::host::AcceptedPrompt {
+    let payload = AcceptedPrompt {
         request_id: "original-queued".into(),
         text: "same payload".into(),
         images: vec![],
-        slot: octarium_domain::session::DraftMode::FollowUp,
+        slot: DraftMode::FollowUp,
         queued: true,
     };
-    let item_id = octarium_api::identity::QueueItemId::new(
-        lease.clone(),
-        std::num::NonZeroU64::new(1).unwrap(),
-    );
+    let item_id = QueueItemId::new(lease.clone(), NonZeroU64::new(1).unwrap());
     h.service
         .replay_queue_payload(&lease, &payload, &item_id, deadline)
         .unwrap();
@@ -374,26 +379,23 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
     h.run_start(&id);
     let lease = h.service.lease(&id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    let payload = crate::runtime::host::AcceptedPrompt {
+    let payload = AcceptedPrompt {
         request_id: "queued".into(),
         text: "never leak".into(),
         images: vec![],
-        slot: octarium_domain::session::DraftMode::FollowUp,
+        slot: DraftMode::FollowUp,
         queued: true,
     };
     let runtime = h.service.test_runtime();
     runtime.lock().unwrap().host_managed_queue = true;
     let before = runtime.lock().unwrap().ordinary_commands.len();
-    let item_id = octarium_api::identity::QueueItemId::new(
-        lease.clone(),
-        std::num::NonZeroU64::new(1).unwrap(),
-    );
+    let item_id = QueueItemId::new(lease.clone(), NonZeroU64::new(1).unwrap());
     assert_eq!(
         h.service
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::InvalidInput
+        ErrorCode::InvalidInput
     );
     let _original = admitted_queue_owner(&mut h, &lease, deadline);
     assert_eq!(
@@ -401,7 +403,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        ErrorCode::Rejected
     );
     h.service.send_queue_phase(&lease, false, deadline).unwrap();
     let after_clear = runtime.lock().unwrap().ordinary_commands.len();
@@ -412,7 +414,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Backpressure
+        ErrorCode::Backpressure
     );
     runtime.lock().unwrap().custody_unavailable = false;
     let other_deadline = deadline + Duration::from_secs(1);
@@ -426,7 +428,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, other_deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        ErrorCode::Rejected
     );
     assert_eq!(
         runtime.lock().unwrap().ordinary_commands.len(),

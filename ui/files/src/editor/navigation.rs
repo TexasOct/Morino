@@ -1,19 +1,19 @@
 //! Single-owner, two-phase navigation. Preparing a buffer never activates it.
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
+use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
-use octarium_ui_surface::frame::LeafId;
-
-use super::{Editor, EditorAction, EditorIntent, EditorView};
-use crate::browser::FilesScope;
-
 /// Window selection captured when the editor open was prepared.
 ///
 /// The shared activation vocabulary owns the shape; Files only names it.
-pub use octarium_ui_surface::frame::{Intent, Origin as NavigationOrigin};
+pub use octarium_ui_surface::frame::{Intent, Origin};
+use octarium_ui_surface::frame::{LeafId, OriginFacts};
+
+use super::{Editor, EditorAction, EditorIntent, EditorView};
+use crate::browser::FilesScope;
 
 /// Owns the receipts for one captured editor observation.
 pub struct FileNavigation {
@@ -51,15 +51,15 @@ pub struct WindowTick<'a> {
 pub struct OriginObservation<'a> {
     pub navigation_blocked: bool,
     pub request: u64,
-    pub workspace: Option<&'a octarium_api::WorkspaceKey>,
-    pub service: Option<&'a octarium_api::ServiceId>,
+    pub workspace: Option<&'a WorkspaceKey>,
+    pub service: Option<&'a ServiceId>,
     pub leaf_present: bool,
     pub active_leaf: LeafId,
     pub leaf_selection: &'a dyn Fn() -> (bool, u64),
 }
 
 pub struct WindowActivation<'a> {
-    pub origin: &'a NavigationOrigin,
+    pub origin: &'a Origin,
     pub focus_owner: bool,
     pub existing_owner: &'a dyn Fn(&FilesScope, &WorkspaceFileId) -> Option<LeafId>,
     pub can_place: &'a dyn Fn(LeafId, &WorkspaceFileId) -> bool,
@@ -75,7 +75,7 @@ pub struct WindowNavigationRegistration {
     pub open: fn(Editor, FilesScope) -> FileNavigation,
     pub observed: Observed,
     pub prepare: Prepare,
-    pub origin_is_current: fn(&FileNavigation, &NavigationOrigin, OriginObservation<'_>) -> bool,
+    pub origin_is_current: fn(&FileNavigation, &Origin, OriginObservation<'_>) -> bool,
     pub activate: Activate,
     pub poll: fn(&mut FileNavigation, WindowTick<'_>) -> WindowNavigationEffect,
 }
@@ -92,7 +92,7 @@ pub fn register_window_navigation() -> WindowNavigationRegistration {
         },
         origin_is_current: |navigation, origin, host| {
             let (close_locked, revision) = (host.leaf_selection)();
-            let facts = octarium_ui_surface::frame::OriginFacts {
+            let facts = OriginFacts {
                 present: host.leaf_present,
                 active: host.active_leaf,
                 close_locked,
@@ -122,27 +122,30 @@ pub fn register_window_navigation() -> WindowNavigationRegistration {
 }
 
 fn poll_window(navigation: &mut FileNavigation, host: WindowTick<'_>) -> WindowNavigationEffect {
-    use FileNavigationPoll as Poll;
-    use WindowNavigationEffect as Effect;
-
     match navigation.poll() {
-        Poll::Preparing if (host.origin_is_current)(navigation) => Effect::Wait,
-        Poll::Prepared(Ok(opened)) => Effect::Activate(opened),
-        Poll::Prepared(Err(error)) if (host.origin_is_current)(navigation) => Effect::Report(error),
-        Poll::Activating => Effect::Wait,
-        Poll::Activated(result) => {
+        FileNavigationPoll::Preparing if (host.origin_is_current)(navigation) => {
+            WindowNavigationEffect::Wait
+        }
+        FileNavigationPoll::Prepared(Ok(opened)) => WindowNavigationEffect::Activate(opened),
+        FileNavigationPoll::Prepared(Err(error)) if (host.origin_is_current)(navigation) => {
+            WindowNavigationEffect::Report(error)
+        }
+        FileNavigationPoll::Activating => WindowNavigationEffect::Wait,
+        FileNavigationPoll::Activated(result) => {
             (host.release_activation)();
             match result {
                 Ok(opened)
                     if (host.origin_is_current)(navigation) && navigation.is_active(&opened) =>
                 {
-                    Effect::Publish(opened)
+                    WindowNavigationEffect::Publish(opened)
                 }
-                Ok(_) => Effect::Discard,
-                Err(error) => Effect::Report(error),
+                Ok(_) => WindowNavigationEffect::Discard,
+                Err(error) => WindowNavigationEffect::Report(error),
             }
         }
-        Poll::Preparing | Poll::Prepared(Err(_)) | Poll::Discarded => Effect::Discard,
+        FileNavigationPoll::Preparing
+        | FileNavigationPoll::Prepared(Err(_))
+        | FileNavigationPoll::Discarded => WindowNavigationEffect::Discard,
     }
 }
 
@@ -181,11 +184,7 @@ impl FileNavigation {
         self.editor.view().scope.as_ref() == Some(&self.scope)
     }
 
-    fn matches_workspace(
-        &self,
-        request: u64,
-        workspace: Option<&octarium_api::WorkspaceKey>,
-    ) -> bool {
+    fn matches_workspace(&self, request: u64, workspace: Option<&WorkspaceKey>) -> bool {
         request == self.scope.request && workspace == Some(&self.scope.workspace)
     }
 
@@ -307,7 +306,7 @@ pub(super) struct PreparedOpen {
     pub token: u64,
     pub scope: FilesScope,
     pub requested: WorkspaceFileId,
-    pub state: std::sync::Weak<Mutex<TicketState>>,
+    pub state: Weak<Mutex<TicketState>>,
 }
 impl PreparedOpen {
     pub fn complete(self, result: Result<OpenedFile, String>) {

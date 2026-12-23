@@ -11,13 +11,15 @@ use std::{
     },
 };
 
-use octarium_api::{SessionKey, snapshots::SessionSnapshot};
+use octarium_api::{BackendError, SessionKey, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_message::rows::TranscriptRow;
 
 use crate::{
     controller::{
-        AgentView, CompletionView, ComposerView, PermissionView, QueueView, SettingsView, StopView,
+        AgentView, CompletionView, ComposerView, ExtensionView, PermissionView, QueueView,
+        SettingsView, StopView,
     },
     subagents::view_model::SubagentsView,
 };
@@ -59,10 +61,10 @@ pub struct RowRecord {
     pub queue: QueueView,
     pub recovery_status: String,
     pub permissions: Vec<PermissionView>,
-    pub extension: Option<crate::controller::ExtensionView>,
+    pub extension: Option<ExtensionView>,
     pub permission_timeout: Option<String>,
     /// Typed opening failure; only SourceMissing proves exact native absence.
-    pub history_error: Option<octarium_api::BackendError>,
+    pub history_error: Option<BackendError>,
 }
 
 impl SessionRow {
@@ -153,9 +155,7 @@ impl SessionRow {
         }
         if let Some(extension) = &mut row.extension {
             extension.enabled = false;
-            extension.status = octarium_i18n::message::UiText::message(
-                octarium_i18n::message::MessageId::SessionExtensionDisconnected,
-            );
+            extension.status = UiText::message(MessageId::SessionExtensionDisconnected);
         }
     }
 }

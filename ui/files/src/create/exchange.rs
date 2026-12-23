@@ -6,10 +6,11 @@ use octarium_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileOperationAuthority, FileOperationId, FileOperationIntent,
-        FileOperationRecord,
+        FileOperationKey, FileOperationRecord,
     },
 };
 use octarium_protocol::RequestId;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
@@ -20,15 +21,14 @@ use octarium_wire::{
     },
     ids::WireServiceId,
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+use serde_json::Value;
 
 fn exchange(
     lane: &Requests,
     sequence: Option<u64>,
-    arguments: serde_json::Value,
+    arguments: Value,
 ) -> Result<WireFileCreateReply, RequestError> {
-    let reply: serde_json::Value = match sequence {
+    let reply: Value = match sequence {
         Some(sequence) => lane
             .start_call_at(sequence, OPERATION_FILE_CREATE, arguments, None)?
             .wait(lane)?,
@@ -153,7 +153,7 @@ impl CapturedFileDirectory {
         }
         let (_, workspace) = self.scope.to_api().map_err(operation_error)?;
         let intent = FileOperationIntent {
-            key: octarium_api::files::operations::FileOperationKey {
+            key: FileOperationKey {
                 backend: workspace.backend,
                 workspace: workspace.workspace,
                 operation,
@@ -188,7 +188,7 @@ pub struct PreparedFileCreate {
     lane: Arc<Requests>,
     id: RequestId,
     original: FileCreateOriginal,
-    arguments: serde_json::Value,
+    arguments: Value,
 }
 impl PreparedFileCreate {
     pub fn id(&self) -> &RequestId {

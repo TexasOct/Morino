@@ -4,11 +4,12 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 
-use crate::TreeProjectionKey;
-use crate::browser::FilesView;
-use crate::browser::{FilesIntent, FilesScope};
-use crate::create::{CreateController, Naming, Preparation, coordinator};
-use crate::view::files::CreateTarget;
+use crate::{
+    TreeProjectionKey,
+    browser::{FilesIntent, FilesScope, FilesView},
+    create::{CreateController, Naming, Preparation, coordinator},
+    view::files::CreateTarget,
+};
 
 /// One frame's creation facts, owned.
 ///

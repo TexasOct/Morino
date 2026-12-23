@@ -1,19 +1,19 @@
 //! Copy uses production source projection, including incomplete Markdown fences.
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use nsh_core::{
     ApproxTextEngine, Core, MountItem, Points, clipboard::ClipboardBackend, element::Root,
 };
+use octarium_domain::{
+    ConversationPhase, TimelineItem,
+    session::{
+        message::{ContentBlock, NormalizedMessage},
+        projection::StreamingMessage,
+    },
+};
 
 use super::*;
 use crate::{
-    domain::{
-        ConversationPhase,
-        session::{
-            message::{ContentBlock, NormalizedMessage},
-            projection::StreamingMessage,
-        },
-    },
     input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
 };
@@ -32,13 +32,11 @@ fn StreamReply(props: StreamReplyProps, _: Scope<NoEvent>) -> impl IntoElement {
         blocks: BTreeMap::from([(0, ContentBlock::Text(props.source.clone()))]).into(),
         ..Default::default()
     };
-    let timeline = [crate::domain::TimelineItem::HistoryMessage(
-        NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(props.source)],
-            serde_json::json!({}),
-        ),
-    )];
+    let timeline = [TimelineItem::HistoryMessage(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(props.source)],
+        serde_json::json!({}),
+    ))];
     let mut p = Presentation::default();
     p.update_read(
         TranscriptRead::new(
@@ -71,7 +69,7 @@ fn StreamReply(props: StreamReplyProps, _: Scope<NoEvent>) -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(each(
@@ -128,13 +126,11 @@ fn cumulative_stream_markdown_has_one_reply_copy_with_exact_source_at_every_stag
         p.update_read(input, |_, _| true);
         assert_copy(&p, &source, false);
     }
-    let timeline = [crate::domain::TimelineItem::HistoryMessage(
-        NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(source.clone())],
-            serde_json::json!({}),
-        ),
-    )];
+    let timeline = [TimelineItem::HistoryMessage(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(source.clone())],
+        serde_json::json!({}),
+    ))];
     p.update_read(
         TranscriptRead::new(
             &timeline,
@@ -167,7 +163,7 @@ fn assert_copy(p: &Presentation, source: &str, history: bool) {
             nsh_core::Size::new(Points(640.0), Points(800.0)),
         );
         core.set_components(nsh_base::registry());
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         assert_eq!(rows[0].sections[0].text.as_ref(), source);
         let captured = source.to_owned();

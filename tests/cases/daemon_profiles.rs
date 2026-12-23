@@ -1,10 +1,12 @@
 //! Profile connection custody through the public daemon catalog.
 use octarium_api::identity::BackendId;
-use octarium_client::LocalDaemon;
-use octarium_client::daemon::{
-    ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
+use octarium_client::{
+    LocalDaemon,
+    daemon::{
+        ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
+    },
+    service_tests::scripted_registry_daemon,
 };
-use octarium_client::service_tests::scripted_registry_daemon;
 use octarium_service_tests::process::SpawnedDaemon;
 
 fn id(value: &str) -> ProfileId {

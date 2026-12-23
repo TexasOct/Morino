@@ -3,14 +3,15 @@
 //! One bootstrap/subscribe pair per controller; resync replaces observations
 //! without touching original requests. This is not a second Backend API: the
 //! feature modules submit their own commands and retain their own handles.
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use octarium_api::{
-    BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Subscription,
-    SubscriptionPoll, Wake, WorkspaceKey,
+    BackendError, BackendHandle, BackendSnapshot, ErrorCode, PermissionConsumerRequest, ServiceId,
+    Subscription, SubscriptionPoll, Wake, WorkspaceKey,
     events::{BackendEvent, Event},
     identity::{EventCursor, ResourceKey},
 };
+use octarium_domain::session::permission::PermissionConsumerGuard;
 
 pub(crate) enum ClientObservation {
     Empty,
@@ -22,9 +23,8 @@ pub(crate) enum ClientObservation {
 
 pub(crate) struct WorkspaceClient {
     pub(crate) backend: BackendHandle,
-    pub(crate) permission_consumer:
-        Option<octarium_domain::session::permission::PermissionConsumerGuard>,
-    pub(crate) permission_request: Option<octarium_api::PermissionConsumerRequest>,
+    pub(crate) permission_consumer: Option<PermissionConsumerGuard>,
+    pub(crate) permission_request: Option<PermissionConsumerRequest>,
     pub(crate) workspace: WorkspaceKey,
     pub(crate) service: ServiceId,
     cursor: Option<EventCursor>,
@@ -148,7 +148,7 @@ impl WorkspaceClient {
         snapshot
             .sessions
             .retain(|session| session.key.workspace == self.workspace);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for session in &snapshot.sessions {
             if !seen.insert(&session.key)
                 || session.key.session != session.summary.id
@@ -328,6 +328,7 @@ impl WorkspaceClient {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{
+        collections::{HashMap, HashSet},
         num::NonZeroUsize,
         path::Path,
         sync::{
@@ -338,22 +339,35 @@ pub(crate) mod tests {
 
     use octarium_api::{
         Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation,
-        Capabilities, Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult,
-        RequestHandle, RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
+        Capabilities, Command, CommandResult, ErrorCode, LocalLifetimePolicy,
+        PermissionConsumerRequest, Query, QueryResult, QueueRecoveryConsumer, QueueRecoveryOwner,
+        RequestHandle, RequestId, RequestPoll, ServiceId, SessionKey, SnapshotSubscription, Wake,
+        WorkspaceKey,
         events::{BackendEvent, EventHub},
         identity::{EventCursor, ResourceKey},
         requests::{
-            AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence,
-            RetainedOutcome,
+            AdmittedRequest, Completion, RequestPhase, RequestQueue, RequestReceiver,
+            RequestSequence, RetainedOutcome,
         },
-        snapshots::RegistrySnapshot,
+        snapshots::{
+            InputCapabilities, OpeningSnapshot, RegistrySnapshot, SessionSnapshot, SettingsSnapshot,
+        },
     };
     use octarium_domain::{
-        SessionId,
-        workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+        ConversationState, RuntimeState, SessionId, SessionSummary,
+        session::{
+            permission::{PermissionConsumer, PermissionConsumerGuard},
+            provenance::TranscriptSnapshot,
+            subagents::{
+                SubagentInspectionRequest, SubagentInspectionTarget,
+                observation::{ObservationSteerRequest, ObservationTarget},
+            },
+        },
+        workspace::{ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
     };
+    use octarium_logging::{LogScope, OperationOrigin};
 
-    use super::{ClientObservation, WorkspaceClient};
+    use super::{super::WorkspaceState, ClientObservation, WorkspaceClient};
 
     #[test]
     fn dormant_session_removal_updates_membership_without_a_diagnostic_or_stream_reset() {
@@ -364,7 +378,7 @@ pub(crate) mod tests {
         backend.publish_session_generation(dormant.summary, false, None, None);
         let mut client = backend.client();
         let initial = client.bootstrap().unwrap();
-        let mut state = super::super::WorkspaceState::default();
+        let mut state = WorkspaceState::default();
         state
             .replace(initial, &backend.workspace, &backend.service)
             .unwrap();
@@ -512,32 +526,26 @@ pub(crate) mod tests {
         receiver: Mutex<RequestReceiver<Command, CommandResult>>,
         query_queue: RequestQueue<Query, QueryResult>,
         query_receiver: Mutex<RequestReceiver<Query, QueryResult>>,
-        original_commands: Mutex<std::collections::HashMap<RequestId, Completion<CommandResult>>>,
-        close_preparations: Mutex<std::collections::HashSet<RequestId>>,
-        pub(in crate::controller) close_cancellations: Mutex<
-            Vec<(
-                RequestId,
-                octarium_api::requests::RequestPhase,
-                Cancellation,
-            )>,
-        >,
+        original_commands: Mutex<HashMap<RequestId, Completion<CommandResult>>>,
+        close_preparations: Mutex<HashSet<RequestId>>,
+        pub(in crate::controller) close_cancellations:
+            Mutex<Vec<(RequestId, RequestPhase, Cancellation)>>,
         pub(in crate::controller) admitted: AtomicUsize,
         busy_bootstrap: AtomicBool,
-        permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+        permission_consumer: PermissionConsumer,
         permission_pending: Arc<AtomicBool>,
         permission_poll_failure: Arc<AtomicBool>,
         permission_requests: AtomicUsize,
         permission_withdrawals: Arc<AtomicUsize>,
-        pub(in crate::controller) recovery_owners: Mutex<Vec<octarium_api::QueueRecoveryOwner>>,
-        pub(in crate::controller) command_scopes:
-            Mutex<Vec<Option<octarium_logging::OperationOrigin>>>,
+        pub(in crate::controller) recovery_owners: Mutex<Vec<QueueRecoveryOwner>>,
+        pub(in crate::controller) command_scopes: Mutex<Vec<Option<OperationOrigin>>>,
     }
 
     impl CommandBackend {
         pub(in crate::controller) fn mutate_session(
             &self,
             id: &SessionId,
-            mutate: impl FnOnce(&mut octarium_api::snapshots::SessionSnapshot),
+            mutate: impl FnOnce(&mut SessionSnapshot),
         ) {
             self.hub
                 .publish(|snapshot| {
@@ -579,9 +587,9 @@ pub(crate) mod tests {
                     version: None,
                     archived_projects: Default::default(),
                     host_name: None,
-                    workspace_naming: std::collections::HashMap::from([(
+                    workspace_naming: HashMap::from([(
                         workspace.workspace.clone(),
-                        octarium_domain::workspace::WorkspaceNaming::user(),
+                        WorkspaceNaming::user(),
                     )]),
                     projects: Vec::new(),
                     workspaces: vec![WorkspaceDefinition {
@@ -659,7 +667,7 @@ pub(crate) mod tests {
 
         pub(crate) fn publish_session(
             &self,
-            summary: octarium_domain::SessionSummary,
+            summary: SessionSummary,
             history_loading: bool,
             failure: Option<BackendError>,
         ) {
@@ -668,25 +676,23 @@ pub(crate) mod tests {
 
         pub(crate) fn publish_session_generation(
             &self,
-            summary: octarium_domain::SessionSummary,
+            summary: SessionSummary,
             history_loading: bool,
             failure: Option<BackendError>,
             generation: Option<u64>,
         ) {
-            let snapshot = octarium_api::snapshots::SessionSnapshot {
+            let snapshot = SessionSnapshot {
                 reading_window: None,
                 read_state: Default::default(),
                 key: self.session(&summary.id.0),
                 generation,
-                input_capabilities: Some(octarium_api::snapshots::InputCapabilities::new(
-                    true, true, true,
-                )),
+                input_capabilities: Some(InputCapabilities::new(true, true, true)),
                 permissions: Vec::new(),
                 permission_timeout: None,
                 commands: None,
                 transition_prepared: false,
                 summary,
-                opening: Some(octarium_api::snapshots::OpeningSnapshot {
+                opening: Some(OpeningSnapshot {
                     incarnation: 1,
                     history_loading,
                     history_error: None,
@@ -697,20 +703,20 @@ pub(crate) mod tests {
                 queue: Vec::new(),
                 queue_state: None,
                 revision: 0,
-                transcript: octarium_domain::session::provenance::TranscriptSnapshot {
+                transcript: TranscriptSnapshot {
                     sources: 0,
                     stream: 0,
                     active: None,
                     retained: None,
                     completed: Vec::new(),
                 },
-                conversation: (&octarium_domain::ConversationState::default()).into(),
-                settings: octarium_api::snapshots::SettingsSnapshot {
+                conversation: (&ConversationState::default()).into(),
+                settings: SettingsSnapshot {
                     failure,
                     catalog_loaded: true,
                     ..Default::default()
                 },
-                runtime: octarium_domain::RuntimeState::Idle,
+                runtime: RuntimeState::Idle,
             };
             let snapshot = Arc::new(snapshot);
             self.hub
@@ -728,13 +734,13 @@ pub(crate) mod tests {
         fn queue_recovery_consumer(
             &self,
             workspace: &WorkspaceKey,
-        ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+        ) -> Result<QueueRecoveryConsumer, BackendError> {
             assert_eq!(workspace, &self.workspace);
             let queue = self.queue.clone();
-            let owner = octarium_api::QueueRecoveryOwner::default();
+            let owner = QueueRecoveryOwner::default();
             self.recovery_owners.lock().unwrap().push(owner.clone());
             let release = owner.clone();
-            Ok(octarium_api::QueueRecoveryConsumer::new(
+            Ok(QueueRecoveryConsumer::new(
                 move |command| {
                     assert!(matches!(
                         &command,
@@ -751,8 +757,7 @@ pub(crate) mod tests {
         fn permission_consumer(
             &self,
             workspace: &WorkspaceKey,
-        ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError>
-        {
+        ) -> Result<PermissionConsumerGuard, BackendError> {
             self.service.validate_workspace(workspace)?;
             Ok(self.permission_consumer.acquire())
         }
@@ -760,11 +765,11 @@ pub(crate) mod tests {
             &self,
             workspace: &WorkspaceKey,
             _wake: Option<Wake>,
-        ) -> Result<octarium_api::PermissionConsumerRequest, BackendError> {
+        ) -> Result<PermissionConsumerRequest, BackendError> {
             self.service.validate_workspace(workspace)?;
             self.permission_requests.fetch_add(1, Ordering::SeqCst);
             if !self.permission_pending.load(Ordering::SeqCst) {
-                return Ok(octarium_api::PermissionConsumerRequest::ready(
+                return Ok(PermissionConsumerRequest::ready(
                     self.permission_consumer.acquire(),
                 ));
             }
@@ -772,7 +777,7 @@ pub(crate) mod tests {
             let failure = self.permission_poll_failure.clone();
             let consumer = self.permission_consumer.clone();
             let withdrawals = self.permission_withdrawals.clone();
-            Ok(octarium_api::PermissionConsumerRequest::new(
+            Ok(PermissionConsumerRequest::new(
                 move || {
                     if failure.load(Ordering::SeqCst) {
                         return Err(BackendError::new(
@@ -789,13 +794,9 @@ pub(crate) mod tests {
         }
         fn new_subagent_inspection(
             &self,
-            target: octarium_domain::session::subagents::SubagentInspectionTarget,
+            target: SubagentInspectionTarget,
             lines: usize,
-        ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError>
-        {
-            use octarium_domain::session::subagents::{
-                SubagentInspectionRequest, SubagentInspectionTarget,
-            };
+        ) -> Result<SubagentInspectionRequest, BackendError> {
             let request = match target {
                 SubagentInspectionTarget::Observation(target) => {
                     octarium_pi::protocol::subagents::observation::new_inspection_request(
@@ -809,12 +810,9 @@ pub(crate) mod tests {
 
         fn new_subagent_steering(
             &self,
-            target: octarium_domain::session::subagents::observation::ObservationTarget,
+            target: ObservationTarget,
             text: String,
-        ) -> Result<
-            octarium_domain::session::subagents::observation::ObservationSteerRequest,
-            BackendError,
-        > {
+        ) -> Result<ObservationSteerRequest, BackendError> {
             octarium_pi::protocol::subagents::observation::new_steer_request(target, text)
                 .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
         }
@@ -839,7 +837,7 @@ pub(crate) mod tests {
             self.command_scopes
                 .lock()
                 .unwrap()
-                .push(octarium_logging::LogScope::capture().map(|scope| scope.origin()));
+                .push(LogScope::capture().map(|scope| scope.origin()));
             let close_preparation = matches!(&command, Command::PrepareSessionCloseAtBy { .. });
             let (handle, completion) = self.queue.admit(command)?;
             self.original_commands
@@ -867,10 +865,8 @@ pub(crate) mod tests {
             // Predecessor unit fixture: correlate the actual original Completion,
             // including its phase/result, rather than inventing admission evidence.
             let outcome = match original.handle().try_poll()? {
-                octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(original.phase()?),
-                octarium_api::RequestPoll::Ready(result) => {
-                    RetainedOutcome::Command(result.map(Box::new))
-                }
+                RequestPoll::Pending => RetainedOutcome::Pending(original.phase()?),
+                RequestPoll::Ready(result) => RetainedOutcome::Command(result.map(Box::new)),
             };
             let handle = self.query_queue.submit(query)?;
             let admitted = self.query_receiver.lock().unwrap().try_recv().unwrap();

@@ -23,7 +23,31 @@
 //!
 //! It also never parses Pi protocol payloads. Transport decoding stays in
 //! `src/pi`; [`SessionResource::route_runtime_event`] consumes already
-//! normalized [`RuntimeEvent`] values and applies only model-side effects.
+//! normalized [`AgentEnvelope`] values and applies only model-side effects.
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    error::Error,
+    fmt,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{
+    AgentResponse, Receipt, SessionSelection, observation::ObservationProducer,
+    response::CommandInventory,
+};
+use octarium_domain::{
+    ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary,
+    session::{
+        activity::ObservedToolTiming,
+        event::SessionEvent,
+        permission::PermissionRequest,
+        presentation::{ClosePhase, CloseRequest, ComposerMode, StopDirective},
+        queue::QueueState,
+    },
+};
+use octarium_logging::Logger;
 mod admission;
 mod commands;
 mod history;
@@ -35,25 +59,11 @@ mod state;
 mod task;
 mod workspace;
 
-use std::{
-    collections::HashSet,
-    fmt,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
-
-use crate::{
-    domain::{ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary},
-    runtime::{RuntimeEvent, RuntimeEventKind},
-};
 pub use admission::RuntimePreviewAdmissionError;
 pub use commands::command_name;
-use octarium_agent_protocol::AgentResponse as RpcResponse;
-use octarium_domain::session::event::SessionEvent;
-use octarium_domain::session::presentation::{
-    ClosePhase, CloseRequest, ComposerMode, StopDirective,
-};
 pub use provenance::TranscriptRevision;
+
+use crate::runtime::{AgentEnvelope, AgentEvent};
 
 /// Permission token for the runtime generation currently owned by a resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +115,7 @@ impl fmt::Display for RuntimeAttachError {
     }
 }
 
-impl std::error::Error for RuntimeAttachError {}
+impl Error for RuntimeAttachError {}
 
 /// Transient per-session presentation state.
 ///
@@ -193,7 +203,7 @@ impl fmt::Display for CloseStateError {
     }
 }
 
-impl std::error::Error for CloseStateError {}
+impl Error for CloseStateError {}
 
 /// Result of preparing one retained session for a workspace switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,11 +265,11 @@ pub enum RoutedEvent {
     /// snapshots, session-name changes, model and thinking-level changes, and
     /// the `clear_queue`/`abort` acknowledgements. This resource only hands the
     /// raw response back, so there is a single response decoder in the process.
-    RpcResponse(Box<RpcResponse>),
+    RpcResponse(Box<AgentResponse>),
     /// Session-discovered facts without a command receipt.
-    SelectionChanged(Box<octarium_agent_protocol::SessionSelection>),
+    SelectionChanged(Box<SessionSelection>),
     /// Exact queued occurrence dispatched after this resource admitted its owner.
-    PromptDispatched(octarium_agent_protocol::Receipt),
+    PromptDispatched(Receipt),
     /// The Pi process exited; the caller must release the runtime handle.
     RuntimeExited { code: Option<i32> },
     /// Nothing changed.
@@ -268,11 +278,11 @@ pub enum RoutedEvent {
 
 /// Private identity allocation; retains no resource or execution authority.
 #[derive(Clone, Debug)]
-pub struct RetainedOwner(std::sync::Arc<()>);
+pub struct RetainedOwner(Arc<()>);
 
 impl RetainedOwner {
     pub fn same_owner(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -288,26 +298,26 @@ impl RetainedOwner {
 /// epoch, or a wire value: it carries no authority, has no equality or ordering
 /// beyond [`Self::same_source`], and is never serialized or sent to a provider.
 #[derive(Clone, Debug)]
-pub struct HistorySource(std::sync::Arc<()>);
+pub struct HistorySource(Arc<()>);
 
 impl HistorySource {
     /// Allocates a marker that matches only clones of itself.
     fn allocate() -> Self {
-        Self(std::sync::Arc::new(()))
+        Self(Arc::new(()))
     }
 
     pub fn same_source(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
 /// Revocable cache custody, separate from the native history read fence.
 #[derive(Clone, Debug, Default)]
-pub struct ViewportCustody(std::sync::Arc<std::sync::Mutex<bool>>);
+pub struct ViewportCustody(Arc<Mutex<bool>>);
 
 impl ViewportCustody {
     pub fn same_source(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn with_current(&self, validated: &mut dyn FnMut()) -> bool {
@@ -322,18 +332,15 @@ impl ViewportCustody {
     }
 
     fn revoke(&self) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
 }
 
 /// All retained state for one open Pi session.
 #[derive(Debug)]
 pub struct SessionResource {
-    logger: Option<octarium_logging::Logger>,
-    observation_producer: octarium_agent_protocol::observation::ObservationProducer,
+    logger: Option<Logger>,
+    observation_producer: ObservationProducer,
     retained_owner: RetainedOwner,
     /// History-source identity; rotates on source changes, not on ownership.
     history_source: HistorySource,
@@ -344,26 +351,23 @@ pub struct SessionResource {
     observed_name: Option<String>,
     native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,
-    permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
+    permissions: Vec<PermissionRequest>,
     /// Last expiry survives same-generation exit and snapshot coalescing.
     permission_timeout: Option<(u64, String)>,
-    queue_state: Option<octarium_domain::session::queue::QueueState>,
+    queue_state: Option<QueueState>,
     conversation: ConversationState,
     /// One complete current-generation inventory, shared by discovery and live
     /// observations. None is unknown; Some(empty) is an observed replacement.
-    command_inventory: Option<octarium_agent_protocol::response::CommandInventory>,
+    command_inventory: Option<CommandInventory>,
     command_inventory_version: u64,
     /// Slash commands this client submitted whose user message is still owed,
     /// keyed by the prompt version they belong to.
-    pending_commands: std::collections::VecDeque<(u64, String)>,
+    pending_commands: VecDeque<(u64, String)>,
     /// Display command keyed by the exact user text Pi persisted for it.
-    command_labels: std::collections::HashMap<String, String>,
+    command_labels: HashMap<String, String>,
     // Current observations plus retained ID tombstones; None fences reuse.
-    tool_clocks: std::collections::BTreeMap<
-        String,
-        Option<octarium_domain::session::activity::ObservedToolTiming>,
-    >,
-    transcript_revision: provenance::TranscriptRevision,
+    tool_clocks: BTreeMap<String, Option<ObservedToolTiming>>,
+    transcript_revision: TranscriptRevision,
     /// Admission authority, separate from transcript row/cache invalidation.
     prompt_history_revision: u64,
     /// Queue admission tolerates same-owner live appends, not history replacement.

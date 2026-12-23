@@ -9,9 +9,10 @@
 //! Only names Pi reported with source `prompt` are labelled. Extension commands
 //! execute without a user message and unknown commands pass through literally,
 //! so neither can borrow a stale label.
+use octarium_agent_protocol::response::CommandInventory;
 use octarium_domain::session::{
     conversation::{HistoryApplyMode, HistoryEffect},
-    history::{HistoryBatch, SessionEntryKind},
+    history::{HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
 };
 
@@ -21,9 +22,7 @@ use super::SessionResource;
 const MAX_PENDING_COMMANDS: usize = 32;
 
 impl SessionResource {
-    pub fn command_inventory(
-        &self,
-    ) -> Option<&octarium_agent_protocol::response::CommandInventory> {
+    pub fn command_inventory(&self) -> Option<&CommandInventory> {
         self.runtime_generation()
             .and(self.command_inventory.as_ref())
     }
@@ -39,11 +38,7 @@ impl SessionResource {
 
     /// Atomically adopt a bounded full observation. Equal revisions are legal
     /// only for a matching read of exactly the same inventory, never a live event.
-    pub fn adopt_command_inventory(
-        &mut self,
-        inventory: octarium_agent_protocol::response::CommandInventory,
-        live: bool,
-    ) -> bool {
+    pub fn adopt_command_inventory(&mut self, inventory: CommandInventory, live: bool) -> bool {
         if self.runtime_generation().is_none() || (live && inventory.revision.is_none()) {
             return false;
         }
@@ -187,10 +182,7 @@ impl SessionResource {
 
     /// An exact message replacement retains its original row and cursor, even
     /// when its final observation is immediately followed by runtime exit.
-    pub(crate) fn apply_labeled_history_entry_update(
-        &mut self,
-        mut entry: octarium_domain::session::history::SessionEntry,
-    ) -> bool {
+    pub(crate) fn apply_labeled_history_entry_update(&mut self, mut entry: SessionEntry) -> bool {
         if let SessionEntryKind::Message(message) = &mut entry.kind
             && let Some(key) = user_text_key(message)
             && let Some(label) = self.command_labels.get(&key)

@@ -6,7 +6,7 @@
 //!
 //! | Category | Module | What the client stores |
 //! | --- | --- | --- |
-//! | Appearance / theme colours | [`appearance`] | [`appearance::AppearancePreference`], [`appearance::ThemePreset`] and the preset accent values |
+//! | Appearance identities | [`appearance`] | [`appearance::AppearancePreference`] and [`appearance::ThemePreset`] (visual palettes live in `octarium-ui-kit`) |
 //! | Fonts | [`fonts`] | Optional per-target family overrides; missing values inherit |
 //! | Shortcuts | [`shortcuts`] | Command identities, default strokes per platform, contexts and hints |
 //! | Locale | [`locale`] | Locale preference |

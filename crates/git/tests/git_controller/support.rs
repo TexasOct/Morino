@@ -1,4 +1,7 @@
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use octarium_api::{
     git::{GitMutation, GitPath},
@@ -10,7 +13,7 @@ use tempfile::TempDir;
 
 pub(super) struct Repository {
     pub temp: TempDir,
-    pub root: std::path::PathBuf,
+    pub root: PathBuf,
 }
 
 impl Repository {

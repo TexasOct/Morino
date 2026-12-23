@@ -2,7 +2,7 @@
 use std::{
     ffi::OsStr,
     fs, io,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
@@ -103,10 +103,7 @@ impl WorkspaceService {
         }
     }
 
-    fn resolve_contained_directory(
-        &self,
-        relative: &Path,
-    ) -> Result<std::path::PathBuf, WorkspaceError> {
+    fn resolve_contained_directory(&self, relative: &Path) -> Result<PathBuf, WorkspaceError> {
         if relative.as_os_str().is_empty() {
             return Ok(self.root.clone());
         }

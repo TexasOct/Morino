@@ -5,9 +5,21 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{self, ColorRole, ModernStyled, space, typography, weight::MEDIUM},
+};
 
-use crate::composer::{completion::Intent, state::Composer};
+use crate::{
+    composer::{completion::Intent, state::Composer},
+    style::{
+        dimension::{
+            COMPLETION_BOTTOM, COMPLETION_MAX_HEIGHT, COMPLETION_OPTION_GAP,
+            COMPLETION_OPTION_INSET, COMPLETION_ROW_HEIGHT,
+        },
+        shape::COMPLETION_OPTION,
+    },
+};
 
 /// A bounded suggestion list beside (not replacing) the retained native editor.
 pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl IntoElement {
@@ -20,7 +32,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
             current.get().map(|row| row.key.clone()),
             vec![(
                 octarium_i18n::message::UiText::verbatim(warning.get()),
-                octarium_ui_kit::design::FeedbackLevel::Warning,
+                ui_kit::design::FeedbackLevel::Warning,
             )],
         )
     });
@@ -36,11 +48,11 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
         .min_w_0()
         .w_full()
         .style_when(move || visible.completion_rows().is_empty(), |s| s.hidden())
-        .mb(px(dimension::COMPLETION_BOTTOM))
+        .mb(px(COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            octarium_ui_kit::menu::overlay_card().w_full().child(
-                octarium_ui_kit::style::quiet_scroll()
+            ui_kit::menu::overlay_card().w_full().child(
+                ui_kit::style::quiet_scroll()
                     .element_ref(&viewport)
                     .w_full()
                     .max_h(move || px(menu_height(available_height.get())))
@@ -103,7 +115,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
 }
 
 /// Shared `@` file-mention completion panel for the pre-session Draft Composer.
-pub(crate) fn draft_panel(
+pub(crate) fn draft_completion_panel(
     rows: Rc<dyn Fn() -> Vec<Intent>>,
     selected_intent: Rc<dyn Fn() -> Option<Intent>>,
     is_selected: Rc<dyn Fn(&Intent) -> bool>,
@@ -119,13 +131,13 @@ pub(crate) fn draft_panel(
         .min_w_0()
         .w_full()
         .style_when(move || visible().is_empty(), |s| s.hidden())
-        .mb(px(dimension::COMPLETION_BOTTOM))
+        .mb(px(COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            octarium_ui_kit::menu::overlay_card().w_full().child(
-                octarium_ui_kit::style::quiet_scroll()
+            ui_kit::menu::overlay_card().w_full().child(
+                ui_kit::style::quiet_scroll()
                     .w_full()
-                    .max_h(px(dimension::COMPLETION_MAX_HEIGHT))
+                    .max_h(px(COMPLETION_MAX_HEIGHT))
                     .child(
                         view()
                             .flex_col()
@@ -134,12 +146,7 @@ pub(crate) fn draft_panel(
                             .min_w_0()
                             .p(px(space::XS))
                             .child(each(
-                                move || {
-                                    rows()
-                                        .into_iter()
-                                        .enumerate()
-                                        .collect::<Vec<_>>()
-                                },
+                                move || rows().into_iter().enumerate().collect::<Vec<_>>(),
                                 |(index, intent)| (*index, intent.command.clone()),
                                 move |item, _| {
                                     let intent = computed(move || item.get().1);
@@ -178,11 +185,11 @@ pub(crate) fn draft_panel(
 }
 
 fn preview(selection: Memo<Option<Intent>>) -> View {
-    octarium_ui_kit::menu::overlay_card()
+    ui_kit::menu::overlay_card()
         .flex_col()
         .items_start()
         .w_full()
-        .px(px(dimension::COMPLETION_OPTION_INSET))
+        .px(px(COMPLETION_OPTION_INSET))
         .py(px(space::SM))
         .gap(px(space::XS))
         .style_when(move || selection.get().is_none(), |s| s.hidden())
@@ -194,7 +201,7 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
                     .unwrap_or_default()
             })
             .modern_type(typography::COMPLETION)
-            .font_weight(style::weight::MEDIUM)
+            .font_weight(MEDIUM)
             .text_color(style::color(ColorRole::Text))
             .text_left()
             .w_full()
@@ -212,11 +219,7 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
             .w_full()
             .truncate()
             .style_when(
-                move || {
-                    selection
-                        .get()
-                        .is_none_or(|row| row.description.is_empty())
-                },
+                move || selection.get().is_none_or(|row| row.description.is_empty()),
                 |s| s.hidden(),
             )
             .text_color(style::color(ColorRole::Muted)),
@@ -231,16 +234,16 @@ fn option(intent: Memo<Intent>) -> View {
         .items_center()
         .justify_start()
         .flex_none()
-        .h(px(dimension::COMPLETION_ROW_HEIGHT))
-        .min_h(px(dimension::COMPLETION_ROW_HEIGHT))
-        .px(px(dimension::COMPLETION_OPTION_INSET))
+        .h(px(COMPLETION_ROW_HEIGHT))
+        .min_h(px(COMPLETION_ROW_HEIGHT))
+        .px(px(COMPLETION_OPTION_INSET))
         .py(px(0.0))
-        .gap(px(dimension::COMPLETION_OPTION_GAP))
-        .rounded(px(style::shape::COMPLETION_OPTION))
+        .gap(px(COMPLETION_OPTION_GAP))
+        .rounded(px(COMPLETION_OPTION))
         .child(
             text(move || intent.get().primary_label())
                 .modern_type(typography::COMPLETION)
-                .font_weight(style::weight::MEDIUM)
+                .font_weight(MEDIUM)
                 .text_color(style::color(ColorRole::Text))
                 .max_w(percentage(0.65))
                 .flex_shrink(0.0)
@@ -274,8 +277,8 @@ fn option(intent: Memo<Intent>) -> View {
 
 fn menu_height(available_height: f32) -> f32 {
     (available_height * 0.4).clamp(
-        dimension::COMPLETION_ROW_HEIGHT * 2.0 + space::XS * 2.0,
-        dimension::COMPLETION_MAX_HEIGHT,
+        COMPLETION_ROW_HEIGHT * 2.0 + space::XS * 2.0,
+        COMPLETION_MAX_HEIGHT,
     )
 }
 
@@ -455,7 +458,11 @@ mod tests {
                 .find(|bounds| bounds.page.y.0 >= row.page.y.0)
                 .unwrap();
             assert!(
-                (command.page.x.0 - row.page.x.0 - dimension::COMPLETION_OPTION_INSET).abs() < 0.1
+                (command.page.x.0
+                    - row.page.x.0
+                    - crate::style::dimension::COMPLETION_OPTION_INSET)
+                    .abs()
+                    < 0.1
             );
             assert!(description.page.x.0 >= command.page.x.0 + command.frame.size.width.0);
             assert!(
@@ -489,7 +496,7 @@ mod tests {
     #[test]
     fn compact_menu_exposes_more_rows_and_respects_short_window_budget() {
         assert_eq!(menu_height(900.0), 320.0);
-        assert!(menu_height(900.0) / dimension::COMPLETION_ROW_HEIGHT >= 10.0);
+        assert!(menu_height(900.0) / crate::style::dimension::COMPLETION_ROW_HEIGHT >= 10.0);
         assert_eq!(menu_height(400.0), 160.0);
         assert_eq!(menu_height(0.0), 72.0);
     }

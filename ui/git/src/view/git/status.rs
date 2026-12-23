@@ -1,6 +1,7 @@
 //! Pure presentation projection of independent index and worktree states.
 use octarium_api::git::{GitChange, GitLineStats, GitPath, GitPathStatus};
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style::ColorRole;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {
@@ -86,8 +87,7 @@ pub(super) fn code(change: GitChange) -> &'static str {
 /// Role that tints a changed file's name. Colour carries the status on the row
 /// itself; the accessible label still states it in words. Git keeps its own
 /// tints so a tree of changes never reads as a wall of status warnings.
-pub(super) fn tone(change: GitChange) -> octarium_ui_kit::style::ColorRole {
-    use octarium_ui_kit::style::ColorRole;
+pub(super) fn tone(change: GitChange) -> ColorRole {
     match change {
         GitChange::Added | GitChange::Untracked => ColorRole::GitAdded,
         GitChange::Deleted => ColorRole::GitDeleted,
@@ -100,8 +100,6 @@ pub(super) fn tone(change: GitChange) -> octarium_ui_kit::style::ColorRole {
 
 #[test]
 fn file_name_tone_uses_the_git_change_roles() {
-    use octarium_ui_kit::style::ColorRole;
-
     for (change, role, letter) in [
         (GitChange::Added, ColorRole::GitAdded, "A"),
         (GitChange::Untracked, ColorRole::GitAdded, "?"),

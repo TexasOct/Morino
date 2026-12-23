@@ -1,19 +1,54 @@
 use std::{
-    path::Path,
+    fs::Permissions,
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
-use octarium_api::ErrorCode;
+use octarium_api::{ErrorCode, RequestHandle};
+use octarium_client::{
+    ClientControl, LocalDaemon, RemoteError, RemoteWorkspace,
+    daemon::{ProfileEndpoint, ProfileStore},
+    service_tests::{
+        ClientDraftPersistenceHost, ClientInstaller, Connection, DeviceFileTreePreferences,
+        PairInput, ios_client_directory, pair_with_host,
+    },
+};
+use octarium_domain::{
+    RuntimeState,
+    session::{
+        conversation::TimelineItem,
+        message::{ContentBlock, MessageRole},
+        permission::PermissionDecision,
+    },
+    workspace::WorkspaceFileId,
+};
+use octarium_service_tests::process::SpawnedDaemon;
+use octarium_ui_core::ipc::async_runtime;
+use octarium_ui_files::{
+    editor::{EditorAction, EditorIntent},
+    runtime::FilesHandle,
+};
+use octarium_ui_sessions::runtime::SessionsHandle;
+use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspaceDefinition,
+    host_paths::{
+        OPERATION_HOST_BROWSE_DIRECTORIES, OPERATION_HOST_CREATE_DIRECTORY,
+        WireHostBrowseDirectoriesRequest, WireHostBrowseDirectoriesResult,
+        WireHostCreateDirectoryRequest, WireHostCreateDirectoryResult,
+    },
     ids::WirePath,
     local_tls::{OPERATION_LOCAL_TLS_SETTINGS, WireLocalTlsSettings, WireLocalTlsStatus},
+    pairing::{
+        OPERATION_PAIRING_DECIDE, OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS,
+        WirePairingAck, WirePairingDecide, WirePairingRevoke, WirePairingRevokeResult,
+        WirePairingSession, WirePairingStatus,
+    },
 };
-
-use octarium_client::{ClientControl, RemoteError};
-use octarium_service_tests::process::SpawnedDaemon;
 
 fn start(socket: &Path, data: &Path) -> SpawnedDaemon {
     let program = std::env::var_os("MORINO_TEST_DAEMON")
@@ -140,8 +175,6 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
 
 #[test]
 fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocation() {
-    use std::{num::NonZeroU64, process::Command as ProcessCommand, sync::Arc};
-
     use octarium_api::{
         Command, CommandResult, ErrorCode, RequestPoll,
         commands::PromptMode,
@@ -150,31 +183,10 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         },
         workspace::BrowserLinksAction,
     };
-    use octarium_client::{
-        LocalDaemon, RemoteWorkspace,
-        daemon::ProfileEndpoint,
-        service_tests::{
-            ClientDraftPersistenceHost, ClientInstaller, Connection, PairInput, pair_with_host,
-        },
-    };
-    use octarium_domain::{
-        session::{
-            conversation::TimelineItem,
-            message::{ContentBlock, MessageRole},
-        },
-        workspace::WorkspaceFileId,
-    };
-    use octarium_ui_core::ipc::async_runtime;
-    use octarium_ui_files::{
-        editor::{EditorAction, EditorIntent},
-        runtime::FilesHandle,
-    };
     use octarium_ui_git::{
         plugin::GitHandle,
         reader::{GitAction, GitIntent, GitView},
     };
-    use octarium_ui_sessions::runtime::SessionsHandle;
-    use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
     use octarium_wire::pairing::{OPERATION_PAIRING_BEGIN, WirePairingServiceRequest};
 
     let program = std::env::var_os("MORINO_TEST_DAEMON")
@@ -193,7 +205,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     )
     .unwrap();
     let git = |args: &[&str]| {
-        let out = ProcessCommand::new("git")
+        let out = std::process::Command::new("git")
             .current_dir(&project_root)
             .args(args)
             .output()
@@ -331,9 +343,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     connection
         .feature::<FilesHandle<RemoteWorkspace>>()
         .unwrap()
-        .install_preferences(Arc::new(
-            octarium_client::service_tests::DeviceFileTreePreferences::load(&pref_dir),
-        ));
+        .install_preferences(Arc::new(DeviceFileTreePreferences::load(&pref_dir)));
     let wait_snapshot = |predicate: &dyn Fn(&Snapshot) -> bool, label: &str| {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -423,7 +433,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     );
     // An already-paired mTLS client CAN manage pairing on the remote host
     // (begin/status/decide/revoke), enabling Mac -> remote host -> phone pairing.
-    let nested_session: octarium_wire::pairing::WirePairingSession = lane
+    let nested_session: WirePairingSession = lane
         .client()
         .call(
             OPERATION_PAIRING_BEGIN,
@@ -448,10 +458,10 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     let nested_thread = thread::spawn(move || pair_with_host(nested_input, &nested_pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
     let nested_request_id = loop {
-        let status: octarium_wire::pairing::WirePairingStatus = lane
+        let status: WirePairingStatus = lane
             .client()
             .call(
-                octarium_wire::pairing::OPERATION_PAIRING_STATUS,
+                OPERATION_PAIRING_STATUS,
                 serde_json::to_value(WirePairingServiceRequest {
                     schema: WIRE_SCHEMA_VERSION,
                     service: (&paired_service).into(),
@@ -472,11 +482,11 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         );
         thread::sleep(Duration::from_millis(25));
     };
-    let ack: octarium_wire::pairing::WirePairingAck = lane
+    let ack: WirePairingAck = lane
         .client()
         .call(
-            octarium_wire::pairing::OPERATION_PAIRING_DECIDE,
-            serde_json::to_value(octarium_wire::pairing::WirePairingDecide {
+            OPERATION_PAIRING_DECIDE,
+            serde_json::to_value(WirePairingDecide {
                 schema: WIRE_SCHEMA_VERSION,
                 service: (&paired_service).into(),
                 request_id: nested_request_id,
@@ -494,11 +504,11 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         ProfileEndpoint::PairedTls { device_id, .. } => device_id.clone(),
         other => panic!("expected PairedTls endpoint, got {other:?}"),
     };
-    let revoked: octarium_wire::pairing::WirePairingRevokeResult = lane
+    let revoked: WirePairingRevokeResult = lane
         .client()
         .call(
-            octarium_wire::pairing::OPERATION_PAIRING_REVOKE,
-            serde_json::to_value(octarium_wire::pairing::WirePairingRevoke {
+            OPERATION_PAIRING_REVOKE,
+            serde_json::to_value(WirePairingRevoke {
                 schema: WIRE_SCHEMA_VERSION,
                 service: (&paired_service).into(),
                 device_id: nested_device_id,
@@ -510,18 +520,16 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
 
     // Directory proxy over PairedTls: browse, create folder, and verify listing.
     let browse_parent = format!("{}/", project_root.parent().unwrap().display());
-    let browsed: octarium_wire::host_paths::WireHostBrowseDirectoriesResult = lane
+    let browsed: WireHostBrowseDirectoriesResult = lane
         .client()
         .call(
-            octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES,
-            serde_json::to_value(
-                octarium_wire::host_paths::WireHostBrowseDirectoriesRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: (&paired_service).into(),
-                    query: browse_parent.clone(),
-                    limit: 20,
-                },
-            )
+            OPERATION_HOST_BROWSE_DIRECTORIES,
+            serde_json::to_value(WireHostBrowseDirectoriesRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&paired_service).into(),
+                query: browse_parent.clone(),
+                limit: 20,
+            })
             .unwrap(),
         )
         .expect("browse directories over PairedTls");
@@ -533,11 +541,11 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         "expected project root in browse entries: {:?}",
         browsed.entries
     );
-    let created_dir: octarium_wire::host_paths::WireHostCreateDirectoryResult = lane
+    let created_dir: WireHostCreateDirectoryResult = lane
         .client()
         .call(
-            octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY,
-            serde_json::to_value(octarium_wire::host_paths::WireHostCreateDirectoryRequest {
+            OPERATION_HOST_CREATE_DIRECTORY,
+            serde_json::to_value(WireHostCreateDirectoryRequest {
                 schema: WIRE_SCHEMA_VERSION,
                 service: (&paired_service).into(),
                 parent: project_root
@@ -601,7 +609,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         .expect("re-acquired initial workspace lane");
 
     // Sessions workflow over PairedTls using deterministic fixture agent.
-    let complete = |handle: octarium_api::RequestHandle<CommandResult>| -> CommandResult {
+    let complete = |handle: RequestHandle<CommandResult>| -> CommandResult {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             match handle.try_poll() {
@@ -903,30 +911,10 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
 
 #[test]
 fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
-    use std::{num::NonZeroU64, process::Command as ProcessCommand, sync::Arc};
-
     use octarium_api::{
         Command, CommandResult, ErrorCode, RequestPoll, commands::PromptMode,
         identity::RuntimeLease, observe::summary::Activity,
     };
-    use octarium_client::{
-        LocalDaemon, RemoteWorkspace,
-        service_tests::{
-            ClientDraftPersistenceHost, ClientInstaller, Connection, PairInput, pair_with_host,
-        },
-    };
-    use octarium_domain::{
-        RuntimeState,
-        session::{
-            conversation::TimelineItem,
-            message::{ContentBlock, MessageRole},
-            permission::PermissionDecision,
-        },
-    };
-    use octarium_ui_core::ipc::async_runtime;
-    use octarium_ui_files::runtime::FilesHandle;
-    use octarium_ui_sessions::runtime::SessionsHandle;
-    use octarium_ui_workspace::snapshot::{Snapshot, Status};
 
     let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
@@ -944,7 +932,7 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
     )
     .unwrap();
     let git = |args: &[&str]| {
-        let out = ProcessCommand::new("git")
+        let out = std::process::Command::new("git")
             .current_dir(&project_root)
             .args(args)
             .output()
@@ -1029,7 +1017,7 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
         .to_api()
         .unwrap();
 
-    let complete = |handle: octarium_api::RequestHandle<CommandResult>| -> CommandResult {
+    let complete = |handle: RequestHandle<CommandResult>| -> CommandResult {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             match handle.try_poll() {
@@ -1260,9 +1248,7 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
     peer_conn
         .feature::<FilesHandle<RemoteWorkspace>>()
         .unwrap()
-        .install_preferences(Arc::new(
-            octarium_client::service_tests::DeviceFileTreePreferences::load(&pref_dir),
-        ));
+        .install_preferences(Arc::new(DeviceFileTreePreferences::load(&pref_dir)));
     wait_on(
         &peer_conn,
         &|m| m.connected,
@@ -1382,4 +1368,254 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
 
     peer_conn.stop();
     host_conn.stop();
+}
+
+#[test]
+fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct UnlockGuard(PathBuf);
+    impl Drop for UnlockGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, Permissions::from_mode(0o755));
+        }
+    }
+
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let dir = tempfile::Builder::new()
+        .prefix("ios-pair-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let project_dir = dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_root = project_dir.canonicalize().unwrap();
+
+    let anchor_socket = dir.path().join("anchor.sock");
+    let _anchor_daemon = SpawnedDaemon::from_local(
+        LocalDaemon::start(
+            program.clone(),
+            &anchor_socket,
+            dir.path().join("anchor-data"),
+            None,
+            "ios-pair-anchor",
+            "test",
+        )
+        .unwrap(),
+    );
+    let host_socket = dir.path().join("host.sock");
+    let host_daemon = SpawnedDaemon::from_local(
+        LocalDaemon::start(
+            program,
+            &host_socket,
+            dir.path().join("host-data"),
+            None,
+            "ios-pair-host",
+            "test",
+        )
+        .unwrap(),
+    );
+    let host_control = host_daemon.control();
+    host_control
+        .register_project(&project_root, "iOS Pair Project", None)
+        .unwrap();
+    host_control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-ios-pair".into(),
+            project: WirePath::from_path(&project_root).unwrap(),
+            checkout: None,
+            name: "iOS Pair Workspace".into(),
+            sessions: vec![],
+        })
+        .unwrap();
+
+    // Emulate a fresh physical iOS sandbox container: read-only `$HOME` and
+    // no pre-created `Library/Application Support` directory.
+    let container = dir.path().join("ios-container");
+    let library = container.join("Library");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::set_permissions(&library, Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&container, Permissions::from_mode(0o555)).unwrap();
+    let _unlock = UnlockGuard(container.clone());
+
+    let service = host_control.daemon_service_id().unwrap();
+    let pairing = host_control.pairing_begin(&service).unwrap();
+
+    // Confirm legacy `$HOME/.morino/client` cannot persist credentials.
+    let legacy_dir = container.join(".morino/client");
+    let legacy_input = PairInput {
+        endpoints: vec!["127.0.0.1".into()],
+        port: pairing.port,
+        pin: pairing.pin.clone(),
+        code: Some(pairing.code.clone()),
+        token: None,
+        device_name: "Legacy iPhone".into(),
+    };
+    let legacy_thread = thread::spawn(move || pair_with_host(legacy_input, &legacy_dir));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let legacy_request_id = loop {
+        let status = host_control.pairing_status(&service).unwrap();
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "Legacy iPhone")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "legacy pairing approval request timed out"
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
+    host_control
+        .pairing_decide(&service, legacy_request_id, true)
+        .unwrap();
+    let legacy_err = legacy_thread.join().unwrap().unwrap_err();
+    assert!(
+        legacy_err.contains("Could not save device credentials"),
+        "expected credential save error for readonly $HOME/.morino, got {legacy_err:?}"
+    );
+    assert!(!container.join(".morino").exists());
+
+    // Start a fresh pairing session for the real iOS client directory under `Library/Application Support/Morino`.
+    let pairing = host_control.pairing_begin(&service).unwrap();
+    let client_dir = ios_client_directory(&container);
+    let pair_dir = client_dir.clone();
+    let ios_input = PairInput {
+        endpoints: vec!["127.0.0.1".into()],
+        port: pairing.port,
+        pin: pairing.pin.clone(),
+        code: Some(pairing.code.clone()),
+        token: None,
+        device_name: "iPhone Sandbox".into(),
+    };
+    let ios_thread = thread::spawn(move || pair_with_host(ios_input, &pair_dir));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ios_request_id = loop {
+        let status = host_control.pairing_status(&service).unwrap();
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "iPhone Sandbox")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "iOS sandbox pairing approval request timed out"
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
+    host_control
+        .pairing_decide(&service, ios_request_id, true)
+        .unwrap();
+    let completed = ios_thread.join().unwrap().unwrap();
+    let ProfileEndpoint::PairedTls {
+        host,
+        port,
+        server_pin,
+        device_id,
+        endpoints,
+    } = &completed.draft.endpoint
+    else {
+        panic!("expected PairedTls endpoint");
+    };
+    let cred_path = client_dir
+        .join("paired-credentials")
+        .join(format!("{device_id}.json"));
+    assert!(cred_path.is_file());
+    assert_eq!(
+        std::fs::metadata(&cred_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    assert_eq!(store.load().unwrap().profiles.len(), 0);
+    let conn = Connection::start_isolated(anchor_socket.clone(), client_dir.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(snap) = conn.take()
+            && snap.connected
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "client failed to connect");
+        thread::sleep(Duration::from_millis(15));
+    }
+    conn.add_paired_and_connect(completed.draft.clone(), completed.expected_backend.clone())
+        .unwrap()
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap()
+        .unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.profiles.len(), 1);
+    assert!(matches!(
+        &loaded.profiles[0].configuration.endpoint,
+        ProfileEndpoint::PairedTls {
+            host: saved_host,
+            port: saved_port,
+            server_pin: saved_pin,
+            device_id: saved_device,
+            endpoints: saved_eps,
+        } if saved_host == host
+            && saved_port == port
+            && saved_pin == server_pin
+            && saved_device == device_id
+            && saved_eps == endpoints
+    ));
+
+    // Confirm the paired daemon connects live over PairedTls and exposes the workspace.
+    let profile_id = loaded.profiles[0].id.clone();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(snap) = conn.take()
+            && snap
+                .daemon_for_backend(&completed.expected_backend)
+                .is_some_and(|row| {
+                    row.connected
+                        && matches!(row.endpoint, DaemonEndpointSummary::PairedTls { .. })
+                        && row.workspaces.len() == 1
+                })
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "paired daemon did not report connected workspace over PairedTls"
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+
+    // Confirm a cold restart loads saved credentials and profile from the read-only container.
+    let _ = profile_id;
+    conn.stop();
+    let cold = Connection::start_isolated(anchor_socket, client_dir.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(snap) = cold.take()
+            && snap
+                .daemon_for_backend(&completed.expected_backend)
+                .is_some_and(|row| {
+                    row.connected
+                        && matches!(row.endpoint, DaemonEndpointSummary::PairedTls { .. })
+                        && row.workspaces.len() == 1
+                })
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cold reconnect did not load saved iOS container credentials and workspace"
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(!container.join(".morino").exists());
+    assert_eq!(
+        std::fs::create_dir(container.join(".morino"))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    cold.stop();
 }

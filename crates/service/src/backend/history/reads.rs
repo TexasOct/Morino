@@ -1,21 +1,19 @@
 //! Deferred history admission owns its lease/deadline independently of settings.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::SessionIntent;
+use octarium_agent_protocol::{AgentRuntimeHost, HistoryAnchor, SessionIntent};
 use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::SessionId;
+use octarium_sessions::service::{CommandAttemptError, ExecutionFeedback};
 
 use super::source::HistoryReadSource;
 use crate::LocalBackendWorker;
-use crate::domain::SessionId;
-use crate::sessions::service::CommandAttemptError;
-use crate::sessions::service::ExecutionFeedback;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 fn should_recover_head_from_refusal(command: &SessionIntent, feedback: &ExecutionFeedback) -> bool {
     matches!(
         command,
         SessionIntent::ReadHistory {
-            anchor: octarium_agent_protocol::HistoryAnchor::After(_),
+            anchor: HistoryAnchor::After(_),
         }
     ) && matches!(
         feedback,
@@ -30,7 +28,7 @@ pub(in crate::backend) struct DeferredHistoryRead {
     command: SessionIntent,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn send_history_read(
         &mut self,
         id: &SessionId,
@@ -86,7 +84,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     return self.send_history_read(
                         id,
                         SessionIntent::ReadHistory {
-                            anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                            anchor: HistoryAnchor::Head,
                         },
                     );
                 }
@@ -173,7 +171,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let _ = self.send_history_read(
                             &id,
                             SessionIntent::ReadHistory {
-                                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                                anchor: HistoryAnchor::Head,
                             },
                         );
                     } else {

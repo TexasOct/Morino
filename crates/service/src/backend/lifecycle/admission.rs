@@ -3,11 +3,11 @@
 //! Avoids duplicating lifecycle/ownership checks across prompt, settings, queue,
 //! permission, history, close and release handlers.
 
-use octarium_agent_protocol::{AgentRuntimeHost as RuntimeAdapter, SettingsDiscovery};
-use octarium_api::{BackendError, ErrorCode, identity::SessionKey};
+use octarium_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
+use octarium_api::{BackendError, ErrorCode, Query, identity::SessionKey};
+use octarium_sessions::service::{CaptureAttemptError, ConnectionLifecycle};
 
 use crate::backend::LocalBackendWorker;
-use crate::sessions::service::{CaptureAttemptError, ConnectionLifecycle};
 
 /// Every session- or workspace-scoped operation classified by lifecycle admission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,8 +113,7 @@ impl SessionOperationKind {
         })
     }
 
-    pub(in crate::backend) fn for_query(query: &octarium_api::Query) -> Option<Self> {
-        use octarium_api::Query;
+    pub(in crate::backend) fn for_query(query: &Query) -> Option<Self> {
         match query {
             Query::SessionHistoryAround { .. }
             | Query::SessionHistoryPage { .. }
@@ -135,7 +134,7 @@ pub(in crate::backend) enum AdmissionPolicyDecision {
     Reject(BackendError),
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn classify_operation_admission(
         &self,
         key: &SessionKey,

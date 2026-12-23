@@ -9,6 +9,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
+    fmt::{Debug, Formatter},
     rc::{Rc, Weak},
 };
 
@@ -216,8 +217,8 @@ impl Drop for GuardLease {
     }
 }
 
-impl std::fmt::Debug for GuardLease {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for GuardLease {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("GuardLease")
             .field("id", &self.id)

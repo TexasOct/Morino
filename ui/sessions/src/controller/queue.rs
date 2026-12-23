@@ -15,7 +15,7 @@ use super::custody::{Custody, SessionHandle};
 pub(super) mod control;
 pub(super) mod items;
 pub(super) mod recovery;
-pub use control::{StopIntent, StopTarget, StopView};
+pub use control::{ClearIntent, StopIntent, StopTarget, StopView};
 pub use items::{QueueCard, QueueIntent, QueueView};
 
 impl Custody {
@@ -63,12 +63,42 @@ impl SessionHandle {
         snapshot: &SessionSnapshot,
         intent: QueueIntent,
     ) -> Result<(), String> {
-        self.with(|owner| owner.items.submit(backend, snapshot, intent))?
+        self.change_queue_item_at(backend, snapshot, intent, None)
+    }
+    pub fn change_queue_item_at(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: QueueIntent,
+        cursor_revision: Option<u64>,
+    ) -> Result<(), String> {
+        self.with(|owner| {
+            owner
+                .items
+                .submit_at(backend, snapshot, intent, cursor_revision)
+        })?
     }
     pub fn queue_view(&self, snapshot: &SessionSnapshot, service: Option<&ServiceId>) -> QueueView {
-        self.with(|owner| owner.items.view(snapshot, service))
+        self.queue_view_at(snapshot, service, None)
+    }
+    pub fn queue_view_at(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        cursor_revision: Option<u64>,
+    ) -> QueueView {
+        self.with(|owner| owner.items.view_at(snapshot, service, cursor_revision))
             .unwrap_or_else(|_| super::queue_view_from_snapshot(snapshot))
     }
+    pub fn clear_queue(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: ClearIntent,
+    ) -> Result<(), String> {
+        self.with(|owner| owner.stops.submit_clear(backend, snapshot, intent))?
+    }
+
     pub fn stop(
         &mut self,
         backend: &BackendHandle,

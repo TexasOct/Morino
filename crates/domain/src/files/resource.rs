@@ -1,5 +1,8 @@
 //! Pure file resource state machine shared between UI editors and backend IO.
-use std::sync::Arc;
+use std::{
+    fmt::{Display, Formatter},
+    sync::Arc,
+};
 
 use super::{
     DraftSourceState, EditableText, FileFingerprint, FileImage, FileOperationError, LineEnding,
@@ -166,8 +169,8 @@ pub enum FileResourceActionError {
     NotDeleted,
 }
 
-impl std::fmt::Display for FileResourceActionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FileResourceActionError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }

@@ -3,23 +3,22 @@
 use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
 use octarium_domain::workspace::SharedBrowserLink;
 use octarium_ui_core::ipc::request::{RequestError, Requests};
+use octarium_wire as wire;
 
 pub async fn browser_links(
     requests: &Requests,
     workspace: &WorkspaceKey,
     action: BrowserLinksAction,
 ) -> Result<Vec<SharedBrowserLink>, RequestError> {
-    use octarium_wire::workspace::browser_links::{
-        BrowserLinksAction as WireAction, BrowserLinksRequest, OPERATION,
-    };
+    use octarium_wire::workspace::browser_links::{BrowserLinksRequest, OPERATION};
 
     let action = match action {
-        BrowserLinksAction::List => WireAction::List,
+        BrowserLinksAction::List => wire::workspace::browser_links::BrowserLinksAction::List,
         BrowserLinksAction::Share {
             id,
             url,
             expected_revision,
-        } => WireAction::Share {
+        } => wire::workspace::browser_links::BrowserLinksAction::Share {
             id,
             url,
             expected_revision,
@@ -27,7 +26,7 @@ pub async fn browser_links(
         BrowserLinksAction::Remove {
             id,
             expected_revision,
-        } => WireAction::Remove {
+        } => wire::workspace::browser_links::BrowserLinksAction::Remove {
             id,
             expected_revision,
         },

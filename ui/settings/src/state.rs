@@ -212,6 +212,11 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::settings::{
+        fonts::TerminalLineHeight,
+        locale::{LocalePreference, SupportedLocale},
+    };
+
     use super::*;
 
     #[test]
@@ -223,8 +228,7 @@ mod tests {
         state.adopt(SettingsPreferences {
             fonts: FontPreferences {
                 terminal_font_size: Some(18),
-                terminal_line_height_scale:
-                    octarium_domain::settings::fonts::TerminalLineHeight::new(1.25),
+                terminal_line_height_scale: TerminalLineHeight::new(1.25),
                 ..Default::default()
             },
             ..Default::default()
@@ -381,7 +385,6 @@ mod tests {
     /// `preferences/original_locale.rs::startup_merges_early_system_selection_over_stored_explicit`.
     #[test]
     fn startup_merges_early_system_selection_over_stored_explicit() {
-        use octarium_domain::settings::locale::LocalePreference;
         let mut state = SettingsState::default();
         // Choosing System before the load clears the stored explicit language.
         state
@@ -409,7 +412,6 @@ mod tests {
     /// `preferences/original_locale.rs::unsupported_stored_value_does_not_rewrite_metadata`.
     #[test]
     fn unsupported_stored_value_does_not_rewrite_metadata() {
-        use octarium_domain::settings::locale::LocalePreference;
         let mut state = SettingsState::default();
         state.adopt(SettingsPreferences {
             locale_override: Some("future-Latn".into()),
@@ -463,7 +465,7 @@ mod tests {
         let mut state = SettingsState::default();
         state
             .select(SettingsIntent::Locale(LocalePreference::Explicit(
-                octarium_domain::settings::locale::SupportedLocale::ZhCn,
+                SupportedLocale::ZhCn,
             )))
             .unwrap();
         let loaded = SettingsPreferences {

@@ -1,19 +1,24 @@
 //! Session launch admission, native bindings and agent overrides.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, num::NonZeroU64, path::PathBuf, sync::TryLockError};
 
+use octarium_agent_protocol::{AgentKey, NativeSessionIdentity};
 use octarium_api::{
     MessageKey, SessionKey, WorkspaceKey,
     commands::CommandResult,
     error::{BackendError, ErrorCode},
+    observe::summary::{Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers},
 };
 use octarium_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };
 
-use super::{RegistryMutation, WorkspaceRegistryAdapter};
-use crate::persistence::{BackendStateError, BackendStateV2, SessionComposerSettings};
+use super::{RegistryAccess, RegistryMutation, WorkspaceRegistryAdapter};
+use crate::persistence::{
+    BackendState, BackendStateError, SPLIT_STORE_WRITE_LOCK, SessionBinding,
+    SessionComposerSettings,
+};
 
 /// One confirmed resident session's durable read scope and cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,10 +49,10 @@ impl WorkspaceRegistryAdapter {
         run: impl FnOnce(Option<u64>) -> T,
     ) -> Result<T, BackendError> {
         let state = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
+            TryLockError::WouldBlock => {
                 BackendError::new(ErrorCode::Busy, "registry ownership is contended")
             }
-            std::sync::TryLockError::Poisoned(_) => {
+            TryLockError::Poisoned(_) => {
                 BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
             }
         })?;
@@ -74,17 +79,13 @@ impl WorkspaceRegistryAdapter {
     pub fn try_member_inventory(
         &self,
         limit: usize,
-    ) -> Result<super::RegistryAccess<octarium_api::observe::summary::Inventory>, BackendError>
-    {
-        use octarium_api::observe::summary::{
-            Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers,
-        };
+    ) -> Result<RegistryAccess<Inventory>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => {
-                return Ok(super::RegistryAccess::WouldBlock);
+            Err(TryLockError::WouldBlock) => {
+                return Ok(RegistryAccess::WouldBlock);
             }
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -118,7 +119,7 @@ impl WorkspaceRegistryAdapter {
                     .session_epochs
                     .get(id)
                     .copied()
-                    .and_then(std::num::NonZeroU64::new)
+                    .and_then(NonZeroU64::new)
                 else {
                     continue;
                 };
@@ -149,10 +150,14 @@ impl WorkspaceRegistryAdapter {
                 members,
             });
         }
-        Ok(super::RegistryAccess::Ready(Inventory { workspaces }))
+        Ok(RegistryAccess::Ready(Inventory { workspaces }))
     }
 
-    pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
+    pub fn project_agent(
+        &self,
+        project: &ProjectId,
+        default_agent: &str,
+    ) -> Result<String, BackendError> {
         let state = self.committed_state()?;
         if !state.projects.contains_key(project) {
             return Err(BackendError::new(
@@ -164,14 +169,14 @@ impl WorkspaceRegistryAdapter {
             .project_agents
             .get(project)
             .cloned()
-            .unwrap_or_else(|| legacy.into()))
+            .unwrap_or_else(|| default_agent.into()))
     }
 
     pub fn set_project_agent(
         &self,
         project: &ProjectId,
         agent: String,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<CommandResult, BackendError> {
         self.mutate(|state| {
             state.mutate(|candidate| {
@@ -186,7 +191,7 @@ impl WorkspaceRegistryAdapter {
                     candidate
                         .session_agents
                         .entry(session.clone())
-                        .or_insert_with(|| legacy.into());
+                        .or_insert_with(|| default_agent.into());
                 }
                 candidate.project_agents.insert(project.clone(), agent);
                 Ok(())
@@ -200,7 +205,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<Option<String>, BackendError> {
         let state = self.committed_state()?;
         let definition = state
@@ -219,7 +224,7 @@ impl WorkspaceRegistryAdapter {
                     .session_agents
                     .get(id)
                     .cloned()
-                    .unwrap_or_else(|| legacy.into()),
+                    .unwrap_or_else(|| default_agent.into()),
             ));
         }
         let _ = definition;
@@ -232,10 +237,70 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         discovered: Option<&str>,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<String, BackendError> {
-        self.bind_session_launch(workspace, id, discovered, legacy)
+        self.bind_session_launch(workspace, id, discovered, default_agent)
             .map(|(agent, _)| agent)
+    }
+
+    /// Returns the workspace's persisted open session IDs in membership order.
+    pub fn open_workspace_sessions(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<SessionId>, BackendError> {
+        self.with_current_state(|state| {
+            if state.archived_workspaces.contains(workspace) {
+                return Vec::new();
+            }
+            let Some(definition) = state.workspaces.get(workspace) else {
+                return Vec::new();
+            };
+            definition
+                .session_ids
+                .iter()
+                .filter(|id| state.open_sessions.contains(*id))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Marks an existing workspace member open without changing its membership
+    /// epoch or agent binding. Returns `false` if already open or unowned.
+    pub fn mark_session_open(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+    ) -> Result<bool, BackendError> {
+        self.mutate_inner(|state| {
+            if state.session_owner(id) != Some(workspace) || state.open_sessions.contains(id) {
+                return Ok(RegistryMutation::Unchanged(false));
+            }
+            state.mutate(|candidate| {
+                candidate.open_sessions.insert(id.clone());
+                Ok(())
+            })?;
+            Ok(RegistryMutation::Written(true))
+        })
+    }
+
+    /// Marks an existing workspace member closed while retaining membership,
+    /// agent binding, read cursor and history metadata. Returns `false` if
+    /// already closed or unowned.
+    pub fn mark_session_closed(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+    ) -> Result<bool, BackendError> {
+        self.mutate_inner(|state| {
+            if state.session_owner(id) != Some(workspace) || !state.open_sessions.contains(id) {
+                return Ok(RegistryMutation::Unchanged(false));
+            }
+            state.mutate(|candidate| {
+                candidate.open_sessions.remove(id);
+                Ok(())
+            })?;
+            Ok(RegistryMutation::Written(true))
+        })
     }
 
     pub fn bind_session_launch(
@@ -243,11 +308,21 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         discovered: Option<&str>,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<(String, u64), BackendError> {
-        let mut bound = None;
-        let mut revision = 0;
-        self.mutate(|state| {
+        self.mutate_inner(|state| {
+            if state.session_owner(&id) == Some(workspace)
+                && let Some(current_agent) = state.session_agents.get(&id).map(String::as_str)
+                && discovered.is_none_or(|key| key == current_agent)
+                && let Some(epoch) = state.session_epochs.get(&id).copied().filter(|e| *e != 0)
+                && state.open_sessions.contains(&id)
+            {
+                return Ok(RegistryMutation::Unchanged((
+                    current_agent.to_owned(),
+                    epoch,
+                )));
+            }
+            let mut bound = None;
             state.mutate(|candidate| {
                 let agent = if let Some(owner) = candidate.session_owner(&id) {
                     if owner != workspace {
@@ -257,7 +332,7 @@ impl WorkspaceRegistryAdapter {
                         .session_agents
                         .get(&id)
                         .map(String::as_str)
-                        .unwrap_or(legacy);
+                        .unwrap_or(default_agent);
                     if discovered.is_some_and(|key| key != agent) {
                         return Err(BackendStateError::DuplicateSessionOwner);
                     }
@@ -274,21 +349,22 @@ impl WorkspaceRegistryAdapter {
                                 .get(&definition.project_id)
                                 .map(String::as_str)
                         })
-                        .unwrap_or(legacy)
+                        .unwrap_or(default_agent)
                         .to_owned();
                     candidate.assign_session(workspace, id.clone())?;
                     agent
                 };
                 candidate.session_agents.insert(id.clone(), agent.clone());
+                candidate.open_sessions.insert(id.clone());
                 bound = Some(agent);
                 Ok(())
             })?;
-            revision = state.session_epochs.get(&id).copied().unwrap_or(0);
-            Ok(CommandResult::Applied {
-                revision: state.revision,
-            })
-        })?;
-        Ok((bound.expect("successful session binding"), revision))
+            let revision = state.session_epochs.get(&id).copied().unwrap_or(0);
+            Ok(RegistryMutation::Written((
+                bound.expect("successful session binding"),
+                revision,
+            )))
+        })
     }
     /// Nonwaiting resident check before retaining a reserved fresh owner. This
     /// grants no launch permission: the background launch must independently
@@ -336,7 +412,7 @@ impl WorkspaceRegistryAdapter {
             {
                 return Err(BackendStateError::ConflictingSessionBinding);
             }
-            Ok(super::RegistryMutation::Unchanged((
+            Ok(RegistryMutation::Unchanged((
                 agent.to_owned(),
                 expected_epoch,
             )))
@@ -350,7 +426,7 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         agent: &str,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<(String, u64), BackendError> {
         let mut epoch = 0;
         self.mutate(|state| {
@@ -365,7 +441,7 @@ impl WorkspaceRegistryAdapter {
                     .project_id
                     .clone();
                 candidate.require_active_project(&project)?;
-                // Missing legacy owners must be frozen before changing any
+                // Missing session owners must be frozen before changing any
                 // inherited project preference, never rebound to today's choice.
                 for session in candidate
                     .workspaces
@@ -375,7 +451,7 @@ impl WorkspaceRegistryAdapter {
                     candidate
                         .session_agents
                         .entry(session.clone())
-                        .or_insert_with(|| legacy.to_owned());
+                        .or_insert_with(|| default_agent.to_owned());
                 }
                 candidate.project_agents.insert(project, agent.to_owned());
                 candidate
@@ -387,6 +463,7 @@ impl WorkspaceRegistryAdapter {
                 candidate
                     .session_agents
                     .insert(id.clone(), agent.to_owned());
+                candidate.open_sessions.insert(id.clone());
                 // BackendStateV1::mutate validates membership, capacity and
                 // agent identities before publishing this single candidate.
                 Ok(())
@@ -432,9 +509,9 @@ impl WorkspaceRegistryAdapter {
 
     pub fn find_native_binding(
         &self,
-        agent: &octarium_agent_protocol::AgentKey,
+        agent: &AgentKey,
         native: &SessionId,
-    ) -> Option<crate::persistence::SessionBinding> {
+    ) -> Option<SessionBinding> {
         self.state
             .lock()
             .ok()?
@@ -450,15 +527,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-    ) -> Result<
-        Option<(
-            u64,
-            crate::persistence::SessionBinding,
-            ProjectId,
-            std::path::PathBuf,
-        )>,
-        BackendError,
-    > {
+    ) -> Result<Option<(u64, SessionBinding, ProjectId, PathBuf)>, BackendError> {
         let state = self.committed_state()?;
         // Admitted bindings already enforce membership, owner and workspace
         // consistency. Also require a nonzero epoch to fence remove/re-add.
@@ -481,7 +550,7 @@ impl WorkspaceRegistryAdapter {
         }))
     }
 
-    pub fn session_binding(&self, id: &SessionId) -> Option<crate::persistence::SessionBinding> {
+    pub fn session_binding(&self, id: &SessionId) -> Option<SessionBinding> {
         self.committed_state()
             .ok()?
             .session_bindings
@@ -537,13 +606,13 @@ impl WorkspaceRegistryAdapter {
     /// loop that admits and publishes history pages. Command reads stay exact.
     pub fn try_refresh_session_read_registry(&self) -> Option<SessionReadRegistry> {
         let mut guard = self.state.try_lock().ok()?;
-        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK.try_read().ok()?;
+        let _write = SPLIT_STORE_WRITE_LOCK.try_read().ok()?;
         let current = self.read_current(&guard.generation).ok()?;
         self.adopt_committed(&mut guard.state, current);
         Some(self.project_session_read_registry(&guard.state))
     }
 
-    fn project_session_read_registry(&self, state: &BackendStateV2) -> SessionReadRegistry {
+    fn project_session_read_registry(&self, state: &BackendState) -> SessionReadRegistry {
         SessionReadRegistry {
             revision: state.revision,
             sessions: state
@@ -652,9 +721,9 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
-    fn with_current_state<T>(
+    pub(super) fn with_current_state<T>(
         &self,
-        read: impl FnOnce(&BackendStateV2) -> T,
+        read: impl FnOnce(&BackendState) -> T,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock().map_err(|_| {
             BackendError::new(ErrorCode::ReadFailed, "registry state lock is poisoned")
@@ -665,10 +734,7 @@ impl WorkspaceRegistryAdapter {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn confirm_session_binding(
-        &self,
-        binding: crate::persistence::SessionBinding,
-    ) -> Result<(), BackendError> {
+    pub fn confirm_session_binding(&self, binding: SessionBinding) -> Result<(), BackendError> {
         self.mutate(|state| {
             state.bind_native(binding)?;
             Ok(CommandResult::Applied {
@@ -680,7 +746,7 @@ impl WorkspaceRegistryAdapter {
 
     pub fn confirm_session_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
     ) -> Result<(), BackendError> {
         self.confirm_launch(binding, revision, false)
@@ -690,7 +756,7 @@ impl WorkspaceRegistryAdapter {
     /// identical concurrent confirmation is not this launch’s receipt.
     pub fn confirm_fresh_session_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
     ) -> Result<(), BackendError> {
         self.confirm_launch(binding, revision, true)
@@ -698,7 +764,7 @@ impl WorkspaceRegistryAdapter {
 
     fn confirm_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
         fresh: bool,
     ) -> Result<(), BackendError> {
@@ -728,11 +794,7 @@ impl WorkspaceRegistryAdapter {
     pub fn admit_native_sessions(
         &self,
         workspace: &WorkspaceId,
-        candidates: Vec<(
-            SessionId,
-            octarium_agent_protocol::AgentKey,
-            octarium_agent_protocol::NativeSessionIdentity,
-        )>,
+        candidates: Vec<(SessionId, AgentKey, NativeSessionIdentity)>,
     ) -> Result<Vec<SessionId>, BackendError> {
         let mut locals = Vec::with_capacity(candidates.len());
         self.mutate(|state| {
@@ -763,12 +825,7 @@ impl WorkspaceRegistryAdapter {
                             .insert(proposed.clone(), agent.as_str().to_owned());
                         candidate.session_bindings.insert(
                             proposed.clone(),
-                            crate::persistence::SessionBinding::new(
-                                proposed.clone(),
-                                workspace.clone(),
-                                agent,
-                                native,
-                            ),
+                            SessionBinding::new(proposed.clone(), workspace.clone(), agent, native),
                         );
                         locals.push(proposed);
                     }

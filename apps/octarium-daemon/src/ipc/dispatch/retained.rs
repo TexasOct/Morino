@@ -1,12 +1,14 @@
 //! Retained request outcome lookup and cancellation dispatch.
-use octarium_protocol::{OperationRequest, Outcome};
+use octarium_protocol::{OperationRequest, Outcome, RequestId};
 use octarium_wire::{
+    catalog::{WireCommandResult, WireQueryResult},
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
         WireCancelReply, WireCancellation, WireCommandOutcome, WireOutcomeKind, WireQueryOutcome,
         WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
     },
 };
+use serde_json::Value;
 
 use super::schema_mismatch;
 use crate::{
@@ -34,7 +36,7 @@ pub(super) fn request_outcome(
     if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
-    let probe = octarium_protocol::RequestId::new(
+    let probe = RequestId::new(
         request.id.backend.clone(),
         request.id.epoch,
         payload.sequence,
@@ -50,7 +52,7 @@ pub(super) fn request_outcome(
     completed(&retained)
 }
 
-pub(super) fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOutcome {
+pub(super) fn retained_outcome(kind: WorkKind, value: Value) -> WireRetainedOutcome {
     let decoded = match serde_json::from_value::<Outcome>(value) {
         Ok(decoded) => decoded,
         Err(error) => {
@@ -62,7 +64,7 @@ pub(super) fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> Wire
     match decoded {
         Outcome::Completed { body } => match kind {
             WorkKind::Query | WorkKind::HistoryPage => {
-                match serde_json::from_value::<octarium_wire::catalog::WireQueryResult>(body) {
+                match serde_json::from_value::<WireQueryResult>(body) {
                     Ok(body) => WireRetainedOutcome::Query {
                         result: WireQueryOutcome::Completed {
                             body: Box::new(body),
@@ -73,20 +75,16 @@ pub(super) fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> Wire
                     },
                 }
             }
-            WorkKind::Command => {
-                match serde_json::from_value::<octarium_wire::catalog::WireCommandResult>(body) {
-                    Ok(body) => WireRetainedOutcome::Command {
-                        result: WireCommandOutcome::Completed {
-                            body: Box::new(body),
-                        },
+            WorkKind::Command => match serde_json::from_value::<WireCommandResult>(body) {
+                Ok(body) => WireRetainedOutcome::Command {
+                    result: WireCommandOutcome::Completed {
+                        body: Box::new(body),
                     },
-                    Err(error) => WireRetainedOutcome::Unknown {
-                        reason: format!(
-                            "the retained command result could not be decoded: {error}"
-                        ),
-                    },
-                }
-            }
+                },
+                Err(error) => WireRetainedOutcome::Unknown {
+                    reason: format!("the retained command result could not be decoded: {error}"),
+                },
+            },
             WorkKind::Control | WorkKind::ViewportVerification => WireRetainedOutcome::Unknown {
                 reason: "control operations retain only their direct reply".to_owned(),
             },
@@ -141,7 +139,7 @@ pub(super) fn request_cancel(
     if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
-    let probe = octarium_protocol::RequestId::new(
+    let probe = RequestId::new(
         request.id.backend.clone(),
         request.id.epoch,
         payload.sequence,

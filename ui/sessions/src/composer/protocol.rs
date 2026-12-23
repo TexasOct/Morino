@@ -6,7 +6,7 @@
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::binding::Source;
+use super::binding::{Proposal, Source};
 
 /// A caret/selection range in UTF-16 code units, as AppKit reports it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ impl EditorMeasure {
 /// Text paste never enters this event. Files take priority over image bytes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AttachmentPaste {
-    pub proposal: super::binding::Proposal,
+    pub proposal: Proposal,
     pub snapshot: EditorSnapshot,
     pub files: Vec<String>,
     pub image: Option<String>,
@@ -139,15 +139,15 @@ pub struct CompletionPolicy {
 
 mod label {
     use nsh_core::prelude::SharedString;
-    use serde::Deserialize;
+    use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S: serde::Serializer>(
+    pub(super) fn serialize<S: Serializer>(
         value: &SharedString,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(value.as_ref())
     }
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<SharedString, D::Error> {
         String::deserialize(deserializer).map(Into::into)

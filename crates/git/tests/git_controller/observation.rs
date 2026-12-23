@@ -1,6 +1,11 @@
+use std::process::Command;
+
 use octarium_api::{
     error::ErrorCode,
-    git::{GitChange, GitCommitTarget, GitGraphFilter, GitGraphQuery, GitMutation},
+    git::{
+        GitChange, GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery, GitMutation,
+        GitPath,
+    },
 };
 use octarium_git::GitCancellation;
 
@@ -228,9 +233,7 @@ fn topology_infers_nested_branch_and_uses_its_merge_base_for_a_range_diff() {
         .unwrap()
         .value;
     assert_eq!(diff.base, Some(base.oid));
-    assert!(
-        matches!(diff.content, octarium_api::git::GitDiffContent::Sides { after, .. } if after == "first\n")
-    );
+    assert!(matches!(diff.content, GitDiffContent::Sides { after, .. } if after == "first\n"));
 }
 
 #[test]
@@ -569,7 +572,7 @@ fn conflict_dimensions_are_not_flattened() {
     git(&repo.root, &["switch", "main"]);
     repo.write("tracked.txt", "main\n");
     git(&repo.root, &["commit", "-am", "main"]);
-    let output = std::process::Command::new("git")
+    let output = Command::new("git")
         .current_dir(&repo.root)
         .args(["merge", "other"])
         .output()
@@ -586,14 +589,12 @@ fn conflict_dimensions_are_not_flattened() {
 
 #[test]
 fn escaping_paths_are_rejected_at_the_api_boundary() {
-    assert!(octarium_api::git::GitPath::new(Vec::new()).is_err());
+    assert!(GitPath::new(Vec::new()).is_err());
     for bytes in [b"../x".as_slice(), b"/absolute", b"a//b", b"a\0b", b"a/./b"] {
-        assert!(octarium_api::git::GitPath::new(bytes.to_vec()).is_err());
+        assert!(GitPath::new(bytes.to_vec()).is_err());
     }
     assert_eq!(
-        octarium_api::git::GitPath::new(b"bad-\xff".to_vec())
-            .unwrap()
-            .as_bytes(),
+        GitPath::new(b"bad-\xff".to_vec()).unwrap().as_bytes(),
         b"bad-\xff"
     );
 }

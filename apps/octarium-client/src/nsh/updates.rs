@@ -2,10 +2,10 @@
 use std::{rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_settings::view::{
     panel::SettingsPanel,
-    updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView},
+    updates::{ReleasePhase, UpdateAction, UpdateProgress, UpdateStatus, UpdateView},
 };
 
 #[cfg(target_os = "macos")]
@@ -97,13 +97,19 @@ fn view(
             ReleasePhase::Available,
             on_install,
         ),
-        Status::Downloading(candidate) => release(
-            updates,
-            &mut model,
-            candidate,
-            ReleasePhase::Downloading,
-            on_install,
-        ),
+        Status::Downloading(candidate, progress) => {
+            model.progress = Some(UpdateProgress {
+                downloaded_bytes: progress.downloaded,
+                total_bytes: progress.total,
+            });
+            release(
+                updates,
+                &mut model,
+                candidate,
+                ReleasePhase::Downloading,
+                on_install,
+            )
+        }
         Status::Ready(candidate) => release(
             updates,
             &mut model,
@@ -145,23 +151,26 @@ fn release(
         }
     };
     let page = candidate.can_open_page().then(|| {
-        action(T::SettingsUpdatesOpen, |service, id| {
+        action(MessageId::SettingsUpdatesOpen, |service, id| {
             service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
         })
     });
     if !matches!(phase, ReleasePhase::Downloading | ReleasePhase::Opening) {
-        model.remind = Some(action(T::SettingsUpdatesLater, Updates::remind_later));
+        model.remind = Some(action(
+            MessageId::SettingsUpdatesLater,
+            Updates::remind_later,
+        ));
     }
     model.primary = match phase {
         ReleasePhase::Downloading => Some(action(
-            T::SettingsUpdatesCancelDownload,
+            MessageId::SettingsUpdatesCancelDownload,
             Updates::cancel_download,
         )),
         ReleasePhase::Ready if updates.can_install() => on_install
             .map(|install| {
                 let install = install.clone();
                 UpdateAction {
-                    label: T::SettingsUpdatesInstallRestart,
+                    label: MessageId::SettingsUpdatesInstallRestart,
                     run: Rc::new(move || install(id)),
                 }
             })
@@ -174,7 +183,7 @@ fn release(
             if matches!(phase, ReleasePhase::DownloadFailed) {
                 model.download_page = page;
             }
-            Some(action(T::SettingsUpdatesDownload, |service, id| {
+            Some(action(MessageId::SettingsUpdatesDownload, |service, id| {
                 service.download(id);
             }))
         }

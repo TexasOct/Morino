@@ -10,6 +10,8 @@
 //! closed, a tab closed and reopened, a newer save started — is discarded
 //! instead of overwriting current state.
 
+use std::time::Instant;
+
 use octarium_domain::{
     files::{
         EditableText, FileFingerprint, FileImage, FileOperationError,
@@ -18,8 +20,12 @@ use octarium_domain::{
     },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
+use octarium_logging::LogContext;
 
-use crate::files::service::{WorkspaceError, WorkspaceService};
+use crate::files::{
+    instrumentation::{SAVE_FAILED, SAVE_WRITTEN},
+    service::{WorkspaceError, WorkspaceService},
+};
 
 /// One unit of background filesystem work.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,7 +108,7 @@ impl FileIoOutcome {
 #[derive(Clone, Debug)]
 pub struct FileIoExecutor {
     service: WorkspaceService,
-    log_context: octarium_logging::LogContext,
+    log_context: LogContext,
 }
 
 impl FileIoExecutor {
@@ -113,7 +119,7 @@ impl FileIoExecutor {
         }
     }
 
-    pub fn with_log_context(mut self, context: octarium_logging::LogContext) -> Self {
+    pub fn with_log_context(mut self, context: LogContext) -> Self {
         self.log_context = context;
         self
     }
@@ -164,7 +170,7 @@ impl FileIoExecutor {
                     .stat_file(&request.workspace_id, &request.file_id),
             },
             FileIoRequest::Save(request) => {
-                let write_started = std::time::Instant::now();
+                let write_started = Instant::now();
                 // Encode once, immediately before the write, so the service
                 // always receives the bytes that belong on disk and borrows
                 // them instead of copying the buffer again.
@@ -193,9 +199,9 @@ impl FileIoExecutor {
                     );
                     logger.emit(
                         if result.is_ok() {
-                            &crate::files::instrumentation::SAVE_WRITTEN
+                            &SAVE_WRITTEN
                         } else {
-                            &crate::files::instrumentation::SAVE_FAILED
+                            &SAVE_FAILED
                         },
                         &if self.log_context.is_empty() {
                             context
@@ -254,11 +260,13 @@ mod tests {
         },
         workspace::{WorkspaceFileId, WorkspaceId},
     };
+    use octarium_logging::{self as logging, IdentityKind, LogContext, LoggingOptions};
+    use serde_json::Value;
 
     use super::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
     #[cfg(unix)]
     use crate::files::service::WorkspaceError;
-    use crate::files::service::WorkspaceService;
+    use crate::files::{FileResource, service::WorkspaceService};
 
     /// A save request whose logical text uses `\n`, as the editor produces it.
     fn save_request(
@@ -364,12 +372,11 @@ mod tests {
             executor.service().restored_path_status(&restored).unwrap(),
             octarium_domain::workspace::RestoredPathStatus::File
         );
-        use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
-
         use octarium_client_store::dock::{
             PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
             WorkspaceSnapshot, WorkspaceSnapshotAdapter, encode_panel_snapshot,
         };
+        use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
         let mut snapshot = WorkspaceSnapshot::empty(executor.service()).unwrap();
         snapshot.dock.center.children.push(PanelSnapshot {
             panel_name: "TabPanel".into(),
@@ -713,8 +720,8 @@ mod tests {
     fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privacy() {
         let (_directory, executor, workspace, file) = setup();
         let logs = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = logging::start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -726,14 +733,10 @@ mod tests {
         let directory = logger.directory().unwrap().to_path_buf();
         let executor =
             FileIoExecutor::new(executor.service().clone().with_logger(Some(logger.clone())));
-        let operation_context = octarium_logging::LogContext::new().with_reference(
-            octarium_logging::IdentityKind::Operation,
+        let operation_context = LogContext::new().with_reference(
+            IdentityKind::Operation,
             logger
-                .reference(
-                    octarium_logging::IdentityKind::Operation,
-                    None,
-                    "PRIVATE_OPERATION_SENTINEL",
-                )
+                .reference(IdentityKind::Operation, None, "PRIVATE_OPERATION_SENTINEL")
                 .unwrap(),
         );
         let executor = executor.with_log_context(operation_context.clone());
@@ -741,8 +744,8 @@ mod tests {
             .service()
             .load_editable_text(&workspace, &file)
             .unwrap();
-        let mut resource = crate::files::FileResource::new(workspace.clone(), file.clone())
-            .with_logger(Some(logger.clone()));
+        let mut resource =
+            FileResource::new(workspace.clone(), file.clone()).with_logger(Some(logger.clone()));
         resource.set_log_context(operation_context.clone());
         let load = resource.begin_load().unwrap();
         resource.finish_load(load.generation, Ok(loaded.clone()));
@@ -754,8 +757,7 @@ mod tests {
             panic!("save not admitted");
         };
         let generation = request.generation;
-        let super::FileIoOutcome::Saved { result, .. } = executor.run(FileIoRequest::Save(request))
-        else {
+        let FileIoOutcome::Saved { result, .. } = executor.run(FileIoRequest::Save(request)) else {
             panic!("not saved");
         };
         assert!(result.is_ok());
@@ -783,7 +785,7 @@ mod tests {
                 assert!(!text.contains(executor.service().root().to_str().unwrap()));
                 if path.extension().unwrap() == "jsonl" {
                     events.extend(text.lines().map(|line| {
-                        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                        let record: Value = serde_json::from_str(line).unwrap();
                         if record["event"] != "files.save.discarded"
                             && record["event"]
                                 .as_str()
@@ -819,8 +821,8 @@ mod tests {
     fn captured_two_real_saves_attempt() -> Option<()> {
         let (_root, executor, workspace, file) = setup();
         let logs = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = logging::start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -832,8 +834,8 @@ mod tests {
         let directory = logger.directory().unwrap().to_path_buf();
         let executor =
             FileIoExecutor::new(executor.service().clone().with_logger(Some(logger.clone())));
-        let mut resource = crate::files::FileResource::new(workspace.clone(), file.clone())
-            .with_logger(Some(logger.clone()));
+        let mut resource =
+            FileResource::new(workspace.clone(), file.clone()).with_logger(Some(logger.clone()));
         let loaded = executor
             .service()
             .load_editable_text(&workspace, &file)
@@ -841,10 +843,10 @@ mod tests {
         let load = resource.begin_load().unwrap();
         resource.finish_load(load.generation, Ok(loaded));
         let context = |name| {
-            octarium_logging::LogContext::new().with_reference(
-                octarium_logging::IdentityKind::Operation,
+            LogContext::new().with_reference(
+                IdentityKind::Operation,
                 logger
-                    .reference(octarium_logging::IdentityKind::Operation, None, name)
+                    .reference(IdentityKind::Operation, None, name)
                     .unwrap(),
             )
         };
@@ -901,7 +903,7 @@ mod tests {
         assert_eq!(health.oversized_records(), 0);
         assert!(!health.is_file_start_failed());
         assert!(!health.is_manifest_failed());
-        assert_eq!(sink.failure(), octarium_logging::SinkFailure::None);
+        assert_eq!(sink.failure(), logging::SinkFailure::None);
         assert_eq!(sink.write_failed(), 0);
         assert_eq!(sink.write_indeterminate(), 0);
         assert_eq!(sink.abandoned(), 0);
@@ -920,7 +922,7 @@ mod tests {
                     std::fs::read_to_string(entry.path())
                         .unwrap()
                         .lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }

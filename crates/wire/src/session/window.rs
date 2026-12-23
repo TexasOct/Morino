@@ -3,7 +3,9 @@ use octarium_api::snapshots::{ReadingWindow, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::WireSessionSnapshot;
-use crate::error::WireBackendError;
+use crate::{
+    catalog::WireSessionSummary, conversation::WireConversationSnapshot, error::WireBackendError,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireReadingWindow {
@@ -40,27 +42,40 @@ impl WireSessionSnapshot {
         let windowed = value.windowed(timeline_limit);
         Self::with_reading(
             &windowed,
-            crate::conversation::WireConversationSnapshot::try_from(&windowed.conversation)?,
+            WireConversationSnapshot::try_from(&windowed.conversation)?,
             windowed.transcript.clone(),
             windowed.reading_window.map(Into::into),
             // A title preview, not a second channel for the first full prompt.
-            crate::catalog::WireSessionSummary::with_preview_limit(&value.summary, 1024),
+            WireSessionSummary::with_preview_limit(&value.summary, 1024),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, SessionKey, WorkspaceKey};
+    use std::{sync::Arc, time::Instant};
+
+    use octarium_api::{
+        BackendId, MessageKey, ServiceId, SessionKey, SessionReadState, UnreadCount, WorkspaceKey,
+        commands::PromptMode,
+        identity::{QueueItemId, RuntimeLease},
+        snapshots::{
+            InputCapabilities, OpeningSnapshot, QueueItemSnapshot, SessionCommandInventory,
+        },
+    };
     use octarium_domain::{
-        SessionId, TimelineItem,
+        RuntimeState, SessionId, SessionSummary, TimelineItem,
         session::{
             history::{CanonicalEntryKind, EntryMeta, SessionEntry, SessionEntryKind},
-            message::{ContentBlock, MessageRole, NormalizedMessage},
-            projection::ConversationState,
+            message::{
+                ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
+            },
+            projection::{ConversationState, StreamingMessage},
+            provenance::{CompletionHandoff, StreamEpoch},
         },
         workspace::WorkspaceId,
     };
+    use serde_json::Value;
 
     use super::*;
     use crate::session::WireSessionReadState;
@@ -74,7 +89,7 @@ mod tests {
             session: SessionId::new("window-test"),
         };
         SessionSnapshot {
-            summary: octarium_domain::SessionSummary {
+            summary: SessionSummary {
                 id: key.session.clone(),
                 session_file: None,
                 workspace_root: "/tmp/window-test".into(),
@@ -82,7 +97,7 @@ mod tests {
                 name_display: None,
                 first_message: None,
                 last_activity: 0,
-                runtime_state: octarium_domain::RuntimeState::Idle,
+                runtime_state: RuntimeState::Idle,
                 unread_activity: false,
             },
             key,
@@ -101,7 +116,7 @@ mod tests {
             reading_window: None,
             read_state: Default::default(),
             settings: Default::default(),
-            runtime: octarium_domain::RuntimeState::Idle,
+            runtime: RuntimeState::Idle,
             queue: vec![],
             queue_state: None,
         }
@@ -110,7 +125,7 @@ mod tests {
         let mut message = NormalizedMessage::new(
             MessageRole::User,
             vec![ContentBlock::Text(text)],
-            serde_json::Value::Null,
+            Value::Null,
         );
         message.source_entry_id = Some(id.into());
         message
@@ -162,7 +177,7 @@ mod tests {
     #[test]
     fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
         let mut source = snapshot();
-        source.summary.first_message = Some(std::sync::Arc::from("大".repeat(1024 * 1024)));
+        source.summary.first_message = Some(Arc::from("大".repeat(1024 * 1024)));
         source.conversation.timeline = vec![
             message("old", "x".repeat(4 * 1024 * 1024)),
             message("new", "recent".into()),
@@ -256,7 +271,7 @@ mod tests {
                 let mut live = NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text(format!("live {index}"))],
-                    serde_json::Value::Null,
+                    Value::Null,
                 );
                 live.producer_message_id = Some(format!("producer-{index}"));
                 source
@@ -318,7 +333,7 @@ mod tests {
             .push(TimelineItem::Message(NormalizedMessage::new(
                 MessageRole::Assistant,
                 vec![ContentBlock::Text("streaming".into())],
-                serde_json::Value::Null,
+                Value::Null,
             )));
         let view = source.windowed(0);
         assert_eq!(view.conversation.timeline.len(), 1);
@@ -374,14 +389,9 @@ mod tests {
 
     #[test]
     fn api_window_preserves_all_non_history_fields_and_stream_controls() {
-        use octarium_api::snapshots::{
-            InputCapabilities, OpeningSnapshot, SessionCommandInventory,
-        };
-        use octarium_domain::session::{projection::StreamingMessage, provenance::StreamEpoch};
-
         let mut source = snapshot();
         source.summary.name = Some("named session".into());
-        source.summary.first_message = Some(std::sync::Arc::from("preview".repeat(1024)));
+        source.summary.first_message = Some(Arc::from("preview".repeat(1024)));
         source.opening = Some(OpeningSnapshot {
             incarnation: 17,
             history_loading: true,
@@ -405,10 +415,10 @@ mod tests {
         source.conversation.streaming = Some(streaming);
         source.conversation.observation_watermark = 23;
         source.conversation.streaming_hidden = true;
-        source.conversation.work_started_at = Some(std::time::Instant::now());
+        source.conversation.work_started_at = Some(Instant::now());
         source.conversation.steering_queue = vec!["steer".into()];
         source.conversation.follow_up_queue = vec!["follow".into()];
-        source.conversation.pending_extension_deadline = Some(std::time::Instant::now());
+        source.conversation.pending_extension_deadline = Some(Instant::now());
         source
             .conversation
             .extension_statuses
@@ -422,18 +432,17 @@ mod tests {
         source.conversation.current_model = Some("model".into());
         source.conversation.current_thinking_level = Some("high".into());
         source.conversation.context_tokens = Some(123);
-        source.conversation.pending_extension_request =
-            Some(octarium_domain::session::message::ExtensionRequest {
-                id: "request".into(),
-                method: octarium_domain::session::message::ExtensionMethod::Select,
-                title: Some("choose".into()),
-                message: None,
-                options: vec!["a".into()],
-                placeholder: None,
-                prefill: None,
-                timeout_ms: None,
-                raw: serde_json::Value::Null,
-            });
+        source.conversation.pending_extension_request = Some(ExtensionRequest {
+            id: "request".into(),
+            method: ExtensionMethod::Select,
+            title: Some("choose".into()),
+            message: None,
+            options: vec!["a".into()],
+            placeholder: None,
+            prefill: None,
+            timeout_ms: None,
+            raw: Value::Null,
+        });
         let stream = StreamEpoch {
             epoch: 1,
             generation: Some(7),
@@ -509,7 +518,6 @@ mod tests {
 
     #[test]
     fn count_window_rebases_only_retained_completion_handoffs_and_preserves_controls() {
-        use octarium_domain::session::provenance::{CompletionHandoff, StreamEpoch};
         let mut source = snapshot();
         source.conversation.timeline = (0..400)
             .map(|i| message(&i.to_string(), "text".into()))
@@ -563,7 +571,7 @@ mod tests {
                 arguments: serde_json::json!({}).into(),
                 argument_buffer: String::new(),
             }],
-            serde_json::Value::Null,
+            Value::Null,
         );
         source.conversation.timeline = vec![TimelineItem::Message(call)];
         let mut completed = ActivityItem::new(
@@ -629,12 +637,6 @@ mod tests {
     fn history_windowing_preserves_exact_input_queue_occurrences_and_controls() {
         use std::num::NonZeroU64;
 
-        use octarium_api::{
-            ServiceId,
-            commands::PromptMode,
-            identity::{QueueItemId, RuntimeLease},
-            snapshots::{InputCapabilities, QueueItemSnapshot},
-        };
         use octarium_domain::session::queue::{QueuePauseReason, QueueState};
 
         let mut source = snapshot();
@@ -680,15 +682,15 @@ mod tests {
     #[test]
     fn window_and_full_snapshot_preserve_service_read_state() {
         let mut source = snapshot();
-        let latest = octarium_api::MessageKey {
+        let latest = MessageKey {
             session: source.key.clone(),
             source_epoch: 4,
             native_session: SessionId::new("native-window"),
             entry_id: "entry-window".into(),
         };
-        source.read_state = octarium_api::SessionReadState {
+        source.read_state = SessionReadState {
             read_through: Some(latest.clone()),
-            unread: octarium_api::UnreadCount::Count(2),
+            unread: UnreadCount::Count(2),
             latest: Some(latest),
         };
         source.conversation.timeline = vec![message("entry-window", "read".into())];

@@ -1,5 +1,6 @@
 //! Temporary recovery is bounded per document under its stable exclusive lock.
 use std::{
+    ffi::CString,
     fs,
     os::unix::fs::{PermissionsExt, symlink},
 };
@@ -57,7 +58,7 @@ fn unsafe_temporary_is_never_followed_truncated_or_removed() {
             "directory" => fs::create_dir(&temporary).unwrap(),
             "fifo" => {
                 use std::os::unix::ffi::OsStrExt;
-                let name = std::ffi::CString::new(temporary.as_os_str().as_bytes()).unwrap();
+                let name = CString::new(temporary.as_os_str().as_bytes()).unwrap();
                 // SAFETY: the NUL-terminated temporary path is valid for the call.
                 assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
             }

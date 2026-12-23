@@ -1,7 +1,10 @@
 //! Known control-plane facts are bounded source evidence, not chat messages.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, path::Path};
 
-use octarium_domain::session::event::{RetryInfo, SessionEvent};
+use octarium_domain::{
+    DiagnosticOrigin,
+    session::event::{RetryInfo, SessionEvent},
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -85,7 +88,7 @@ pub(crate) fn valid_thread_settings(params: &Value) -> bool {
         && token(&settings["modelProvider"]).is_some()
         && settings["cwd"]
             .as_str()
-            .is_some_and(|cwd| std::path::Path::new(cwd).is_absolute())
+            .is_some_and(|cwd| Path::new(cwd).is_absolute())
         && settings
             .get("effort")
             .is_some_and(|effort| effort.is_null() || token(effort).is_some())
@@ -160,7 +163,7 @@ impl Projection {
         if self.completed_turns.contains(turn) {
             events.push(SessionEvent::Diagnostic {
                 message: message.into(),
-                origin: octarium_domain::DiagnosticOrigin::Unspecified,
+                origin: DiagnosticOrigin::Unspecified,
             });
             return Ok(());
         }
@@ -168,7 +171,7 @@ impl Projection {
         self.turn_error = Some(error.clone());
         events.push(SessionEvent::Diagnostic {
             message: message.into(),
-            origin: octarium_domain::DiagnosticOrigin::Unspecified,
+            origin: DiagnosticOrigin::Unspecified,
         });
         if will_retry && !self.retrying {
             self.retrying = true;

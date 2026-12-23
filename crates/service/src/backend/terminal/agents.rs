@@ -8,9 +8,9 @@ use std::{
     },
 };
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
-    BackendError, ErrorCode,
+    BackendError, ErrorCode, WorkspaceKey,
     events::BackendEvent,
     terminal_agents::{
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentObservation,
@@ -19,8 +19,7 @@ use octarium_api::{
 };
 use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
-use crate::backend::handle::Inner;
-use crate::backend::{LocalBackend, LocalBackendWorker};
+use crate::backend::{LocalBackend, LocalBackendWorker, handle::Inner};
 
 pub(in crate::backend) type Inbox = Receiver<Message>;
 pub(in crate::backend) type Sender = SyncSender<Message>;
@@ -169,7 +168,7 @@ pub(in crate::backend) fn channel() -> (Sender, Inbox) {
     mpsc::sync_channel(512)
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn drain_terminal_agents(&mut self) {
         let mut changed = false;
         for _ in 0..512 {
@@ -303,7 +302,7 @@ impl Run {
         }
     }
 
-    pub(in crate::backend) fn in_workspace(&self, workspace: &octarium_api::WorkspaceKey) -> bool {
+    pub(in crate::backend) fn in_workspace(&self, workspace: &WorkspaceKey) -> bool {
         &self.state.workspace == workspace
     }
 
@@ -315,37 +314,41 @@ impl Run {
     }
 
     fn reduce(&mut self, observation: TerminalAgentObservation) -> bool {
-        use TerminalAgentObservation as O;
-        if self.settled() && !matches!(observation, O::SessionName { .. } | O::ResumeLocator { .. })
+        if self.settled()
+            && !matches!(
+                observation,
+                TerminalAgentObservation::SessionName { .. }
+                    | TerminalAgentObservation::ResumeLocator { .. }
+            )
         {
             return false;
         }
         let before = self.state.clone();
         match observation {
-            O::SessionSelected => {
+            TerminalAgentObservation::SessionSelected => {
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.last_turn = TerminalAgentTurn::Unknown;
             }
-            O::ResumeLocator { locator } => {
+            TerminalAgentObservation::ResumeLocator { locator } => {
                 self.state.resume_observed = true;
                 self.state.resume_locator = locator.filter(|value| {
                     !value.is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
                 });
             }
-            O::SessionName { name } => {
+            TerminalAgentObservation::SessionName { name } => {
                 self.state.session_name = clean_name(name);
             }
-            O::Started => {
+            TerminalAgentObservation::Started => {
                 if self.state.lifecycle != TerminalAgentLifecycle::Stopping {
                     self.state.lifecycle = TerminalAgentLifecycle::Alive;
                 }
             }
-            O::StartFailed => {
+            TerminalAgentObservation::StartFailed => {
                 self.state.lifecycle = TerminalAgentLifecycle::StartFailed;
                 self.state.work = TerminalAgentWork::Unknown;
             }
-            O::Connected { complete } => {
+            TerminalAgentObservation::Connected { complete } => {
                 // A transport handshake is neither idle evidence nor a reset of
                 // active waits. Only an authoritative state can repair a gap.
                 self.state.coverage = if complete && !self.lost {
@@ -354,12 +357,12 @@ impl Run {
                     TerminalAgentCoverage::Partial
                 };
             }
-            O::Idle => {
+            TerminalAgentObservation::Idle => {
                 self.lost = false;
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Ready;
             }
-            O::State {
+            TerminalAgentObservation::State {
                 working,
                 input,
                 permission,
@@ -404,7 +407,7 @@ impl Run {
                     };
                 }
             }
-            O::Working => {
+            TerminalAgentObservation::Working => {
                 self.state.last_turn = TerminalAgentTurn::InProgress;
                 self.state.work = self
                     .waits
@@ -414,7 +417,8 @@ impl Run {
                     .or_else(|| self.waits.values().copied().next())
                     .unwrap_or(TerminalAgentWork::Working);
             }
-            O::WaitingForInput { request } | O::WaitingForPermission { request }
+            TerminalAgentObservation::WaitingForInput { request }
+            | TerminalAgentObservation::WaitingForPermission { request }
                 if request.is_empty()
                     || request.len() > 256
                     || (self.waits.len() >= 128 && !self.waits.contains_key(&request)) =>
@@ -424,19 +428,19 @@ impl Run {
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.coverage = TerminalAgentCoverage::Partial;
             }
-            O::WaitingForInput { request } => {
+            TerminalAgentObservation::WaitingForInput { request } => {
                 self.waits
                     .insert(request, TerminalAgentWork::WaitingForInput);
                 self.state.last_turn = TerminalAgentTurn::InProgress;
                 self.state.work = TerminalAgentWork::WaitingForInput;
             }
-            O::WaitingForPermission { request } => {
+            TerminalAgentObservation::WaitingForPermission { request } => {
                 self.waits
                     .insert(request, TerminalAgentWork::WaitingForPermission);
                 self.state.last_turn = TerminalAgentTurn::InProgress;
                 self.state.work = TerminalAgentWork::WaitingForPermission;
             }
-            O::RequestResolved { request } => {
+            TerminalAgentObservation::RequestResolved { request } => {
                 let was_waiting = !self.waits.is_empty();
                 self.waits.remove(&request);
                 if !self.waits.is_empty() {
@@ -451,41 +455,41 @@ impl Run {
                     self.state.work = TerminalAgentWork::Working;
                 }
             }
-            O::Ready { turn } => {
+            TerminalAgentObservation::Ready { turn } => {
                 self.lost = false;
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Ready;
                 self.state.last_turn = turn;
             }
-            O::StopAttempt => self.state.work = TerminalAgentWork::Unknown,
-            O::SessionEnded => {
+            TerminalAgentObservation::StopAttempt => self.state.work = TerminalAgentWork::Unknown,
+            TerminalAgentObservation::SessionEnded => {
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Unknown;
                 if self.state.last_turn == TerminalAgentTurn::InProgress {
                     self.state.last_turn = TerminalAgentTurn::Ended;
                 }
             }
-            O::Interrupted => {
+            TerminalAgentObservation::Interrupted => {
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.last_turn = TerminalAgentTurn::Interrupted;
             }
-            O::Lost => {
+            TerminalAgentObservation::Lost => {
                 self.lost = true;
                 self.waits.clear();
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.coverage = TerminalAgentCoverage::Partial;
             }
-            O::Unsupported => {
+            TerminalAgentObservation::Unsupported => {
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.coverage = TerminalAgentCoverage::Unsupported;
             }
-            O::Stopping => {
+            TerminalAgentObservation::Stopping => {
                 self.waits.clear();
                 self.state.lifecycle = TerminalAgentLifecycle::Stopping;
                 self.state.work = TerminalAgentWork::Unknown;
             }
-            O::Exited { code } => {
+            TerminalAgentObservation::Exited { code } => {
                 self.waits.clear();
                 self.state.lifecycle = TerminalAgentLifecycle::Exited;
                 self.state.exit_code = code;
@@ -503,15 +507,15 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
+    use std::{num::NonZeroUsize, sync::atomic::AtomicBool};
 
-    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId};
 
     use super::*;
 
     fn run() -> Run {
-        let service = octarium_api::ServiceId {
+        let service = ServiceId {
             backend: BackendId::parse("backend").unwrap(),
             epoch: 1,
         };
@@ -545,11 +549,11 @@ mod tests {
     fn latest_metadata_survives_a_full_ingress_and_name_updates_after_exit() {
         use std::collections::VecDeque;
 
+        use octarium_sessions::service::{RuntimeService, WorkerSpawner};
+
         use crate::{
             backend::LocalBackendConfig,
             files::{FileServiceAdapter, WorkspaceService},
-            persistence::paths_for_metadata_store,
-            sessions::service::{RuntimeService, WorkerSpawner},
             test_support::{Runtime, Trace, reader, stores},
             workspaces::WorkspaceRegistryAdapter,
         };
@@ -569,7 +573,7 @@ mod tests {
                 .unwrap(),
             stores.workspace.clone(),
         );
-        let paths = paths_for_metadata_store(&stores.store);
+        let paths = stores.paths.clone();
         let generation = crate::persistence::load_activation(&paths)
             .unwrap()
             .unwrap()
@@ -662,7 +666,7 @@ mod tests {
             let bootstrap = backend
                 .inner
                 .hub
-                .snapshot_subscribe(std::num::NonZeroUsize::new(8).unwrap(), None)
+                .snapshot_subscribe(NonZeroUsize::new(8).unwrap(), None)
                 .unwrap();
             let event_snapshot = bootstrap
                 .snapshot
@@ -826,22 +830,20 @@ mod tests {
 
     #[test]
     fn native_session_change_resets_activity_without_claiming_readiness() {
-        use TerminalAgentObservation as O;
-
         let mut run = run();
-        run.reduce(O::Connected { complete: false });
-        run.reduce(O::WaitingForPermission {
+        run.reduce(TerminalAgentObservation::Connected { complete: false });
+        run.reduce(TerminalAgentObservation::WaitingForPermission {
             request: "previous".into(),
         });
-        run.reduce(O::SessionSelected);
+        run.reduce(TerminalAgentObservation::SessionSelected);
         assert_eq!(run.state.work, TerminalAgentWork::Unknown);
         assert_eq!(run.state.last_turn, TerminalAgentTurn::Unknown);
         assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
-        run.reduce(O::Working);
+        run.reduce(TerminalAgentObservation::Working);
         assert_eq!(run.state.work, TerminalAgentWork::Working);
-        run.reduce(O::Lost);
-        run.reduce(O::SessionSelected);
-        run.reduce(O::Working);
+        run.reduce(TerminalAgentObservation::Lost);
+        run.reduce(TerminalAgentObservation::SessionSelected);
+        run.reduce(TerminalAgentObservation::Working);
         assert_eq!(run.state.work, TerminalAgentWork::Unknown);
     }
 

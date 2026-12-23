@@ -1,21 +1,24 @@
 //! One canonical buffer and the existing FileResource transition owner. Draft
 //! commits/removals are ordered per retained document without dedicated per-file OS threads.
-use std::sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
+use std::{
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::Builder,
 };
 
 use octarium_api::{WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
-use octarium_domain::files::{DraftSourceState, FileDraft};
 use octarium_domain::{
     files::{
-        CloseDecision, ConflictDecision, FileImage, FileOperationError, FileResource,
-        FileResourceCommand, FileResourceState, LineEnding, RecreateDecision, SavedBaseline,
-        is_image_path,
+        CloseDecision, ConflictDecision, DraftSourceState, FileDraft, FileImage,
+        FileOperationError, FileResource, FileResourceCommand, FileResourceState, LineEnding,
+        RecreateDecision, SavedBaseline, is_image_path,
     },
     workspace::WorkspaceFileId,
 };
+use tokio::{runtime::Handle, sync::Notify};
 
 use super::{
     EditorAction,
@@ -94,7 +97,7 @@ fn fallback_draft_sender() -> Result<mpsc::Sender<FallbackDraftJob>, String> {
     static FALLBACK: OnceLock<Result<mpsc::Sender<FallbackDraftJob>, String>> = OnceLock::new();
     let res = FALLBACK.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<FallbackDraftJob>();
-        std::thread::Builder::new()
+        Builder::new()
             .name("octarium-file-drafts".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
@@ -109,13 +112,13 @@ fn fallback_draft_sender() -> Result<mpsc::Sender<FallbackDraftJob>, String> {
 
 #[allow(clippy::too_many_arguments)]
 fn dispatch_draft_job(
-    runtime: Option<tokio::runtime::Handle>,
+    runtime: Option<Handle>,
     store: Arc<dyn FilesClientPersistence>,
     owner: FileKey,
     write_lock: Arc<Mutex<()>>,
     in_flight: Arc<AtomicBool>,
     complete: Arc<dyn Fn(DraftResult) + Send + Sync>,
-    wake: Option<Arc<tokio::sync::Notify>>,
+    wake: Option<Arc<Notify>>,
     operation_id: u64,
     operation: DraftOperation,
 ) {
@@ -172,11 +175,11 @@ pub(super) struct Document {
     close_after_retirement: bool,
     error: Option<String>,
     drafts: Arc<dyn FilesClientPersistence>,
-    runtime: Option<tokio::runtime::Handle>,
+    runtime: Option<Handle>,
     write_lock: Arc<Mutex<()>>,
     in_flight: Arc<AtomicBool>,
     complete: Arc<dyn Fn(DraftResult) + Send + Sync>,
-    wake: Option<Arc<tokio::sync::Notify>>,
+    wake: Option<Arc<Notify>>,
     staged: Option<(u64, DraftOperation)>,
     draft_sequence: u64,
     retirement: Option<u64>,
@@ -194,7 +197,7 @@ impl Document {
             workspace,
             file: file.clone(),
         };
-        let runtime = tokio::runtime::Handle::try_current().ok();
+        let runtime = Handle::try_current().ok();
         if runtime.is_none() {
             fallback_draft_sender()?;
         }
@@ -225,7 +228,7 @@ impl Document {
         })
     }
 
-    pub(super) fn set_wake(&mut self, wake: Option<Arc<tokio::sync::Notify>>) {
+    pub(super) fn set_wake(&mut self, wake: Option<Arc<Notify>>) {
         self.wake = wake;
     }
 
@@ -469,8 +472,7 @@ impl Document {
                     );
                     return None;
                 }
-                if draft.file_id != self.file || draft.workspace_id != self.key.workspace.workspace
-                {
+                if draft.file_id != self.file {
                     self.resource
                         .finish_load(generation, Err(FileOperationError::Denied));
                     return None;

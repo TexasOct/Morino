@@ -1,19 +1,17 @@
 //! Process-local native acceptance custody. No restart-durable ACK journal.
-use octarium_agent_protocol::{
-    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionOperation,
-};
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
 use octarium_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, SessionKey},
 };
+use octarium_domain::{SessionId, workspace::WorkspaceNameProvenance};
+use octarium_sessions::resource::RetainedOwner;
 use octarium_store::persistence::{
     AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
     workspace_user_text_candidate,
 };
 
-use crate::REQUEST_CAPACITY;
-use crate::backend::LocalBackendWorker;
-use crate::sessions::resource::RetainedOwner;
+use crate::{REQUEST_CAPACITY, backend::LocalBackendWorker, workspaces::RegistryAccess};
 
 pub(in crate::backend) struct PromptNamingCandidate {
     accepted: AcceptedWorkspaceUserText,
@@ -63,7 +61,7 @@ pub(in crate::backend) struct NativePromptNaming {
     blocked: bool,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(super) fn capture_prompt_naming(
         &mut self,
         key: &SessionKey,
@@ -84,9 +82,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .registry
             .workspace_naming(&key.workspace.workspace)?;
-        if naming.auto_name_settled
-            || naming.provenance != octarium_domain::workspace::WorkspaceNameProvenance::Placeholder
-        {
+        if naming.auto_name_settled || naming.provenance != WorkspaceNameProvenance::Placeholder {
             return Ok(None);
         }
         if self
@@ -196,8 +192,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .any(|p| p.blocked)
         {
             match self.state.services.registry.try_snapshot() {
-                Ok(crate::workspaces::RegistryAccess::Ready(snapshot)) => Some(snapshot),
-                Ok(crate::workspaces::RegistryAccess::WouldBlock) | Err(_) => None,
+                Ok(RegistryAccess::Ready(snapshot)) => Some(snapshot),
+                Ok(RegistryAccess::WouldBlock) | Err(_) => None,
             }
         } else {
             None
@@ -229,7 +225,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Run before generic receipt consumption; wrong evidence cannot consume custody.
     pub(in crate::backend) fn observe_prompt_naming(
         &mut self,
-        id: &crate::domain::SessionId,
+        id: &SessionId,
         generation: u64,
         request: &str,
         response: &AgentResponse,

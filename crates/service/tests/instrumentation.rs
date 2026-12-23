@@ -1,15 +1,32 @@
 //! Backend-owned evidence tests: they drive real sessions, resources, workers
 //! and writers, so the seam they exercise lives in `octarium-telemetry` while the
 //! cases stay beside the code that emits them.
-#[path = "instrumentation/capture_verifier.rs"]
-mod capture_verifier;
 use std::{
     collections::VecDeque,
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+use octarium_agent_protocol::{
+    AgentObservation, ObservationOrigin, observation::ObservationProducer,
+};
+use octarium_api::{BackendId, RequestId, ServiceId, WorkspaceKey};
+use octarium_domain::{
+    DiagnosticOrigin, RuntimeState, SessionId, SessionSummary,
+    session::{
+        conversation::TimelineItem,
+        event::{RetryInfo, SessionEvent},
+        subagents::SessionLiveness,
+    },
+    workspace::WorkspaceId,
+};
+use octarium_logging as logging;
+use octarium_sessions::resource::RoutedEvent;
+use serde_json::Value;
+#[path = "instrumentation/capture_verifier.rs"]
+mod capture_verifier;
+
 use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
 use octarium_pi::{
     process::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor},
@@ -33,7 +50,7 @@ fn summary(id: &str) -> SessionSummary {
         unread_activity: false,
     }
 }
-fn records(directory: &std::path::Path) -> (String, Vec<serde_json::Value>) {
+fn records(directory: &Path) -> (String, Vec<Value>) {
     let mut text = String::new();
     let mut records = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap().flatten() {
@@ -44,7 +61,7 @@ fn records(directory: &std::path::Path) -> (String, Vec<serde_json::Value>) {
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     data.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -54,7 +71,7 @@ fn records(directory: &std::path::Path) -> (String, Vec<serde_json::Value>) {
 #[test]
 fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
     let root = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -67,10 +84,10 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
     resource.apply_session_event((PiEvent::AgentStart).into());
-    let producer = octarium_agent_protocol::observation::ObservationProducer::default();
+    let producer = ObservationProducer::default();
     for _ in 0..10_000 {
         let event = RuntimeEvent {
-            observation: producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+            observation: producer.observe(ObservationOrigin::Stdout),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentEnd {
@@ -79,7 +96,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         };
         assert!(matches!(
             resource.route_runtime_event((event).into()),
-            octarium_sessions::resource::RoutedEvent::Applied
+            RoutedEvent::Applied
         ));
     }
     resource.apply_session_event((PiEvent::AgentSettled).into());
@@ -123,7 +140,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -158,14 +175,13 @@ sys.stdout.flush()
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(script);
     supervisor.set_logger(Some(logger.clone()));
-    let service_id = octarium_api::ServiceId {
-        backend: octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap(),
+    let service_id = ServiceId {
+        backend: BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap(),
         epoch: 12,
     };
-    let workspace = octarium_api::WorkspaceKey {
+    let workspace = WorkspaceKey {
         backend: service_id.backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_WORKSPACE_SENTINEL")
-            .unwrap(),
+        workspace: WorkspaceId::parse("PRIVATE_WORKSPACE_SENTINEL").unwrap(),
     };
     let jobs = Arc::new(Mutex::new(VecDeque::new()));
     let mut service = RuntimeService::with_runtime(
@@ -219,7 +235,7 @@ sys.stdout.flush()
                     let before = octarium_telemetry::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
-                        octarium_sessions::resource::RoutedEvent::Applied
+                        RoutedEvent::Applied
                     ));
                     expected.push((
                         context,
@@ -255,9 +271,9 @@ sys.stdout.flush()
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(applied, 3);
-    assert!(resource.conversation().timeline.iter().any(|d| matches!(d, octarium_domain::session::conversation::TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
+    assert!(resource.conversation().timeline.iter().any(|d| matches!(d, TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
     // Native foreign owner validation runs in the adapter before neutral routing.
-    let direct = octarium_agent_protocol::AgentObservation::synthetic();
+    let direct = AgentObservation::synthetic();
     resource.route_runtime_event(
         RuntimeEvent {
             observation: direct.clone(),
@@ -266,11 +282,11 @@ sys.stdout.flush()
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
                 PiEvent::SessionLiveness {
                     session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
-                    value: octarium_domain::session::subagents::SessionLiveness {
+                    value: SessionLiveness {
                         active: true,
                         subagents_registered: false,
                     },
-                    raw: serde_json::Value::Null,
+                    raw: Value::Null,
                 },
             ))),
         }
@@ -279,7 +295,7 @@ sys.stdout.flush()
     let direct_context =
         serde_json::to_value(direct.context(&logger, &input.id.0, generation)).unwrap();
     // Explicit stale service and resource guards carry the producer token unchanged.
-    let observation = octarium_agent_protocol::AgentObservation::synthetic();
+    let observation = AgentObservation::synthetic();
     let stale = RuntimeEvent {
         observation: observation.clone(),
         session_id: input.id.clone(),
@@ -292,7 +308,7 @@ sys.stdout.flush()
     ));
     assert!(matches!(
         resource.route_runtime_event((stale).into()),
-        octarium_sessions::resource::RoutedEvent::Rejected(_)
+        RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     let active = logger.diagnostic_observation();
@@ -362,7 +378,7 @@ sys.stdout.flush()
             "unknown",
         ));
     }
-    let artifacts = std::path::Path::new(
+    let artifacts = Path::new(
         "/tmp/octarium-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
     )
     .join(logger.run_id());
@@ -415,7 +431,7 @@ sys.stdout.flush()
 fn unknown_exit_code_does_not_invent_unexpected_cause() {
     for code in [None, Some(0), Some(-1), Some(127)] {
         let root = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
@@ -449,7 +465,7 @@ fn unknown_exit_code_does_not_invent_unexpected_cause() {
 #[test]
 fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     let root = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -457,16 +473,16 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     )
     .unwrap();
     let logger = guard.logger();
-    let id = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
-    let a = octarium_api::RequestId {
-        service: octarium_api::ServiceId {
+    let id = BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let a = RequestId {
+        service: ServiceId {
             backend: id.clone(),
             epoch: 1,
         },
         sequence: 1,
     };
-    let b = octarium_api::RequestId {
-        service: octarium_api::ServiceId {
+    let b = RequestId {
+        service: ServiceId {
             backend: id,
             epoch: 2,
         },
@@ -475,8 +491,8 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     let a = serde_json::to_value(octarium_telemetry::request_context(&logger, &a)).unwrap();
     let b = serde_json::to_value(octarium_telemetry::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
-    let first = octarium_agent_protocol::observation::ObservationProducer::default();
-    let second = octarium_agent_protocol::observation::ObservationProducer::default();
+    let first = ObservationProducer::default();
+    let second = ObservationProducer::default();
     let a = serde_json::to_value(first.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     let b = serde_json::to_value(second.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     assert_ne!(a["runtime_owner_ref"], b["runtime_owner_ref"]);
@@ -487,14 +503,14 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
             &Default::default(),
             |_| panic!("filtered field construction")
         ),
-        octarium_logging::EmitOutcome::Filtered
+        logging::EmitOutcome::Filtered
     );
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
 }
 #[test]
 fn bounded_capture_saturation_does_not_change_resource_settlement() {
     let root = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -531,9 +547,8 @@ fn bounded_capture_saturation_does_not_change_resource_settlement() {
 
 #[test]
 fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
-    use octarium_domain::session::{conversation::TimelineItem, subagents::SessionLiveness};
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -555,7 +570,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_DETACHED_SENTINEL".into(),
-            origin: octarium_domain::DiagnosticOrigin::Unspecified,
+            origin: DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
@@ -569,13 +584,13 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_CLOSING_SENTINEL".into(),
-            origin: octarium_domain::DiagnosticOrigin::Unspecified,
+            origin: DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
     resource.route_runtime_event(
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -585,21 +600,21 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
                         active: true,
                         subagents_registered: false,
                     },
-                    raw: serde_json::Value::Null,
+                    raw: Value::Null,
                 },
             ))),
         }
         .into(),
     );
     let event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: resource.session_id().clone(),
         generation: 1,
         kind: RuntimeEventKind::Stderr("PRIVATE_TRANSPORT_SENTINEL".into()),
     };
     assert!(matches!(
         resource.route_runtime_event((event).into()),
-        octarium_sessions::resource::RoutedEvent::Rejected(_)
+        RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
         .conversation()
@@ -649,7 +664,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
 #[test]
 fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -663,8 +678,8 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_SESSION_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_session_event(octarium_domain::session::event::SessionEvent::RetryStart {
-        retry: octarium_domain::session::event::RetryInfo {
+    resource.apply_session_event(SessionEvent::RetryStart {
+        retry: RetryInfo {
             attempt: Some(2), max_attempts: Some(4), delay_ms: Some(75),
         },
         // Contradictory native-looking evidence must not select log facts.
@@ -676,7 +691,7 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
             aborted: true,
             will_retry: true,
             error_message: Some("PRIVATE_ERROR_SENTINEL".into()),
-            raw: serde_json::Value::Null,
+            raw: Value::Null,
         })
         .into(),
     );
@@ -704,7 +719,7 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
 #[test]
 fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_replayed() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -713,11 +728,11 @@ fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_repla
     .unwrap();
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
-    let backend = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let backend = BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
     let root = tempfile::tempdir().unwrap();
     let make = |epoch| {
         RuntimeService::with_runtime(
-            octarium_api::ServiceId {
+            ServiceId {
                 backend: backend.clone(),
                 epoch,
             },
@@ -788,7 +803,7 @@ fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_repla
 fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_success() {
     let root = tempfile::tempdir().unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -799,13 +814,13 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
     .unwrap();
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
-    let backend = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let backend = BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
     let mut supervisor =
         RuntimeSupervisor::new(root.path().join("PRIVATE_MISSING_EXECUTABLE_SENTINEL"));
     supervisor.set_logger(Some(logger.clone()));
     let jobs = Arc::new(Mutex::new(VecDeque::new()));
     let mut service = RuntimeService::with_runtime(
-        octarium_api::ServiceId {
+        ServiceId {
             backend: backend.clone(),
             epoch: 1,
         },
@@ -818,9 +833,9 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
     input.workspace_root = root.path().into();
     service
         .open(
-            octarium_api::WorkspaceKey {
+            WorkspaceKey {
                 backend,
-                workspace: octarium_domain::workspace::WorkspaceId::new(),
+                workspace: WorkspaceId::new(),
             },
             input.clone(),
         )
@@ -854,7 +869,7 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
 #[test]
 fn actual_retry_recovered_and_compaction_started_have_positive_original_observation() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -873,14 +888,12 @@ fn actual_retry_recovered_and_compaction_started_have_positive_original_observat
         (
             PiEvent::RetryEnd {
                 success: true,
-                raw: serde_json::Value::Null,
+                raw: Value::Null,
             },
             "runtime.retry.recovered",
         ),
         (
-            PiEvent::CompactionStart {
-                raw: serde_json::Value::Null,
-            },
+            PiEvent::CompactionStart { raw: Value::Null },
             "runtime.compaction.started",
         ),
     ] {

@@ -1,6 +1,9 @@
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+use octarium_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
+
 use super::*;
 use crate::{
-    domain::{ConversationPhase, DiagnosticOrigin, TimelineItem},
     input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
 };
@@ -51,7 +54,7 @@ fn project(
             None,
             false,
             &ConversationPhase::Settled,
-            &std::collections::BTreeMap::new(),
+            &BTreeMap::new(),
             TranscriptRevision::Canonical(timeline.len() as u64),
             TranscriptRevision::NoStream,
             None,
@@ -146,7 +149,7 @@ fn Report(props: ReportProps, _: Scope<NoEvent>) -> impl IntoElement {
     let current = computed(move || projected.clone());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     each(
@@ -178,7 +181,7 @@ fn mounted_report_is_one_disclosure_with_scrollable_stack_and_one_exact_copy() {
         );
         core.set_components(nsh_base::registry());
         core.set_content_culling(false);
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<Report>(move || ReportProps { child }));
         let mut m = Mounted::default();

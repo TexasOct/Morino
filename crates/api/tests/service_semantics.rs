@@ -1,29 +1,37 @@
 use std::{
-    num::NonZeroUsize,
+    num::{NonZeroU64, NonZeroUsize},
     sync::{
-        Arc,
+        Arc, Barrier,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use octarium_api::{
+    commands::{ExtensionAnswer, ModelChoice, ThinkingChoice},
     events::EventHub,
-    requests::{RequestPhase, RequestQueue},
+    identity::{
+        EditorTextVersion, ExtensionRequestVersion, RuntimeLease, SessionKey, WorkspaceKey,
+    },
+    requests::{RequestCounter, RequestPhase, RequestQueue, RequestSequence},
+    snapshots::{
+        EditorTextObservation, ModelOption, SelectedModel, Selection, SessionSnapshot,
+        SettingsProgress, SettingsSnapshot, SettingsStage,
+    },
     *,
+};
+use octarium_domain::{
+    ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
+    session::event::SessionEvent, workspace::WorkspaceId,
 };
 
 #[test]
 fn extension_versions_are_required_nonzero_values_and_observation_retains_the_token() {
-    use octarium_api::{
-        commands::ExtensionAnswer,
-        identity::{ExtensionRequestVersion, RuntimeLease},
-    };
     use serde::{
         Deserialize,
         de::value::{Error, I64Deserializer, StrDeserializer, U64Deserializer, UnitDeserializer},
     };
-    let version = ExtensionRequestVersion::new(std::num::NonZeroU64::new(7).unwrap());
+    let version = ExtensionRequestVersion::new(NonZeroU64::new(7).unwrap());
     assert_eq!(version.get(), 7);
     assert_eq!(
         ExtensionRequestVersion::deserialize(U64Deserializer::<Error>::new(7)).unwrap(),
@@ -36,9 +44,9 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
     let key = SessionKey {
         workspace: WorkspaceKey {
             backend: service(91).backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("extension").unwrap(),
+            workspace: WorkspaceId::parse("extension").unwrap(),
         },
-        session: octarium_domain::SessionId::new("dialog"),
+        session: SessionId::new("dialog"),
     };
     let lease = RuntimeLease {
         service: service(91),
@@ -54,7 +62,7 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
     assert!(
         matches!(command, Command::RespondToExtension { version: current, lease: current_lease, .. } if current == version && current_lease == lease)
     );
-    let summary = octarium_domain::SessionSummary {
+    let summary = SessionSummary {
         id: key.session.clone(),
         session_file: None,
         workspace_root: "/isolated".into(),
@@ -62,10 +70,10 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
         name_display: None,
         first_message: None,
         last_activity: 0,
-        runtime_state: octarium_domain::RuntimeState::WaitingForInput,
+        runtime_state: RuntimeState::WaitingForInput,
         unread_activity: false,
     };
-    let snapshot = octarium_api::snapshots::SessionSnapshot {
+    let snapshot = SessionSnapshot {
         reading_window: None,
         read_state: Default::default(),
         queue: Vec::new(),
@@ -83,11 +91,9 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
         editor_text: None,
         revision: 0,
         transcript: Default::default(),
-        conversation: octarium_domain::ConversationSnapshot::from(
-            &octarium_domain::ConversationState::default(),
-        ),
+        conversation: ConversationSnapshot::from(&ConversationState::default()),
         settings: Default::default(),
-        runtime: octarium_domain::RuntimeState::WaitingForInput,
+        runtime: RuntimeState::WaitingForInput,
     };
     let hub = EventHub::new(service(91), snapshot);
     let first = hub.snapshot_subscribe(capacity(1), None).unwrap();
@@ -115,7 +121,6 @@ fn capacity(n: usize) -> NonZeroUsize {
 
 #[test]
 fn shared_service_sequence_separates_interleaved_command_query_admissions_and_refusals() {
-    use octarium_api::requests::RequestSequence;
     let identity = service(55);
     let sequence = RequestSequence::new(identity.clone());
     let (commands, command_rx) =
@@ -172,7 +177,6 @@ fn shared_service_sequence_separates_interleaved_command_query_admissions_and_re
 
 #[test]
 fn shared_counter_keeps_service_ids_distinct_and_allocates_for_direct_requests() {
-    use octarium_api::requests::{RequestCounter, RequestSequence};
     let counter = RequestCounter::default();
     let service_a = service(55);
     let service_b = service(56);
@@ -203,7 +207,6 @@ fn shared_counter_keeps_service_ids_distinct_and_allocates_for_direct_requests()
 
 #[test]
 fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_drop() {
-    use octarium_api::identity::{RuntimeLease, SessionKey, WorkspaceKey};
     let (queue, receiver) = RequestQueue::<_, CommandResult>::bounded(service(31), capacity(2));
     let (first, retained) = queue.admit(()).unwrap();
     let original = first.id().clone();
@@ -214,9 +217,9 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(31).backend,
-                workspace: octarium_domain::workspace::WorkspaceId::parse("ws-queue").unwrap(),
+                workspace: WorkspaceId::parse("ws-queue").unwrap(),
             },
-            session: octarium_domain::SessionId::new("session-queue"),
+            session: SessionId::new("session-queue"),
         },
         generation: 7,
     };
@@ -480,7 +483,7 @@ fn wake_runs_outside_locks_and_unsubscription_has_no_state_effect() {
 
 #[test]
 fn service_epochs_and_backend_scopes_disambiguate_equal_resource_names() {
-    let workspace = octarium_domain::workspace::WorkspaceId::parse("ws-test").unwrap();
+    let workspace = WorkspaceId::parse("ws-test").unwrap();
     let first = WorkspaceKey {
         backend: BackendId::parse("a").unwrap(),
         workspace: workspace.clone(),
@@ -525,7 +528,7 @@ fn closed_stream_drains_queued_events_then_reports_closed() {
 #[test]
 fn concurrent_bootstrap_cannot_lose_a_committed_update() {
     let hub = Arc::new(EventHub::<u64, u64>::new(service(1), 0));
-    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let publisher = hub.clone();
     let ready = barrier.clone();
     let worker = std::thread::spawn(move || {
@@ -560,7 +563,6 @@ fn concurrent_bootstrap_cannot_lose_a_committed_update() {
 
 #[test]
 fn authoritative_projection_keeps_history_and_queue_without_client_drafts() {
-    use octarium_domain::{ConversationSnapshot, ConversationState, session::event::SessionEvent};
     let mut state = ConversationState::default();
     state.drafts.prompt = "private unsubmitted client text".into();
     // Drive the existing reducer, not a manufactured API backend state.
@@ -589,15 +591,14 @@ fn desktop_policy_preserves_existing_deadlines() {
 
 #[test]
 fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
-    use octarium_api::identity::RuntimeLease;
     let current = RuntimeLease {
         service: service(2),
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(2).backend,
-                workspace: octarium_domain::workspace::WorkspaceId::parse("ws").unwrap(),
+                workspace: WorkspaceId::parse("ws").unwrap(),
             },
-            session: octarium_domain::SessionId::new("session"),
+            session: SessionId::new("session"),
         },
         generation: 7,
     };
@@ -624,10 +625,6 @@ fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
 
 #[test]
 fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
-    use octarium_api::{
-        commands::{ModelChoice, ThinkingChoice},
-        snapshots::{SelectedModel, Selection, SettingsProgress, SettingsSnapshot, SettingsStage},
-    };
     let identity = ModelChoice {
         provider: "missing-provider".into(),
         id: "selected".into(),
@@ -690,10 +687,6 @@ fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
 
 #[test]
 fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstrap() {
-    use octarium_api::{
-        commands::ModelChoice,
-        snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
-    };
     for capacity_value in [None, Some(0), Some(u64::MAX)] {
         let identity = ModelChoice {
             provider: "p".into(),
@@ -722,9 +715,7 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
             local_explicit: true,
             ..Default::default()
         };
-        let mut conversation = octarium_domain::ConversationSnapshot::from(
-            &octarium_domain::ConversationState::default(),
-        );
+        let mut conversation = ConversationSnapshot::from(&ConversationState::default());
         conversation.context_tokens = Some(0);
         let hub = EventHub::new(service(92), (settings, conversation));
         let slow = hub.snapshot_subscribe(capacity(1), None).unwrap();
@@ -790,15 +781,11 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
 
 #[test]
 fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
-    use octarium_api::{
-        identity::{EditorTextVersion, RuntimeLease},
-        snapshots::EditorTextObservation,
-    };
     use serde::{
         Deserialize,
         de::value::{Error, I64Deserializer, U64Deserializer},
     };
-    let version = EditorTextVersion::new(std::num::NonZeroU64::new(u64::MAX).unwrap());
+    let version = EditorTextVersion::new(NonZeroU64::new(u64::MAX).unwrap());
     assert_eq!(version.get(), u64::MAX);
     assert_eq!(
         EditorTextVersion::deserialize(U64Deserializer::<Error>::new(u64::MAX)).unwrap(),
@@ -811,9 +798,9 @@ fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(93).backend,
-                workspace: octarium_domain::workspace::WorkspaceId::parse("editor").unwrap(),
+                workspace: WorkspaceId::parse("editor").unwrap(),
             },
-            session: octarium_domain::SessionId::new("editor"),
+            session: SessionId::new("editor"),
         },
         generation: 1,
     };

@@ -1,17 +1,26 @@
 //! Multi-daemon pool, profile detach, and remote TCP workspace service suites.
 use std::{
+    net::TcpListener,
+    process::Command,
     sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
 
+use octarium_api::{ErrorCode, workspace::BrowserLinksAction};
 use octarium_client::{
     ClientControl, LocalDaemon, RemoteError,
-    daemon::{ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore},
+    daemon::{
+        ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
+    },
     service_tests::{ClientInstaller, Connection, ProfileChange},
 };
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_core::ipc::async_runtime::block_on;
+use octarium_ui_git::{
+    plugin::GitHandle,
+    reader::{GitAction, GitIntent, GitView},
+};
 use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot, Status};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
@@ -24,12 +33,9 @@ fn install_git() -> ClientInstaller {
     })
 }
 
-fn wait_git(
-    connection: &Connection,
-    predicate: impl Fn(&octarium_ui_git::reader::GitView) -> bool,
-) -> octarium_ui_git::reader::GitView {
+fn wait_git(connection: &Connection, predicate: impl Fn(&GitView) -> bool) -> GitView {
     let git = connection
-        .feature::<octarium_ui_git::plugin::GitHandle>()
+        .feature::<GitHandle>()
         .expect("git feature installed");
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -409,7 +415,7 @@ fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local()
             },
         )
         .unwrap();
-    let mut bootstrap = octarium_client::daemon::ProfileConnections::new(store.clone());
+    let mut bootstrap = ProfileConnections::new(store.clone());
     bootstrap.connect(&startup).unwrap();
     bootstrap.disconnect(&startup);
     let connection = Connection::start_with_profile(
@@ -466,7 +472,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     std::fs::create_dir_all(&project_b).unwrap();
     let canonical_b = project_b.canonicalize().unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = Command::new("git")
             .current_dir(&canonical_b)
             .args(args)
             .output()
@@ -491,7 +497,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         "remote git fixture",
     ]);
 
-    let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let probe_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = probe_listener.local_addr().unwrap().port();
     drop(probe_listener);
 
@@ -576,11 +582,11 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     let lane = tcp.registry_client_at(service).unwrap();
     assert!(matches!(
         tcp.local_tls_settings(service, Some(true)),
-        Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Rejected
+        Err(RemoteError::Operation(error)) if error.code == ErrorCode::Rejected
     ));
     assert!(matches!(
         control_b.local_tls_settings(service, None),
-        Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Unsupported
+        Err(RemoteError::Operation(error)) if error.code == ErrorCode::Unsupported
     ));
     assert!(
         octarium_ui_workspace::registry::set_host_name(
@@ -637,7 +643,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
             octarium_ui_browser::ipc::browser_links(
                 lane.requests(),
                 lane.key(),
-                octarium_api::workspace::BrowserLinksAction::List,
+                BrowserLinksAction::List,
             ),
         )
         .await
@@ -647,14 +653,12 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     assert!(matches!(
         links,
         Err(RemoteError::Operation(error))
-            if error.code == octarium_api::ErrorCode::Denied
+            if error.code == ErrorCode::Denied
     ));
 
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
-    use octarium_ui_git::reader::{GitAction, GitIntent, GitView};
-    let git = connection
-        .feature::<octarium_ui_git::plugin::GitHandle>()
-        .unwrap();
+
+    let git = connection.feature::<GitHandle>().unwrap();
     git.set_demand(select_req, observing_b.service);
     let ready = wait_git(&connection, |view| {
         view.scope.is_some() && view.status().is_some()

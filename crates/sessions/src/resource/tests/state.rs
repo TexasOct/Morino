@@ -1,10 +1,9 @@
 use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+use octarium_domain::{ConversationState, SessionSummary};
 
 use super::{
-    ComposerMode, IdentityError, OpenTabRegistry, OpenTabResult, Path, PathBuf, PiEvent,
-    RestorePathError, RestoredPathStatus, RoutedEvent, RuntimeState, SessionId, SessionResource,
-    WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver, WorkspaceTabKey, message_end, pi_event,
-    queue_update, resource, summary, tempdir,
+    ComposerMode, Path, PathBuf, PiEvent, RoutedEvent, RuntimeState, SessionId, SessionResource,
+    WorkspaceId, message_end, pi_event, queue_update, resource,
 };
 
 /// Minimal authoritative observation for one session; callers vary only the
@@ -21,7 +20,7 @@ fn observation(session_file: Option<&str>) -> SessionSnapshot {
             },
             session: session.clone(),
         },
-        summary: crate::domain::SessionSummary {
+        summary: SessionSummary {
             id: session,
             session_file: session_file.map(PathBuf::from),
             workspace_root: PathBuf::from("/workspace"),
@@ -43,7 +42,7 @@ fn observation(session_file: Option<&str>) -> SessionSnapshot {
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&crate::domain::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         settings: Default::default(),
         runtime: RuntimeState::Idle,
         queue: vec![],
@@ -141,86 +140,6 @@ fn independent_sessions_keep_independent_state() {
 }
 
 #[test]
-fn duplicate_open_focuses_the_retained_resource() {
-    #[derive(Clone, Debug)]
-    struct StubResolver {
-        root: PathBuf,
-    }
-
-    impl WorkspaceRestoreResolver for StubResolver {
-        fn workspace_root(&self) -> &Path {
-            &self.root
-        }
-
-        fn workspace_identity(&self) -> Result<WorkspaceId, IdentityError> {
-            Ok(WorkspaceId::parse("test-workset-session-resource").unwrap())
-        }
-
-        fn canonical_file_identity(
-            &self,
-            path: &WorkspaceFileId,
-        ) -> Result<WorkspaceFileId, RestorePathError> {
-            Ok(path.clone())
-        }
-
-        fn restored_path_status(
-            &self,
-            _path: &WorkspaceFileId,
-        ) -> Result<RestoredPathStatus, RestorePathError> {
-            Ok(RestoredPathStatus::Missing)
-        }
-    }
-
-    let directory = tempdir().unwrap();
-    let resolver = StubResolver {
-        root: directory.path().to_path_buf(),
-    };
-    let key = WorkspaceTabKey::session(SessionId::new("session-1"));
-    let mut registry: OpenTabRegistry<SessionResource> = OpenTabRegistry::new(&resolver);
-    let mut builds = 0;
-
-    match registry.open_or_focus(key.clone(), |_| {
-        builds += 1;
-        SessionResource::new(summary("session-1"))
-    }) {
-        Ok(OpenTabResult::Opened(_)) => {}
-        other => panic!("expected the first open to build a resource: {other:?}"),
-    }
-
-    // The first open owns the retained resource; transient state is set on
-    // the registry entry so the second open can prove it was not rebuilt.
-    {
-        let opened = registry
-            .lookup_mut(&key)
-            .unwrap()
-            .expect("the resource is registered");
-        opened.attach_runtime(4).unwrap();
-        opened.drafts_mut().prompt = "half typed".into();
-        opened.set_composer_mode(ComposerMode::FollowUp);
-        opened.set_active(false);
-    }
-
-    match registry.open_or_focus(key.clone(), |_| {
-        builds += 1;
-        SessionResource::new(summary("session-1"))
-    }) {
-        Ok(OpenTabResult::FocusExisting(retained)) => {
-            assert_eq!(retained.runtime_generation(), Some(4));
-            assert_eq!(retained.drafts().prompt, "half typed");
-            assert_eq!(retained.composer_mode(), ComposerMode::FollowUp);
-            assert!(!retained.is_active());
-            // Reopening focuses the existing resource; it must not attach a
-            // second runtime generation.
-            assert_eq!(retained.runtime_generation(), Some(4));
-        }
-        other => panic!("expected the second open to focus the existing resource: {other:?}"),
-    }
-
-    assert_eq!(builds, 1);
-    assert_eq!(registry.len(), 1);
-}
-
-#[test]
 fn catalog_identity_is_read_only_while_mutable_fields_have_setters() {
     let mut resource = resource("session-1");
     resource.set_observed_name(Some("Renamed".into()));
@@ -251,7 +170,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
             "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\nSECRET\n</skill>{suffix}"
         );
         let raw = serde_json::json!({"role":"user", "content":text});
-        let message = crate::pi::protocol::normalize_message(raw.clone());
+        let message = octarium_pi::protocol::normalize_message(raw.clone());
         resource.cache_first_message(&message);
         assert_eq!(
             resource.summary().display_name_or("empty"),
@@ -263,7 +182,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
         );
         assert_eq!(message.raw, raw);
         assert_eq!(
-            crate::domain::session::catalog::first_user_text(&message).as_deref(),
+            octarium_domain::session::catalog::first_user_text(&message).as_deref(),
             Some(text.as_str())
         );
     }

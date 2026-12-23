@@ -19,7 +19,7 @@ use octarium_wire::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
     time::Instant,
 };
 
@@ -38,10 +38,10 @@ impl Control {
     ) -> Result<T, WireBackendError> {
         let (reply, receipt) = oneshot::channel();
         self.0.try_send(make(reply)).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => {
+            TrySendError::Full(_) => {
                 WireBackendError::new(WireErrorCode::Busy, "secure listener is busy")
             }
-            mpsc::error::TrySendError::Closed(_) => unavailable(),
+            TrySendError::Closed(_) => unavailable(),
         })?;
         // Business dispatch runs on the daemon blocking executor. The accept
         // loop owns the actual socket and responds only after applying a change.

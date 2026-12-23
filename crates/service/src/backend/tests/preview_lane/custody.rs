@@ -8,18 +8,23 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_agent_protocol::{
     AgentResponse, AvailableModel, ResponsePayload, SessionIntent, SessionOperation,
     SessionSelection, ThinkingLevel,
 };
-use octarium_api::SessionKey;
-use octarium_domain::session::{
-    conversation::TimelineItem,
-    projection::{StreamingBlock, StreamingMessage},
+use octarium_api::{Command, Query, RequestPoll, SessionKey};
+use octarium_domain::{
+    self as domain,
+    session::{
+        conversation::TimelineItem,
+        projection::{StreamingBlock, StreamingMessage},
+    },
 };
+use octarium_logging::{Logger, LoggingGuard, LoggingOptions};
+use serde_json::Value;
 
 use super::*;
 
@@ -28,12 +33,7 @@ mod rpc_suffix;
 const START_COUNT: usize = 130;
 const PREVIEW_COUNT_LIMIT: usize = 128;
 
-fn start_envelope(
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    index: usize,
-    body: String,
-) -> AgentEnvelope {
+fn start_envelope(key: &SessionKey, generation: u64, index: usize, body: String) -> AgentEnvelope {
     let mut start = message(&body);
     start.producer_message_id = Some(format!("producer-{index}"));
     preview_envelope(
@@ -43,12 +43,7 @@ fn start_envelope(
     )
 }
 
-fn push_starts(
-    h: &mut Harness,
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    bodies: &[String],
-) {
+fn push_starts(h: &mut Harness, key: &SessionKey, generation: u64, bodies: &[String]) {
     let mut trace = h.trace.lock().unwrap();
     for (index, body) in bodies.iter().enumerate() {
         trace
@@ -57,7 +52,7 @@ fn push_starts(
     }
 }
 
-fn push_settled(h: &mut Harness, key: &octarium_api::SessionKey, generation: u64) {
+fn push_settled(h: &mut Harness, key: &SessionKey, generation: u64) {
     h.trace
         .lock()
         .unwrap()
@@ -69,7 +64,7 @@ fn push_settled(h: &mut Harness, key: &octarium_api::SessionKey, generation: u64
         ));
 }
 
-fn preview_count(h: &Harness, key: &octarium_api::SessionKey) -> usize {
+fn preview_count(h: &Harness, key: &SessionKey) -> usize {
     let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
     conversation.streaming.iter().count() + conversation.suspended_streams.len()
 }
@@ -78,10 +73,10 @@ fn preview_count(h: &Harness, key: &octarium_api::SessionKey) -> usize {
 /// sufficed previews retain the original envelope in the service FIFO. Ordinary
 /// timeline messages are included because a completed or history-owned body is
 /// also a real holder.
-fn text_owners(h: &Harness, key: &octarium_api::SessionKey) -> HashMap<String, usize> {
+fn text_owners(h: &Harness, key: &SessionKey) -> HashMap<String, usize> {
     fn count_message(
         owners: &mut HashMap<String, usize>,
-        message: &octarium_domain::session::message::NormalizedMessage,
+        message: &domain::session::message::NormalizedMessage,
     ) {
         for block in &message.blocks {
             if let ContentBlock::Text(text) = block {
@@ -115,7 +110,7 @@ fn text_owners(h: &Harness, key: &octarium_api::SessionKey) -> HashMap<String, u
         if event.session_id != key.session {
             continue;
         }
-        if let crate::runtime::RuntimeEventKind::Session(SessionEvent::MessageStart { message }) =
+        if let crate::runtime::AgentEvent::Session(SessionEvent::MessageStart { message }) =
             &event.kind
         {
             count_message(&mut owners, message);
@@ -144,8 +139,8 @@ fn assert_each_body_owned_once(bodies: &[String], owners: &HashMap<String, usize
 /// Visits every production-held message, including original queued envelopes.
 fn visit_messages<'a>(
     h: &'a Harness,
-    key: &octarium_api::SessionKey,
-    mut visit: impl FnMut(&'a octarium_domain::session::message::NormalizedMessage),
+    key: &SessionKey,
+    mut visit: impl FnMut(&'a domain::session::message::NormalizedMessage),
 ) {
     let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
     for draft in conversation
@@ -166,7 +161,7 @@ fn visit_messages<'a>(
         if event.session_id != key.session {
             continue;
         }
-        if let crate::runtime::RuntimeEventKind::Session(SessionEvent::MessageStart { message }) =
+        if let crate::runtime::AgentEvent::Session(SessionEvent::MessageStart { message }) =
             &event.kind
         {
             visit(message);
@@ -174,7 +169,7 @@ fn visit_messages<'a>(
     }
 }
 
-fn assert_no_canonical_source_identity(h: &Harness, key: &octarium_api::SessionKey) {
+fn assert_no_canonical_source_identity(h: &Harness, key: &SessionKey) {
     let mut inspected = 0;
     visit_messages(h, key, |message| {
         inspected += 1;
@@ -186,7 +181,7 @@ fn assert_no_canonical_source_identity(h: &Harness, key: &octarium_api::SessionK
     assert!(inspected > 0, "expected production-held preview messages");
 }
 
-fn assert_no_artificial_history(h: &Harness, key: &octarium_api::SessionKey) {
+fn assert_no_artificial_history(h: &Harness, key: &SessionKey) {
     let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
     assert!(
         conversation.history_entries.is_empty(),
@@ -209,10 +204,7 @@ struct DraftFingerprint {
     text: Option<String>,
 }
 
-fn oldest_draft<'a>(
-    h: &'a Harness,
-    key: &octarium_api::SessionKey,
-) -> Option<&'a StreamingMessage> {
+fn oldest_draft<'a>(h: &'a Harness, key: &SessionKey) -> Option<&'a StreamingMessage> {
     let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
     conversation
         .suspended_streams
@@ -264,7 +256,7 @@ fn retained_starts(h: &Harness) -> Vec<RetainedStart> {
         .runtime
         .test_retained_events()
         .map(|event| {
-            let crate::runtime::RuntimeEventKind::Session(SessionEvent::MessageStart { message }) =
+            let crate::runtime::AgentEvent::Session(SessionEvent::MessageStart { message }) =
                 &event.kind
             else {
                 panic!("unexpected retained event for {}", event.session_id.0);
@@ -473,7 +465,7 @@ fn exercise_fifo_suffix_source(rotate: bool) -> (Vec<ProjectionPreview>, Vec<Ret
             .get_mut(&head.session)
             .unwrap()
             .route_runtime_event(released),
-        crate::sessions::resource::RoutedEvent::Applied
+        octarium_sessions::resource::RoutedEvent::Applied
     );
 
     h.drain_runtime();
@@ -649,11 +641,11 @@ fn count_pressure_control_keeps_every_original_body_owned_once() {
         START_COUNT - PREVIEW_COUNT_LIMIT,
         "extra pumps make no queue progress while the same head is blocked"
     );
-    let query = h.backend.query(octarium_api::Query::Registry).unwrap();
+    let query = h.backend.query(Query::Registry).unwrap();
     h.worker.inner.run_once();
     assert!(matches!(
         query.try_poll().unwrap(),
-        octarium_api::RequestPoll::Ready(Ok(_))
+        RequestPoll::Ready(Ok(_))
     ));
 }
 
@@ -733,7 +725,7 @@ fn same_source_release_takes_the_blocked_original_start_once() {
             .get_mut(&key.session)
             .unwrap()
             .route_runtime_event(released),
-        crate::sessions::resource::RoutedEvent::Applied
+        octarium_sessions::resource::RoutedEvent::Applied
     );
 
     h.drain_runtime();
@@ -763,7 +755,7 @@ fn source_change_or_close_never_reinterprets_the_blocked_original() {
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .adopt_native_session_id(octarium_domain::SessionId::new("source-a"));
+        .adopt_native_session_id(domain::SessionId::new("source-a"));
     push_starts(&mut h, &key, generation, &bodies);
     h.drain_runtime();
     assert_eq!(h.worker.pending_preview_count(&key.session), 1);
@@ -773,7 +765,7 @@ fn source_change_or_close_never_reinterprets_the_blocked_original() {
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .adopt_native_session_id(octarium_domain::SessionId::new("source-b"));
+        .adopt_native_session_id(domain::SessionId::new("source-b"));
     h.drain_runtime();
     assert_eq!(h.worker.pending_preview_count(&key.session), 1);
     assert_eq!(preview_count(&h, &key), PREVIEW_COUNT_LIMIT);
@@ -784,7 +776,7 @@ fn source_change_or_close_never_reinterprets_the_blocked_original() {
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .adopt_native_session_id(octarium_domain::SessionId::new("source-a"));
+        .adopt_native_session_id(domain::SessionId::new("source-a"));
     h.drain_runtime();
     assert_eq!(h.worker.pending_preview_count(&key.session), 1);
     assert_eq!(preview_count(&h, &key), PREVIEW_COUNT_LIMIT);
@@ -793,22 +785,22 @@ fn source_change_or_close_never_reinterprets_the_blocked_original() {
     assert_no_canonical_source_identity(&h, &key);
 
     let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
-    let request = resource.request_close(std::time::Instant::now());
+    let request = resource.request_close(Instant::now());
     let _ = request;
     if matches!(
         resource.close_phase(),
-        octarium_domain::session::presentation::ClosePhase::Decision { .. }
+        domain::session::presentation::ClosePhase::Decision { .. }
     ) {
-        let _ = resource.confirm_stop_and_close(std::time::Instant::now());
+        let _ = resource.confirm_stop_and_close(Instant::now());
     }
-    if let octarium_domain::session::presentation::ClosePhase::Stopping { generation, .. } =
+    if let domain::session::presentation::ClosePhase::Stopping { generation, .. } =
         resource.close_phase()
     {
         let _ = resource.note_stopped(generation);
     }
     assert!(matches!(
         resource.close_phase(),
-        octarium_domain::session::presentation::ClosePhase::Closed
+        domain::session::presentation::ClosePhase::Closed
     ));
 
     h.drain_runtime();
@@ -870,7 +862,7 @@ fn real_pump_warns_once_and_resumes_once_without_logging_payload() {
             .get_mut(&key.session)
             .unwrap()
             .route_runtime_event(released),
-        crate::sessions::resource::RoutedEvent::Applied
+        octarium_sessions::resource::RoutedEvent::Applied
     );
     h.drain_runtime();
     assert_eq!(h.worker.pending_preview_count(&key.session), 0);
@@ -1032,15 +1024,10 @@ fn real_pump_source_change_warns_once_without_a_false_resume() {
     );
 }
 
-fn preview_logger() -> (
-    tempfile::TempDir,
-    octarium_logging::LoggingGuard,
-    octarium_logging::Logger,
-    PathBuf,
-) {
+fn preview_logger() -> (tempfile::TempDir, LoggingGuard, Logger, PathBuf) {
     let logs = tempdir().unwrap();
     let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -1053,7 +1040,7 @@ fn preview_logger() -> (
     (logs, guard, logger, directory)
 }
 
-fn read_log_records(directory: &std::path::Path) -> (String, Vec<serde_json::Value>) {
+fn read_log_records(directory: &std::path::Path) -> (String, Vec<Value>) {
     let mut data = String::new();
     let mut records = Vec::new();
     for entry in fs::read_dir(directory).unwrap().flatten() {
@@ -1067,7 +1054,7 @@ fn read_log_records(directory: &std::path::Path) -> (String, Vec<serde_json::Val
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -1075,14 +1062,14 @@ fn read_log_records(directory: &std::path::Path) -> (String, Vec<serde_json::Val
     (data, records)
 }
 
-fn event_records<'a>(records: &'a [serde_json::Value], event: &str) -> Vec<&'a serde_json::Value> {
+fn event_records<'a>(records: &'a [Value], event: &str) -> Vec<&'a Value> {
     records
         .iter()
         .filter(|record| record["event"] == event)
         .collect()
 }
 
-fn assert_admission_fields(record: &serde_json::Value, expected: &[&str]) {
+fn assert_admission_fields(record: &Value, expected: &[&str]) {
     let fields = record["fields"].as_object().unwrap();
     let mut names: Vec<&str> = fields.keys().map(String::as_str).collect();
     names.sort_unstable();
@@ -1106,21 +1093,18 @@ fn real_release_acknowledges_stop_while_the_fifo_head_is_blocked() {
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let release = h
         .backend
-        .command(octarium_api::Command::ReleaseSession {
+        .command(Command::ReleaseSession {
             lease: lease.clone(),
         })
         .unwrap();
     h.worker.inner.run_once();
-    assert!(matches!(
-        release.try_poll().unwrap(),
-        octarium_api::RequestPoll::Pending
-    ));
+    assert!(matches!(release.try_poll().unwrap(), RequestPoll::Pending));
 
     h.run_jobs();
     h.worker.pump();
     assert!(matches!(
         release.try_poll().unwrap(),
-        octarium_api::RequestPoll::Ready(Ok(_))
+        RequestPoll::Ready(Ok(_))
     ));
     assert_eq!(
         h.worker

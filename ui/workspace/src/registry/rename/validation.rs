@@ -1,4 +1,5 @@
 //! Display-name rules shared by project and workspace rename.
+use std::fmt::{Display, Formatter};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameError {
     Invalid,
@@ -6,8 +7,8 @@ pub enum NameError {
     Unavailable,
 }
 
-impl std::fmt::Display for NameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for NameError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Invalid => "Use a trimmed name of 1–256 bytes without control characters",
             Self::Duplicate => "A workspace in this project already has that name",

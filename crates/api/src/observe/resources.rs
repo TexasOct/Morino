@@ -9,7 +9,7 @@ use octarium_domain::workspace::WorkspaceFileId;
 use super::{GitScope, ObservationError, validate_relative_file};
 use crate::{
     files::DirectoryEntry,
-    git::{GitRepository, GitStatus, GitTool, GitUnusable},
+    git::{GitPath, GitRepository, GitStatus, GitTool, GitUnusable},
     identity::{FileKey, WorkspaceKey},
 };
 
@@ -210,7 +210,7 @@ impl GitOverview {
             .workspace_root
             .strip_prefix(&repository.worktree_root)
             .map_err(|_| ObservationError::InvalidPayload)?;
-        let inside = |path: &crate::git::GitPath| {
+        let inside = |path: &GitPath| {
             let mut parts = path.as_bytes().split(|&byte| byte == b'/');
             prefix
                 .components()

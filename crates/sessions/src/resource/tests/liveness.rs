@@ -5,7 +5,7 @@ fn observation(id: &str, active: bool) -> PiEvent {
         "statusKey":"octarium-session-liveness",
         "statusText":json!({"kind":"octarium.session-liveness","version":1,
             "sessionId":id,"active":active,"subagentsRegistered":true}).to_string()});
-    let DecodedRecord::Event(event) = crate::pi::protocol::decode_record(raw) else {
+    let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(raw) else {
         panic!("expected typed provider observation")
     };
     *event

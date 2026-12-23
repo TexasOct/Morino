@@ -1,35 +1,36 @@
 //! Semantic values shared with the catalog migration without moving wire codecs.
-use octarium_agent_protocol as a;
 
-use crate::protocol as p;
-impl From<p::ModelIdentity> for a::ModelIdentity {
-    fn from(v: p::ModelIdentity) -> Self {
+use octarium_agent_protocol::{self as agent_protocol, SessionSelection};
+
+use crate::protocol::{self, SelectionSnapshot};
+impl From<protocol::ModelIdentity> for agent_protocol::ModelIdentity {
+    fn from(v: protocol::ModelIdentity) -> Self {
         Self {
             provider: v.provider,
             id: v.id,
         }
     }
 }
-impl From<a::ModelIdentity> for p::ModelIdentity {
-    fn from(v: a::ModelIdentity) -> Self {
+impl From<agent_protocol::ModelIdentity> for protocol::ModelIdentity {
+    fn from(v: agent_protocol::ModelIdentity) -> Self {
         Self {
             provider: v.provider,
             id: v.id,
         }
     }
 }
-impl From<p::ThinkingLevel> for a::ThinkingLevel {
-    fn from(v: p::ThinkingLevel) -> Self {
+impl From<protocol::ThinkingLevel> for agent_protocol::ThinkingLevel {
+    fn from(v: protocol::ThinkingLevel) -> Self {
         Self::from(v.as_str())
     }
 }
-impl From<a::ThinkingLevel> for p::ThinkingLevel {
-    fn from(v: a::ThinkingLevel) -> Self {
+impl From<agent_protocol::ThinkingLevel> for protocol::ThinkingLevel {
+    fn from(v: agent_protocol::ThinkingLevel) -> Self {
         Self::from(v.as_str().to_owned())
     }
 }
-impl From<p::AvailableModel> for a::AvailableModel {
-    fn from(v: p::AvailableModel) -> Self {
+impl From<protocol::AvailableModel> for agent_protocol::AvailableModel {
+    fn from(v: protocol::AvailableModel) -> Self {
         Self {
             provider: v.provider,
             id: v.id,
@@ -39,8 +40,8 @@ impl From<p::AvailableModel> for a::AvailableModel {
         }
     }
 }
-impl From<a::AvailableModel> for p::AvailableModel {
-    fn from(v: a::AvailableModel) -> Self {
+impl From<agent_protocol::AvailableModel> for protocol::AvailableModel {
+    fn from(v: agent_protocol::AvailableModel) -> Self {
         Self {
             provider: v.provider,
             id: v.id,
@@ -50,8 +51,8 @@ impl From<a::AvailableModel> for p::AvailableModel {
         }
     }
 }
-impl From<p::SelectionSnapshot> for a::SessionSelection {
-    fn from(v: p::SelectionSnapshot) -> Self {
+impl From<SelectionSnapshot> for SessionSelection {
+    fn from(v: SelectionSnapshot) -> Self {
         Self {
             settings: None,
             session_id: v.session_id,
@@ -64,8 +65,8 @@ impl From<p::SelectionSnapshot> for a::SessionSelection {
         }
     }
 }
-impl From<a::SessionSelection> for p::SelectionSnapshot {
-    fn from(v: a::SessionSelection) -> Self {
+impl From<SessionSelection> for SelectionSnapshot {
+    fn from(v: SessionSelection) -> Self {
         Self {
             session_id: v.session_id,
             model: v.model.map(Into::into),
@@ -77,7 +78,7 @@ impl From<a::SessionSelection> for p::SelectionSnapshot {
         }
     }
 }
-impl From<crate::history::saved::RecordedSelection> for a::RecordedSelection {
+impl From<crate::history::saved::RecordedSelection> for agent_protocol::RecordedSelection {
     fn from(v: crate::history::saved::RecordedSelection) -> Self {
         Self {
             model: v.model.map(Into::into),
@@ -88,8 +89,8 @@ impl From<crate::history::saved::RecordedSelection> for a::RecordedSelection {
         }
     }
 }
-impl From<a::RecordedSelection> for crate::history::saved::RecordedSelection {
-    fn from(v: a::RecordedSelection) -> Self {
+impl From<agent_protocol::RecordedSelection> for crate::history::saved::RecordedSelection {
+    fn from(v: agent_protocol::RecordedSelection) -> Self {
         Self {
             model: v.model.map(Into::into),
             thinking: v.thinking.map(Into::into),

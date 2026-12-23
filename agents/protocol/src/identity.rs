@@ -1,7 +1,11 @@
 //! Who is running, and what opaque handle names a session inside that agent.
 
-use std::{fmt, path::PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
+use octarium_domain::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// Stable selector for one agent implementation.
@@ -62,13 +66,13 @@ pub type Generation = u64;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct NativeSessionIdentity {
-    pub session_id: octarium_domain::SessionId,
+    pub session_id: SessionId,
     pub locator: NativeSessionRef,
     pub authority: Option<PathBuf>,
 }
 
 impl NativeSessionIdentity {
-    pub fn new(session_id: octarium_domain::SessionId, locator: NativeSessionRef) -> Self {
+    pub fn new(session_id: SessionId, locator: NativeSessionRef) -> Self {
         Self {
             session_id,
             locator,
@@ -107,7 +111,7 @@ impl NativeSessionRef {
         }
     }
 
-    pub fn as_file(&self) -> Option<&std::path::Path> {
+    pub fn as_file(&self) -> Option<&Path> {
         match self {
             Self::File { path } => Some(path),
             Self::Opaque { .. } => None,

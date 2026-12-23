@@ -1,6 +1,7 @@
 //! Retains a single explicit focus intent above the mounted terminal hosts.
 use nsh_core::prelude::*;
 use octarium_ui_kit::occlusion::PopupExit;
+use octarium_ui_surface::frame::{Task, TaskCx, TaskPoll};
 
 use super::{Capture, Handoff, Instant, popup_status};
 
@@ -198,7 +199,7 @@ impl<C, S, V> FocusTask<C, S, V> {
     }
 }
 
-impl<C, S, V> octarium_ui_surface::frame::Task for FocusTask<C, S, V>
+impl<C, S, V> Task for FocusTask<C, S, V>
 where
     C: Fn(&Capture) -> bool + 'static,
     S: Fn(&Capture) -> Option<bool> + 'static,
@@ -206,12 +207,7 @@ where
 {
     type Output = FocusProgress;
 
-    fn poll(
-        &self,
-        cx: &octarium_ui_surface::frame::TaskCx<'_>,
-    ) -> octarium_ui_surface::frame::TaskPoll<Self::Output> {
-        use octarium_ui_surface::frame::TaskPoll;
-
+    fn poll(&self, cx: &TaskCx<'_>) -> TaskPoll<Self::Output> {
         if cx.is_cancelled() {
             self.focus.cancel();
             return TaskPoll::Cancelled;

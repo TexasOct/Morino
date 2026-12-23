@@ -1,5 +1,13 @@
-use octarium_api as api;
-use octarium_domain::session::PromptImage;
+use octarium_api::{
+    BackendId, MAX_ENTRY_ID_UTF16, RequestId, ServiceId, SessionKey, SessionReadState,
+    WorkspaceKey,
+    commands::{
+        PromptMode, QueuePayload, SessionSettingsFence, SettingsChange, SettingsIntent,
+        ThinkingChoice,
+    },
+    identity::RuntimeLease,
+};
+use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
 use super::*;
 
@@ -13,13 +21,15 @@ fn image() -> PromptImage {
 
 #[test]
 fn queue_control_recovery_owner_is_explicit_and_required() {
-    use api::commands::{QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText};
+    use octarium_api::commands::{
+        QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
+    };
     let lease = test_lease();
-    let operation = api::RequestId {
+    let operation = RequestId {
         service: lease.service.clone(),
         sequence: 11,
     };
-    let request = api::RequestId {
+    let request = RequestId {
         sequence: 12,
         ..operation.clone()
     };
@@ -59,35 +69,33 @@ fn queue_control_recovery_owner_is_explicit_and_required() {
 
 #[test]
 fn queue_payload_keeps_owned_image_bytes() {
-    let payload = api::commands::QueuePayload {
+    let payload = QueuePayload {
         text: "hello".into(),
         images: vec![image()],
-        mode: api::commands::PromptMode::Steer,
+        mode: PromptMode::Steer,
     };
     let wire = WireQueuePayload::from(&payload);
-    let restored: api::commands::QueuePayload = wire.into();
+    let restored: QueuePayload = wire.into();
     assert_eq!(restored.images[0].data.as_ref(), "AAAA");
-    assert_eq!(restored.mode, api::commands::PromptMode::Steer);
+    assert_eq!(restored.mode, PromptMode::Steer);
 }
 
 #[test]
 fn settings_fenced_roundtrips_lease_and_change() {
-    let intent = api::commands::SettingsIntent::Fenced {
-        fence: api::commands::SessionSettingsFence::new(test_lease(), 7),
-        change: api::commands::SettingsChange::Thinking(api::commands::ThinkingChoice(
-            "high".into(),
-        )),
+    let intent = SettingsIntent::Fenced {
+        fence: SessionSettingsFence::new(test_lease(), 7),
+        change: SettingsChange::Thinking(ThinkingChoice("high".into())),
     };
     let wire = WireSettingsIntent::try_from(&intent).unwrap();
     let json = serde_json::to_value(&wire).unwrap();
     assert_eq!(json["Fenced"]["fence"]["revision"], 7);
-    let restored: api::commands::SettingsIntent = wire.try_into().unwrap();
+    let restored: SettingsIntent = wire.try_into().unwrap();
     assert_eq!(restored, intent);
 }
 
 #[test]
 fn settings_draft_agent_preserves_owner_fence() {
-    let intent = api::commands::SettingsIntent::SwitchDraftAgent {
+    let intent = SettingsIntent::SwitchDraftAgent {
         incarnation: 3,
         membership_epoch: 9,
         agent: "codex".into(),
@@ -95,36 +103,33 @@ fn settings_draft_agent_preserves_owner_fence() {
     let wire = WireSettingsIntent::try_from(&intent).unwrap();
     let bytes = serde_json::to_vec(&wire).unwrap();
     let decoded = serde_json::from_slice::<WireSettingsIntent>(&bytes).unwrap();
-    assert_eq!(
-        api::commands::SettingsIntent::try_from(decoded).unwrap(),
-        intent
-    );
+    assert_eq!(SettingsIntent::try_from(decoded).unwrap(), intent);
 }
 
-fn test_lease() -> api::identity::RuntimeLease {
-    api::identity::RuntimeLease {
-        service: api::ServiceId {
-            backend: api::BackendId::parse("local").unwrap(),
+fn test_lease() -> RuntimeLease {
+    RuntimeLease {
+        service: ServiceId {
+            backend: BackendId::parse("local").unwrap(),
             epoch: 1,
         },
-        session: api::SessionKey {
-            workspace: api::WorkspaceKey {
-                backend: api::BackendId::parse("local").unwrap(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+        session: SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
             },
-            session: octarium_domain::SessionId::new("session-1"),
+            session: SessionId::new("session-1"),
         },
         generation: 3,
     }
 }
 
 fn read_key() -> WireMessageKey {
-    let session = api::SessionKey {
-        workspace: api::WorkspaceKey {
-            backend: api::BackendId::parse("local").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+    let session = SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
         },
-        session: octarium_domain::SessionId::new("read-session"),
+        session: SessionId::new("read-session"),
     };
     WireMessageKey {
         session: WireSessionKey::from(&session),
@@ -155,13 +160,13 @@ fn typed_read_state_roundtrips_and_rejects_empty_identity() {
     zero_epoch.source_epoch = 0;
     assert!(zero_epoch.to_api().is_err());
     let mut overlong = key;
-    overlong.entry_id = "é".repeat(api::MAX_ENTRY_ID_UTF16 + 1);
+    overlong.entry_id = "é".repeat(MAX_ENTRY_ID_UTF16 + 1);
     assert!(overlong.to_api().is_err());
     let mut boundary = read_key();
-    boundary.entry_id = "é".repeat(api::MAX_ENTRY_ID_UTF16);
+    boundary.entry_id = "é".repeat(MAX_ENTRY_ID_UTF16);
     assert_eq!(
         boundary.to_api().unwrap().entry_id.encode_utf16().count(),
-        api::MAX_ENTRY_ID_UTF16
+        MAX_ENTRY_ID_UTF16
     );
     let mut composite = read_key();
     composite.entry_id = format!(
@@ -187,7 +192,7 @@ fn typed_read_state_roundtrips_and_rejects_empty_identity() {
         let decoded: WireSessionReadState =
             serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         assert_eq!(decoded, state);
-        let api_state: api::SessionReadState = decoded.try_into().unwrap();
+        let api_state: SessionReadState = decoded.try_into().unwrap();
         assert_eq!(WireSessionReadState::from(&api_state), state);
     }
 }

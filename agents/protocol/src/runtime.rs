@@ -26,14 +26,15 @@
 //! implementation. A different process lifetime requires its own explicit
 //! contract; it is not inferred from another tool's transport format.
 
-use std::{sync::Arc, time::Duration};
+use std::{any::Any, sync::Arc, time::Duration};
 
-use octarium_domain::SessionId;
+use octarium_domain::{SessionId, session::permission::PermissionConsumer};
 use octarium_logging::{LogContext, Logger};
 
 use crate::{
-    AgentEnvelope, AgentLaunchRequest, AgentStartError, AgentStopOutcome, Generation, Receipt,
-    SessionIntent, custody::QueueCustody, error::AgentCommandError, subagents::SubagentObserver,
+    AgentEnvelope, AgentKey, AgentLaunchRequest, AgentStartError, AgentStopOutcome, ExtensionReply,
+    Generation, NativeSessionIdentity, Receipt, SessionIntent, SessionRecoverySupport,
+    custody::QueueCustody, error::AgentCommandError, subagents::SubagentObserver,
 };
 
 /// Non-blocking wake attached to the event sink.
@@ -45,7 +46,7 @@ pub type AgentWake = Arc<dyn Fn() + Send + Sync>;
 /// Preparation must not install session state; the host installs it later.
 #[derive(Clone, Default)]
 pub struct StartPreparation {
-    pub permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    pub permission_consumer: PermissionConsumer,
     pub event_ready_wake: Option<AgentWake>,
     pub logger: Option<Logger>,
     pub identity: Option<LogContext>,
@@ -53,17 +54,13 @@ pub struct StartPreparation {
 
 /// A connection prepared without the owning host lock, awaiting installation.
 pub struct PreparedStart {
-    key: crate::AgentKey,
+    key: AgentKey,
     session: SessionId,
-    payload: Box<dyn std::any::Any + Send>,
+    payload: Box<dyn Any + Send>,
 }
 
 impl PreparedStart {
-    pub fn new(
-        key: crate::AgentKey,
-        session: SessionId,
-        payload: Box<dyn std::any::Any + Send>,
-    ) -> Self {
+    pub fn new(key: AgentKey, session: SessionId, payload: Box<dyn Any + Send>) -> Self {
         Self {
             key,
             session,
@@ -71,7 +68,7 @@ impl PreparedStart {
         }
     }
 
-    pub fn key(&self) -> &crate::AgentKey {
+    pub fn key(&self) -> &AgentKey {
         &self.key
     }
 
@@ -79,7 +76,7 @@ impl PreparedStart {
         &self.session
     }
 
-    pub fn into_payload(self) -> Box<dyn std::any::Any + Send> {
+    pub fn into_payload(self) -> Box<dyn Any + Send> {
         self.payload
     }
 }
@@ -113,12 +110,12 @@ impl AgentStatus {
 #[non_exhaustive]
 pub struct AgentStartResult {
     pub generation: Generation,
-    pub native: crate::NativeSessionIdentity,
-    pub negotiated_recovery: Option<crate::SessionRecoverySupport>,
+    pub native: NativeSessionIdentity,
+    pub negotiated_recovery: Option<SessionRecoverySupport>,
 }
 
 impl AgentStartResult {
-    pub fn new(generation: Generation, native: crate::NativeSessionIdentity) -> Self {
+    pub fn new(generation: Generation, native: NativeSessionIdentity) -> Self {
         Self {
             generation,
             native,
@@ -126,7 +123,7 @@ impl AgentStartResult {
         }
     }
 
-    pub fn with_negotiated_recovery(mut self, support: crate::SessionRecoverySupport) -> Self {
+    pub fn with_negotiated_recovery(mut self, support: SessionRecoverySupport) -> Self {
         self.negotiated_recovery = Some(support);
         self
     }
@@ -357,11 +354,7 @@ pub trait AgentRuntimeHost: Send {
 
     /// Explicit responding client interest. Absence must fail closed; dropping
     /// the last guard cancels old requests rather than reviving them on reconnect.
-    fn set_permission_consumer(
-        &mut self,
-        _consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
-    }
+    fn set_permission_consumer(&mut self, _consumer: PermissionConsumer) {}
 
     fn status(&self, session: &SessionId) -> AgentStatus;
 
@@ -401,7 +394,7 @@ pub trait AgentRuntimeHost: Send {
         &self,
         _request: &AgentLaunchRequest,
         _preparation: StartPreparation,
-    ) -> Option<Result<Box<dyn std::any::Any + Send>, AgentStartError>> {
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
         None
     }
 
@@ -429,7 +422,7 @@ pub trait AgentRuntimeHost: Send {
     fn extension_response_typed(
         &mut self,
         session: &SessionId,
-        reply: crate::ExtensionReply,
+        reply: ExtensionReply,
     ) -> Result<(), AgentCommandError>;
 
     /// Blocking, bounded shutdown. Callers run this off the UI thread. The

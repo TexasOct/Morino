@@ -1,11 +1,13 @@
 //! Correlated request and reply handling on one authenticated control connection.
 use std::{
+    fmt::{Display, Formatter},
     sync::{Arc, mpsc},
+    task::{Context, Poll, Waker},
     thread,
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
+use octarium_api::{BackendError, ErrorCode, WorkspaceKey, requests::RequestCounter};
 use octarium_protocol::{
     ErrorBody, OperationName, OperationRequest, OperationResult, Outcome, RequestId, ServerIdentity,
 };
@@ -17,6 +19,7 @@ use octarium_wire::{
         WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
     },
 };
+use serde_json::Value;
 
 use crate::ipc::{
     control_lane::ControlLane,
@@ -27,7 +30,7 @@ use crate::ipc::{
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
 
-fn outcome_arguments(sequence: u64) -> Result<serde_json::Value, RequestError> {
+fn outcome_arguments(sequence: u64) -> Result<Value, RequestError> {
     Ok(serde_json::to_value(WireRequestOutcomeRequest {
         schema: WIRE_SCHEMA_VERSION,
         sequence,
@@ -45,8 +48,8 @@ pub enum RequestError {
     Closed(String),
 }
 
-impl std::fmt::Display for RequestError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RequestError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Write(WriteError::Transport(error)) => {
                 write!(formatter, "the daemon lane failed: {error}")
@@ -99,8 +102,7 @@ pub struct Requests {
     request_counter: RequestCounter,
 }
 
-pub type WorkspaceRequestLookup =
-    Arc<dyn Fn(&octarium_api::WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync>;
+pub type WorkspaceRequestLookup = Arc<dyn Fn(&WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync>;
 
 /// Neutral lookup service providing the active request lane for a workspace.
 #[derive(Clone)]
@@ -108,12 +110,12 @@ pub struct WorkspaceRequestLane(pub WorkspaceRequestLookup);
 
 impl WorkspaceRequestLane {
     pub fn new(
-        lookup: impl Fn(&octarium_api::WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync + 'static,
+        lookup: impl Fn(&WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync + 'static,
     ) -> Self {
         Self(Arc::new(lookup))
     }
 
-    pub fn get(&self, workspace: &octarium_api::WorkspaceKey) -> Option<Arc<Requests>> {
+    pub fn get(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
         (self.0)(workspace)
     }
 }
@@ -158,7 +160,7 @@ impl Requests {
     pub fn call<T: serde::de::DeserializeOwned>(
         &self,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<T, RequestError> {
         let sequence = self.reserve_request()?.sequence;
         self.start_call_at(sequence, operation, arguments, None)?
@@ -168,7 +170,7 @@ impl Requests {
     pub async fn call_async<T: serde::de::DeserializeOwned>(
         &self,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<T, RequestError> {
         let sequence = self.reserve_request()?.sequence;
         let receipt = self.start_call_at(sequence, operation, arguments, None)?;
@@ -219,7 +221,7 @@ impl Requests {
         &self,
         sequence: u64,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
         notify: Option<thread::Thread>,
     ) -> Result<Receipt, RequestError> {
         self.start_call(sequence, operation, arguments, notify, false)
@@ -230,7 +232,7 @@ impl Requests {
         &self,
         sequence: u64,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<Receipt, RequestError> {
         self.start_call(sequence, operation, arguments, None, true)
     }
@@ -239,7 +241,7 @@ impl Requests {
         &self,
         sequence: u64,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
         notify: Option<thread::Thread>,
         fragmented: bool,
     ) -> Result<Receipt, RequestError> {
@@ -279,7 +281,7 @@ impl Requests {
         Ok(receipt)
     }
 
-    fn checked_body(&self, result: OperationResult) -> Result<serde_json::Value, RequestError> {
+    fn checked_body(&self, result: OperationResult) -> Result<Value, RequestError> {
         let result = completed_body(result);
         if let Err(RequestError::Operation(error)) = &result
             && error.code == ErrorCode::StaleService
@@ -301,11 +303,7 @@ impl Requests {
     /// Send a request without registering a pending reply. Payloads that do
     /// not fit one control frame use the same adaptive chunking as
     /// [`Self::start_call_at`].
-    pub fn send_without_wait(
-        &self,
-        operation: &str,
-        arguments: serde_json::Value,
-    ) -> Result<(), RequestError> {
+    pub fn send_without_wait(&self, operation: &str, arguments: Value) -> Result<(), RequestError> {
         if let Some(reason) = self.control_lane.closed_reason() {
             return Err(RequestError::Closed(reason));
         }
@@ -361,20 +359,20 @@ impl Receipt {
         }
     }
 
-    pub fn register_waker(&self, waker: &std::task::Waker) {
+    pub fn register_waker(&self, waker: &Waker) {
         self.pending.register_waker(waker);
     }
 
     pub fn poll_result<T: serde::de::DeserializeOwned>(
         &self,
         client: &Requests,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Result<T, RequestError>> {
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<T, RequestError>> {
         self.register_waker(cx.waker());
         match self.try_result(client) {
-            Ok(Some(value)) => std::task::Poll::Ready(Ok(value)),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
+            Ok(Some(value)) => Poll::Ready(Ok(value)),
+            Ok(None) => Poll::Pending,
+            Err(error) => Poll::Ready(Err(error)),
         }
     }
 
@@ -395,7 +393,7 @@ impl Receipt {
     }
 }
 
-fn completed_body(result: OperationResult) -> Result<serde_json::Value, RequestError> {
+fn completed_body(result: OperationResult) -> Result<Value, RequestError> {
     match result.outcome {
         Outcome::Completed { body } => Ok(body),
         Outcome::Failed { error } => Err(RequestError::Operation(operation_error(error))),
@@ -413,7 +411,7 @@ fn completed_body(result: OperationResult) -> Result<serde_json::Value, RequestE
 fn operation_error(error: ErrorBody) -> BackendError {
     let raw = error.code.as_str();
     if raw == "unsupported_operation" {
-        return BackendError::new(octarium_api::ErrorCode::Unsupported, error.message);
+        return BackendError::new(ErrorCode::Unsupported, error.message);
     }
     let (code, detail) = match WireErrorCode::from_name(raw) {
         Some(code) => (code, error.message),

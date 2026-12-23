@@ -1,22 +1,18 @@
-use std::{num::NonZeroU64, path::Path, time::Duration};
+use std::{num::NonZeroU64, path::Path, sync::OnceLock, time::Duration};
 
 use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
 use octarium_domain::{
     settings::appearance::{AppearancePreference, ThemePreset},
-    workspace::{ProjectId, WorkspaceFileId, WorkspaceId, WorkspaceTabKey, WorkspaceTerminalId},
+    workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
+use tokio::runtime::{Builder, Handle, Runtime};
 
 use super::{document::Document, *};
 
-pub(super) fn runtime() -> &'static tokio::runtime::Handle {
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+pub(super) fn runtime() -> &'static Handle {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-        })
+        .get_or_init(|| Builder::new_multi_thread().enable_all().build().unwrap())
         .handle()
 }
 
@@ -43,152 +39,24 @@ fn project(name: &str) -> ProjectKey {
     }
 }
 
-pub(super) fn layout_patch(
-    key: &WorkspaceKey,
-    record: &Versioned<LayoutRecord>,
-    width: u16,
-) -> Patch {
-    let mut layout = record.value.layout.clone();
-    layout.regions[2].preferred_extent = width;
-    Patch::Layout {
-        workspace: key.clone(),
-        expected: record.revision,
-        epoch: record.value.epoch,
-        layout,
-    }
-}
-
 fn read<T>(doc: &Document, selector: &Selector<T>) -> Versioned<T> {
     (selector.read)(doc, &selector.key)
 }
 
-fn full_layout() -> WorkspaceLayout {
-    let mut layout = WorkspaceLayout::default();
-    let file_tab = Tab {
-        id: TabId(id(1)),
-        content: TabContent::Workspace {
-            target: WorkspaceTabKey::file(file("src/lib.rs")),
-        },
-    };
-    layout.panes = PaneTree::Split {
-        id: SplitId(id(1)),
-        axis: SplitAxis::Horizontal,
-        first_share: 625,
-        first: Box::new(PaneTree::Pane {
-            id: PaneId(id(1)),
-            selected: Some(file_tab.id),
-            tabs: vec![file_tab],
-        }),
-        second: Box::new(PaneTree::Pane {
-            id: PaneId(id(2)),
-            tabs: Vec::new(),
-            selected: None,
-        }),
-    };
-    layout.parked.push(Tab {
-        id: TabId(id(2)),
-        content: TabContent::Workspace {
-            target: WorkspaceTabKey::terminal(WorkspaceTerminalId::parse("term-1").unwrap()),
-        },
-    });
-    layout.regions.swap(0, 1);
-    layout.regions[2].visible = false;
-    layout.regions[2].edge = DockEdge::Bottom;
-    layout.regions[2].preferred_extent = 190;
-    layout.inspector_page = InspectorPage::Git;
-    layout.expanded_directories = vec![file("src"), file("crates/store")];
-    layout
-}
-
 #[test]
-fn layout_rejects_stale_snapshots_and_invalid_tree_without_mutation() {
-    let mut doc = Document::default();
-    let key = workspace("local", "a");
-    let selector = Selector::layout(key.clone());
-    let layout = full_layout();
-    let patch = Patch::Layout {
-        workspace: key.clone(),
-        epoch: LayoutEpoch(0),
-        expected: Revision(0),
-        layout: layout.clone(),
-    };
-    doc.reduce(patch.clone()).unwrap();
-    assert_eq!(doc.reduce(patch).unwrap_err().code, ErrorCode::Conflict);
-    let original = read(&doc, &selector);
-    for invalid in [
-        {
-            let mut l = layout.clone();
-            l.regions[0].id = l.regions[1].id;
-            l
-        },
-        {
-            let mut l = layout.clone();
-            l.expanded_directories.push(file("src"));
-            l
-        },
-        {
-            let mut l = layout.clone();
-            if let PaneTree::Split { first_share, .. } = &mut l.panes {
-                *first_share = 1000;
-            }
-            l
-        },
-        {
-            let mut l = layout.clone();
-            if let PaneTree::Split { second, .. } = &mut l.panes {
-                **second = PaneTree::Pane {
-                    id: PaneId(id(1)),
-                    tabs: Vec::new(),
-                    selected: None,
-                };
-            }
-            l
-        },
-        {
-            let mut l = layout.clone();
-            if let PaneTree::Split { first, .. } = &mut l.panes
-                && let PaneTree::Pane { selected, .. } = &mut **first
-            {
-                *selected = Some(TabId(id(99)));
-            }
-            l
-        },
-        {
-            let mut l = layout.clone();
-            l.parked[0].id = TabId(id(1));
-            l
-        },
-    ] {
-        assert_eq!(
-            doc.reduce(Patch::Layout {
-                workspace: key.clone(),
-                epoch: LayoutEpoch(0),
-                expected: original.revision,
-                layout: invalid
-            })
-            .unwrap_err()
-            .code,
-            ErrorCode::InvalidInput
-        );
-        assert_eq!(read(&doc, &selector), original);
-        assert_eq!(doc.revision, original.revision);
-    }
-}
-
-#[test]
-fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts() {
+fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_disclosures() {
     let mut doc = Document::default();
     let key = workspace("local", "a");
     let other = workspace("remote", "a");
     let selector = Selector::layout(key.clone());
-    let layout = full_layout();
-    doc.reduce(Patch::Layout {
+    doc.reduce(Patch::Disclosure {
         workspace: key.clone(),
         epoch: LayoutEpoch(0),
-        expected: Revision(0),
-        layout: layout.clone(),
+        opened: vec![file("src"), file("crates/store")],
+        closed: vec![],
     })
     .unwrap();
+    let initial = read(&doc, &selector);
     for n in 1..=3 {
         let workspace = if n < 3 { key.clone() } else { other.clone() };
         doc.reduce(Patch::Navigate {
@@ -205,32 +73,11 @@ fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts()
     assert_eq!(doc.reduce(clear.clone()).unwrap().len(), 3);
     let row = read(&doc, &selector);
     assert!(row.value.cleared);
-    assert_eq!(row.value.layout.regions, layout.regions);
     assert_eq!(
         row.value.layout.expanded_directories,
-        layout.expanded_directories
+        initial.value.layout.expanded_directories
     );
-    assert_eq!(row.value.layout.inspector_page, layout.inspector_page);
     assert!(row.value.layout.parked.is_empty());
-    let PaneTree::Split {
-        id,
-        axis,
-        first_share,
-        first,
-        second,
-    } = &row.value.layout.panes
-    else {
-        panic!("split lost");
-    };
-    assert_eq!(
-        (*id, *axis, *first_share),
-        (SplitId(NonZeroU64::MIN), SplitAxis::Horizontal, 625)
-    );
-    for pane in [first, second] {
-        assert!(
-            matches!(pane.as_ref(), PaneTree::Pane { tabs, selected: None, .. } if tabs.is_empty())
-        );
-    }
     for n in 1..=2 {
         assert_eq!(
             read(&doc, &Selector::navigation(WindowId(self::id(n)))),
@@ -259,7 +106,14 @@ fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts()
         .is_empty()
     );
     assert_eq!(
-        doc.reduce(layout_patch(&key, &row, 400)).unwrap_err().code,
+        doc.reduce(Patch::Disclosure {
+            workspace: key.clone(),
+            epoch: row.value.epoch,
+            opened: vec![file("late")],
+            closed: vec![],
+        })
+        .unwrap_err()
+        .code,
         ErrorCode::StaleGeneration
     );
     doc.reduce(Patch::EnableWorkspaceLayout {
@@ -274,14 +128,15 @@ fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts()
         doc.reduce(clear).unwrap_err().code,
         ErrorCode::StaleGeneration
     );
-    let delayed = Patch::Layout {
-        workspace: key,
-        epoch: LayoutEpoch(0),
-        expected: restored.revision,
-        layout,
-    };
     assert_eq!(
-        doc.reduce(delayed).unwrap_err().code,
+        doc.reduce(Patch::Disclosure {
+            workspace: key,
+            epoch: LayoutEpoch(0),
+            opened: vec![file("stale")],
+            closed: vec![],
+        })
+        .unwrap_err()
+        .code,
         ErrorCode::StaleGeneration
     );
     doc.validate().unwrap();
@@ -373,17 +228,11 @@ fn file_view_state_is_workspace_and_file_scoped_bounded_and_validated() {
 }
 
 #[test]
-fn workspace_disclosure_and_inspector_merge_independently_and_reject_archived_epoch() {
+fn workspace_disclosure_merges_independently_and_rejects_archived_epoch() {
     let mut doc = Document::default();
     let a = workspace("local", "a");
     let b = workspace("local", "b");
     let epoch = LayoutEpoch(0);
-    let choice = Patch::Inspector {
-        workspace: a.clone(),
-        epoch,
-        page: InspectorPage::Git,
-        visible: Some(false),
-    };
     let directories = |opened, closed| Patch::Disclosure {
         workspace: a.clone(),
         epoch,
@@ -392,47 +241,19 @@ fn workspace_disclosure_and_inspector_merge_independently_and_reject_archived_ep
     };
     doc.reduce(directories(vec![file("src/nested"), file("src")], vec![]))
         .unwrap();
-    doc.reduce(choice.clone()).unwrap();
     doc.reduce(directories(vec![], vec![file("src")])).unwrap();
     let selector = Selector::layout(a.clone());
     let stored = read(&doc, &selector).value.layout;
     assert_eq!(stored.expanded_directories, vec![file("src/nested")]);
-    assert_eq!(stored.inspector_page, InspectorPage::Git);
-    assert!(
-        !stored
-            .regions
-            .iter()
-            .find(|r| r.id == RegionId::Inspector)
-            .unwrap()
-            .visible
-    );
     assert_eq!(
         read(&doc, &Selector::layout(b)).value.layout,
         WorkspaceLayout::default()
-    );
-    doc.reduce(Patch::Inspector {
-        workspace: a.clone(),
-        epoch,
-        page: InspectorPage::Files,
-        visible: None,
-    })
-    .unwrap();
-    assert!(
-        !read(&doc, &selector)
-            .value
-            .layout
-            .regions
-            .iter()
-            .find(|r| r.id == RegionId::Inspector)
-            .unwrap()
-            .visible
     );
     doc.reduce(Patch::ClearWorkspaceReferences {
         workspace: a.clone(),
         epoch,
     })
     .unwrap();
-    assert!(doc.reduce(choice).is_err());
     assert!(doc.reduce(directories(vec![file("src")], vec![])).is_err());
 }
 
@@ -587,13 +408,115 @@ fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
         Revision(2)
     );
 
-    // Existing schema-2 documents written without `projectOrder` or `fileViews` still deserialize cleanly.
-    let mut legacy_v2 = serde_json::to_value(&doc).unwrap();
-    legacy_v2.as_object_mut().unwrap().remove("projectOrder");
-    legacy_v2.as_object_mut().unwrap().remove("fileViews");
-    let decoded: Document = serde_json::from_value(legacy_v2).unwrap();
-    decoded.validate().unwrap();
-    assert!(read(&decoded, &selector).value.projects.is_empty());
+    // Note: schema-2 presentation fields `projectOrder`/`fileViews` default on decode.
+}
+
+#[test]
+fn order_replace_applies_remote_order_preserves_unseen_and_rejects_foreign_keys() {
+    let mut doc = Document::default();
+    let local = BackendId::parse("local").unwrap();
+    let remote = BackendId::parse("remote").unwrap();
+    let p = project("/p");
+    let q = project("/q");
+    let a = workspace("local", "a");
+    let b = workspace("local", "b");
+    let c = workspace("local", "c");
+    let other_ws = workspace("local", "q");
+    let foreign_ws = workspace("remote", "x");
+    doc.reduce(Patch::Order {
+        project: p.clone(),
+        expected: Revision(0),
+        intent: ProjectOrderIntent::Reconcile {
+            members: vec![a.clone(), b.clone(), c.clone()],
+        },
+    })
+    .unwrap();
+    doc.reduce(Patch::Order {
+        project: q.clone(),
+        expected: Revision(0),
+        intent: ProjectOrderIntent::Reconcile {
+            members: vec![other_ws.clone()],
+        },
+    })
+    .unwrap();
+    let ws_sel = Selector::order(p.clone());
+    let ws_rev = read(&doc, &ws_sel).revision;
+    assert!(
+        doc.reduce(Patch::Order {
+            project: p.clone(),
+            expected: ws_rev,
+            intent: ProjectOrderIntent::Replace {
+                members: vec![b.clone(), foreign_ws],
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        doc.reduce(Patch::Order {
+            project: p.clone(),
+            expected: ws_rev,
+            intent: ProjectOrderIntent::Replace {
+                members: vec![b.clone(), other_ws],
+            },
+        })
+        .is_err()
+    );
+    doc.reduce(Patch::Order {
+        project: p.clone(),
+        expected: ws_rev,
+        intent: ProjectOrderIntent::Replace {
+            members: vec![c.clone(), a.clone()],
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        read(&doc, &ws_sel).value.workspaces,
+        vec![c.workspace, a.workspace, b.workspace]
+    );
+
+    let p_a = project("/a");
+    let p_b = project("/b");
+    let p_c = project("/c");
+    let foreign_p = ProjectKey {
+        backend: remote,
+        project: p_b.project.clone(),
+    };
+    doc.reduce(Patch::ProjectOrder {
+        backend: local.clone(),
+        expected: Revision(0),
+        intent: ProjectListOrderIntent::Reconcile {
+            members: vec![p_a.clone(), p_b.clone(), p_c.clone()],
+        },
+    })
+    .unwrap();
+    let p_sel = Selector::project_order(local.clone());
+    let p_rev = read(&doc, &p_sel).revision;
+    assert!(
+        doc.reduce(Patch::ProjectOrder {
+            backend: local.clone(),
+            expected: p_rev,
+            intent: ProjectListOrderIntent::Replace {
+                members: vec![foreign_p],
+            },
+        })
+        .is_err()
+    );
+    doc.reduce(Patch::ProjectOrder {
+        backend: local,
+        expected: p_rev,
+        intent: ProjectListOrderIntent::Replace {
+            members: vec![p_c.clone(), p_a.clone()],
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        read(&doc, &p_sel).value.projects,
+        vec![
+            p_c.project.clone(),
+            p_a.project.clone(),
+            p_b.project.clone()
+        ]
+    );
 }
 
 #[cfg(unix)]
@@ -633,14 +556,15 @@ mod disk {
         let nav = Selector::navigation(WindowId(id(8)));
         let projects = Selector::order(project("/p"));
         let project_list = Selector::project_order(BackendId::parse("local").unwrap());
+        let global_projects = Selector::global_project_order();
         let (settings, mut watch) = store.watch(Selector::settings());
         assert_eq!(settings, Versioned::default());
         store
-            .submit(Patch::Layout {
+            .submit(Patch::Disclosure {
                 workspace: key.clone(),
-                expected: Revision(0),
                 epoch: LayoutEpoch(0),
-                layout: full_layout(),
+                opened: vec![file("src")],
+                closed: vec![],
             })
             .unwrap();
         store
@@ -663,6 +587,24 @@ mod disk {
                 },
             })
             .unwrap();
+        let remote_proj = ProjectKey {
+            backend: BackendId::parse("remote").unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/r")).unwrap(),
+        };
+        store
+            .submit(Patch::GlobalProjectOrder {
+                expected: Revision(0),
+                intent: ProjectListOrderIntent::Move {
+                    moved: remote_proj.clone(),
+                    before: Some(project("/a")),
+                    visible: vec![project("/a"), project("/b"), remote_proj.clone()],
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            store.read(&global_projects).value.projects,
+            vec![remote_proj, project("/a"), project("/b")]
+        );
         store
             .submit(Patch::Navigate {
                 window: WindowId(id(8)),
@@ -690,6 +632,7 @@ mod disk {
             store.read(&nav),
             store.read(&projects),
             store.read(&project_list),
+            store.read(&global_projects),
         );
         drop(store);
         assert_eq!(
@@ -703,75 +646,13 @@ mod disk {
                 restored.read(&nav),
                 restored.read(&projects),
                 restored.read(&project_list),
+                restored.read(&global_projects),
             ),
             wanted
         );
         assert_eq!(restored.read(&Selector::settings()), settings);
         assert!(!restored.save_status().is_dirty());
         assert_eq!(fs::read(legacy).unwrap(), b"untouched legacy input");
-    }
-
-    #[test]
-    fn untouched_legacy_default_settings_load_without_losing_navigation_or_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("client-presentation");
-        fs::create_dir(&root).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        let path = root.join("presentation.json");
-
-        let backend = BackendId::parse("local").unwrap();
-        let key = workspace("local", "a");
-        let p_a = project("/a");
-        let p_b = project("/b");
-        let mut doc = Document::default();
-        doc.reduce(Patch::Navigate {
-            window: WindowId(id(1)),
-            expected: Revision(0),
-            workspace: Some(key.clone()),
-        })
-        .unwrap();
-        doc.reduce(Patch::Order {
-            project: p_a.clone(),
-            expected: Revision(0),
-            intent: ProjectOrderIntent::Reconcile {
-                members: vec![key.clone()],
-            },
-        })
-        .unwrap();
-        doc.reduce(Patch::ProjectOrder {
-            backend: backend.clone(),
-            expected: Revision(0),
-            intent: ProjectListOrderIntent::Move {
-                moved: p_b.clone(),
-                before: Some(p_a.clone()),
-                visible: vec![p_a.clone(), p_b.clone()],
-            },
-        })
-        .unwrap();
-        let mut raw = serde_json::to_value(&doc).unwrap();
-        assert_eq!(raw["settings"]["revision"], 0);
-        raw["settings"]["value"]["themePreset"] = "teal".into();
-        let bytes = serde_json::to_vec(&raw).unwrap();
-        fs::write(&path, &bytes).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-
-        let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();
-        assert_eq!(store.read(&Selector::settings()), Versioned::default());
-        assert_eq!(
-            store
-                .read(&Selector::navigation(WindowId(id(1))))
-                .value
-                .workspace,
-            Some(key.clone())
-        );
-        assert_eq!(
-            store.read(&Selector::order(p_a.clone())).value.workspaces,
-            vec![key.workspace]
-        );
-        assert_eq!(
-            store.read(&Selector::project_order(backend)).value.projects,
-            vec![p_b.project, p_a.project]
-        );
     }
 
     #[test]

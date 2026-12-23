@@ -1,12 +1,16 @@
 //! Agent-neutral display facts, with no producer DTO or JSON classification.
+use std::collections::BTreeMap;
+
+use octarium_domain::{
+    ConversationPhase, TimelineItem,
+    session::message::{
+        ContentBlock, MessageNotice, MessageNoticeFact, MessageNoticeKind, NormalizedMessage,
+    },
+};
+use serde_json::Value;
+
 use super::*;
 use crate::{
-    domain::{
-        ConversationPhase, TimelineItem,
-        session::message::{
-            ContentBlock, MessageNotice, MessageNoticeFact, MessageNoticeKind, NormalizedMessage,
-        },
-    },
     input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
 };
@@ -14,13 +18,12 @@ use crate::{
 fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {
     // `WireNormalizedMessage` re-exports the domain message, so the wire shape is
     // exercised by a serde round trip rather than a type conversion.
-    let message = serde_json::from_value::<octarium_domain::session::message::NormalizedMessage>(
-        serde_json::to_value(&message).unwrap(),
-    )
-    .unwrap();
+    let message =
+        serde_json::from_value::<NormalizedMessage>(serde_json::to_value(&message).unwrap())
+            .unwrap();
     let timeline = [TimelineItem::Message(message)];
     let mut presentation = Presentation::default();
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     presentation.update_read(
         TranscriptRead::new(
             &timeline,
@@ -62,7 +65,7 @@ fn notice_rendering_accepts_neutral_metadata_without_any_native_producer_structu
         let mut message = NormalizedMessage::new(
             MessageRole::Custom("other-backend-event".into()),
             vec![ContentBlock::Text(source.into())],
-            serde_json::Value::Null,
+            Value::Null,
         );
         message.notice = Some(MessageNotice {
             kind,
@@ -89,7 +92,7 @@ fn plain_messages_need_no_notice_schema_and_producer_looking_text_is_not_classif
     let plain = NormalizedMessage::new(
         MessageRole::Custom("other-backend-event".into()),
         vec![ContentBlock::Text(source.into())],
-        serde_json::Value::Null,
+        Value::Null,
     );
     assert!(plain.notice.is_none());
     let rows = project(plain);
@@ -101,7 +104,7 @@ fn plain_messages_need_no_notice_schema_and_producer_looking_text_is_not_classif
     let rows = project(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text(markdown.into())],
-        serde_json::Value::Null,
+        Value::Null,
     ));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].presentation, RowPresentation::Assistant);

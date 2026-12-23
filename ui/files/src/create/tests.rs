@@ -1,4 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, WorkspaceKey};
@@ -25,7 +28,7 @@ impl Ticket {
                 PreparationPhase::Capturing
             },
             has_authority: self.ready.get(),
-            ready_until: Some(Instant::now() + std::time::Duration::from_secs(5)),
+            ready_until: Some(Instant::now() + Duration::from_secs(5)),
             error: None,
             execution: None,
         }))

@@ -383,9 +383,6 @@ class InstallerReleaseTests(unittest.TestCase):
             (directory / "SHA256SUMS").write_text(
                 f"{publish_release.sha(archive)}  {archive.name}\n"
             )
-        installer_source = root / "packaging" / "daemon" / "install.sh"
-        installer_source.parent.mkdir(parents=True)
-        installer_source.write_text("#!/bin/sh\necho installer fixture\n")
         output = root / "output"
         output.mkdir()
         env = {
@@ -398,19 +395,16 @@ class InstallerReleaseTests(unittest.TestCase):
                 output, version, identity, commit
             )
 
-        installer = output / "install-daemon.sh"
         self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit.dmg")
         self.assertEqual(
             [p.name for p in archives],
             [f"Morino-{identity}-macos-aarch64.tar.gz", f"Morino-{identity}-linux-x86_64.tar.gz"],
         )
         self.assertEqual(provenance["bundle_id"], "app.morino.client")
-        self.assertTrue(installer.is_file())
-        self.assertIn(installer, files)
-        self.assertNotEqual(installer.stat().st_mode & 0o111, 0)
-        self.assertEqual(installer.read_text(), installer_source.read_text())
+        self.assertFalse((output / "install-daemon.sh").exists())
+        self.assertTrue(all(path.name != "install-daemon.sh" for path in files))
         sums = (output / "SHA256SUMS").read_text()
-        self.assertIn(f"{publish_release.sha(installer)}  install-daemon.sh\n", sums)
+        self.assertNotIn("install-daemon.sh", sums)
         self.assertTrue(
             (output / f"morino-daemon-{identity}-linux-amd64.tar.gz").is_file()
         )

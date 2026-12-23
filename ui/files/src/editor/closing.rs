@@ -5,7 +5,8 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::frame::close::{CloseDecision, CloseJob, CloseProgress};
 
-use super::{Editor, EditorAction};
+use super::{Command, Editor, EditorAction, Execute};
+use crate::browser::FilesScope;
 
 pub fn confirms_close(editor: &Editor, file: &WorkspaceFileId, incarnation: u64) -> bool {
     editor.view().contains_document(file, incarnation)
@@ -87,7 +88,7 @@ impl FileClose {
             // Admitted commands run on this thread and may write this status,
             // so the guard must be released before the decision is submitted.
         }
-        editor.send(super::Command::CloseDecision(self.clone(), action))
+        editor.send(Command::CloseDecision(self.clone(), action))
     }
     pub(super) fn set(&self, status: CloseStatus) {
         *self.0.lock_or_recover() = status;
@@ -95,10 +96,10 @@ impl FileClose {
 }
 
 pub(super) struct TrackedClose {
-    pub file: octarium_domain::workspace::WorkspaceFileId,
+    pub file: WorkspaceFileId,
     pub incarnation: u64,
-    pub scope: crate::browser::FilesScope,
-    pub execute: super::Execute,
+    pub scope: FilesScope,
+    pub execute: Execute,
     pub receipt: FileClose,
     pub decision_submitted: bool,
 }
@@ -106,6 +107,8 @@ pub(super) struct TrackedClose {
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
+
+    use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
     use super::*;
     use crate::editor::{
@@ -216,9 +219,7 @@ mod tests {
             Arc::new(move |operation| match operation {
                 Operation::Save(request) => Ok(Reply::Saved(
                     request.generation,
-                    Err(octarium_domain::files::FileOperationError::WriteFailed(
-                        "disk full".into(),
-                    )),
+                    Err(FileOperationError::WriteFailed("disk full".into())),
                 )),
                 other => normal(other),
             }),
@@ -227,10 +228,7 @@ mod tests {
         )
         .unwrap();
         editor
-            .open(
-                scope,
-                octarium_domain::workspace::WorkspaceFileId::new("failed.rs").unwrap(),
-            )
+            .open(scope, WorkspaceFileId::new("failed.rs").unwrap())
             .unwrap();
         let document =
             wait(&editor, |v| v.documents.first().is_some_and(|d| d.editable)).documents[0].clone();

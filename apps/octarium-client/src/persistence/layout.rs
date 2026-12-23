@@ -15,6 +15,8 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_client_store::base::Directory;
 use octarium_ui_surface::frame::{FrameLayoutDocument, SCHEMA_VERSION};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch::Sender;
 
 const NAMESPACE: &str = "surface-frame";
 const STEM: &str = "layout";
@@ -27,7 +29,7 @@ pub struct LayoutCheckpoint {
     pub layouts: HashMap<String, FrameLayoutDocument>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SurfaceLayoutsDocument {
     schema_version: u32,
@@ -97,7 +99,6 @@ impl SurfaceLayoutStore {
     }
 
     /// Loads every stored workspace layout plus the last active workspace key.
-    /// Accepts both the multi-workspace envelope and a legacy single V2 layout.
     pub fn load_all(
         &self,
     ) -> Result<(Option<String>, HashMap<String, FrameLayoutDocument>), BackendError> {
@@ -119,20 +120,12 @@ impl SurfaceLayoutStore {
             let active = multi.active_workspace.filter(|key| valid.contains_key(key));
             return Ok((active, valid));
         }
-        if let Ok(single) = FrameLayoutDocument::from_json(&raw) {
-            let active = single.workspace_scope.clone();
-            let mut map = HashMap::new();
-            if let Some(id) = single.workspace_scope.clone() {
-                map.insert(id, single);
-            }
-            return Ok((active, map));
-        }
         Ok((None, HashMap::new()))
     }
 
     /// One writer serializes checkpoints off the UI thread. A burst of
     /// changes retains only the latest complete layout map.
-    pub fn writer(&self) -> tokio::sync::watch::Sender<Option<LayoutCheckpoint>> {
+    pub fn writer(&self) -> Sender<Option<LayoutCheckpoint>> {
         let (tx, mut rx) = tokio::sync::watch::channel(None::<LayoutCheckpoint>);
         let store = self.clone();
         crate::async_runtime::spawn(async move {
@@ -166,11 +159,15 @@ impl SurfaceLayoutStore {
         {
             ordered.insert(active.to_owned(), doc.clone());
         }
-        for (key, doc) in layouts {
+        let mut keys: Vec<&String> = layouts.keys().collect();
+        keys.sort();
+        for key in keys {
             if ordered.len() >= MAX_WORKSPACES {
                 break;
             }
-            ordered.entry(key.clone()).or_insert_with(|| doc.clone());
+            ordered
+                .entry(key.clone())
+                .or_insert_with(|| layouts[key].clone());
         }
         let envelope = SurfaceLayoutsDocument {
             schema_version: SCHEMA_VERSION,
@@ -194,24 +191,33 @@ impl SurfaceLayoutStore {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use octarium_ui_surface::frame::{PaneSnapshot, SCHEMA_VERSION, StageSnapshot, TilingSnapshot};
+
     use super::*;
-    use octarium_ui_surface::frame::{PaneSnapshot, SCHEMA_VERSION, TilingSnapshot};
 
     fn doc(scope: &str) -> FrameLayoutDocument {
+        let tiling = TilingSnapshot::Leaf { leaf_id: 0 };
+        let panes = vec![PaneSnapshot {
+            leaf_id: 0,
+            items: vec![],
+            selected: None,
+        }];
         FrameLayoutDocument {
             schema_version: SCHEMA_VERSION,
             workspace_scope: Some(scope.into()),
-            tiling: TilingSnapshot::Leaf { leaf_id: 0 },
-            panes: vec![PaneSnapshot {
-                leaf_id: 0,
-                items: vec![],
-                selected: None,
-            }],
+            tiling: tiling.clone(),
+            panes: panes.clone(),
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![StageSnapshot {
+                stage_id: 0,
+                tiling,
+                panes,
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         }
     }
 
@@ -235,15 +241,6 @@ mod tests {
         assert_eq!(restored.get("w1"), Some(&w1));
         assert_eq!(restored.get("w2"), Some(&w2));
 
-        // Backward-compatible single V2 layout read.
-        store
-            .inner
-            .directory
-            .write(STEM, w1.to_json().as_bytes())
-            .unwrap();
-        assert_eq!(store.load().unwrap(), Some(w1.clone()));
-        assert_eq!(store.load_all().unwrap().1.get("w1"), Some(&w1));
-
         let mut stale = w1;
         stale.schema_version -= 1;
         store
@@ -260,5 +257,26 @@ mod tests {
             .write(STEM, &vec![b' '; MAX_BYTES + 1])
             .unwrap();
         assert!(store.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn save_all_truncates_non_active_keys_deterministically() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = SurfaceLayoutStore::open(temp.path()).unwrap();
+        let mut map = HashMap::new();
+        for i in 0..(MAX_WORKSPACES + 10) {
+            let key = format!("w-{i:03}");
+            map.insert(key.clone(), doc(&key));
+        }
+        store.save_all(Some("w-073"), &map).unwrap();
+        let (active, restored) = store.load_all().unwrap();
+        assert_eq!(active.as_deref(), Some("w-073"));
+        assert_eq!(restored.len(), MAX_WORKSPACES);
+        assert!(restored.contains_key("w-073"));
+        for i in 0..(MAX_WORKSPACES - 1) {
+            let key = format!("w-{i:03}");
+            assert!(restored.contains_key(&key), "missing sorted key {key}");
+        }
+        assert!(!restored.contains_key("w-072"));
     }
 }

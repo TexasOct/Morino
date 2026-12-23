@@ -2,13 +2,17 @@
 
 use std::ffi::OsString;
 
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use serde_json::{Value, json};
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
-use crate::version_at_least;
+use crate::{
+    names::{Cache, CurrentName, Name, Source},
+    restore::{Context, NativeSession},
+    version_at_least,
+};
 
 mod name;
 
@@ -68,11 +72,7 @@ impl TerminalAgentAdapter for Codex {
         }
     }
 
-    fn validate_resume(
-        &self,
-        context: &crate::restore::Context,
-        session: &crate::restore::NativeSession,
-    ) -> Result<(), String> {
+    fn validate_resume(&self, context: &Context, session: &NativeSession) -> Result<(), String> {
         context.transcript(session, |record| {
             (record.get("type")?.as_str()? == "session_meta")
                 .then(|| record.get("payload")?.get("id")?.as_str())
@@ -80,19 +80,19 @@ impl TerminalAgentAdapter for Codex {
         })
     }
 
-    fn observation(&self, event: &str) -> Option<O> {
+    fn observation(&self, event: &str) -> Option<Observation> {
         match event {
-            "UserPromptSubmit" | "PreToolUse" => Some(O::Working),
-            "PermissionRequest" => Some(O::WaitingForPermission {
+            "UserPromptSubmit" | "PreToolUse" => Some(Observation::Working),
+            "PermissionRequest" => Some(Observation::WaitingForPermission {
                 request: String::new(),
             }),
-            "PostToolUse" => Some(O::RequestResolved {
+            "PostToolUse" => Some(Observation::RequestResolved {
                 request: String::new(),
             }),
-            "SessionReady" => Some(O::Idle),
-            "Stop" => Some(O::StopAttempt),
-            "Interrupt" => Some(O::Interrupted),
-            "SessionEnd" => Some(O::SessionEnded),
+            "SessionReady" => Some(Observation::Idle),
+            "Stop" => Some(Observation::StopAttempt),
+            "Interrupt" => Some(Observation::Interrupted),
+            "SessionEnd" => Some(Observation::SessionEnded),
             _ => None,
         }
     }
@@ -101,27 +101,18 @@ impl TerminalAgentAdapter for Codex {
         matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
     }
 
-    fn configured_name_source(&self) -> Option<crate::names::Source> {
+    fn configured_name_source(&self) -> Option<Source> {
         name::source(
             std::env::var_os("MORINO_CODEX_SESSION_INDEX").as_deref(),
             std::env::var_os("MORINO_CODEX_STATE_DB").as_deref(),
         )
     }
 
-    fn current_session_name(
-        &self,
-        source: &crate::names::Source,
-        session: &str,
-    ) -> Option<crate::names::CurrentName> {
+    fn current_session_name(&self, source: &Source, session: &str) -> Option<CurrentName> {
         name::read(source.metadata.as_deref()?, session)
     }
 
-    fn session_name(
-        &self,
-        bytes: &[u8],
-        session: &str,
-        _cache: &mut crate::names::Cache,
-    ) -> crate::names::Name {
+    fn session_name(&self, bytes: &[u8], session: &str, _cache: &mut Cache) -> Name {
         for record in crate::names::records(bytes).rev() {
             if record.get("id").and_then(Value::as_str) == Some(session) {
                 return record

@@ -3,18 +3,29 @@
 //! Retained outcomes are applied in arrival order under the current incarnation; a transition
 //! fences the work it superseded instead of settling it.
 
-use octarium_agent_protocol::ModelCatalog as OfflineSettings;
-use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
+use octarium_agent_protocol::{
+    AgentRuntimeHost, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults,
+    RecordedSelection, SessionSelection,
+};
+use octarium_api::{
+    BackendError, CommandResult, ErrorCode, identity::SessionKey, snapshots::ReadingWindow,
+};
+use octarium_domain::{
+    HistoryApplyMode, HistoryEffect, SessionId,
+    session::{
+        history::{HistoryBatch, SessionEntryKind},
+        presentation::ClosePhase,
+    },
+};
+use octarium_sessions::{SettingsFailureKind, service::EVENT_QUOTA};
 
 use super::{ColdHistory, ColdReadingState, LoadedHistory, Outcome, Pending, session_error};
-use crate::backend::LocalBackendWorker;
-use crate::domain::HistoryApplyMode;
-use crate::domain::HistoryEffect;
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::backend::{
+    LocalBackendWorker,
+    history::{durable_writer::DurableHistoryFingerprint, pages::INDEX_RECORDS},
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn invalidate_opening_transitions(
         &mut self,
         changed: &mut Vec<SessionId>,
@@ -48,10 +59,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .sessions
                 .get(id)
                 .is_some_and(|resource| {
-                    !matches!(
-                        resource.close_phase(),
-                        octarium_domain::session::presentation::ClosePhase::Open
-                    ) || resource.workspace_switch_prepared()
+                    !matches!(resource.close_phase(), ClosePhase::Open)
+                        || resource.workspace_switch_prepared()
                 });
         if !transitioning || opening.transitioned {
             return false;
@@ -94,7 +103,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn receive_opening(&mut self, changed: &mut Vec<SessionId>) {
         self.settle_history_previews();
-        for _ in 0..crate::sessions::service::EVENT_QUOTA {
+        for _ in 0..EVENT_QUOTA {
             let Ok(outcome) = self.state.sessions.opening.rx.try_recv() else {
                 break;
             };
@@ -116,10 +125,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .sessions
                             .get(&key.session)
                             .is_some_and(|resource| {
-                                matches!(
-                                    resource.close_phase(),
-                                    octarium_domain::session::presentation::ClosePhase::Open
-                                ) && !resource.workspace_switch_prepared()
+                                matches!(resource.close_phase(), ClosePhase::Open)
+                                    && !resource.workspace_switch_prepared()
                                     && resource.conversation().history_entries.is_empty()
                                     && resource.conversation().timeline.is_empty()
                             })
@@ -134,10 +141,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .expect("resource");
                         let before_sources = resource.transcript_revision().sources;
                         for entry in &batch.entries {
-                            if let crate::domain::session::history::SessionEntryKind::Message(
-                                message,
-                            ) = &entry.kind
-                            {
+                            if let SessionEntryKind::Message(message) = &entry.kind {
                                 resource.cache_first_message(message);
                             }
                         }
@@ -150,14 +154,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let confirmed =
                             crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 resource.conversation(),
-                                crate::backend::history::pages::INDEX_RECORDS,
+                                INDEX_RECORDS,
                             );
                         let leaf_id = resource.conversation().leaf_id.clone();
                         let after_sources = resource.transcript_revision().sources;
                         if !confirmed.is_empty() {
                             self.state.history.durable_fingerprints.insert(
                                 key.session.clone(),
-                                crate::backend::history::durable_writer::DurableHistoryFingerprint::from_entries(
+                                DurableHistoryFingerprint::from_entries(
                                     leaf_id,
                                     &confirmed,
                                     Some(meta_epoch),
@@ -362,6 +366,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .expect("resource");
                     if let Some(native) = native {
                         resource.adopt_native_session_id(native);
+                        self.state.services.reading.last_refresh = None;
                     }
                     match result {
                         Ok(loaded) => {
@@ -388,12 +393,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         pin,
                                         messages: window.canonical_messages,
                                         selection: selection.clone(),
-                                        window: octarium_api::snapshots::ReadingWindow {
+                                        window: ReadingWindow {
                                             timeline_start: window.omitted_timeline_items as u64,
                                             omitted_entries: window.omitted_entries as u64,
                                         },
                                     };
-                                    let batch = octarium_domain::session::history::HistoryBatch {
+                                    let batch = HistoryBatch {
                                         entries: window.entries,
                                         leaf_id: Some(window.leaf_id),
                                         usage: None,
@@ -438,10 +443,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 .get_mut(&key.session)
                                 .expect("resource");
                             for entry in &batch.entries {
-                                if let crate::domain::session::history::SessionEntryKind::Message(
-                                    message,
-                                ) = &entry.kind
-                                {
+                                if let SessionEntryKind::Message(message) = &entry.kind {
                                     resource.cache_first_message(message);
                                 }
                             }
@@ -735,10 +737,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .sessions
                 .get(&key.session)
                 .is_some_and(|resource| {
-                    matches!(
-                        resource.close_phase(),
-                        octarium_domain::session::presentation::ClosePhase::Open
-                    ) && !resource.workspace_switch_prepared()
+                    matches!(resource.close_phase(), ClosePhase::Open)
+                        && !resource.workspace_switch_prepared()
                 })
     }
 
@@ -804,16 +804,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 /// advertises selectable aliases, so an unmatched saved model falls back to
 /// the catalog default rather than blocking session delivery.
 fn offline_local_selection(
-    models: &[octarium_agent_protocol::AvailableModel],
-    capabilities: &[octarium_agent_protocol::ModelCapabilities],
-    default: &octarium_agent_protocol::ModelDefaults,
-    recorded: Option<&octarium_agent_protocol::RecordedSelection>,
+    models: &[AvailableModel],
+    capabilities: &[ModelCapabilities],
+    default: &ModelDefaults,
+    recorded: Option<&RecordedSelection>,
     session: &str,
     fallback_to_default: bool,
-) -> octarium_agent_protocol::SessionSelection {
-    let selection = OfflineSettings::selection(models, capabilities, default, recorded, session);
+) -> SessionSelection {
+    let selection = ModelCatalog::selection(models, capabilities, default, recorded, session);
     if selection.model.is_none() && fallback_to_default {
-        OfflineSettings::selection(models, capabilities, default, None, session)
+        ModelCatalog::selection(models, capabilities, default, None, session)
     } else {
         selection
     }

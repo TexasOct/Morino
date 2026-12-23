@@ -3,13 +3,15 @@
 //! These functions only read observation facts: they never start, close or
 //! replay an operation, and the shell keeps presentation authority.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use nsh_core::prelude::*;
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
 
 use super::observation;
 use crate::{
     controller::TerminalState,
+    pty::ProgramStatus,
     view::{TerminalLeaf, next_request, page::TerminalPageCopy},
 };
 
@@ -188,7 +190,7 @@ pub fn terminal_actions(
             })
     });
     let enter: Rc<dyn Fn()> = {
-        let custody = Rc::new(std::cell::RefCell::new(Some((
+        let custody = Rc::new(RefCell::new(Some((
             leaf.controller.clone(),
             leaf.scope.clone(),
             leaf.opener.clone(),
@@ -245,7 +247,7 @@ pub fn terminal_actions(
         let alive = observation.alive.clone();
         let requests = observation.requests.clone();
         let failure = observation.failure;
-        let controller = Rc::new(std::cell::RefCell::new(Some(leaf.controller.clone())));
+        let controller = Rc::new(RefCell::new(Some(leaf.controller.clone())));
         let retiring = controller.clone();
         cleanup(move || {
             retiring.borrow_mut().take();
@@ -347,7 +349,7 @@ pub fn terminal_tab_state(
 pub fn terminal_agent(
     leaf: TerminalLeaf,
     attach: Option<u64>,
-) -> Memo<Option<std::sync::Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>> {
+) -> Memo<Option<Arc<TerminalAgentSnapshot>>> {
     let status = observation(&leaf, attach).status;
     computed(move || {
         status.with(|s| {
@@ -370,8 +372,8 @@ pub(crate) fn terminal_tab_metadata(
     attach: Option<u64>,
 ) -> (
     Memo<String>,
-    Memo<Option<std::sync::Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
-    Memo<Option<crate::pty::ProgramStatus>>,
+    Memo<Option<Arc<TerminalAgentSnapshot>>>,
+    Memo<Option<ProgramStatus>>,
 ) {
     let initial = leaf.controller.latest();
     let initial_title = initial

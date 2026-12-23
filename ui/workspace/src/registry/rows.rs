@@ -1,6 +1,11 @@
 //! Registry rows projected for the consuming client.
-use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
-use octarium_domain::workspace::ProjectId;
+use std::path::{Path, PathBuf};
+
+use octarium_api::{
+    BackendId, WorkspaceKey,
+    snapshots::{RegistrySnapshot, RegistryVersion},
+};
+use octarium_domain::workspace::{ProjectId, WorkspaceNaming};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkspaceRow {
@@ -8,12 +13,12 @@ pub struct WorkspaceRow {
     pub title: String,
     pub project: String,
     pub project_id: ProjectId,
-    pub checkout: Option<std::path::PathBuf>,
-    pub naming: Option<octarium_domain::workspace::WorkspaceNaming>,
+    pub checkout: Option<PathBuf>,
+    pub naming: Option<WorkspaceNaming>,
 }
 
 impl WorkspaceRow {
-    pub fn root(&self) -> &std::path::Path {
+    pub fn root(&self) -> &Path {
         self.checkout
             .as_deref()
             .unwrap_or_else(|| self.project_id.as_path())
@@ -25,7 +30,7 @@ pub struct ProjectRow {
     pub id: ProjectId,
     pub title: String,
     pub archived: bool,
-    pub version: Option<octarium_api::snapshots::RegistryVersion>,
+    pub version: Option<RegistryVersion>,
 }
 pub fn project_registry_rows(
     backend: &BackendId,
@@ -88,13 +93,17 @@ pub fn active_projects(projects: &[ProjectRow]) -> &[ProjectRow] {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    use std::path::Path;
+
+    use octarium_domain::workspace::{
+        ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
+    };
 
     use super::*;
 
     fn project(path: &str, title: &str) -> ProjectMetadata {
         ProjectMetadata {
-            id: ProjectId::from_persisted_path(std::path::Path::new(path)).unwrap(),
+            id: ProjectId::from_persisted_path(Path::new(path)).unwrap(),
             display_name: title.into(),
             description: None,
         }
@@ -120,12 +129,7 @@ mod tests {
             host_name: None,
             workspace_naming: workspaces
                 .iter()
-                .map(|row| {
-                    (
-                        row.id.clone(),
-                        octarium_domain::workspace::WorkspaceNaming::user(),
-                    )
-                })
+                .map(|row| (row.id.clone(), WorkspaceNaming::user()))
                 .collect(),
             projects,
             workspaces,

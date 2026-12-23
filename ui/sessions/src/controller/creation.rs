@@ -244,6 +244,7 @@ mod tests {
         Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
         CommandResult, ErrorCode, Query, QueryResult, RequestHandle, RequestId, ServiceId,
         SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
+        identity::ResourceKey,
         requests::{Completion, RequestQueue, RequestReceiver},
     };
     use octarium_domain::{SessionId, workspace::WorkspaceId};
@@ -298,7 +299,7 @@ mod tests {
 
         fn snapshot_subscribe(
             &self,
-            _: Vec<octarium_api::identity::ResourceKey>,
+            _: Vec<ResourceKey>,
             _: Option<Wake>,
         ) -> Result<SnapshotSubscription, BackendError> {
             panic!("no observation needed")

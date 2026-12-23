@@ -113,8 +113,12 @@ impl ViewState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::sync::Mutex;
+
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+
+    use super::*;
 
     #[derive(Default)]
     struct FakeStore {
@@ -141,8 +145,8 @@ mod tests {
     fn key() -> (WorkspaceKey, WorkspaceFileId) {
         (
             WorkspaceKey {
-                backend: octarium_api::BackendId::parse("local").unwrap(),
-                workspace: octarium_domain::workspace::WorkspaceId::new(),
+                backend: BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::new(),
             },
             WorkspaceFileId::new("notes.md").unwrap(),
         )

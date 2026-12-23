@@ -20,20 +20,23 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
 use octarium_sync::PoisonExt;
 
 use self::input::{merge_tail, payload_bytes};
 use super::{
     mailbox::{Mailbox, Notice},
-    protocol::{self, Command, Event, Geometry, GeometryState, MAX_ERROR},
+    protocol::{
+        self, Command, Event, Geometry, GeometryState, MAX_ERROR, RemoteStroke, StrokeReset,
+    },
 };
 use crate::{
     controller::{
-        OperationId, PointerClaimError, TerminalController, TerminalReceipt, TerminalState,
-        TerminalView,
+        OperationId, PointerClaimError, PointerLease, RemotePointer, TerminalController,
+        TerminalReceipt, TerminalState, TerminalView,
     },
-    input::Button as PointerButton,
+    input::Button,
+    pty::ProgramStatus,
     runtime::TerminalSize,
 };
 
@@ -71,7 +74,7 @@ pub(super) struct Status {
     pub(super) state: TerminalState,
     pub(super) title: String,
     pub(super) agent: Option<Arc<TerminalAgentSnapshot>>,
-    pub(super) program_status: Option<crate::pty::ProgramStatus>,
+    pub(super) program_status: Option<ProgramStatus>,
     pub(super) detail: Option<String>,
     pub(super) no_process: bool,
     pub(super) input_wait: Option<PointerClaimError>,
@@ -109,7 +112,7 @@ struct Meta {
     /// identical pointer samples. Withdraw it before executing original IO.
     input_tail: Option<(Weak<Mutex<Event>>, u32)>,
     source: (u64, u64),
-    stroke: Option<protocol::StrokeReset>,
+    stroke: Option<StrokeReset>,
     native_stroke_ack: u64,
 
     /// One native geometry identity, including known rejection versus unknown IO.
@@ -147,7 +150,7 @@ fn bounded(mut text: String) -> String {
 }
 
 pub(super) struct Update {
-    pub(super) stroke: Option<protocol::StrokeReset>,
+    pub(super) stroke: Option<StrokeReset>,
     /// Program-requested clipboard write (serial, bounded text).
     pub(super) clipboard: Option<(u64, String)>,
     pub(super) geometry: Option<Geometry>,
@@ -203,8 +206,8 @@ struct Polled {
     generation: u64,
     failure: Option<u64>,
     clipboard: Option<u64>,
-    stroke: Option<protocol::StrokeReset>,
-    geometry: Option<protocol::Geometry>,
+    stroke: Option<StrokeReset>,
+    geometry: Option<Geometry>,
     can_resume: bool,
     admission_ready: bool,
 }
@@ -228,9 +231,9 @@ impl Drop for StopGuard {
 /// Input facts that survive across commands on this view.
 struct Admission {
     /// The button whose press this worker reported; its release belongs to it.
-    captured: Option<PointerButton>,
-    lease: Option<crate::controller::PointerLease>,
-    remote: protocol::RemoteStroke,
+    captured: Option<Button>,
+    lease: Option<PointerLease>,
+    remote: RemoteStroke,
     remote_operation: Option<OperationId>,
 
     remainder: [f64; 2],
@@ -242,7 +245,7 @@ impl Default for Admission {
         Self {
             captured: None,
             lease: None,
-            remote: protocol::RemoteStroke::Unknown,
+            remote: RemoteStroke::Unknown,
             remote_operation: None,
             remainder: [0.0; 2],
             last_size: None,
@@ -255,9 +258,9 @@ impl Admission {
         if let Some(lease) = &self.lease {
             let view = lease.view();
             self.remote = match view.remote {
-                crate::controller::RemotePointer::Released => protocol::RemoteStroke::Released,
-                crate::controller::RemotePointer::Pressed => protocol::RemoteStroke::Pressed,
-                crate::controller::RemotePointer::Unknown => protocol::RemoteStroke::Unknown,
+                RemotePointer::Released => RemoteStroke::Released,
+                RemotePointer::Pressed => RemoteStroke::Pressed,
+                RemotePointer::Unknown => RemoteStroke::Unknown,
             };
             self.remote_operation = view.operation;
         }
@@ -332,6 +335,23 @@ impl Worker {
             self.mailbox.clone(),
             self.controller.clone(),
         )
+    }
+
+    pub(super) async fn stage_image(
+        &self,
+        mime_type: String,
+        bytes: Vec<u8>,
+    ) -> Result<String, BackendError> {
+        let rx = self
+            .controller
+            .stage_image(mime_type, bytes)
+            .map_err(|detail| BackendError::new(ErrorCode::Closed, detail))?;
+        rx.await.map_err(|_| {
+            BackendError::new(
+                ErrorCode::UnknownOutcome,
+                "image staging task ended before replying",
+            )
+        })?
     }
 
     /// Admit one native command under the admission epoch, then send. Only the
@@ -542,7 +562,7 @@ impl Worker {
                     && meta.stroke.as_ref().is_some_and(|reset| {
                         reset.worker_ready
                             && reset.revision == meta.native_stroke_ack
-                            && reset.remote == protocol::RemoteStroke::Released
+                            && reset.remote == RemoteStroke::Released
                     })
             });
             (
@@ -587,9 +607,10 @@ impl Worker {
             .failure
             .as_ref()
             .map(|failure| (failure.id, failure.message.clone()));
-        if stroke.as_ref().is_some_and(|reset| {
-            reset.worker_ready && reset.remote != protocol::RemoteStroke::Released
-        }) && let Some((_, message)) = &mut failure
+        if stroke
+            .as_ref()
+            .is_some_and(|reset| reset.worker_ready && reset.remote != RemoteStroke::Released)
+            && let Some((_, message)) = &mut failure
         {
             message.push_str(". Remote mouse button may remain held; Resume is blocked. Explicitly close this terminal, or reattach only after independently resolving the remote button state. No release bytes were replayed");
         }
@@ -632,7 +653,7 @@ impl Worker {
             || !meta.stroke.as_ref().is_some_and(|reset| {
                 reset.worker_ready
                     && reset.revision == meta.native_stroke_ack
-                    && reset.remote == protocol::RemoteStroke::Released
+                    && reset.remote == RemoteStroke::Released
             })
         {
             return false;
@@ -658,13 +679,13 @@ impl Meta {
             .stroke_revision()
             .checked_add(1)
             .expect("terminal stroke revision exhausted");
-        self.stroke = Some(protocol::StrokeReset {
+        self.stroke = Some(StrokeReset {
             mount: self.source.0,
             generation: self.source.1,
             revision,
             worker_ready: false,
             input_ready: false,
-            remote: protocol::RemoteStroke::Unknown,
+            remote: RemoteStroke::Unknown,
             operation: None,
         });
     }

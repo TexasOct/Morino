@@ -1,8 +1,21 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, dimension, space};
+use octarium_ui_kit::style::{self, dimension, space};
 
-use crate::composer::protocol::EditorMeasure;
+use crate::{
+    composer::protocol::EditorMeasure,
+    style::{
+        dimension::{
+            COMPOSER_ACTION_GAP, COMPOSER_HINT_INSET_TOP, COMPOSER_LINE_MIN,
+            COMPOSER_NARROW_COMPACT, COMPOSER_NARROW_TIGHT, COMPOSER_NATIVE_TOP,
+            COMPOSER_TEXTAREA_HEIGHT_FRACTION, COMPOSER_TEXTAREA_MAX, COMPOSER_TOOLBAR_GAP,
+            COMPOSER_TOOLBAR_INSET_BOTTOM, COMPOSER_TOOLBAR_INSET_TOP, COMPOSER_TOOLBAR_INSET_X,
+            COMPOSER_WRAP_INSET_BOTTOM, COMPOSER_WRAP_INSET_X,
+        },
+        shape::MOBILE_COMPOSER,
+        space::{MOBILE_COMPOSER_BOTTOM, MOBILE_COMPOSER_X},
+    },
+};
 
 /// Density tiers driven by each composer card's own measured width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,9 +30,9 @@ impl ComposerDensity {
         let Some(width) = width.filter(|w| w.is_finite() && *w > 0.0) else {
             return Self::Standard;
         };
-        if width <= dimension::COMPOSER_NARROW_TIGHT {
+        if width <= COMPOSER_NARROW_TIGHT {
             Self::Tight
-        } else if width <= dimension::COMPOSER_NARROW_COMPACT {
+        } else if width <= COMPOSER_NARROW_COMPACT {
             Self::Compact
         } else {
             Self::Standard
@@ -63,28 +76,38 @@ pub(super) fn current_density() -> Memo<ComposerDensity> {
 
 /// Reading-width column surrounding the composer surface.
 pub fn composer_column() -> View {
-    octarium_ui_kit::surface::composer_column()
+    crate::style::composer_column()
         .flex_none()
         // No band above the surface: the input starts where the stream's
         // viewport ends, and the floating controls hang over the stream.
-        .px(px(dimension::COMPOSER_WRAP_INSET_X))
-        .pb(px(dimension::COMPOSER_WRAP_INSET_BOTTOM))
+        .px(px(COMPOSER_WRAP_INSET_X))
+        .pb(px(COMPOSER_WRAP_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
-            s.px(px(space::SM)).pb(px(space::SM))
+            s.px(px(MOBILE_COMPOSER_X)).pb(move || {
+                px(MOBILE_COMPOSER_BOTTOM
+                    + if keyboard_height().0 > 0.0 {
+                        0.0
+                    } else {
+                        safe_area().bottom.0
+                    })
+            })
         })
-        .gap(px(dimension::COMPOSER_HINT_INSET_TOP))
+        .gap(px(COMPOSER_HINT_INSET_TOP))
         .relative()
 }
 
 /// Card surface shared by draft and active session.
 pub fn composer_surface() -> View {
-    let base = octarium_ui_kit::surface::composer_frame()
+    let base = crate::style::composer_frame()
         .flex_none()
-        .border_color(style::tint(ColorRole::Accent, 0.36))
         .style_when(style::is_mobile_layout, |s| {
-            s.rounded(px(style::shape::MOBILE_COMPOSER))
-                .border_color(style::surface_edge(style::SurfaceRole::Card))
-        });
+            s.rounded(px(MOBILE_COMPOSER))
+                .border_curve(BorderCurve::Continuous)
+        })
+        .style_when(
+            || style::is_mobile_layout() && style::is_android(),
+            |s| s.border_curve(BorderCurve::Circular),
+        );
     if let Some(host) = use_context::<ComposerDensityHost>() {
         base.on_layout(move |bounds: &Bounds<Points>| host.record(bounds))
     } else {
@@ -100,15 +123,15 @@ pub fn composer_toolbar() -> View {
         .flex_none()
         .min_w(px(0.0))
         .items_center()
-        .gap(px(dimension::COMPOSER_ACTION_GAP))
-        .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
-        .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
-        .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))
+        .gap(px(COMPOSER_ACTION_GAP))
+        .pt(px(COMPOSER_TOOLBAR_INSET_TOP))
+        .px(px(COMPOSER_TOOLBAR_INSET_X))
+        .pb(px(COMPOSER_TOOLBAR_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
-            s.gap(px(space::XXS))
-                .pt(px(0.0))
-                .px(px(space::XS))
-                .pb(px(space::XS))
+            s.gap(px(space::XS))
+                .pt(px(space::XS))
+                .px(px(space::SM))
+                .pb(px(space::SM))
         })
         .style_when(
             move || density.get() == ComposerDensity::Tight,
@@ -124,7 +147,7 @@ pub fn composer_picker_group() -> View {
         .items_center()
         .min_w(px(0.0))
         .flex_1()
-        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .gap(px(COMPOSER_TOOLBAR_GAP))
         .style_when(
             move || density.get() != ComposerDensity::Tight,
             |s| s.flex_wrap(),
@@ -139,8 +162,8 @@ pub fn composer_picker_group() -> View {
 pub(super) fn toolbar_extra(bounds: &Bounds<Points>) -> f32 {
     (bounds.size.height.0
         - dimension::COMPOSER_ACTION
-        - dimension::COMPOSER_TOOLBAR_INSET_TOP
-        - dimension::COMPOSER_TOOLBAR_INSET_BOTTOM)
+        - COMPOSER_TOOLBAR_INSET_TOP
+        - COMPOSER_TOOLBAR_INSET_BOTTOM)
         .max(0.0)
 }
 
@@ -160,22 +183,21 @@ pub fn composer_textarea_height(
     // Real measured shelves include permission/queue/completion, attachments and
     // the hint. Toolbar/outer insets are construction metrics, not fake lines.
     let reserved = dimension::COMPOSER_ACTION
-        + dimension::COMPOSER_TOOLBAR_INSET_TOP
-        + dimension::COMPOSER_TOOLBAR_INSET_BOTTOM
+        + COMPOSER_TOOLBAR_INSET_TOP
+        + COMPOSER_TOOLBAR_INSET_BOTTOM
         + dimension::BORDER * 2.0
-        + dimension::COMPOSER_WRAP_INSET_BOTTOM
-        + dimension::COMPOSER_HINT_INSET_TOP * 2.0
+        + COMPOSER_WRAP_INSET_BOTTOM
+        + COMPOSER_HINT_INSET_TOP * 2.0
         + if measured_extras.is_finite() {
             measured_extras.max(0.0)
         } else {
             0.0
         };
-    let ceiling = available_height.map_or(dimension::COMPOSER_TEXTAREA_MAX, |height| {
+    let ceiling = available_height.map_or(COMPOSER_TEXTAREA_MAX, |height| {
         if height.is_finite() {
-            (height.max(0.0) * dimension::COMPOSER_TEXTAREA_HEIGHT_FRACTION)
-                .min(dimension::COMPOSER_TEXTAREA_MAX)
+            (height.max(0.0) * COMPOSER_TEXTAREA_HEIGHT_FRACTION).min(COMPOSER_TEXTAREA_MAX)
         } else {
-            dimension::COMPOSER_TEXTAREA_MAX
+            COMPOSER_TEXTAREA_MAX
         }
     });
     let budget = available_height.map_or(ceiling, |height| {
@@ -193,8 +215,8 @@ pub fn composer_textarea_height(
             // by the difference between the typing face and its fallback.
             if measure.height <= measure.minimum_height + 1.0 {
                 EditorMeasure {
-                    height: dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP,
-                    minimum_height: dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP,
+                    height: COMPOSER_LINE_MIN - COMPOSER_NATIVE_TOP,
+                    minimum_height: COMPOSER_LINE_MIN - COMPOSER_NATIVE_TOP,
                     ..measure
                 }
             } else {
@@ -202,12 +224,12 @@ pub fn composer_textarea_height(
             }
         });
     let minimum = measured
-        .map(|measure| measure.minimum_height + dimension::COMPOSER_NATIVE_TOP)
-        .unwrap_or(dimension::COMPOSER_LINE_MIN)
-        .min(dimension::COMPOSER_TEXTAREA_MAX);
-    let cap = budget.clamp(minimum, dimension::COMPOSER_TEXTAREA_MAX);
+        .map(|measure| measure.minimum_height + COMPOSER_NATIVE_TOP)
+        .unwrap_or(COMPOSER_LINE_MIN)
+        .min(COMPOSER_TEXTAREA_MAX);
+    let cap = budget.clamp(minimum, COMPOSER_TEXTAREA_MAX);
     measured
-        .map(|measure| measure.height + dimension::COMPOSER_NATIVE_TOP)
+        .map(|measure| measure.height + COMPOSER_NATIVE_TOP)
         .unwrap_or(minimum)
         .clamp(minimum, cap)
 }

@@ -7,7 +7,7 @@ use octarium_agent_protocol::{
     HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionRef,
 };
 use octarium_domain::{
-    ConversationState, HistoryCursor, SessionId,
+    ConversationState, HistoryCursor, SessionId, TimelineItem,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
         reading::{HistoryPageBudgetMode, HistoryPageDirection},
@@ -87,16 +87,15 @@ pub(in crate::backend) fn provisional_tail_anchor(
         .timeline
         .iter()
         .filter_map(|item| match item {
-            octarium_domain::TimelineItem::Message(message)
-            | octarium_domain::TimelineItem::HistoryMessage(message) => {
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
                 message.source_entry_id.as_deref()
             }
-            octarium_domain::TimelineItem::Compaction(compaction) => compaction.producer_id(),
-            octarium_domain::TimelineItem::Marker(marker) => marker
+            TimelineItem::Compaction(compaction) => compaction.producer_id(),
+            TimelineItem::Marker(marker) => marker
                 .id
                 .strip_suffix(":model")
                 .or_else(|| marker.id.strip_suffix(":thinking")),
-            octarium_domain::TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
+            TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
             _ => None,
         })
         .any(|id| id == anchor)
@@ -181,13 +180,13 @@ impl DiskBackedHistoryPageSource {
                     .with_continuity(HistoryPageContinuity::default()),
             );
         }
-        let batch = self
-            .catalog
-            .retained_history(&page.entries, None)
-            .map_err(|error| match error {
-                AgentCatalogError::Corrupt { .. } => HistoryPageError::InvalidRecord,
-                other => HistoryPageError::Catalog(other),
-            })?;
+        let batch =
+            self.catalog
+                .retained_history(&page.entries, None)
+                .map_err(|error| match error {
+                    AgentCatalogError::Corrupt { .. } => HistoryPageError::InvalidRecord,
+                    other => HistoryPageError::Catalog(other),
+                })?;
         if batch.entries.len() != page.entries.len() {
             return Err(HistoryPageError::InvalidRecord);
         }
@@ -245,10 +244,13 @@ impl DiskBackedHistoryPageSource {
             None
         };
 
-        Ok(
-            HistoryPage::new(batch.entries, next_older, page.source_bytes, page.scanned_bytes)
-                .with_continuity(HistoryPageContinuity::from_mask(&certified)),
+        Ok(HistoryPage::new(
+            batch.entries,
+            next_older,
+            page.source_bytes,
+            page.scanned_bytes,
         )
+        .with_continuity(HistoryPageContinuity::from_mask(&certified)))
     }
 
     fn run_query(&self, query: &DurablePageQuery) -> Result<HistoryPage, HistoryPageError> {
@@ -382,7 +384,9 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use octarium_agent_protocol::{AgentCatalogError, ModelCatalog, SavedOpening, SavedSession};
+    use octarium_agent_protocol::{
+        AgentCatalogError, CapturedHistory, ModelCatalog, SavedOpening, SavedSession,
+    };
     use octarium_domain::{
         SessionId,
         session::{
@@ -425,7 +429,7 @@ mod tests {
             _: &SessionId,
             _: &octarium_agent_protocol::NativeSessionRef,
             _: &[u8],
-        ) -> Result<octarium_agent_protocol::CapturedHistory, AgentCatalogError> {
+        ) -> Result<CapturedHistory, AgentCatalogError> {
             Err(AgentCatalogError::Unsupported)
         }
         fn retained_history(
@@ -481,7 +485,11 @@ mod tests {
     fn seed_source(
         metas: &[EntryMeta],
         provisional_tail_anchor: bool,
-    ) -> (tempfile::TempDir, DurableHistoryStore, DiskBackedHistoryPageSource) {
+    ) -> (
+        tempfile::TempDir,
+        DurableHistoryStore,
+        DiskBackedHistoryPageSource,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let store = DurableHistoryStore::new(dir.path().join("durable"));
         let session = SessionId::new("disk-s");
@@ -756,14 +764,7 @@ mod tests {
 
         // Full replacement bumps epoch -> stale reader returns ResetRequired.
         store
-            .replace_full(
-                &session,
-                &locator,
-                2,
-                Some("e0".into()),
-                &metas[..1],
-                false,
-            )
+            .replace_full(&session, &locator, 2, Some("e0".into()), &metas[..1], false)
             .unwrap();
         assert!(matches!(
             source.validate_view(),

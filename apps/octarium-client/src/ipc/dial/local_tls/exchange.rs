@@ -3,7 +3,8 @@ use std::{sync::mpsc, time::Duration};
 
 use octarium_api::{BackendError, ErrorCode, ServiceId};
 use octarium_protocol::{OutputGrant, OutputMessage};
-use octarium_transport::{OutputConnector, OutputLane, Transport, TransportError, loopback_tls};
+use octarium_transport::{FrameLane, OutputConnector, Transport, TransportError, loopback_tls};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     local_tls::{
         OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS, WireLocalTlsEnroll,
@@ -11,8 +12,6 @@ use octarium_wire::{
     },
     schema_is_supported,
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub fn settings(
     requests: &Requests,
@@ -79,7 +78,7 @@ impl TlsLane {
         Ok(Self(client))
     }
 
-    pub fn dial(&self) -> Result<OutputLane, TransportError> {
+    pub fn dial(&self) -> Result<FrameLane, TransportError> {
         use tokio::runtime::{Handle, RuntimeFlavor};
 
         // The handshake and relay run on the IO reactor, independently of the
@@ -101,7 +100,7 @@ impl TlsLane {
 }
 
 impl OutputConnector for TlsLane {
-    fn connect(&self, grant: OutputGrant) -> Result<OutputLane, TransportError> {
+    fn connect(&self, grant: OutputGrant) -> Result<FrameLane, TransportError> {
         let frame = OutputMessage::Bind {
             grant,
             credential: Vec::new(),

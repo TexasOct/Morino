@@ -122,7 +122,7 @@ pub(super) fn pair(role: ColorRole, preset: Option<ThemePreset>) -> ColorPair {
         ColorRole::ComposerBorder => return surfaces.composer_border,
         _ => {}
     }
-    let palette = preset.palette();
+    let palette = crate::design::preset_palette(preset);
     let (light, dark) = match role {
         ColorRole::Accent | ColorRole::SelectionBorder | ColorRole::Focus => {
             (palette.light[0], palette.dark[0])

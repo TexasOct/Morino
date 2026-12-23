@@ -1,17 +1,17 @@
 //! Session routing for one registered ACP agent. Each leaf owns a distinct
 //! process/conversation and remains retained through terminal custody drain.
-use std::{any::Any, collections::HashMap, time::Duration};
+use std::{any::Any, collections::HashMap, sync::Arc, time::Duration};
 
+use agent_client_protocol::AcpAgentConfig;
 use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentLaunchRequest, AgentRuntimeHost, AgentStartError,
     AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake, ExtensionReply, PreparedStart,
     QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt,
-    SessionIntent, StartPreparation,
+    SessionIntent, StartPreparation, process_host::ProcessHost,
 };
 use octarium_domain::{SessionId, session::permission::PermissionConsumer};
 use octarium_logging::LogContext;
-
-use agent_client_protocol::AcpAgentConfig;
+use tokio::runtime::Handle;
 
 use super::{
     Product,
@@ -22,8 +22,8 @@ use super::{
 pub struct AcpHost {
     config: AcpAgentConfig,
     catalog: Catalog,
-    runtime: Option<tokio::runtime::Handle>,
-    process_host: Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    runtime: Option<Handle>,
+    process_host: Option<Arc<dyn ProcessHost>>,
     sessions: HashMap<SessionId, SessionHost>,
     identities: HashMap<SessionId, LogContext>,
     wake: Option<AgentWake>,
@@ -76,16 +76,13 @@ impl AcpHost {
     }
 
     /// Share the host's Tokio runtime for ACP session driver tasks.
-    pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+    pub fn with_runtime(mut self, runtime: Handle) -> Self {
         self.runtime = Some(runtime);
         self
     }
 
     /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
-    pub fn with_process_host(
-        mut self,
-        process_host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
-    ) -> Self {
+    pub fn with_process_host(mut self, process_host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(process_host);
         self
     }
@@ -153,7 +150,7 @@ impl AgentRuntimeHost for AcpHost {
             host = host.with_runtime(runtime.clone());
         }
         if let Some(process_host) = &self.process_host {
-            host = host.with_process_host(std::sync::Arc::clone(process_host));
+            host = host.with_process_host(Arc::clone(process_host));
         }
         host.set_event_ready_wake(self.wake.clone());
         host.set_permission_consumer(self.permission_consumer.clone());

@@ -2,19 +2,20 @@
 
 use std::sync::TryLockError;
 
-use octarium_agent_protocol::SessionIntent;
+use octarium_agent_protocol::{AgentCapabilities, Capability, SessionIntent, SubagentAction};
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::SessionId;
 
-use super::{CaptureAttemptError, InspectionAttemptError, RuntimeAdapter, RuntimeService};
-use crate::{domain::SessionId, runtime::RuntimeCommandError};
+use super::{AgentRuntimeHost, CaptureAttemptError, InspectionAttemptError, RuntimeService};
+use crate::runtime::AgentCommandError;
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Revalidates a caller-supplied lease against the owned generation. A stale
     /// service epoch, workspace or generation cannot satisfy a release receipt.
-    pub fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), octarium_api::BackendError> {
+    pub fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), BackendError> {
         let current = self.lease(&lease.session.session).ok_or_else(|| {
-            octarium_api::BackendError::new(
-                octarium_api::ErrorCode::NotRunning,
+            BackendError::new(
+                ErrorCode::NotRunning,
                 "no generation is attached for this session",
             )
         })?;
@@ -28,11 +29,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         intent: &SessionIntent,
-    ) -> Result<(), RuntimeCommandError> {
-        intent.validate_command_target(self.session_profile(id).map_or_else(
-            octarium_agent_protocol::AgentCapabilities::none,
-            |profile| profile.capabilities(),
-        ))?;
+    ) -> Result<(), AgentCommandError> {
+        intent.validate_command_target(
+            self.session_profile(id)
+                .map_or_else(AgentCapabilities::none, |profile| profile.capabilities()),
+        )?;
         match intent.required_capability() {
             Some(capability) => self.validate_capability(id, capability),
             None => Ok(()),
@@ -42,12 +43,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(super) fn validate_capability(
         &self,
         id: &SessionId,
-        capability: octarium_agent_protocol::Capability,
-    ) -> Result<(), RuntimeCommandError> {
+        capability: Capability,
+    ) -> Result<(), AgentCommandError> {
         if let Some(profile) = self.session_profile(id)
             && !profile.capabilities().supports(capability)
         {
-            return Err(RuntimeCommandError::Unsupported { capability });
+            return Err(AgentCommandError::Unsupported { capability });
         }
         Ok(())
     }
@@ -77,7 +78,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn try_validate_subagent_action(
         &self,
         id: &SessionId,
-        action: &octarium_agent_protocol::SubagentAction,
+        action: &SubagentAction,
     ) -> Result<(), InspectionAttemptError> {
         let mut runtime = self.runtime.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => InspectionAttemptError::MutexWouldBlock,
@@ -97,7 +98,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .validate(id, action)
             .map_err(|error| {
                 BackendError::new(
-                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                    if matches!(error, AgentCommandError::Unsupported { .. }) {
                         ErrorCode::Unsupported
                     } else {
                         ErrorCode::InvalidInput
@@ -142,7 +143,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Only an explicitly non-queuing agent may skip clear and queue custody.
     /// An absent profile keeps the legacy adapter-owned admission policy.
     pub fn stop_requires_queue_clear(&self, id: &SessionId) -> bool {
-        use octarium_agent_protocol::Capability;
         self.session_profile(id).is_none_or(|profile| {
             [
                 Capability::QueueControl,

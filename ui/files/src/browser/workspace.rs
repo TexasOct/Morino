@@ -239,16 +239,27 @@ impl Runtime {
         *view = FilesView::default();
     }
 
-    pub fn detach_retaining_view(&mut self, key: Option<TreeCacheKey>, view: &FilesView) {
+    pub fn detach_retaining_view(&mut self, key: Option<TreeCacheKey>, view: &mut FilesView) {
         if let Some(key) = key {
             self.cache.remember_retained(key, view);
         }
+        view.error = None;
         self.browser = None;
         self.admission_error = None;
     }
 
     pub fn reveal(&self, key: &TreeCacheKey, view: &mut FilesView) {
         view.cached_tree = self.cache.restore(key);
+    }
+
+    pub fn revalidate(&self) {
+        if let Some(browser) = &self.browser {
+            browser.revalidate();
+        }
+    }
+
+    pub fn clear_cache(&mut self) {
+        self.cache.0.clear();
     }
 
     pub fn poll_prewarm(&mut self, prewarm: &mut Prewarm) {

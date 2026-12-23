@@ -1,7 +1,12 @@
 //! Absolute source snapshots must not promote authored Markdown into operations.
-use octarium_domain::session::{
-    projection::StreamingMessage,
-    provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
+use nsh_base::text_view::Block;
+use octarium_domain::{
+    ActivityKind, ActivityState,
+    session::{
+        projection::StreamingMessage,
+        provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
+        tool::{ToolCategory, ToolPresentation},
+    },
 };
 use octarium_ui_text::native::ReadingKind;
 
@@ -52,7 +57,7 @@ fn assert_markdown(p: &Presentation, expected: &str, code: &str) {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            nsh_base::text_view::Block::CodeBlock(block) => Some(block),
+            Block::CodeBlock(block) => Some(block),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -168,8 +173,6 @@ fn cumulative_stream_fences_remain_markdown_through_canonical_history() {
 
 #[test]
 fn neighboring_invocation_evidence_promotes_only_the_corresponding_code() {
-    use octarium_domain::session::tool::ToolPresentation;
-
     use crate::presentation::SectionKind;
 
     let activities = BTreeMap::new();
@@ -372,11 +375,6 @@ fn explicit_live_execution_range_remains_a_designated_input_without_a_tool() {
 
 #[test]
 fn actual_bash_activity_and_result_keep_tool_input_output_and_running_state() {
-    use octarium_domain::{
-        ActivityKind, ActivityState,
-        session::tool::{ToolCategory, ToolPresentation},
-    };
-
     use crate::presentation::SectionKind;
 
     let text = "说明\n\n```sh\nprintf example\n```";

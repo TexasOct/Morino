@@ -1,24 +1,28 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
-use std::time::Instant;
+use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use octarium_agent_protocol::RecordedSelection;
+use octarium_agent_protocol::{RecordedSelection, SessionIntent};
+use octarium_domain::SessionId;
 
-use super::{Arc, Duration, Harness};
+use super::{
+    super::{LIFECYCLE_QUOTA, START_TIMEOUT},
+    Arc, Duration, Harness,
+};
 use crate::{
-    domain::SessionId,
-    sessions::service::{ExecutionFeedback, ExecutionReady, RetiringStart},
+    runtime::AgentStopOutcome,
+    service::{ExecutionFeedback, ExecutionReady, RetiringStart},
 };
 
 #[test]
 fn lifecycle_completion_quota_defers_excess_and_requests_a_frame() {
     let mut probe = Harness::new();
     let runtime = probe.service.test_runtime();
-    for index in 0..super::super::LIFECYCLE_QUOTA + 2 {
+    for index in 0..LIFECYCLE_QUOTA + 2 {
         let id = SessionId::new(format!("unopened-{index}"));
         {
             let mut runtime = runtime.lock().unwrap();
             runtime.running.insert(id.clone(), 1);
-            runtime.stop_outcome = Some(crate::runtime::RuntimeStopOutcome::Stopped {
+            runtime.stop_outcome = Some(AgentStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation: 1,
                 code: None,
@@ -115,7 +119,7 @@ fn a_start_worker_past_its_deadline_leaves_starting_and_retires_its_late_generat
     assert_eq!(probe.service.test_runtime().lock().unwrap().start_calls, 0);
     probe
         .service
-        .tick_startups(admitted_at + super::super::START_TIMEOUT + Duration::from_secs(1));
+        .tick_startups(admitted_at + START_TIMEOUT + Duration::from_secs(1));
     assert_eq!(
         probe.service.sessions[&id].host.start_token, None,
         "the timed-out token is cleared"
@@ -178,7 +182,7 @@ fn installing_wake_while_runtime_is_locked_does_not_block() {
     let mut probe = Harness::new();
     let runtime = probe.service.test_runtime();
     let guard = runtime.lock().unwrap();
-    let wake = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wake = Arc::new(AtomicUsize::new(0));
     let callback = Arc::clone(&wake);
     probe.service.set_worker_wake(Arc::new(move || {
         callback.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -236,9 +240,8 @@ fn settings_setter_waits_out_internal_runtime_lock_before_admission() {
     let Harness {
         mut service, _root, ..
     } = probe;
-    let worker = std::thread::spawn(move || {
-        service.send_settings_setter(&id, octarium_agent_protocol::SessionIntent::ReadSelection)
-    });
+    let worker =
+        std::thread::spawn(move || service.send_settings_setter(&id, SessionIntent::ReadSelection));
     std::thread::sleep(Duration::from_millis(20));
     assert!(
         !worker.is_finished(),

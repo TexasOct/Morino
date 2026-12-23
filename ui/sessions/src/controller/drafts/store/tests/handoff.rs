@@ -9,6 +9,7 @@ use octarium_api::workspace::{
     provisioning::WorkspaceReservationState,
 };
 use octarium_domain::workspace::ProjectId;
+use serde_json::Value;
 
 use super::*;
 
@@ -86,7 +87,7 @@ fn handoff_alone_is_invisible_to_composer_and_survives_a_stale_reader_commit() {
     assert_eq!(store.load(&key).unwrap(), before);
     let path = store.document_path(&key);
     let bytes = fs::read(&path).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["version"], HANDOFF_VERSION);
     assert_eq!(value["revision"], 0);
     assert_eq!(
@@ -130,8 +131,8 @@ fn handoff_preserves_an_existing_composer_and_rejects_substitution() {
         )
         .unwrap();
     let path = store.document_path(&key);
-    let before: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(before["version"], PAYLOAD_VERSION);
+    let before: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(before["version"], HANDOFF_VERSION);
     assert!(before.get("handoff").is_none());
     let mut original = source(&key);
     let proof = WorkspaceDraftHandoff::from_source(&original).unwrap();
@@ -171,16 +172,16 @@ fn strict_handoff_schema_refuses_to_replace_damaged_evidence() {
     let proof = WorkspaceDraftHandoff::from_source(&source(&key)).unwrap();
     store.retain_workspace_handoff(&proof).unwrap();
     let path = store.document_path(&key);
-    let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let valid: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for case in 0..9 {
         let mut damaged = valid.clone();
         match case {
-            0 => damaged["version"] = PAYLOAD_VERSION.into(),
+            0 => damaged["version"] = 1.into(),
             1 => damaged["version"] = 3.into(),
             2 => {
                 damaged.as_object_mut().unwrap().remove("handoff");
             }
-            3 => damaged["handoff"] = serde_json::Value::Null,
+            3 => damaged["handoff"] = Value::Null,
             4 => damaged["drafts"]["prompt"] = "payload is impossible at revision zero".into(),
             5 => {
                 damaged["handoff"]["acceptance"]["destination"]["session"] =

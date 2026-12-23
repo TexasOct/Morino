@@ -1,6 +1,12 @@
 //! Typed command inspection through the child-inspection owner.
 
+use std::time::Instant;
+
+use octarium_agent_protocol::{AgentObservation, SubagentCapabilities};
 use octarium_api::{BackendError, CommandResult};
+use octarium_logging::LoggingOptions;
+use octarium_pi::{self as pi, process::RuntimeEventKind};
+use serde_json::Value;
 
 use super::*;
 
@@ -40,10 +46,10 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     ));
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
     match handle.try_poll().unwrap() {
@@ -59,7 +65,7 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     assert_eq!(h.command_count("prompt"), before + 1);
     assert_eq!(
         h.trace.lock().unwrap().commands.last().unwrap().2,
-        crate::pi::protocol::subagents::observation::inspection_command(&request).unwrap()
+        pi::protocol::subagents::observation::inspection_command(&request).unwrap()
     );
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before + 1);
@@ -115,7 +121,7 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
         .generation;
     let before = h.command_count("prompt");
     h.worker
-        .expire_inspections(std::time::Instant::now() + Duration::from_secs(11));
+        .expire_inspections(Instant::now() + Duration::from_secs(11));
     assert!(matches!(
         handle.try_poll().unwrap(),
         RequestPoll::Ready(Err(BackendError {
@@ -129,10 +135,10 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     // cannot resurrect the original RequestId or manufacture a prompt.
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before);
@@ -199,12 +205,10 @@ fn typed_inspection_cancellation_and_stale_target_preserve_original_completion()
         }
         let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
-                raw,
-            )),
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
         });
         h.drain_runtime();
         let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
@@ -233,7 +237,7 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         let inspection = inspection_request(&mut h, &key);
         let logs = tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -260,7 +264,7 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         std::thread::sleep(Duration::from_millis(12));
         if expire {
             h.worker
-                .expire_inspections(std::time::Instant::now() + Duration::from_secs(11));
+                .expire_inspections(Instant::now() + Duration::from_secs(11));
         } else {
             let receipt = h.issued("get_commands");
             h.reply(&key, lease.generation, &receipt, false, None);
@@ -271,16 +275,14 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         ));
         for _ in 0..3 {
             h.worker
-                .expire_inspections(std::time::Instant::now() + Duration::from_secs(11));
+                .expire_inspections(Instant::now() + Duration::from_secs(11));
             let _ = request.try_poll().unwrap();
         }
         assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
+        let context =
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap();
         let mut records = Vec::new();
         for entry in fs::read_dir(directory).unwrap().flatten() {
             if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -288,7 +290,7 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
                 assert!(!text.contains("PRIVATE"));
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -367,10 +369,10 @@ fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
         let receipt = h.issued("get_commands");
         let before = h.command_count("prompt");
         h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
-            session_id: key.session.clone(), generation: lease.generation, observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            session_id: key.session.clone(), generation: lease.generation, observation: AgentObservation::synthetic(),
             kind: AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(receipt), command: Some(SessionOperation::DiscoverCommands), success: true, error: None, selection_metadata: None,
-                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: octarium_agent_protocol::SubagentCapabilities { inspect: supported, ..Default::default() }, ..Default::default() })),
+                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: SubagentCapabilities { inspect: supported, ..Default::default() }, ..Default::default() })),
                 output: Some(serde_json::json!({"commands":[{"name": if supported { "foreign" } else { "subagents-inspect-rpc" }, "source":"extension"}]})),
             })),
         });

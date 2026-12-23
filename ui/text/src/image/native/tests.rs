@@ -1,11 +1,14 @@
-use super::*;
+use super::{
+    super::{RESIDENT_BUDGET, tests::TEST_LOCK},
+    *,
+};
 
 mod mounted;
 
 #[test]
 fn native_transport_reencodes_only_admitted_static_rgba_and_holds_reservation() {
-    let _lock = super::super::tests::TEST_LOCK.lock().unwrap();
-    let pool = super::super::tests::pool(super::super::RESIDENT_BUDGET);
+    let _lock = TEST_LOCK.lock().unwrap();
+    let pool = super::super::tests::pool(RESIDENT_BUDGET);
     let decoded = super::super::decode_reserved(
         &super::super::tests::png(2, 2),
         Resolution::Thumbnail,
@@ -32,7 +35,7 @@ fn native_transport_reencodes_only_admitted_static_rgba_and_holds_reservation() 
 
 #[test]
 fn native_png_encode_retains_global_permit_and_bounded_transport() {
-    let _lock = super::super::tests::TEST_LOCK.lock().unwrap();
+    let _lock = TEST_LOCK.lock().unwrap();
     let a = DecoderPermit::acquire().unwrap();
     let b = DecoderPermit::acquire().unwrap();
     let decoded =

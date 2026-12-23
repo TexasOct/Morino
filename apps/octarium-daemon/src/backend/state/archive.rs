@@ -5,11 +5,14 @@ use std::{
 };
 
 use octarium_api::{BackendHandle, Query, QueryResult, WorkspaceKey};
+use octarium_domain::workspace::ProjectId;
 use octarium_host::OwnerShutdownPoll;
 use octarium_sync::PoisonExt;
 use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
     catalog::WireRegistryVersion,
     error::{WireBackendError, WireErrorCode},
+    ids::WireServiceId,
     registry::{
         WireSetHostName, WireSetProjectArchived, WireSetWorkspaceArchived, WireWorkspaceArchives,
     },
@@ -36,7 +39,7 @@ impl DaemonState {
     pub(crate) fn check_host_service(
         &self,
         schema: u32,
-        service: &octarium_wire::ids::WireServiceId,
+        service: &WireServiceId,
     ) -> Result<(), WireBackendError> {
         if !octarium_wire::schema_is_supported(schema) {
             return Err(WireBackendError::unsupported(
@@ -64,9 +67,8 @@ impl DaemonState {
         request: WireSetProjectArchived,
     ) -> Result<(), WireBackendError> {
         self.check_host_service(request.schema, &request.service)?;
-        let project =
-            octarium_domain::workspace::ProjectId::from_persisted_path(request.project.as_path())
-                .map_err(|_| WireBackendError::invalid("invalid project identity"))?;
+        let project = ProjectId::from_persisted_path(request.project.as_path())
+            .map_err(|_| WireBackendError::invalid("invalid project identity"))?;
         // Serialize with admitted workspace commands and managed checkout creation.
         let _admission = self
             .workspace_admission
@@ -91,7 +93,7 @@ impl DaemonState {
                 .then_with(|| a.id.as_str().cmp(b.id.as_str()))
         });
         WireWorkspaceArchives {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            schema: WIRE_SCHEMA_VERSION,
             version: WireRegistryVersion {
                 generation,
                 revision,

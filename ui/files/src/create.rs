@@ -1,9 +1,15 @@
 //! Window-scoped file and directory creation, independent of popup mounts.
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Instant,
+};
 
 use nsh_core::prelude::*;
 use octarium_api::{BackendError, ErrorCode, ServiceId, files::operations::FileCreateKind};
-use octarium_ui_kit::style::ColorRole;
+use octarium_i18n::message::UiText;
+use octarium_ui_kit::{design::FeedbackLevel, style::ColorRole};
 
 use crate::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
@@ -22,8 +28,7 @@ pub use exchange::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
     PreparedFileCreate,
 };
-use receipts::Progress;
-use receipts::Settlement;
+use receipts::{Progress, Settlement};
 #[cfg(test)]
 #[path = "../tests/support/create_requests.rs"]
 pub(crate) mod test_requests;
@@ -109,7 +114,7 @@ impl Preparation {
 struct Report {
     phase: Option<PreparationPhase>,
     has_authority: bool,
-    until: Option<std::time::Instant>,
+    until: Option<Instant>,
     error: Option<BackendError>,
     execution: Option<Progress>,
 }
@@ -118,11 +123,11 @@ struct Fields {
     form: CreateFields,
     report: Signal<Report>,
     /// Cleanup must not read signals after their reactive owner is disposed.
-    custody: Rc<std::cell::RefCell<Option<Rc<Preparation>>>>,
+    custody: Rc<RefCell<Option<Rc<Preparation>>>>,
 }
 impl Fields {
     fn new() -> Self {
-        let custody = Rc::new(std::cell::RefCell::new(None::<Rc<Preparation>>));
+        let custody = Rc::new(RefCell::new(None::<Rc<Preparation>>));
         let cleanup_custody = custody.clone();
         cleanup(move || {
             if let Some(ticket) = cleanup_custody.borrow_mut().take() {
@@ -239,13 +244,7 @@ impl Naming {
         })
     }
 
-    pub fn feedback(
-        &self,
-        _copy: FileCopy,
-    ) -> Option<(
-        octarium_i18n::message::UiText,
-        octarium_ui_kit::design::FeedbackLevel,
-    )> {
+    pub fn feedback(&self, _copy: FileCopy) -> Option<(UiText, FeedbackLevel)> {
         self.report.with(|report| {
             let settlement = report.execution.as_ref().and_then(Progress::settlement);
             create_feedback(
@@ -321,7 +320,7 @@ impl CreateController {
         target: &CreateTarget,
         tree: Option<&TreeProjectionItem>,
     ) -> Result<(String, TreeProjectionKey), BackendError> {
-        fn find(root: &TreeProjectionItem, parent: &std::path::Path) -> Option<TreeProjectionKey> {
+        fn find(root: &TreeProjectionItem, parent: &Path) -> Option<TreeProjectionKey> {
             if root.path.as_relative_path() == parent
                 && matches!(root.kind, TreeProjectionKind::Directory)
             {
@@ -336,7 +335,7 @@ impl CreateController {
             )
         })?;
         let key = tree
-            .and_then(|root| find(root, std::path::Path::new(&parent)))
+            .and_then(|root| find(root, Path::new(&parent)))
             .ok_or_else(|| {
                 BackendError::new(
                     ErrorCode::StaleRevision,

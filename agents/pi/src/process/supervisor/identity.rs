@@ -4,13 +4,19 @@ use std::{
 };
 
 use anyhow::Result;
+use octarium_agent_protocol::{
+    NativeSessionIdentity, NativeSessionRef,
+    process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta},
+};
+use octarium_domain::SessionId;
+use serde_json::Value;
 
 use super::{
     CHANNEL_CAPACITY, DEFERRED_EVENT_BYTES, RuntimeEvent, RuntimeEventKind, RuntimeSupervisor,
 };
 use crate::{
-    domain::SessionId,
-    pi::protocol::{DecodedRecord, RpcResponse},
+    agent::KEY,
+    protocol::{DecodedRecord, RpcResponse},
 };
 
 /// The identity reply the handshake is waiting for, when `event` is exactly it.
@@ -47,7 +53,7 @@ impl RuntimeSupervisor {
         id: &SessionId,
         generation: u64,
         resume: Option<&Path>,
-    ) -> Result<octarium_agent_protocol::NativeSessionIdentity> {
+    ) -> Result<NativeSessionIdentity> {
         if let Some(native) = self.native_sessions.get(&(id.clone(), generation)) {
             return Ok(native.clone());
         }
@@ -106,16 +112,16 @@ impl RuntimeSupervisor {
                     .filter(|path| path.is_absolute())
                     .ok_or_else(|| anyhow::anyhow!("Pi get_state returned invalid sessionFile"))?;
                 if let Some(resume) = resume {
-                    let expected = crate::pi::history::index::session_file_identity(resume)?;
+                    let expected = crate::history::index::session_file_identity(resume)?;
                     if expected.as_ref().map(|id| id.0.as_str()) != Some(native_id)
                         || std::fs::canonicalize(resume)? != std::fs::canonicalize(&path)?
                     {
                         anyhow::bail!("Pi resumed a different native session");
                     }
                 }
-                let native = octarium_agent_protocol::NativeSessionIdentity::new(
+                let native = NativeSessionIdentity::new(
                     SessionId(native_id.into()),
-                    octarium_agent_protocol::NativeSessionRef::file(path),
+                    NativeSessionRef::file(path),
                 );
                 self.native_sessions.retain(|(session, _), _| session != id);
                 self.native_sessions
@@ -131,10 +137,10 @@ impl RuntimeSupervisor {
                                 "bridge_dir": dir.to_string_lossy(),
                             })
                         })
-                        .unwrap_or(serde_json::Value::Null);
-                    hosted.update_meta(octarium_agent_protocol::process_host::AgentHandoffMeta {
-                        schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
-                        agent_key: crate::agent::KEY.to_owned(),
+                        .unwrap_or(Value::Null);
+                    hosted.update_meta(AgentHandoffMeta {
+                        schema: AGENT_HANDOFF_SCHEMA,
+                        agent_key: KEY.to_owned(),
                         session_id: id.0.clone(),
                         workspace: handle.workspace.clone(),
                         native_session_id: native.session_id.0.clone(),

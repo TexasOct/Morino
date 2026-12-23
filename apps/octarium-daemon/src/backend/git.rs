@@ -2,24 +2,34 @@
 //! Reserving a job does not execute it. Cancellation names that exact reservation;
 //! neither a disconnected observer nor a failed follow-up read replays a mutation.
 use std::{
-    collections::HashMap,
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_git::{GitCancellation, GitController, GitOptions};
+use octarium_api::{
+    BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey,
+    git::{GitObservation, GitSnapshot},
+};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_git::{DEFAULT_LOG, GitCancellation, GitController, GitOptions};
+use octarium_protocol::{OperationRequest, Outcome};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     git::{
-        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitBegin, WireGitJob,
-        WireGitMutationReceipt, WireGitObservation, WireGitOperation, WireGitRequest,
-        WireGitResult, WireGitSnapshot,
+        MAX_GIT_SUMMARY_WORKSPACES, OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN,
+        OPERATION_GIT_SUMMARIES, WireGitBegin, WireGitJob, WireGitMutationReceipt,
+        WireGitObservation, WireGitOperation, WireGitRequest, WireGitResult, WireGitSnapshot,
+        WireGitSummariesReply, WireGitSummariesRequest, WireGitSummaryEntry,
     },
+    ids::{WirePath, WireWorkspaceKey},
 };
+use serde_json::Value;
+
+use super::state::DaemonState;
 
 pub(super) mod managed_worktree;
 pub(crate) mod overview;
@@ -173,7 +183,7 @@ impl GitService {
     pub fn drain_workspace(
         &self,
         workspace: &WorkspaceKey,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<(), WireBackendError> {
         self.retire(workspace);
         loop {
@@ -187,13 +197,13 @@ impl GitService {
             if !running && !self.overviews.has_holds(workspace) {
                 return Ok(());
             }
-            if std::time::Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 return Err(WireBackendError::new(
                     WireErrorCode::DeadlineExceeded,
                     "workspace Git reads or observations have not physically settled",
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
     pub fn release_origin(&self, origin: u64) {
@@ -206,7 +216,7 @@ impl GitService {
     }
     pub fn run(
         &self,
-        daemon: &super::state::DaemonState,
+        daemon: &DaemonState,
         origin: u64,
         id: u64,
         operation: WireGitOperation,
@@ -316,7 +326,7 @@ impl GitService {
                     (skip, log) => controller.observe_log_range(
                         &cancel,
                         skip,
-                        log.map_or(octarium_git::DEFAULT_LOG, |n| n as usize),
+                        log.map_or(DEFAULT_LOG, |n| n as usize),
                     ),
                 }),
             }),
@@ -408,7 +418,7 @@ pub(super) fn options() -> GitOptions {
 }
 
 fn observation(
-    value: Result<octarium_api::git::GitObservation<octarium_api::git::GitSnapshot>, BackendError>,
+    value: Result<GitObservation<GitSnapshot>, BackendError>,
 ) -> Result<WireGitObservation<WireGitSnapshot>, WireBackendError> {
     value
         .map_err(|e| WireBackendError::from(&e))
@@ -424,12 +434,8 @@ impl Drop for Completion<'_> {
     }
 }
 
-pub fn answer(
-    state: &super::state::DaemonState,
-    origin: u64,
-    request: &octarium_protocol::OperationRequest,
-) -> octarium_protocol::Outcome {
-    let result = (|| -> Result<serde_json::Value, WireBackendError> {
+pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    let result = (|| -> Result<Value, WireBackendError> {
         // Cancellation remains an out-of-band memory flag during deletion.
         let _admission = if request.name.as_str() == OPERATION_GIT_CANCEL {
             None
@@ -437,6 +443,19 @@ pub fn answer(
             Some(state.workspace_operation()?)
         };
         match request.name.as_str() {
+            OPERATION_GIT_SUMMARIES => {
+                let body: WireGitSummariesRequest =
+                    serde_json::from_value(request.arguments.clone())
+                        .map_err(|e| WireBackendError::invalid(e.to_string()))?;
+                schema(body.schema)?;
+                if body.workspaces.len() > MAX_GIT_SUMMARY_WORKSPACES {
+                    return Err(WireBackendError::invalid(
+                        "too many workspaces requested for Git summaries",
+                    ));
+                }
+                let reply = git_summaries(state, &body)?;
+                serde_json::to_value(reply).map_err(|e| WireBackendError::invalid(e.to_string()))
+            }
             OPERATION_GIT_BEGIN => {
                 let body: WireGitBegin = serde_json::from_value(request.arguments.clone())
                     .map_err(|e| WireBackendError::invalid(e.to_string()))?;
@@ -475,7 +494,7 @@ pub fn answer(
                 let body: WireGitJob = serde_json::from_value(request.arguments.clone())
                     .map_err(|e| WireBackendError::invalid(e.to_string()))?;
                 schema(body.schema)?;
-                Ok(serde_json::Value::Bool(state.git.cancel(origin, body.job)?))
+                Ok(Value::Bool(state.git.cancel(origin, body.job)?))
             }
             OPERATION_GIT_RUN => {
                 let body: WireGitRequest = serde_json::from_value(request.arguments.clone())
@@ -502,3 +521,125 @@ fn schema(value: u32) -> Result<(), WireBackendError> {
         Err(WireBackendError::invalid("Git schema mismatch"))
     }
 }
+
+fn git_summaries(
+    state: &DaemonState,
+    request: &WireGitSummariesRequest,
+) -> Result<WireGitSummariesReply, WireBackendError> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let registry = loop {
+        match state.registry_snapshot().and_then(|s| s.to_api()) {
+            Ok(snapshot) => break snapshot,
+            Err(error)
+                if matches!(error.code, WireErrorCode::Busy) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let backend = state.info().backend_id.as_str();
+    let requested: HashSet<WorkspaceId> = request
+        .workspaces
+        .iter()
+        .filter_map(|wire| wire.to_api().ok())
+        .filter(|key| key.backend.as_str() == backend)
+        .map(|key| key.workspace)
+        .collect();
+    let filter_by_request = !request.workspaces.is_empty();
+    let mut cache: HashMap<PathBuf, Option<(Option<String>, PathBuf, bool)>> = HashMap::new();
+    let mut summaries = Vec::new();
+    for workspace in registry.workspaces {
+        if filter_by_request && !requested.contains(&workspace.id) {
+            continue;
+        }
+        if summaries.len() >= MAX_GIT_SUMMARY_WORKSPACES {
+            break;
+        }
+        let root = workspace.root().to_path_buf();
+        if !root.is_dir() {
+            continue;
+        }
+        let probed = cache
+            .entry(root.clone())
+            .or_insert_with(|| probe_summary(&root));
+        if let Some((branch, worktree, linked_worktree)) = probed {
+            let key = WorkspaceKey {
+                backend: BackendId::parse(backend.to_owned()).map_err(WireBackendError::invalid)?,
+                workspace: workspace.id,
+            };
+            summaries.push(WireGitSummaryEntry {
+                workspace: WireWorkspaceKey::from(&key),
+                root: WirePath::from_path(&root)?,
+                branch: branch.clone(),
+                worktree: WirePath::from_path(worktree)?,
+                linked_worktree: *linked_worktree,
+            });
+        }
+    }
+    Ok(WireGitSummariesReply {
+        schema: WIRE_SCHEMA_VERSION,
+        summaries,
+    })
+}
+
+fn probe_summary(path: &Path) -> Option<(Option<String>, PathBuf, bool)> {
+    let rev = run_bounded_git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    )?;
+    let mut lines = rev.lines();
+    let worktree = PathBuf::from(lines.next()?.trim());
+    let git_dir = PathBuf::from(lines.next()?.trim());
+    let common_dir = PathBuf::from(lines.next()?.trim());
+    let branch = run_bounded_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    Some((branch, worktree, git_dir != common_dir))
+}
+
+fn run_bounded_git(path: &Path, args: &[&str]) -> Option<String> {
+    use std::{
+        io::Read as _,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = String::new();
+                child.stdout.take()?.read_to_string(&mut stdout).ok()?;
+                return Some(stdout);
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

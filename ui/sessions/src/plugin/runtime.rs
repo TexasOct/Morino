@@ -3,28 +3,57 @@
 #[cfg(feature = "test-support")]
 use std::sync::{Mutex, atomic::AtomicUsize};
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, TryRecvError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor,
+    BackendHandle, BackendSnapshot, Command, CommandResult, MessageKey, Query, QueryResult,
+    RequestHandle, RequestPoll, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor,
     snapshots::SessionSnapshot,
 };
 use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{
-    scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
-    tasks::FeatureTasks,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    self as ui_core,
+    runtime::{
+        activity::ClientActivityMode,
+        scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
+        tasks::FeatureTasks,
+        worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
+    store::{ClientStore, LayoutRecord, Selector},
 };
-use octarium_ui_core::store::{LayoutRecord, Selector};
+use tokio::runtime::Handle;
+
+use super::{
+    handle::{ReadingSessionsSlot, SessionCommand},
+    prewarm::{PrewarmEvent, SessionsPrewarms},
+    publication::{SessionsPublication, SessionsSlot},
+};
+use crate::{
+    composer::port::FileSearchTicket,
+    controller::{
+        DraftFactory, SessionController, SessionHandle, closing,
+        creation::{CreationUpdate, Creations},
+        details::{DemandSlot, DetailProjection, DetailRestore, Details},
+        mailbox::{self, Admission, Outcome, Projection, SessionInbox},
+        naming::{self, SessionCapture, SessionTicket},
+    },
+    reading::{history::projection::HistoryProjection, row::SessionRow, viewport_cache},
+    runtime::{
+        SessionsWorkspaceOwner,
+        projection::{merge_sessions_with, removed_session_keys},
+    },
+    window::tab::SessionTabSnapshot,
+};
 
 /// One worker turn's facts and services.
 ///
@@ -41,31 +70,8 @@ pub(super) struct WorkerCx<'a> {
 
 #[cfg(feature = "test-support")]
 use super::handle::TestSessionsSeedSlot;
-use super::{
-    handle::SessionCommand,
-    prewarm::{PrewarmEvent, SessionsPrewarms},
-    publication::{SessionsPublication, SessionsSlot},
-};
 #[cfg(feature = "test-support")]
 use crate::controller::closing::CloseAuthority;
-use crate::{
-    controller::{
-        DraftFactory, SessionController, SessionHandle,
-        closing::{self},
-        creation::{CreationUpdate, Creations},
-        details::{DetailProjection, DetailRestore, Details},
-        mailbox::{self, Admission, Outcome, Projection, SessionInbox},
-        naming::{self, SessionCapture, SessionTicket},
-    },
-    reading::history::projection::HistoryProjection,
-    reading::row::SessionRow,
-    reading::viewport_cache,
-    runtime::{
-        SessionsWorkspaceOwner,
-        projection::{merge_sessions_with, removed_session_keys},
-    },
-    window::tab::{SessionTabSnapshot, saved},
-};
 
 struct ActiveScope<O> {
     owner: Arc<O>,
@@ -93,9 +99,10 @@ struct Assembly {
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
     pub(super) mailbox: Arc<mailbox::SessionMailbox>,
-    pub(super) runtime: tokio::runtime::Handle,
+    pub(super) runtime: Handle,
     pub(super) inbox: SessionInbox,
-    pub(super) reading_demand: crate::controller::details::DemandSlot,
+    pub(super) reading_demand: DemandSlot,
+    pub(super) reading_sessions: ReadingSessionsSlot,
     pub(super) commands: Receiver<SessionCommand>,
     pub(super) publication: Arc<SessionsSlot>,
     active: Option<ActiveScope<O>>,
@@ -120,6 +127,10 @@ pub struct SessionsFeature<O> {
     retain_content: bool,
     connected: bool,
     locale_dirty: bool,
+    activity_mode: ClientActivityMode,
+    pub(super) mark_reads:
+        HashMap<SessionKey, (ServiceId, MessageKey, RequestHandle<CommandResult>)>,
+    pub(super) marked_read: HashMap<SessionKey, (ServiceId, MessageKey)>,
     #[cfg(feature = "test-support")]
     pub(super) test_close_authorities: Arc<Mutex<Vec<(u64, CloseAuthority)>>>,
     #[cfg(feature = "test-support")]
@@ -133,9 +144,10 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
     pub(super) fn new(
         env: RuntimeEnv,
         mailbox: Arc<mailbox::SessionMailbox>,
-        runtime: tokio::runtime::Handle,
+        runtime: Handle,
         inbox: SessionInbox,
-        reading_demand: crate::controller::details::DemandSlot,
+        reading_demand: DemandSlot,
+        reading_sessions: ReadingSessionsSlot,
         commands: Receiver<SessionCommand>,
         publication: Arc<SessionsSlot>,
         viewport_cache: viewport_cache::Cache,
@@ -154,6 +166,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             runtime,
             inbox,
             reading_demand,
+            reading_sessions,
             commands,
             publication,
             active: None,
@@ -178,6 +191,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             retain_content: false,
             connected: false,
             locale_dirty: false,
+            activity_mode: ClientActivityMode::ForegroundActive,
+            mark_reads: HashMap::new(),
+            marked_read: HashMap::new(),
             #[cfg(feature = "test-support")]
             test_close_authorities,
             #[cfg(feature = "test-support")]
@@ -202,7 +218,18 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             return;
         }
         let scope = self.current_scope(request);
+        let snapshot_ready = self.connected
+            && self.active.as_ref().is_some_and(|active| {
+                let observation = active.sessions.workspace_observation();
+                self.selected.as_ref() == Some(active.owner.key())
+                    && self.published_service.as_ref() == Some(&active.service)
+                    && active.published_cursor.is_some()
+                    && !observation.refreshing
+                    && !observation.released
+                    && !observation.closed
+            });
         let published = SessionsPublication {
+            snapshot_ready,
             watermarks: self.state.watermarks,
             sessions: self.state.sessions.clone(),
             history: self.state.history.clone(),
@@ -235,12 +262,87 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     fn retire_active(&mut self) {
         self.clear_readings_only();
+        self.marked_read.clear();
         if let Some(mut active) = self.active.take() {
             active.sessions.withdraw_workspace_observation();
             if active.sessions.has_permission_receipts() || active.sessions.has_custody() {
                 self.retired_sessions.push(active.sessions);
             }
         }
+    }
+
+    fn sync_mark_read(&mut self, request: u64) -> bool {
+        let mut settled = Vec::new();
+        for (key, (_, _, handle)) in &self.mark_reads {
+            match handle.try_poll() {
+                Ok(RequestPoll::Pending) => {}
+                Ok(RequestPoll::Ready(_)) | Err(_) => {
+                    settled.push(key.clone());
+                }
+            }
+        }
+        let changed = !settled.is_empty();
+        for key in settled {
+            self.mark_reads.remove(&key);
+        }
+        let (req, svc, sessions) = self
+            .reading_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if req != request {
+            return changed;
+        }
+        let Some(active) = &self.active else {
+            return changed;
+        };
+        if svc.as_ref() != Some(&active.service) {
+            return changed;
+        }
+        self.marked_read.retain(|k, _| sessions.contains(k));
+        for key in sessions {
+            let Some(snapshot) = self
+                .snapshots
+                .get(&key)
+                .or_else(|| self.inbox.reading_detail(&key))
+            else {
+                continue;
+            };
+            let Some(latest) = snapshot.read_state.latest.as_ref() else {
+                continue;
+            };
+            if latest.session != key {
+                continue;
+            }
+            let needs_mark = snapshot.read_state.read_through.as_ref() != Some(latest)
+                || snapshot.summary.unread_activity;
+            if !needs_mark {
+                continue;
+            }
+            let target = (active.service.clone(), latest.clone());
+            if self
+                .mark_reads
+                .get(&key)
+                .is_some_and(|(s, m, _)| s == &target.0 && m == &target.1)
+                || self.marked_read.get(&key) == Some(&target)
+            {
+                continue;
+            }
+            match active.backend.command(Command::MarkRead {
+                service: active.service.clone(),
+                through: latest.clone(),
+            }) {
+                Ok(handle) => {
+                    self.mark_reads
+                        .insert(key.clone(), (target.0.clone(), target.1.clone(), handle));
+                    self.marked_read.insert(key, target);
+                }
+                Err(_) => {
+                    self.marked_read.insert(key, target);
+                }
+            }
+        }
+        changed
     }
 
     fn poll_retired_sessions(&mut self) -> bool {
@@ -320,7 +422,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         workspace: WorkspaceKey,
         query: String,
         limit: u16,
-        ticket: crate::composer::port::FileSearchTicket,
+        ticket: FileSearchTicket,
     ) {
         if self.env.stop.load(Ordering::Acquire)
             || self.env.request.load(Ordering::Acquire) != captured_request
@@ -338,7 +440,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             ticket.resolve(Err("The active workspace is unavailable".into()));
             return;
         };
-        let query_cmd = octarium_api::Query::SearchWorkspaceFiles {
+        let query_cmd = Query::SearchWorkspaceFiles {
             workspace,
             query,
             limit,
@@ -352,29 +454,27 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                     return;
                 }
             };
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 match handle.try_poll() {
-                    Ok(octarium_api::RequestPoll::Pending) => {
+                    Ok(RequestPoll::Pending) => {
                         if tokio::time::Instant::now() >= deadline {
                             ticket.resolve(Err("Workspace file search timed out".into()));
                             break;
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        tokio::time::sleep(Duration::from_millis(5)).await;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Ok(
-                        octarium_api::QueryResult::WorkspaceFiles(matches),
-                    ))) => {
+                    Ok(RequestPoll::Ready(Ok(QueryResult::WorkspaceFiles(matches)))) => {
                         ticket.resolve(Ok(matches));
                         break;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Ok(_))) => {
+                    Ok(RequestPoll::Ready(Ok(_))) => {
                         ticket.resolve(Err(
                             "Unexpected query result for workspace file search".into()
                         ));
                         break;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Err(error))) | Err(error) => {
+                    Ok(RequestPoll::Ready(Err(error))) | Err(error) => {
                         ticket.resolve(Err(error.to_string()));
                         break;
                     }
@@ -723,21 +823,16 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let Some(active) = &mut self.active else {
             return;
         };
-        if let Some(record) = layout.as_ref() {
-            for session_key in saved::readers(active.owner.key(), record, true) {
-                if !hints.contains(&session_key) {
-                    hints.push(session_key);
-                }
-            }
-            if hints.is_empty()
-                && let Some(key) = saved::first_in_empty_dock(
-                    active.owner.key(),
-                    record,
-                    self.state.sessions.iter().map(|row| &row.key),
-                )
-            {
-                hints.push(key.clone());
-            }
+        if let Some(record) = layout.as_ref()
+            && !record.cleared
+            && hints.is_empty()
+            && let Some(row) = self
+                .state
+                .sessions
+                .iter()
+                .find(|row| &row.key.workspace == active.owner.key())
+        {
+            hints.push(row.key.clone());
         }
         let snapshot_opt = active.sessions.workspace_observation().snapshot;
         active.details.admit_prewarmed_details(
@@ -756,7 +851,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
-        _control: &dyn std::any::Any,
+        _control: &dyn Any,
         _ctx: &mut WorkerCx<'_>,
     ) {
         self.active_request = request;
@@ -877,8 +972,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
-        store: Option<&octarium_ui_core::store::ClientStore>,
-        hints: &dyn std::any::Any,
+        store: Option<&ClientStore>,
+        hints: &dyn Any,
         ctx: &mut WorkerCx<'_>,
     ) {
         let layout = store.map(|store| store.read(&Selector::layout(workspace.clone())).value);
@@ -926,12 +1021,14 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 self.refuse_commands();
                 return Ok(());
             }
-            DetachReason::LinkLost => {
+            DetachReason::LinkLost | DetachReason::Parked => {
                 if self.retained_service.is_none() {
                     self.retained_service = self.published_service.clone();
                 }
-                self.prewarms.clear_warm_readings();
-                self.retain_content = false;
+                if matches!(reason, DetachReason::LinkLost) {
+                    self.prewarms.clear_warm_readings();
+                }
+                self.retain_content = matches!(reason, DetachReason::Parked);
                 self.session_closes.revoke_authorities();
                 self.retire_active();
                 self.connected = false;
@@ -1114,6 +1211,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             changed = true;
             self.inbox.mark_all_dirty();
         }
+        if !ctx.stopping {
+            changed |= self.sync_mark_read(ctx.active_request);
+        }
         changed |= self
             .inbox
             .poll_history(ctx.current_request.load(Ordering::Acquire));
@@ -1230,32 +1330,29 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             WorkerEvent::ScopeDetached { scope, reason } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 let mapped = match reason {
-                    octarium_ui_core::runtime::worker::DetachReason::Archived => {
+                    ui_core::runtime::worker::DetachReason::Archived => {
                         self.on_workspace_archived(scope.workspace, &mut cx);
                         None
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Unselected => {
+                    ui_core::runtime::worker::DetachReason::Unselected => {
                         Some(if scope.reconnecting {
                             DetachReason::Reconnect
                         } else {
                             DetachReason::Navigate
                         })
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::LinkLost => {
+                    ui_core::runtime::worker::DetachReason::LinkLost => {
                         Some(DetachReason::LinkLost)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Reconnect => {
+                    ui_core::runtime::worker::DetachReason::Parked => Some(DetachReason::Parked),
+                    ui_core::runtime::worker::DetachReason::Reconnect => {
                         Some(DetachReason::Reconnect)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Released => {
+                    ui_core::runtime::worker::DetachReason::Released => {
                         Some(DetachReason::Released)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Reset => {
-                        Some(DetachReason::Reset)
-                    }
-                    octarium_ui_core::runtime::worker::DetachReason::Stopped => {
-                        Some(DetachReason::Shutdown)
-                    }
+                    ui_core::runtime::worker::DetachReason::Reset => Some(DetachReason::Reset),
+                    ui_core::runtime::worker::DetachReason::Stopped => Some(DetachReason::Shutdown),
                 };
                 if let Some(reason) = mapped
                     && let Err(error) = self.on_scope_detached(reason, &mut cx)
@@ -1264,8 +1361,23 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
                 }
             }
             WorkerEvent::PrewarmStart { target } => {
+                if self.activity_mode.is_background_or_suspended() {
+                    return;
+                }
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 self.on_prewarm(PrewarmEvent::Start(target), &mut cx);
+            }
+            WorkerEvent::ActivityChanged(mode) => {
+                self.activity_mode = mode;
+            }
+            WorkerEvent::Revalidate { .. } => {
+                if let Some(active) = &mut self.active {
+                    active.details.clear_retry_backoffs();
+                }
+                host.wake_ui();
+            }
+            WorkerEvent::MemoryWarning => {
+                self.prewarms.clear_warm_readings();
             }
             WorkerEvent::PrewarmPoll { workspace, service } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
@@ -1312,5 +1424,18 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
 
     fn finished(&mut self) {
         self.finished_inner();
+    }
+}
+
+#[cfg(test)]
+impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
+    pub(super) fn test_update_snapshot(
+        &mut self,
+        key: &SessionKey,
+        update: impl FnOnce(&mut SessionSnapshot),
+    ) {
+        let mut next = (*self.snapshots[key]).clone();
+        update(&mut next);
+        self.snapshots.insert(key.clone(), Arc::new(next));
     }
 }

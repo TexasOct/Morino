@@ -1,30 +1,36 @@
 //! Transient presentation invalidation and verified stream completion locations.
 use std::collections::BTreeMap;
 
-use crate::domain::session::provenance::{BlockIdentity, CompletionHandoff, StreamEpoch};
-use crate::domain::{
+use octarium_domain::{
     TimelineItem,
-    session::message::{ContentBlock, MessageRole},
+    session::{
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+        provenance::{BlockIdentity, CompletionHandoff, StreamEpoch, TranscriptSnapshot},
+    },
 };
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use std::collections::BTreeMap;
 
-    use crate::{
-        domain::{
-            DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem,
-            session::message::{
+    use octarium_domain::{
+        DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem,
+        session::{
+            event::SessionEvent,
+            message::{
                 ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage,
             },
+            provenance::BlockIdentity,
         },
-        pi::{
-            process::{RuntimeEvent, RuntimeEventKind},
-            protocol::{DecodedRecord, PiEvent},
-        },
-        sessions::resource::{EventRejection, RoutedEvent, SessionResource},
     };
-    use octarium_domain::session::provenance::BlockIdentity;
+    use octarium_pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
+        protocol::{DecodedRecord, PiEvent},
+    };
+    use serde_json::json;
+
+    use super::super::TranscriptRevision;
+    use crate::resource::{EventRejection, RoutedEvent, SessionResource};
 
     fn resource() -> SessionResource {
         let mut r = SessionResource::new(SessionSummary {
@@ -52,7 +58,7 @@ mod tests {
     //     for fixture in fixtures.as_array().unwrap() {
     //         let mut r = resource();
     //         for raw in fixture["messages"].as_array().unwrap() {
-    //             let message = crate::pi::protocol::normalize_message(raw.clone());
+    //             let message = octarium_pi::protocol::normalize_message(raw.clone());
     //             r.apply_session_event(
     //                 (PiEvent::MessageStart {
     //                     message: message.clone(),
@@ -67,7 +73,7 @@ mod tests {
     //         let runtime = r.runtime_state().clone();
     //         r.drafts_mut().prompt = "draft".into();
     //         for name in fixture["names"].as_array().into_iter().flatten() {
-    //             let record = crate::pi::protocol::decode_record(if name.is_null() {
+    //             let record = octarium_pi::protocol::decode_record(if name.is_null() {
     //                 json!({"type":"session_info_changed"})
     //             } else {
     //                 json!({"type":"session_info_changed","name":name})
@@ -192,11 +198,9 @@ mod tests {
             message
         };
         let start = |r: &mut SessionResource, id| {
-            r.apply_session_event(
-                octarium_domain::session::event::SessionEvent::MessageStart {
-                    message: identified(id),
-                },
-            )
+            r.apply_session_event(SessionEvent::MessageStart {
+                message: identified(id),
+            })
         };
         start(&mut r, "a");
         let a = r.transcript_revision().active.as_ref().unwrap().epoch;
@@ -205,7 +209,7 @@ mod tests {
         assert_ne!(a, b);
         start(&mut r, "a");
         assert_eq!(r.transcript_revision().active.as_ref().unwrap().epoch, a);
-        r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageEnd {
+        r.apply_session_event(SessionEvent::MessageEnd {
             message: identified("b"),
         });
         assert!(
@@ -218,7 +222,7 @@ mod tests {
             "an unrelated completion cannot consume the active identity"
         );
         start(&mut r, "a");
-        r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageEnd {
+        r.apply_session_event(SessionEvent::MessageEnd {
             message: identified("a"),
         });
         assert_eq!(r.transcript_revision().completed.len(), 1);
@@ -273,7 +277,7 @@ mod tests {
 
     #[test]
     fn canonical_handoff_is_fenced_to_its_learned_source_record() {
-        let mut revision = super::super::TranscriptRevision::default();
+        let mut revision = TranscriptRevision::default();
         let mut message = message(
             MessageRole::Assistant,
             vec![ContentBlock::Thinking("same".into())],
@@ -281,10 +285,7 @@ mod tests {
         message.producer_message_id = Some("producer".into());
         revision.start_message(Some(1), &message);
         revision.complete(
-            Some(&std::collections::BTreeMap::from([(
-                0,
-                BlockIdentity::Thinking,
-            )])),
+            Some(&BTreeMap::from([(0, BlockIdentity::Thinking)])),
             &[TimelineItem::Message(message.clone())],
             0,
             Some(1),
@@ -485,7 +486,7 @@ mod tests {
 
     #[test]
     fn detached_marker_empty_and_mixed_completion_ranges_never_store_handoffs() {
-        use crate::domain::session::activity::{
+        use octarium_domain::session::activity::{
             DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState,
         };
         let mut r = resource();
@@ -523,13 +524,13 @@ mod tests {
                 .iter()
                 .all(|item| matches!(item, TimelineItem::Marker(_)))
         );
-        let mut revision = super::super::TranscriptRevision::default();
+        let mut revision = TranscriptRevision::default();
         revision.start(Some(1), MessageRole::Assistant);
         let final_message = message(
             MessageRole::Assistant,
             vec![ContentBlock::Text("text".into())],
         );
-        let blocks = std::collections::BTreeMap::from([(0, BlockIdentity::Text)]);
+        let blocks = BTreeMap::from([(0, BlockIdentity::Text)]);
         revision.complete(
             Some(&blocks),
             &[
@@ -564,8 +565,8 @@ pub struct TranscriptRevision {
 }
 
 impl TranscriptRevision {
-    pub fn snapshot(&self) -> crate::domain::session::provenance::TranscriptSnapshot {
-        crate::domain::session::provenance::TranscriptSnapshot {
+    pub fn snapshot(&self) -> TranscriptSnapshot {
+        TranscriptSnapshot {
             sources: self.sources,
             stream: self.stream,
             active: self.active.clone(),
@@ -605,11 +606,7 @@ impl TranscriptRevision {
         });
     }
 
-    pub(super) fn start_message(
-        &mut self,
-        generation: Option<u64>,
-        message: &crate::domain::session::message::NormalizedMessage,
-    ) {
+    pub(super) fn start_message(&mut self, generation: Option<u64>, message: &NormalizedMessage) {
         let identity = message
             .producer_message_id
             .as_deref()

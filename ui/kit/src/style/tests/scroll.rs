@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use nsh_core::{EventKind, EventPayload, Point, Size, element::Scrollable};
 
 use super::*;
@@ -34,7 +36,7 @@ fn quiet_scroll_hides_only_chrome_and_retains_scroll_focus_stops_and_accessibili
     let mut scroll = None;
     let mut target = None;
     let mut target_props = None;
-    let mut event_masks = std::collections::HashMap::new();
+    let mut event_masks = HashMap::new();
     for item in core.commit().unwrap().items {
         match item {
             MountItem::ScrollConfig {

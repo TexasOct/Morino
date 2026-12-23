@@ -3,16 +3,15 @@ use std::{cell::RefCell, ptr::NonNull, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use nsh_platform_gpui::{
-    App as NshApp, AppOptions, AppView, Components, NativeComponent, Root,
-    gpui::{self as g, AppContext as _, Focusable as _, IntoElement as _},
+    App, AppOptions, AppView, Components, NativeComponent, Root,
+    gpui::{self, AppContext as _, Focusable as _, IntoElement as _},
 };
 use objc2::{msg_send, rc::Retained};
 use objc2_app_kit::{
     NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
 };
 use objc2_foundation::{NSPoint, NSRange, NSString};
-use octarium_client::nsh::native::NativeView as AppKitComponent;
-use octarium_client::nsh::native::composer as macos;
+use octarium_client::nsh::native::{NativeView, composer};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Binding, Proposal, Source},
@@ -26,27 +25,37 @@ use super::nsh_probe::{
 
 struct Composer {
     // Drop the native attachment before releasing the retained editor.
-    attachment: Option<g::NativeView>,
-    editor: Box<dyn AppKitComponent>,
+    attachment: Option<gpui::NativeView>,
+    editor: Box<dyn NativeView>,
 }
 
 impl NativeComponent for Composer {
-    fn render(&mut self, window: &mut g::Window, cx: &mut g::App) -> Option<g::AnyElement> {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> Option<gpui::AnyElement> {
         let native = self.attachment.get_or_insert_with(|| {
             let root = self.editor.view();
             // SAFETY: each component owns one unparented AppKit root on the main thread.
             // GPUI retains it and places it in the NSH slot for the attachment's lifetime.
-            unsafe { g::NativeView::new(NonNull::from(&*root).cast(), window, cx) }
+            unsafe { gpui::NativeView::new(NonNull::from(&*root).cast(), window, cx) }
                 .expect("attach Composer NativeView")
         });
         Some(native.clone().into_any_element())
     }
 
-    fn set_prop(&mut self, name: &str, value: Option<&Value>, _: &mut g::Window, _: &mut g::App) {
+    fn set_prop(
+        &mut self,
+        name: &str,
+        value: Option<&Value>,
+        _: &mut gpui::Window,
+        _: &mut gpui::App,
+    ) {
         self.editor.set_prop(name, value);
     }
 
-    fn command(&mut self, name: &str, args: &Value, window: &mut g::Window, cx: &mut g::App) {
+    fn command(&mut self, name: &str, args: &Value, window: &mut gpui::Window, cx: &mut gpui::App) {
         if name == "restoreFocus" {
             let Some(native) = &self.attachment else {
                 return;
@@ -99,7 +108,7 @@ impl Component for Fixture {
                 .rounded(px(12.))
                 .overflow_hidden()
                 .child(
-                    native(macos::NAME)
+                    native(composer::NATIVE_COMPONENT)
                         .w_full()
                         .h_full()
                         .prop("proposal", || {
@@ -121,10 +130,10 @@ struct Observed {
 fn components(observed: Rc<RefCell<Observed>>) -> Components {
     let components = Components::default();
     components.register(
-        macos::NAME,
+        composer::NATIVE_COMPONENT,
         Rc::new(move |context| {
             let out = observed.clone();
-            let editor = macos::native_host(move |name, value| {
+            let editor = composer::native_host(move |name, value| {
                 if name == "editor" {
                     out.borrow_mut()
                         .events
@@ -273,15 +282,15 @@ fn check_events(events: &[EditorEvent]) {
 
 pub(super) fn run() {
     gpui_platform::application().run(|cx| {
-        cx.set_activation_policy(g::ActivationPolicy::Regular);
+        cx.set_activation_policy(gpui::ActivationPolicy::Regular);
         cx.activate(true);
         let observed = Rc::new(RefCell::new(Observed::default()));
         let components = components(observed.clone());
         let opened = cx.open_window(
-                g::WindowOptions {
-                    window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(
-                        g::point(g::px(40.), g::px(40.)),
-                        g::size(g::px(360.), g::px(240.)),
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                        gpui::point(gpui::px(40.), gpui::px(40.)),
+                        gpui::size(gpui::px(360.), gpui::px(240.)),
                     ))),
                     ..Default::default()
                 },
@@ -295,7 +304,7 @@ pub(super) fn run() {
                             window,
                             cx,
                         );
-                        view.load(NshApp::Rust(Root::new::<Fixture>(|| ())));
+                        view.load(App::Rust(Root::new::<Fixture>(|| ())));
                         view
                     })
                 },

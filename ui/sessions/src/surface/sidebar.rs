@@ -4,8 +4,12 @@
 //! exposing active/open/tucked/draft and runtime/permission states through
 //! neutral frame facts and localized copy.
 
-use std::rc::Rc;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
+use nsh_base::MenuEvent;
 use nsh_core::{
     overlay::{Align, Placement},
     prelude::*,
@@ -24,14 +28,18 @@ use octarium_ui_kit::{
 };
 use octarium_ui_surface::{
     frame::{StageId, navigation_blocked},
-    plugin::{HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
+    plugin::{
+        AddMenuService, FailureDisposition, HostBridge, HostCommand, PlacementHint, RequestKind,
+        ResourceKey, SurfaceSlot,
+    },
 };
+
+use crate::{style::dimension::MOBILE_SESSION_ROW, window::tab::SessionTab};
 
 mod drag;
 
 use self::drag::{RowDragSpec, RowPlacement, SidebarDrag};
 use super::{SessionBinding, identity};
-use crate::window::tab::SessionTab;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SessionPlacement {
@@ -149,19 +157,17 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         let tucked_set = tucked_resources.get();
         store.with(|s| {
             let mut entries = Vec::new();
-            let mut handled = std::collections::HashSet::new();
+            let mut handled = HashSet::new();
 
             if !stage_list.is_empty() {
-                let mut visible_counts: std::collections::HashMap<StageId, usize> =
-                    std::collections::HashMap::new();
+                let mut visible_counts: HashMap<StageId, usize> = HashMap::new();
                 for p in &stage_list {
                     if !p.tucked {
                         *visible_counts.entry(p.stage_id).or_default() += 1;
                     }
                 }
                 let mut ordered_stages: Vec<StageId> = Vec::new();
-                let mut by_stage: std::collections::HashMap<StageId, Vec<(OpenSidebarItem, bool)>> =
-                    std::collections::HashMap::new();
+                let mut by_stage: HashMap<StageId, Vec<(OpenSidebarItem, bool)>> = HashMap::new();
                 for p in &stage_list {
                     if !ordered_stages.contains(&p.stage_id) {
                         ordered_stages.push(p.stage_id);
@@ -272,9 +278,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
 
     let create_state = state.clone();
     let create_host = host.clone();
-    let header_action: AnyElement = if let Some(add_menu) =
-        host.service::<octarium_ui_surface::plugin::AddMenuService>()
-    {
+    let header_action: AnyElement = if let Some(add_menu) = host.service::<AddMenuService>() {
         let add_menu = (*add_menu).clone();
         let check_entries = add_menu.has_entries.clone();
         let build_rows = add_menu.build_rows.clone();
@@ -308,8 +312,8 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         popup
             .menu()
             .open(move || Some(open.get()))
-            .on_open_change(move |event: &nsh_base::MenuEvent| {
-                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+            .on_open_change(move |event: &MenuEvent| {
+                if let MenuEvent::OpenChange(next, _) = event {
                     let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
                     if next && !open.get_untracked() {
                         opening.update(|n| *n = n.wrapping_add(1));
@@ -391,26 +395,22 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             create_state.awaiting_placement.set(None);
                             let phase = create_host.snapshot.link_phase.get_untracked();
                             match octarium_ui_surface::plugin::evaluate_error_text(
-                                octarium_ui_surface::plugin::RequestKind::Mutation,
+                                RequestKind::Mutation,
                                 &error,
                                 phase,
                             ) {
-                                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                FailureDisposition::Silent => {}
+                                FailureDisposition::WakeSilently => {
                                     create_host.dispatch(HostCommand::RequestReconnect);
                                 }
-                                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(
-                                    message,
-                                ) => {
+                                FailureDisposition::WakeAndNotify(message) => {
                                     create_host.dispatch(HostCommand::RequestReconnect);
                                     create_host.dispatch(HostCommand::ShowToast {
                                         message,
                                         level: FeedbackLevel::Error,
                                     });
                                 }
-                                octarium_ui_surface::plugin::FailureDisposition::Notify(
-                                    message,
-                                ) => {
+                                FailureDisposition::Notify(message) => {
                                     create_host.dispatch(HostCommand::ShowToast {
                                         message,
                                         level: FeedbackLevel::Error,
@@ -527,14 +527,9 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             .p(px(2.0))
                             .rounded(px(shape::WORKSPACE_ROW + 2.0))
                             .bg(style::tile_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .style_when(
                                 move || group_drag.is_group_target(stage_id),
-                                |s| {
-                                    s.bg(style::tint(ColorRole::Accent, 0.08))
-                                        .border_color(style::color(ColorRole::Accent))
-                                },
+                                |s| s.bg(style::tint(ColorRole::Accent, 0.08)),
                             )
                             .children(items.into_iter().map(|item| render_item(item, true)))
                             .into_element()
@@ -915,10 +910,7 @@ fn sidebar_open_row_button(
         .w_full()
         .min_w(px(0.0))
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
-        .style_when(
-            move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_SESSION_ROW)),
-        )
+        .style_when(move || compact.get(), |s| s.min_h(px(MOBILE_SESSION_ROW)))
         .flex_row()
         .items_center()
         .justify_between()
@@ -926,8 +918,6 @@ fn sidebar_open_row_button(
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
         .rounded(px(shape::WORKSPACE_ROW))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
@@ -935,21 +925,19 @@ fn sidebar_open_row_button(
                 .text_color(style::color(ColorRole::Text))
                 .selected(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))
-                        .border_color(style::line_border())
                         .text_color(style::color(ColorRole::Text))
                 })
         })
         .active(|s| s.bg(style::line_border()))
         .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
+            s.bg(style::focus_surface())
+                .text_color(style::color(ColorRole::Text))
         })
         .disabled_style(|s| s.opacity(1.0))
         .disabled(move || blocked.get())
         .selected(move || placement.get() == SessionPlacement::Active)
         .selected_style(|s| {
             s.bg(style::color(ColorRole::SelectedRow))
-                .border_color(style::line_border())
                 .text_color(style::color(ColorRole::Text))
                 .font_weight(weight::SELECTED_ROW)
         })
@@ -977,10 +965,7 @@ fn sidebar_open_row_button(
                 let spec = drag_spec.clone();
                 move || spec.as_ref().is_some_and(RowDragSpec::is_target)
             },
-            |s| {
-                s.bg(style::tint(ColorRole::Accent, 0.10))
-                    .border_color(style::color(ColorRole::Accent))
-            },
+            |s| s.bg(style::tint(ColorRole::Accent, 0.10)),
         )
         .accessibility_label(move || Some(a11y.get().into()))
         .on_press(move || {

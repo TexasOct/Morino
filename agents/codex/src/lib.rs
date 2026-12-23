@@ -1,7 +1,12 @@
 //! Native Codex App Server implementation of the neutral agent ports.
-use std::{path::PathBuf, time::Duration};
+use std::{
+    fmt::{Debug, Formatter},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use octarium_agent_protocol::{AgentCapabilities, Capability};
+use octarium_agent_protocol::{AgentCapabilities, Capability, process_host::ProcessHost};
 use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
 
 mod catalog;
@@ -57,12 +62,11 @@ pub struct CodexConfig {
     pub(crate) catalog_only: bool,
     pub(crate) native_home: Option<PathBuf>,
     pub(crate) workspace_write: bool,
-    pub(crate) process_host:
-        Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    pub(crate) process_host: Option<Arc<dyn ProcessHost>>,
 }
 
-impl std::fmt::Debug for CodexConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for CodexConfig {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CodexConfig")
             .field("executable", &self.executable)
             .field("startup_timeout", &self.startup_timeout)
@@ -118,10 +122,7 @@ impl CodexConfig {
         self.native_home = Some(home.into());
         self
     }
-    pub fn with_process_host(
-        mut self,
-        host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
-    ) -> Self {
+    pub fn with_process_host(mut self, host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(host);
         self
     }
@@ -140,4 +141,5 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with(Capability::Approvals)
         .with(Capability::SessionOptions)
         .with(Capability::ExtensionUi)
+        .with(Capability::QueueSteering)
 }

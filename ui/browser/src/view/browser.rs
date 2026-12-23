@@ -1,7 +1,11 @@
 //! A client-owned browser tab. Only its logical ID and last loaded address are saved.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
+use nsh_base::ButtonElement;
 use nsh_core::{
     element::{Composition, WebNavigation},
     prelude::*,
@@ -14,12 +18,14 @@ use octarium_ui_kit::{
     dialog,
     input::text_field,
     occlusion::Occlusion,
-    style::{self, ColorRole, dimension, space},
+    style::{
+        self, ColorRole, ModernStyled, dimension, shape::PICKER_SEARCH, space,
+        typography::MOBILE_UI,
+    },
 };
 
+use super::{BrowserFeedback, links, surface::Surface, tr};
 use crate::{tab::TabCopy, window::BrowserApi};
-
-use super::{BrowserFeedback, links, tr};
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;
 const INLINE_HEADER_BREAKPOINT: f32 = 480.0;
@@ -30,25 +36,22 @@ const HEADER_URL_DEFAULT: f32 = 260.0;
 const HEADER_URL_MIN: f32 = 140.0;
 const HEADER_URL_MAX: f32 = 620.0;
 
-fn touch() -> bool {
-    matches!(
-        idiom(),
-        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
-    )
+fn tool_button(icon: &str) -> ButtonElement {
+    button(ButtonTone::Ghost, ButtonSize::Compact)
+        .size(px(ButtonSize::Compact.height()))
+        .p(px(0.0))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(|| px(style::mobile_touch_target()))
+        })
+        .child(tool_icon(icon))
 }
 
-fn tool_button(icon: &str) -> nsh_base::ButtonElement {
-    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
-        .style_when(touch, |s| s.size(px(dimension::MOBILE_TOUCH)))
-}
-
-fn header_tool_button(icon: &str) -> nsh_base::ButtonElement {
-    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon).h(px(dimension::GIT_FIELD_HEIGHT))
+fn header_tool_button(icon: &str) -> ButtonElement {
+    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon).h(px(dimension::DENSE_CONTROL_HEIGHT))
 }
 
 fn tool_icon(icon: &str) -> impl IntoElement {
-    style::icon(icon)
-        .size(px(dimension::COMPACT_ICON))
+    style::adaptive_icon(icon, dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
         .accessibility_elements_hidden(true)
 }
 
@@ -68,8 +71,7 @@ pub(crate) struct BrowserChrome {
     stopped: Signal<bool>,
     pane_width: Signal<f32>,
     has_dev_tools: Signal<bool>,
-    page_title: Signal<Option<String>>,
-    surface: Rc<RefCell<Option<super::surface::Surface>>>,
+    surface: Rc<RefCell<Option<Surface>>>,
     initial_source: Rc<String>,
 }
 
@@ -80,7 +82,6 @@ impl BrowserChrome {
         copy: TabCopy,
         interactive: Memo<bool>,
         feedback: Rc<dyn Fn(UiText, FeedbackLevel)>,
-        page_title: Signal<Option<String>>,
     ) -> Self {
         let initial = host
             .selected_workspace()
@@ -112,14 +113,13 @@ impl BrowserChrome {
             stopped: signal(false),
             pane_width: signal(0.0),
             has_dev_tools: signal(false),
-            page_title,
             surface: Rc::default(),
             initial_source: Rc::new(initial_source),
         }
     }
 
     fn inline_header(&self) -> bool {
-        if touch() {
+        if style::is_touch_layout() {
             return false;
         }
         let width = self.pane_width.get();
@@ -145,7 +145,7 @@ impl BrowserChrome {
         (self.feedback)(UiText::message(id), FeedbackLevel::Error);
     }
 
-    fn with_surface(&self, f: impl FnOnce(super::surface::Surface)) {
+    fn with_surface(&self, f: impl FnOnce(Surface)) {
         if let Some(surface) = *self.surface.borrow() {
             f(surface);
         }
@@ -166,13 +166,20 @@ impl BrowserChrome {
                 || occlusion.is_some_and(Occlusion::modal)
         };
         let field = text_field()
-            .h(px(dimension::GIT_FIELD_HEIGHT))
-            .min_h(px(dimension::GIT_FIELD_HEIGHT))
-            .rounded(px(style::shape::PICKER_SEARCH))
+            .h(px(dimension::DENSE_CONTROL_HEIGHT))
+            .min_h(px(dimension::DENSE_CONTROL_HEIGHT))
+            .style_when(
+                move || !in_header && style::is_touch_layout(),
+                |s| {
+                    s.h(|| px(style::mobile_touch_target()))
+                        .min_h(|| px(style::mobile_touch_target()))
+                        .modern_type(MOBILE_UI)
+                },
+            )
+            .rounded(px(PICKER_SEARCH))
             .bg(style::wash_surface())
-            .border_color(style::line_border())
-            .hover(|s| s.border_color(style::focus_border()))
-            .focus(|s| s.border_color(style::color(ColorRole::Accent)))
+            .hover(|s| s.bg(style::wash_surface()))
+            .focus(|s| s.bg(style::focus_surface()))
             .label(move || tr(copy, MessageId::BrowserAddress))
             .placeholder(move || tr(copy, MessageId::BrowserAddress))
             .disabled(blocked)
@@ -211,7 +218,7 @@ impl BrowserChrome {
         }
     }
 
-    fn reload_button(&self, in_header: bool) -> nsh_base::ButtonElement {
+    fn reload_button(&self, in_header: bool) -> ButtonElement {
         let copy = self.copy;
         let nav = self.nav;
         let stopped = self.stopped;
@@ -224,7 +231,7 @@ impl BrowserChrome {
                 || occlusion.is_some_and(Occlusion::modal)
         };
         let height = if in_header {
-            dimension::GIT_FIELD_HEIGHT
+            dimension::DENSE_CONTROL_HEIGHT
         } else {
             ButtonSize::Compact.height()
         };
@@ -232,9 +239,10 @@ impl BrowserChrome {
             .w(px(ButtonSize::Compact.height()))
             .h(px(height))
             .p(px(0.0))
-            .style_when(move || !in_header && touch(), |s| {
-                s.size(px(dimension::MOBILE_TOUCH))
-            })
+            .style_when(
+                move || !in_header && style::is_touch_layout(),
+                |s| s.size(|| px(style::mobile_touch_target())),
+            )
             .accessibility_label(move || {
                 Some(
                     tr(
@@ -424,11 +432,39 @@ impl BrowserChrome {
         let links = use_context::<links::Links>();
         let key = (workspace, self.id.clone());
         let urls = self.host.browser_window().urls;
-        let web = super::surface::Surface::new();
+        let titles = self.host.browser_window().titles;
+        let remote_loads = self.host.browser_window().remote_loads;
+        let web = Surface::new();
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
         available.set(Some(web.available()));
+        let suppress_echo_url: Rc<RefCell<Option<BrowserUrl>>> = Rc::new(RefCell::new(None));
+        {
+            let remote_key = key.clone();
+            let last_remote_seq = Cell::new(
+                remote_loads
+                    .with_untracked(|loads| loads.get(&remote_key).map_or(0, |(seq, _)| *seq)),
+            );
+            let remote_address = self.address;
+            let remote_edited = self.edited;
+            let remote_suppress = suppress_echo_url.clone();
+            effect(move || {
+                let Some((seq, url)) = remote_loads.with(|loads| loads.get(&remote_key).cloned())
+                else {
+                    return;
+                };
+                if seq <= last_remote_seq.get() {
+                    return;
+                }
+                last_remote_seq.set(seq);
+                if !remote_edited.get_untracked() {
+                    remote_address.set(url.as_str().to_owned());
+                }
+                *remote_suppress.borrow_mut() = Some(url.clone());
+                web.load(&url);
+            });
+        }
         let occlusion = use_context::<Occlusion>();
         let interactive = self.interactive;
         let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
@@ -456,11 +492,10 @@ impl BrowserChrome {
         let toolbar_width = self.pane_width;
         let has_dev_tools = self.has_dev_tools;
         let stacked = move || {
-            let count = 3.0
-                + u8::from(links.is_some()) as f32
-                + u8::from(has_dev_tools.get()) as f32;
-            let size = if touch() {
-                dimension::MOBILE_TOUCH
+            let count =
+                3.0 + u8::from(links.is_some()) as f32 + u8::from(has_dev_tools.get()) as f32;
+            let size = if style::is_touch_layout() {
+                style::mobile_touch_target()
             } else {
                 ButtonSize::Compact.height()
             };
@@ -474,7 +509,6 @@ impl BrowserChrome {
         let address = self.address;
         let edited = self.edited;
         let source = (*self.initial_source).clone();
-        let page_title = self.page_title;
         let popup_host = self.host.clone();
         let popup_leaf = self.host.leaf_id();
         view()
@@ -496,8 +530,11 @@ impl BrowserChrome {
                         .gap(px(space::XS))
                         .px(px(space::SM))
                         .py(px(space::XS))
-                        .border_b(px(dimension::BORDER))
-                        .border_color(style::line_border())
+                        .style_when(style::is_touch_layout, |s| {
+                            s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                                .px(px(space::MD))
+                                .py(px(space::SM))
+                        })
                         .child(
                             view()
                                 .flex_row()
@@ -512,7 +549,9 @@ impl BrowserChrome {
                             body_state
                                 .address_field(false)
                                 .style_when(stacked, |s| s.flex_none().w_full())
-                                .style_when(touch, |s| s.min_h(px(dimension::MOBILE_TOUCH))),
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.min_h(|| px(style::mobile_touch_target()))
+                                }),
                         )
                 },
             ))
@@ -569,30 +608,59 @@ impl BrowserChrome {
                                 }
                             }
                         },
-                        move |n: &WebNavigation| {
-                            if !current_for_event() {
-                                return;
-                            }
-                            if let Some(url) = BrowserUrl::parse(&n.url) {
-                                if !edited.get_untracked() {
-                                    address.set(url.as_str().to_owned());
+                        {
+                            let load_suppress = suppress_echo_url.clone();
+                            move |n: &WebNavigation| {
+                                if !current_for_event() {
+                                    return;
                                 }
-                                if host_save.should_save_url(&key.1)
-                                    && urls.with_untracked(|urls| urls.get(&key) != Some(&url))
+                                let parsed_url = BrowserUrl::parse(&n.url);
+                                let page_title =
+                                    (!n.title.trim().is_empty()).then(|| n.title.trim().to_owned());
+                                let mut url_changed = false;
+                                let mut title_changed = false;
+                                if let Some(url) = &parsed_url {
+                                    if !edited.get_untracked() {
+                                        address.set(url.as_str().to_owned());
+                                    }
+                                    if host_save.should_save_url(&key.1)
+                                        && urls.with_untracked(|urls| urls.get(&key) != Some(url))
+                                    {
+                                        urls.update(|urls| {
+                                            urls.insert(key.clone(), url.clone());
+                                        });
+                                        url_changed = true;
+                                    }
+                                }
+                                if let Some(title) = &page_title
+                                    && titles.with_untracked(|map| map.get(&key) != Some(title))
                                 {
-                                    urls.update(|urls| {
-                                        urls.insert(key.clone(), url);
+                                    titles.update(|map| {
+                                        map.insert(key.clone(), title.clone());
                                     });
+                                    title_changed = true;
                                 }
-                            }
-                        },
-                        move |value: &str| {
-                            let title = value.trim();
-                            if !title.is_empty() {
-                                page_title.set(Some(title.to_owned()));
+                                let suppressed = parsed_url
+                                    .as_ref()
+                                    .zip(load_suppress.borrow().as_ref())
+                                    .is_some_and(|(actual, expected)| actual == expected);
+                                if suppressed {
+                                    *load_suppress.borrow_mut() = None;
+                                }
+                                if (url_changed || title_changed) && !suppressed {
+                                    host_save.browser_window().notify_local_nav(
+                                        key.0.clone(),
+                                        key.1.clone(),
+                                        parsed_url,
+                                        page_title,
+                                    );
+                                }
                             }
                         },
                         move |url: &str| {
+                            if !popup_host.is_browser_selected() {
+                                return;
+                            }
                             let target = BrowserUrl::parse(url);
                             if target.is_some() || url.is_empty() || url == "about:blank" {
                                 BrowserApi::open_browser_at(&popup_host, popup_leaf, target);
@@ -616,5 +684,5 @@ pub fn mount(
         Some(feedback) => Rc::new(move |message, level| (feedback.0)(message, level)),
         None => Rc::new(|_, _| {}),
     };
-    BrowserChrome::new(host, id, copy, interactive, cb, signal(None::<String>)).mount_body()
+    BrowserChrome::new(host, id, copy, interactive, cb).mount_body()
 }

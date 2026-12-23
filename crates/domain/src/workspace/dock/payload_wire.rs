@@ -1,5 +1,5 @@
 //! Leaf payload schema. Semantic validation belongs to the public Value adapter.
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// Known discriminator spellings with unvalidated fields. Wrong field types
@@ -57,9 +57,7 @@ pub enum KnownPanelPayloadWire {
     },
 }
 
-fn present_value<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Value>, D::Error> {
+fn present_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 

@@ -1,17 +1,24 @@
 //! Public runtime connection handle and feature-owner attachment contract.
 
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64},
     mpsc::SyncSender,
 };
 
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_workspace::{WorkspaceOwner, snapshot::Latest};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
+use octarium_ui_core::{runtime::worker::RuntimeEnv, store::ClientStore};
+use octarium_ui_files::runtime::FilesHandle;
+use octarium_ui_git::plugin::GitHandle;
+use octarium_ui_sessions::runtime::SessionsHandle;
+use octarium_ui_terminal::binding::TerminalHandle;
+use octarium_ui_workspace::{WorkspaceOwner, snapshot::Latest, workers::WorkspaceWorkers};
+use octarium_wire::surface::WireSurfaceMutation;
+use tokio::sync::Notify;
 
 use super::{PaneIntent, WorkspaceHandle, workspace};
-use crate::ipc::backend::RemoteWorkspace;
+use crate::ipc::{backend::RemoteWorkspace, surface::SurfaceMutationSender};
 
 pub(in crate::runtime) enum Action {
     Connect(u64),
@@ -25,15 +32,14 @@ pub(in crate::runtime) enum Action {
 
 pub(in crate::runtime) struct ProvisionedWorkspace {
     pub(in crate::runtime) daemon: ServiceId,
-    pub(in crate::runtime) project: octarium_domain::workspace::ProjectId,
+    pub(in crate::runtime) project: ProjectId,
 }
 
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
     pub(in crate::runtime) prewarm_window_ready: Arc<AtomicBool>,
-    pub(in crate::runtime) presentation:
-        Arc<std::sync::OnceLock<octarium_ui_core::store::ClientStore>>,
-    pub(in crate::runtime) worker_notify: Arc<tokio::sync::Notify>,
+    pub(in crate::runtime) presentation: Arc<OnceLock<ClientStore>>,
+    pub(in crate::runtime) worker_notify: Arc<Notify>,
     pub(in crate::runtime) actions: Arc<Mutex<Option<Action>>>,
     pub(in crate::runtime) latest: Arc<Mutex<Latest>>,
     pub(in crate::runtime) request: Arc<AtomicU64>,
@@ -49,6 +55,8 @@ pub(crate) struct Connection {
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
     /// image and file readers resolve the owning daemon directly.
     pub(crate) workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
+    /// Non-blocking FIFO sender for `surface.mutate.v1` calls per backend.
+    pub(crate) surface_mutations: Arc<SurfaceMutationSender>,
 }
 
 /// The feature handles one connection owns, named explicitly.
@@ -57,10 +65,10 @@ pub(crate) struct Connection {
 /// feature crate names the handle it exposes; the client decides where it lives.
 #[derive(Default)]
 pub struct FeatureOwner {
-    pub git: Option<octarium_ui_git::plugin::GitHandle>,
-    pub files: Option<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>,
-    pub sessions: Option<octarium_ui_sessions::runtime::SessionsHandle>,
-    pub terminal: Option<octarium_ui_terminal::binding::TerminalHandle<RemoteWorkspace>>,
+    pub git: Option<GitHandle>,
+    pub files: Option<FilesHandle<RemoteWorkspace>>,
+    pub sessions: Option<SessionsHandle>,
+    pub terminal: Option<TerminalHandle<RemoteWorkspace>>,
     pub workspace: Option<WorkspaceHandle>,
 }
 
@@ -72,25 +80,25 @@ pub trait Feature: 'static {
     fn from_owner(owner: &FeatureOwner) -> Option<&Self>;
 }
 
-impl Feature for octarium_ui_git::plugin::GitHandle {
+impl Feature for GitHandle {
     fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
         owner.git.as_ref()
     }
 }
 
-impl Feature for octarium_ui_files::runtime::FilesHandle<RemoteWorkspace> {
+impl Feature for FilesHandle<RemoteWorkspace> {
     fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
         owner.files.as_ref()
     }
 }
 
-impl Feature for octarium_ui_sessions::runtime::SessionsHandle {
+impl Feature for SessionsHandle {
     fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
         owner.sessions.as_ref()
     }
 }
 
-impl Feature for octarium_ui_terminal::binding::TerminalHandle<RemoteWorkspace> {
+impl Feature for TerminalHandle<RemoteWorkspace> {
     fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
         owner.terminal.as_ref()
     }
@@ -106,20 +114,23 @@ impl Feature for WorkspaceHandle {
 ///
 /// It builds each feature's worker and handle together, so the two halves share
 /// one mailbox, and it records the handle in the named owner.
-pub type ClientInstaller = Box<
-    dyn FnOnce(
-        &octarium_ui_core::runtime::worker::RuntimeEnv,
-        &mut FeatureOwner,
-        &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-    ) -> std::io::Result<()>,
->;
+pub type ClientInstaller =
+    Box<dyn FnOnce(&RuntimeEnv, &mut FeatureOwner, &mut WorkspaceWorkers) -> std::io::Result<()>>;
 
 impl Connection {
     pub(crate) fn feature<H: Feature>(&self) -> Option<&H> {
         H::from_owner(&self.features)
     }
 
-    pub(crate) fn install_presentation_store(&self, store: octarium_ui_core::store::ClientStore) {
+    pub(crate) fn install_presentation_store(&self, store: ClientStore) {
         let _ = self.presentation.set(store);
+    }
+
+    pub(crate) fn send_surface_mutation(
+        &self,
+        backend: &BackendId,
+        mutation: WireSurfaceMutation,
+    ) -> bool {
+        self.surface_mutations.send(backend, mutation)
     }
 }

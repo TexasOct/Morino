@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use octarium_domain::SessionId;
 use serde_json::Value;
 
 #[cfg(not(unix))]
@@ -23,7 +24,7 @@ use super::{
     RuntimeHandle, RuntimeSupervisor, RuntimeWorker, StoppingRuntime, WorkerHandle, spawn_task,
     stdio,
 };
-use crate::domain::SessionId;
+use crate::{history::saved::RecordedSelection, instrumentation::PROCESS_SPAWNED};
 
 impl RuntimeSupervisor {
     pub fn start(
@@ -48,7 +49,7 @@ impl RuntimeSupervisor {
         workspace: &Path,
         session_root: &Path,
         session_file: Option<&Path>,
-        selection: &crate::pi::history::saved::RecordedSelection,
+        selection: &RecordedSelection,
     ) -> Result<u64> {
         let identity = self
             .next_session_identity
@@ -86,7 +87,7 @@ impl RuntimeSupervisor {
             .into());
         }
         let resume_native_id = if let Some(session_file) = session_file {
-            let actual = crate::pi::history::index::session_file_identity(session_file)?;
+            let actual = crate::history::index::session_file_identity(session_file)?;
             let Some(actual) = actual else {
                 anyhow::bail!(
                     "Pi session file has no valid session identity: {}",
@@ -122,215 +123,219 @@ impl RuntimeSupervisor {
         };
 
         #[cfg(unix)]
-        let (liveness_bridge, cached_versions, child_pid, backing, stdin, stdout, stderr, hosted, bridge_dir) =
-            if let Some(adopted) = adopted_stdio {
-                let bridge_dir = adopted
-                    .meta
-                    .agent_state
-                    .get("bridge_dir")
-                    .and_then(Value::as_str)
-                    .map(std::path::PathBuf::from);
+        let (
+            liveness_bridge,
+            cached_versions,
+            child_pid,
+            backing,
+            stdin,
+            stdout,
+            stderr,
+            hosted,
+            bridge_dir,
+        ) = if let Some(adopted) = adopted_stdio {
+            let bridge_dir = adopted
+                .meta
+                .agent_state
+                .get("bridge_dir")
+                .and_then(Value::as_str)
+                .map(std::path::PathBuf::from);
+            let hosted: Arc<dyn octarium_agent_protocol::process_host::HostedProcess> =
+                Arc::from(adopted.stdio.process);
+            let pid = hosted.pid();
+            (
+                None,
+                None,
+                pid,
+                ProcessBacking::Supervised(Arc::clone(&hosted)),
+                adopted.stdio.stdin,
+                adopted.stdio.stdout,
+                adopted.stdio.stderr,
+                Some(hosted),
+                bridge_dir,
+            )
+        } else {
+            if self.liveness_bridge.is_none() {
+                self.liveness_bridge = Some(Arc::new(
+                    LivenessBridge::create()
+                        .context("failed to prepare Pi session liveness")
+                        .map_err(|error| {
+                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
+                                error, "bridge", "io",
+                            )
+                        })?,
+                ));
+            }
+            let liveness_bridge =
+                Arc::clone(self.liveness_bridge.as_ref().expect("prepared bridge"));
+            let mut cached_versions = None;
+            let mut argv = Vec::new();
+            let program = if self.shared_runtime {
+                #[cfg(test)]
+                let resolved = if let Some(resolved) = &self.resolved_runtime {
+                    Ok(resolved)
+                } else {
+                    crate::runtime::shared()
+                };
+                #[cfg(not(test))]
+                let resolved = crate::runtime::shared();
+                let resolved = resolved.map_err(anyhow::Error::msg).map_err(|error| {
+                    super::super::lifecycle::RuntimeStartPhaseError::wrap(
+                        error, "resolve", "unknown",
+                    )
+                })?;
+                cached_versions = Some((
+                    octarium_logging::is_valid_version(&resolved.node_version)
+                        .then_some(resolved.node_version.clone()),
+                    octarium_logging::is_valid_version(&resolved.pi_version)
+                        .then_some(resolved.pi_version.clone()),
+                ));
+                argv.push(resolved.entrypoint.to_string_lossy().into_owned());
+                resolved.node.clone()
+            } else {
+                self.pi_path.clone()
+            };
+            argv.extend([
+                "--mode".to_owned(),
+                "rpc".to_owned(),
+                "--session-dir".to_owned(),
+                session_root.to_string_lossy().into_owned(),
+                "--extension".to_owned(),
+                liveness_bridge.path().to_string_lossy().into_owned(),
+            ]);
+            if let Some(session_file) = session_file {
+                argv.push("--session".to_owned());
+                argv.push(session_file.to_string_lossy().into_owned());
+            }
+            if let Some(model) = &selection.model {
+                argv.push("--provider".to_owned());
+                argv.push(model.provider.clone());
+                argv.push("--model".to_owned());
+                argv.push(model.id.clone());
+            }
+            if let Some(thinking) = &selection.thinking {
+                argv.push("--thinking".to_owned());
+                argv.push(thinking.as_str().to_owned());
+            }
+            let bridge_dir = Some(liveness_bridge.directory_path().to_path_buf());
+            if let Some(host) = &self.process_host.0 {
+                static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+                let mut full_argv = Vec::with_capacity(1 + argv.len());
+                full_argv.push(program.to_string_lossy().into_owned());
+                full_argv.extend(argv);
+                let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                    id: format!("pi-{}-{seq}", std::process::id()),
+                    label: format!("agent:pi:{}", session_id.0),
+                    argv: full_argv,
+                    cwd: workspace.to_path_buf(),
+                    env: Vec::new(),
+                    meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
+                        schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                        agent_key: crate::agent::KEY.to_owned(),
+                        session_id: session_id.0.clone(),
+                        workspace: canonical_workspace.clone(),
+                        native_session_id: resume_native_id
+                            .as_ref()
+                            .map(|id| id.0.clone())
+                            .unwrap_or_default(),
+                        agent_state: serde_json::json!({
+                            "bridge_dir": liveness_bridge.directory_path().to_string_lossy(),
+                        }),
+                    },
+                };
+                let stdio = host
+                    .spawn_pipes(spec)
+                    .map_err(anyhow::Error::msg)
+                    .with_context(|| {
+                        format!(
+                            "failed to start Pi RPC from {}",
+                            self.pi_path.to_string_lossy()
+                        )
+                    })
+                    .map_err(|error| {
+                        super::super::lifecycle::RuntimeStartPhaseError::wrap(error, "spawn", "io")
+                    })?;
                 let hosted: Arc<dyn octarium_agent_protocol::process_host::HostedProcess> =
-                    Arc::from(adopted.stdio.process);
+                    Arc::from(stdio.process);
                 let pid = hosted.pid();
                 (
-                    None,
-                    None,
+                    Some(liveness_bridge),
+                    cached_versions,
                     pid,
                     ProcessBacking::Supervised(Arc::clone(&hosted)),
-                    adopted.stdio.stdin,
-                    adopted.stdio.stdout,
-                    adopted.stdio.stderr,
+                    stdio.stdin,
+                    stdio.stdout,
+                    stdio.stderr,
                     Some(hosted),
                     bridge_dir,
                 )
             } else {
-                if self.liveness_bridge.is_none() {
-                    self.liveness_bridge = Some(Arc::new(
-                        LivenessBridge::create()
-                            .context("failed to prepare Pi session liveness")
-                            .map_err(|error| {
-                                super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                    error, "bridge", "io",
-                                )
-                            })?,
-                    ));
-                }
-                let liveness_bridge =
-                    Arc::clone(self.liveness_bridge.as_ref().expect("prepared bridge"));
-                let mut cached_versions = None;
-                let mut argv = Vec::new();
-                let program = if self.shared_runtime {
-                    #[cfg(test)]
-                    let resolved = if let Some(resolved) = &self.resolved_runtime {
-                        Ok(resolved)
-                    } else {
-                        crate::runtime::shared()
-                    };
-                    #[cfg(not(test))]
-                    let resolved = crate::runtime::shared();
-                    let resolved = resolved.map_err(anyhow::Error::msg).map_err(|error| {
+                let mut command = Command::new(&program);
+                command
+                    .args(&argv)
+                    .current_dir(workspace)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                let mut child = command
+                    .spawn()
+                    .with_context(|| {
+                        format!(
+                            "failed to start Pi RPC from {}",
+                            self.pi_path.to_string_lossy()
+                        )
+                    })
+                    .map_err(|error| {
+                        super::super::lifecycle::RuntimeStartPhaseError::wrap(error, "spawn", "io")
+                    })?;
+                let pid = child.id();
+                let stdin = child
+                    .stdin
+                    .take()
+                    .context("Pi RPC stdin was not available")
+                    .map_err(|error| {
                         super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                            error, "resolve", "unknown",
+                            error,
+                            "pipe_setup",
+                            "io",
                         )
                     })?;
-                    cached_versions = Some((
-                        octarium_logging::is_valid_version(&resolved.node_version)
-                            .then_some(resolved.node_version.clone()),
-                        octarium_logging::is_valid_version(&resolved.pi_version)
-                            .then_some(resolved.pi_version.clone()),
-                    ));
-                    argv.push(resolved.entrypoint.to_string_lossy().into_owned());
-                    resolved.node.clone()
-                } else {
-                    self.pi_path.clone()
-                };
-                argv.extend([
-                    "--mode".to_owned(),
-                    "rpc".to_owned(),
-                    "--session-dir".to_owned(),
-                    session_root.to_string_lossy().into_owned(),
-                    "--extension".to_owned(),
-                    liveness_bridge.path().to_string_lossy().into_owned(),
-                ]);
-                if let Some(session_file) = session_file {
-                    argv.push("--session".to_owned());
-                    argv.push(session_file.to_string_lossy().into_owned());
-                }
-                if let Some(model) = &selection.model {
-                    argv.push("--provider".to_owned());
-                    argv.push(model.provider.clone());
-                    argv.push("--model".to_owned());
-                    argv.push(model.id.clone());
-                }
-                if let Some(thinking) = &selection.thinking {
-                    argv.push("--thinking".to_owned());
-                    argv.push(thinking.as_str().to_owned());
-                }
-                let bridge_dir = Some(liveness_bridge.directory_path().to_path_buf());
-                if let Some(host) = &self.process_host.0 {
-                    static SEQ: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(1);
-                    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-                    let mut full_argv = Vec::with_capacity(1 + argv.len());
-                    full_argv.push(program.to_string_lossy().into_owned());
-                    full_argv.extend(argv);
-                    let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
-                        id: format!("pi-{}-{seq}", std::process::id()),
-                        label: format!("agent:pi:{}", session_id.0),
-                        argv: full_argv,
-                        cwd: workspace.to_path_buf(),
-                        env: Vec::new(),
-                        meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
-                            schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
-                            agent_key: crate::agent::KEY.to_owned(),
-                            session_id: session_id.0.clone(),
-                            workspace: canonical_workspace.clone(),
-                            native_session_id: resume_native_id
-                                .as_ref()
-                                .map(|id| id.0.clone())
-                                .unwrap_or_default(),
-                            agent_state: serde_json::json!({
-                                "bridge_dir": liveness_bridge.directory_path().to_string_lossy(),
-                            }),
-                        },
-                    };
-                    let stdio = host
-                        .spawn_pipes(spec)
-                        .map_err(anyhow::Error::msg)
-                        .with_context(|| {
-                            format!(
-                                "failed to start Pi RPC from {}",
-                                self.pi_path.to_string_lossy()
-                            )
-                        })
-                        .map_err(|error| {
-                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                error, "spawn", "io",
-                            )
-                        })?;
-                    let hosted: Arc<dyn octarium_agent_protocol::process_host::HostedProcess> =
-                        Arc::from(stdio.process);
-                    let pid = hosted.pid();
-                    (
-                        Some(liveness_bridge),
-                        cached_versions,
-                        pid,
-                        ProcessBacking::Supervised(Arc::clone(&hosted)),
-                        stdio.stdin,
-                        stdio.stdout,
-                        stdio.stderr,
-                        Some(hosted),
-                        bridge_dir,
-                    )
-                } else {
-                    let mut command = Command::new(&program);
-                    command
-                        .args(&argv)
-                        .current_dir(workspace)
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped());
-                    let mut child = command
-                        .spawn()
-                        .with_context(|| {
-                            format!(
-                                "failed to start Pi RPC from {}",
-                                self.pi_path.to_string_lossy()
-                            )
-                        })
-                        .map_err(|error| {
-                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                error, "spawn", "io",
-                            )
-                        })?;
-                    let pid = child.id();
-                    let stdin = child
-                        .stdin
-                        .take()
-                        .context("Pi RPC stdin was not available")
-                        .map_err(|error| {
-                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                error,
-                                "pipe_setup",
-                                "io",
-                            )
-                        })?;
-                    let stdout = child
-                        .stdout
-                        .take()
-                        .context("Pi RPC stdout was not available")
-                        .map_err(|error| {
-                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                error,
-                                "pipe_setup",
-                                "io",
-                            )
-                        })?;
-                    let stderr = child
-                        .stderr
-                        .take()
-                        .context("Pi RPC stderr was not available")
-                        .map_err(|error| {
-                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
-                                error,
-                                "pipe_setup",
-                                "io",
-                            )
-                        })?;
-                    (
-                        Some(liveness_bridge),
-                        cached_versions,
-                        pid,
-                        ProcessBacking::Local(child),
-                        stdin.into(),
-                        stdout.into(),
-                        stderr.into(),
-                        None,
-                        bridge_dir,
-                    )
-                }
-            };
+                let stdout = child
+                    .stdout
+                    .take()
+                    .context("Pi RPC stdout was not available")
+                    .map_err(|error| {
+                        super::super::lifecycle::RuntimeStartPhaseError::wrap(
+                            error,
+                            "pipe_setup",
+                            "io",
+                        )
+                    })?;
+                let stderr = child
+                    .stderr
+                    .take()
+                    .context("Pi RPC stderr was not available")
+                    .map_err(|error| {
+                        super::super::lifecycle::RuntimeStartPhaseError::wrap(
+                            error,
+                            "pipe_setup",
+                            "io",
+                        )
+                    })?;
+                (
+                    Some(liveness_bridge),
+                    cached_versions,
+                    pid,
+                    ProcessBacking::Local(child),
+                    stdin.into(),
+                    stdout.into(),
+                    stderr.into(),
+                    None,
+                    bridge_dir,
+                )
+            }
+        };
 
         #[cfg(not(unix))]
         let (liveness_bridge, cached_versions, child_pid, mut child, stdin, stdout, stderr) = {
@@ -442,7 +447,7 @@ impl RuntimeSupervisor {
         };
         if let Some(logger) = &events.logger {
             let context = events.producer.context(logger, &session_id.0, generation);
-            let outcome = logger.emit(&crate::instrumentation::PROCESS_SPAWNED, &context, |f| {
+            let outcome = logger.emit(&PROCESS_SPAWNED, &context, |f| {
                 f.unsigned("child_pid", child_pid as u64);
                 f.label(
                     "launch_source",
@@ -525,9 +530,7 @@ impl RuntimeSupervisor {
                     let worker = WorkerHandle::Task(spawn_task(&task_runtime, async move {
                         let _liveness_bridge = liveness_bridge;
                         let report = run_process_worker_async(backing, control_rx).await;
-                        if worker_hosted
-                            .as_ref()
-                            .is_some_and(|proc| proc.is_handoff())
+                        if worker_hosted.as_ref().is_some_and(|proc| proc.is_handoff())
                             && let Some(bridge) = &_liveness_bridge
                         {
                             bridge.retain();
@@ -591,9 +594,7 @@ impl RuntimeSupervisor {
             let worker = WorkerHandle::Task(spawn_task(&task_runtime, async move {
                 let _liveness_bridge = liveness_bridge;
                 let report = run_process_worker_async(backing, control_rx).await;
-                if worker_hosted
-                    .as_ref()
-                    .is_some_and(|proc| proc.is_handoff())
+                if worker_hosted.as_ref().is_some_and(|proc| proc.is_handoff())
                     && let Some(bridge) = &_liveness_bridge
                 {
                     bridge.retain();

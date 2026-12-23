@@ -1,9 +1,9 @@
 //! Retained fixed-cell AppKit surface. No runtime, parser or engine signal lives
 //! here: the view renders one bounded frame and reports input commands.
 use std::{
-    cell::{Cell as Value, RefCell},
+    cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use alacritty_terminal::term::TermMode;
@@ -22,10 +22,23 @@ use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotFound, NSObject,
     NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString,
 };
-use octarium_ui_terminal::view::{
-    EVENT, FRAME_PROP, copy, paint,
-    protocol::{self, Button, Command, Event, Frame, MouseKind},
+use octarium_sync::PoisonExt;
+use octarium_ui_kit::design::typography::CODE;
+use octarium_ui_terminal::{
+    memory::DisplayMemory,
+    view::{
+        CLIPBOARD_PROP, COMPOSITION_EVENT, EVENT, FRAME_PROP, copy,
+        links::Click,
+        mailbox::Notice,
+        paint,
+        presentation::Theme,
+        protocol::{
+            self, Button, Command, Cursor, Event, Font, Frame, GeometryState, MAX_ERROR, MouseKind,
+            StrokeReset,
+        },
+    },
 };
+use serde::Deserialize;
 
 use self::text::{composition_selection, named_key, native_string};
 use super::NativeView;
@@ -41,7 +54,7 @@ mod tests;
 type Emit = dyn Fn(&str, serde_json::Value);
 
 /// A program's OSC 52 write, applied on the main thread once per serial.
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClipboardWrite {
     serial: u64,
@@ -77,7 +90,7 @@ struct FrameFacts {
     columns: u16,
     offset: usize,
     mode: u32,
-    cursor: protocol::Cursor,
+    cursor: Cursor,
 }
 
 impl FrameFacts {
@@ -102,46 +115,46 @@ struct State {
     context: Events,
     frame: RefCell<Option<Arc<Frame>>>,
     facts: RefCell<Option<FrameFacts>>,
-    display_active: Value<bool>,
-    focus_blocked: Value<bool>,
-    notice: Value<Option<octarium_ui_terminal::view::mailbox::Notice>>,
-    memory: Option<Arc<std::sync::Mutex<octarium_ui_terminal::memory::DisplayMemory>>>,
-    sequence: Value<u64>,
-    generation: Value<u64>,
-    retired: Value<bool>,
+    display_active: Cell<bool>,
+    focus_blocked: Cell<bool>,
+    notice: Cell<Option<Notice>>,
+    memory: Option<Arc<Mutex<DisplayMemory>>>,
+    sequence: Cell<u64>,
+    generation: Cell<u64>,
+    retired: Cell<bool>,
     marked: RefCell<String>,
-    selected: Value<NSRange>,
+    selected: Cell<NSRange>,
     /// Last emitted/confirmed geometry; pending identity blocks dedup changes until ACK.
-    emitted_size: Value<Option<(u16, u16, u16, u16)>>,
-    termini_size: Value<Option<(u16, u16, u16, u16)>>,
-    geometry_pending: Value<Option<(u64, u64, u64)>>,
-    geometry_revision: Value<u64>,
-    stroke_revision: Value<u64>,
-    stroke_reset: RefCell<Option<protocol::StrokeReset>>,
-    anchor: Value<Option<(i64, u16)>>,
+    emitted_size: Cell<Option<(u16, u16, u16, u16)>>,
+    termini_size: Cell<Option<(u16, u16, u16, u16)>>,
+    geometry_pending: Cell<Option<(u64, u64, u64)>>,
+    geometry_revision: Cell<u64>,
+    stroke_revision: Cell<u64>,
+    stroke_reset: RefCell<Option<StrokeReset>>,
+    anchor: Cell<Option<(i64, u16)>>,
     /// The button whose press this view reported; its motion/release belong to it.
-    pressed: Value<Option<Button>>,
-    file_press: RefCell<Option<octarium_ui_terminal::view::links::Click>>,
-    file_stroke: Value<bool>,
-    file_navigation: Value<bool>,
-    link_cursor: Value<bool>,
+    pressed: Cell<Option<Button>>,
+    file_press: RefCell<Option<Click>>,
+    file_stroke: Cell<bool>,
+    file_navigation: Cell<bool>,
+    link_cursor: Cell<bool>,
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
     /// Resolved terminal font injected by the leaf; `None` keeps measured default.
-    font: RefCell<Option<protocol::Font>>,
-    theme: Value<octarium_ui_terminal::view::presentation::Theme>,
+    font: RefCell<Option<Font>>,
+    theme: Cell<Theme>,
     over_workspace: bool,
-    reveal_workspace: Value<bool>,
+    reveal_workspace: Cell<bool>,
     /// Focus already reported to NSH. `becomeFirstResponder` reports it where it
     /// happens; the `observeFocus` command only confirms it.
-    reported_focus: std::cell::Cell<bool>,
+    reported_focus: Cell<bool>,
     /// Last applied OSC 52 serial. A repeated prop never rewrites the pasteboard.
-    clipboard_serial: Value<u64>,
+    clipboard_serial: Cell<u64>,
 }
 
 impl State {
     fn publish_composition(&self) {
         self.context.emit(
-            octarium_ui_terminal::view::COMPOSITION_EVENT,
+            COMPOSITION_EVENT,
             serde_json::Value::Bool(!self.marked.borrow().is_empty()),
         );
     }
@@ -575,11 +588,6 @@ impl Grid {
 
     /// Invalidate only what a replaced frame changed, in view coordinates.
     fn invalidate(&self, damage: paint::Damage) {
-        let damage = if octarium_ui_terminal::perf::legacy() {
-            paint::Damage::All
-        } else {
-            damage
-        };
         match damage {
             paint::Damage::All => {
                 octarium_ui_terminal::perf::count(
@@ -638,7 +646,7 @@ impl Grid {
     }
 
     fn fail(&self, error: &str) {
-        let mut end = error.len().min(protocol::MAX_ERROR);
+        let mut end = error.len().min(MAX_ERROR);
         while !error.is_char_boundary(end) {
             end -= 1;
         }
@@ -649,7 +657,7 @@ impl Grid {
     /// Native measured monospace metrics, not product spacing constants.
     fn metrics(&self) -> (Retained<NSFont>, f64, f64) {
         let injected = self.ivars().font.borrow().clone();
-        let default_size = f64::from(octarium_ui_kit::design::typography::CODE.size);
+        let default_size = f64::from(CODE.size);
         let size = octarium_domain::settings::fonts::terminal_font_size(
             injected
                 .as_ref()
@@ -816,19 +824,17 @@ impl Grid {
         }
         self.ivars().geometry_revision.set(ack.revision);
         match ack.state {
-            protocol::GeometryState::Confirmed => {
+            GeometryState::Confirmed => {
                 self.ivars().emitted_size.set(Some(ack.size));
                 self.ivars().geometry_pending.set(None);
                 self.resize_grid(); // A newer bounds change may have coalesced while waiting.
             }
-            protocol::GeometryState::NotAdmitted if ack.retry => {
+            GeometryState::NotAdmitted if ack.retry => {
                 self.ivars().geometry_pending.set(None);
                 self.ivars().emitted_size.set(None);
                 self.resize_grid(); // Fresh current geometry, never replay the rejected payload.
             }
-            protocol::GeometryState::InFlight
-            | protocol::GeometryState::Unknown
-            | protocol::GeometryState::NotAdmitted => {}
+            GeometryState::InFlight | GeometryState::Unknown | GeometryState::NotAdmitted => {}
         }
     }
 }
@@ -844,34 +850,34 @@ impl Terminal {
             context,
             frame: RefCell::new(None),
             facts: RefCell::new(None),
-            display_active: Value::new(true),
-            focus_blocked: Value::new(false),
-            notice: Value::new(None),
+            display_active: Cell::new(true),
+            focus_blocked: Cell::new(false),
+            notice: Cell::new(None),
             memory: octarium_ui_terminal::memory::register_display(true),
-            sequence: Value::new(0),
-            generation: Value::new(0),
-            retired: Value::new(false),
+            sequence: Cell::new(0),
+            generation: Cell::new(0),
+            retired: Cell::new(false),
             marked: RefCell::new(String::new()),
-            selected: Value::new(NSRange::new(0, 0)),
-            emitted_size: Value::new(None),
-            termini_size: Value::new(None),
-            geometry_pending: Value::new(None),
-            geometry_revision: Value::new(0),
-            stroke_revision: Value::new(0),
+            selected: Cell::new(NSRange::new(0, 0)),
+            emitted_size: Cell::new(None),
+            termini_size: Cell::new(None),
+            geometry_pending: Cell::new(None),
+            geometry_revision: Cell::new(0),
+            stroke_revision: Cell::new(0),
             stroke_reset: RefCell::new(None),
-            anchor: Value::new(None),
-            pressed: Value::new(None),
+            anchor: Cell::new(None),
+            pressed: Cell::new(None),
             file_press: RefCell::new(None),
-            file_stroke: Value::new(false),
-            file_navigation: Value::new(false),
-            link_cursor: Value::new(false),
+            file_stroke: Cell::new(false),
+            file_navigation: Cell::new(false),
+            link_cursor: Cell::new(false),
             tracking: RefCell::new(None),
             font: RefCell::new(None),
-            theme: Value::new(octarium_ui_terminal::view::presentation::Theme::new(false)),
+            theme: Cell::new(Theme::new(false)),
             over_workspace,
-            reveal_workspace: Value::new(false),
-            reported_focus: std::cell::Cell::new(false),
-            clipboard_serial: Value::new(0),
+            reveal_workspace: Cell::new(false),
+            reported_focus: Cell::new(false),
+            clipboard_serial: Cell::new(0),
         }));
         let grid: Retained<Grid> =
             unsafe { msg_send![super(allocated), initWithFrame: NSRect::ZERO] };
@@ -902,7 +908,7 @@ impl NativeView for Terminal {
             .grid
             .window()
             .and_then(|w| w.firstResponder())
-            .is_some_and(|r| std::ptr::eq(&*r, &*self.grid as &objc2_app_kit::NSResponder));
+            .is_some_and(|r| std::ptr::eq(&*r, &*self.grid as &NSResponder));
         let reported = self.grid.ivars().reported_focus.replace(focused);
         if focused && (!reported || name == "restoreFocus") {
             self.grid
@@ -934,7 +940,7 @@ impl NativeView for Terminal {
             }
             return;
         }
-        if name == octarium_ui_terminal::view::CLIPBOARD_PROP {
+        if name == CLIPBOARD_PROP {
             let Some(write) = value
                 .and_then(|value| serde_json::from_value::<ClipboardWrite>(value.clone()).ok())
             else {
@@ -975,7 +981,7 @@ impl NativeView for Terminal {
             self.grid.setHidden(!active);
             self.projection.visible(active);
             if let Some(memory) = &self.grid.ivars().memory {
-                let mut stats = octarium_sync::PoisonExt::lock_or_recover(&**memory);
+                let mut stats = PoisonExt::lock_or_recover(&**memory);
                 stats.active = active;
                 if !active {
                     stats.frame = false;
@@ -1022,9 +1028,9 @@ impl NativeView for Terminal {
             return;
         }
         if name == "stroke" {
-            if let Some(reset) = value.and_then(|value| {
-                serde_json::from_value::<protocol::StrokeReset>(value.clone()).ok()
-            }) {
+            if let Some(reset) =
+                value.and_then(|value| serde_json::from_value::<StrokeReset>(value.clone()).ok())
+            {
                 let stale = self
                     .grid
                     .ivars()
@@ -1064,7 +1070,7 @@ impl NativeView for Terminal {
             // A resolved Terminal font change recomputes cell geometry; marked text
             // and selection stay untouched so composition stays continuous.
             let font = value
-                .and_then(|value| serde_json::from_value::<protocol::Font>(value.clone()).ok())
+                .and_then(|value| serde_json::from_value::<Font>(value.clone()).ok())
                 .unwrap_or_default();
             self.projection.font(Some(&font));
             *self.grid.ivars().font.borrow_mut() = Some(font);
@@ -1072,16 +1078,14 @@ impl NativeView for Terminal {
             self.grid.setNeedsDisplay(true);
             return;
         }
-        if name != FRAME_PROP || value.is_none_or(serde_json::Value::is_null) {
+        if name != FRAME_PROP {
             return;
         }
-        let result = value
-            .cloned()
-            .ok_or("Missing terminal frame notification".to_string())
-            .and_then(|value| {
-                serde_json::from_value::<octarium_ui_terminal::view::mailbox::Notice>(value)
-                    .map_err(|error| error.to_string())
-            })
+        let Some(value) = value.filter(|value| !value.is_null()) else {
+            return;
+        };
+        let result = serde_json::from_value::<Notice>(value.clone())
+            .map_err(|error| error.to_string())
             .map(|notice| {
                 self.grid.ivars().notice.set(Some(notice));
                 if self.grid.ivars().display_active.get() {
@@ -1139,7 +1143,7 @@ impl NativeView for Terminal {
                 }
                 self.grid.ivars().generation.set(frame.generation);
                 if let Some(memory) = &self.grid.ivars().memory {
-                    frame.measure(&mut octarium_sync::PoisonExt::lock_or_recover(&**memory));
+                    frame.measure(&mut PoisonExt::lock_or_recover(&**memory));
                 }
                 // Damage is computed against the frame this one replaces. Both
                 // frames cover the same viewport, so changed rows are exact.

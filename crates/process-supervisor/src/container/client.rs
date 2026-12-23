@@ -1,14 +1,19 @@
 //! Typed async client for the frozen `supervisor.v2` container protocol.
 use std::{
+    fmt::{Display, Formatter},
     io,
     path::{Path, PathBuf},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    net::UnixStream,
+    net::{
+        UnixStream,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
+    },
 };
 
 use super::protocol::{
@@ -21,8 +26,8 @@ pub struct ClientError {
     pub detail: String,
 }
 
-impl std::fmt::Display for ClientError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ClientError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.detail)
     }
 }
@@ -105,7 +110,7 @@ impl ContainerClient {
             argv,
             cwd: cwd.into(),
             env,
-            meta_b64: B64.encode(meta),
+            meta_b64: STANDARD.encode(meta),
         })
         .await
     }
@@ -123,7 +128,7 @@ impl ContainerClient {
         self.call(&Request::ProcCheckpoint {
             id: id.into(),
             ack_cursor,
-            meta_b64: B64.encode(meta),
+            meta_b64: STANDARD.encode(meta),
         })
         .await
     }
@@ -133,7 +138,7 @@ impl ContainerClient {
         id: impl Into<String>,
         graceful_ms: u64,
     ) -> Result<Option<i32>, ClientError> {
-        let val: serde_json::Value = self
+        let val: Value = self
             .call(&Request::ProcClose {
                 id: id.into(),
                 graceful_ms,
@@ -154,7 +159,7 @@ impl ContainerClient {
     }
 
     pub async fn shutdown_all(&self) -> Result<(), ClientError> {
-        let _: serde_json::Value = self.call(&Request::ShutdownAll).await?;
+        let _: Value = self.call(&Request::ShutdownAll).await?;
         Ok(())
     }
 
@@ -208,8 +213,8 @@ impl ContainerClient {
 }
 
 pub struct AttachedStream {
-    lines: Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
-    writer: tokio::net::unix::OwnedWriteHalf,
+    lines: Lines<BufReader<OwnedReadHalf>>,
+    writer: OwnedWriteHalf,
 }
 
 pub enum AttachedEvent {
@@ -243,7 +248,7 @@ impl AttachedStream {
 
     pub async fn write(&mut self, data: &[u8]) -> Result<(), ClientError> {
         self.send(&ClientFrame::Write {
-            data_b64: B64.encode(data),
+            data_b64: STANDARD.encode(data),
         })
         .await
     }
@@ -278,12 +283,12 @@ impl AttachedStream {
 }
 
 pub struct AttachedReader {
-    lines: Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    lines: Lines<BufReader<OwnedReadHalf>>,
 }
 
 impl AttachedReader {
     #[cfg(test)]
-    pub(super) fn from_read_half(read_half: tokio::net::unix::OwnedReadHalf) -> Self {
+    pub(super) fn from_read_half(read_half: OwnedReadHalf) -> Self {
         Self {
             lines: BufReader::new(read_half).lines(),
         }
@@ -295,7 +300,7 @@ impl AttachedReader {
 }
 
 pub struct AttachedWriter {
-    writer: tokio::net::unix::OwnedWriteHalf,
+    writer: OwnedWriteHalf,
 }
 
 impl AttachedWriter {
@@ -303,7 +308,7 @@ impl AttachedWriter {
         send_frame(
             &mut self.writer,
             &ClientFrame::Write {
-                data_b64: B64.encode(data),
+                data_b64: STANDARD.encode(data),
             },
         )
         .await
@@ -319,7 +324,7 @@ impl AttachedWriter {
 }
 
 async fn recv_frame(
-    lines: &mut Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    lines: &mut Lines<BufReader<OwnedReadHalf>>,
 ) -> Result<Option<AttachedEvent>, ClientError> {
     let Some(line) = lines.next_line().await? else {
         return Ok(None);
@@ -338,25 +343,26 @@ async fn recv_frame(
             first,
             next,
             gap,
-            data: B64.decode(data_b64.as_bytes()).map_err(|e| ClientError {
-                code: "decode".to_owned(),
-                detail: e.to_string(),
-            })?,
+            data: STANDARD
+                .decode(data_b64.as_bytes())
+                .map_err(|e| ClientError {
+                    code: "decode".to_owned(),
+                    detail: e.to_string(),
+                })?,
         })),
         ServerFrame::Stderr { data_b64 } => Ok(Some(AttachedEvent::Stderr(
-            B64.decode(data_b64.as_bytes()).map_err(|e| ClientError {
-                code: "decode".to_owned(),
-                detail: e.to_string(),
-            })?,
+            STANDARD
+                .decode(data_b64.as_bytes())
+                .map_err(|e| ClientError {
+                    code: "decode".to_owned(),
+                    detail: e.to_string(),
+                })?,
         ))),
         ServerFrame::Exited { code } => Ok(Some(AttachedEvent::Exited(code))),
     }
 }
 
-async fn send_frame(
-    writer: &mut tokio::net::unix::OwnedWriteHalf,
-    frame: &ClientFrame,
-) -> Result<(), ClientError> {
+async fn send_frame(writer: &mut OwnedWriteHalf, frame: &ClientFrame) -> Result<(), ClientError> {
     let mut line = serde_json::to_vec(frame).map_err(|e| ClientError {
         code: "encode".to_owned(),
         detail: e.to_string(),

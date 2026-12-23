@@ -21,10 +21,11 @@ fn host_events_preserve_names_payloads_and_order() {
 }
 
 mod paste_tests {
-    use super::super::*;
     use objc2_foundation::NSData;
     use octarium_domain::session::DraftMode;
     use octarium_ui_sessions::composer::{binding::Source, protocol::EditorRequest};
+
+    use super::super::*;
 
     fn capture(board: &NSPasteboard) -> Option<AttachmentPaste> {
         capture_paste(

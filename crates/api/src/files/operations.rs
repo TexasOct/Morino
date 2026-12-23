@@ -70,6 +70,7 @@ pub struct FileOperationKey {
 #[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FileObjectIdentity {
     Unix { device: u64, inode: u64 },
+    Windows { volume: u32, file_index: u64 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

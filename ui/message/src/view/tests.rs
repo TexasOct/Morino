@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 use nsh_core::{ApproxTextEngine, Core, Points, element::Root};
+use octarium_domain::session::message::MessageRole;
 
 use super::*;
 use crate::{
-    domain::session::message::MessageRole,
     groups::ActivityGroups,
     locale::SessionLocale,
     presentation::{DisplayBody, DisplayKey, DisplayRow, ProseBlock, SourceKey, SourceRef},
@@ -67,7 +69,7 @@ fn disclosure_accessible_name_keeps_real_command_status_duration_and_count() {
     tool.title = "Run command".into();
     tool.summary = "cargo nextest run".into();
     tool.status = "Complete".into();
-    tool.execution_duration = Some(std::time::Duration::from_millis(2300));
+    tool.execution_duration = Some(Duration::from_millis(2300));
     assert_eq!(
         header::accessible_facts(&tool),
         "Run command · cargo nextest run · Complete · 2.3s"
@@ -172,7 +174,7 @@ fn activity_visuals_are_typed_and_never_invent_success() {
         (ActivityVisual::Thinking, "brain"),
         (ActivityVisual::Tool, "wrench"),
         (ActivityVisual::Code, "code"),
-        (ActivityVisual::Group, "list"),
+        (ActivityVisual::Group, "layers"),
         (ActivityVisual::Other, "list"),
     ] {
         assert_eq!(header::visual_icon(visual, false, false), icon);
@@ -211,9 +213,8 @@ fn queued_disclosure_revalidates_identity_capability_and_descendant_state() {
 
 #[test]
 fn transcript_copy_has_bilingual_matching_arguments() {
+    use octarium_domain::settings::locale::SupportedLocale;
     use octarium_i18n::message::UiValue;
-
-    use crate::domain::settings::locale::SupportedLocale;
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
         for id in [
@@ -363,7 +364,7 @@ fn reply_copy_has_one_work_footer_across_commentary_final_without_private_payloa
             .collect::<Vec<_>>(),
         ["commentary", "final answer"]
     );
-    reading[4].work_started_at = Some(std::time::Instant::now());
+    reading[4].work_started_at = Some(Instant::now());
     assert_eq!(
         replies(&reading),
         expected,

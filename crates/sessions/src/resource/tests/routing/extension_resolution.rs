@@ -1,23 +1,26 @@
 //! Resolution is fenced by resource generation and exact dialog identity.
-use octarium_domain::session::{
-    event::SessionEvent,
-    message::{ExtensionMethod, ExtensionRequest},
+use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use octarium_domain::{
+    RuntimeState, SessionId,
+    session::{
+        event::SessionEvent,
+        message::{ExtensionMethod, ExtensionRequest},
+    },
 };
 use serde_json::json;
 
 use super::super::{EventRejection, RoutedEvent, SessionResource, resource};
-use crate::domain::{RuntimeState, SessionId};
 
 #[test]
 fn resolution_only_resumes_the_owned_waiting_resource() {
     let mut r = resource("owner");
     r.attach_runtime(7).unwrap();
     let route = |r: &mut SessionResource, owner: &str, generation, e| {
-        r.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+        r.route_runtime_event(AgentEnvelope {
             session_id: SessionId::new(owner),
             generation,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: octarium_agent_protocol::AgentEvent::Session(e),
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(e),
         })
     };
     route(

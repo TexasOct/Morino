@@ -8,20 +8,22 @@ use std::{
 use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest};
 use octarium_domain::session::permission::{PermissionConsumer, PermissionConsumerGuard};
 use octarium_protocol::{
-    ChannelId, Epoch, FrameKind, Hello, Limits, OperationRequest, OperationResult, Outcome,
-    PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
+    ChannelId, ClientIdentity, Epoch, FrameKind, Hello, Limits, OperationRequest, OperationResult,
+    Outcome, PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize,
+    encode,
 };
-use octarium_transport::{Session, Transport, UnixTransport, accept_with};
+use octarium_transport::{Session, Transport, TransportError, UnixTransport, accept_with};
 use octarium_ui_workspace::transport::permissions::Permissions;
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
-    ids::{WireServiceId, WireWorkspaceKey},
+    ids::{WireBackendId, WireServiceId, WireWorkspaceKey},
     lifecycle::{
         OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WirePermissionGrant,
         WirePermissionReleased,
     },
 };
+use serde_json::Value;
 
 use super::*;
 use crate::ipc::remote::{RemoteClient, RemoteError};
@@ -37,7 +39,7 @@ pub(crate) fn reply(
     lane: &mut UnixTransport,
     session: &Session,
     request: OperationRequest,
-    value: serde_json::Value,
+    value: Value,
 ) {
     let frame = encode(
         FrameKind::Result,
@@ -80,10 +82,7 @@ fn bootstrap_pair(
                 hostname: None,
             },
             Limits::default(),
-            WireSchemaRange::new(
-                octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-                octarium_wire::WIRE_SCHEMA_VERSION,
-            ),
+            WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
             |hello| hello.check(),
         )
         .expect("the server handshake");
@@ -96,7 +95,7 @@ fn bootstrap_pair(
             serde_json::to_value(WireBootstrap {
                 schema,
                 service: WireServiceId {
-                    backend: octarium_wire::ids::WireBackendId {
+                    backend: WireBackendId {
                         value: "local".into(),
                     },
                     epoch: 7,
@@ -108,6 +107,8 @@ fn bootstrap_pair(
                         .collect(),
                     ..WireCapabilities::catalog()
                 },
+                can_manage_host: true,
+                can_manage_pairing: true,
             })
             .expect("bootstrap encoding"),
         );
@@ -115,9 +116,9 @@ fn bootstrap_pair(
     });
     let hello = Hello {
         version: PROTOCOL_VERSION,
-        wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-        wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
-        client: octarium_protocol::ClientIdentity {
+        wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
+        wire_schema_max: WIRE_SCHEMA_VERSION,
+        client: ClientIdentity {
             name: "permission-tests".into(),
             version: "0".into(),
         },
@@ -190,7 +191,7 @@ fn last_responder_releases_before_a_new_epoch_can_register() {
         assert!(
             matches!(
                 lane.receive_timeout(Duration::from_millis(100)),
-                Err(octarium_transport::TransportError::Timeout)
+                Err(TransportError::Timeout)
             ),
             "no acquire frame may reach the socket before release ACK"
         );
@@ -264,7 +265,7 @@ fn incompatible_bootstrap_shuts_down_the_detached_reader_socket() {
         assert!(
             matches!(
                 lane.receive_timeout(Duration::from_secs(5)),
-                Err(octarium_transport::TransportError::Closed)
+                Err(TransportError::Closed)
             ),
             "schema refusal must close the reader's socket clone"
         );
@@ -296,7 +297,7 @@ fn cancellation_during_registration_releases_before_a_replacement_can_register()
         assert_eq!(release.arguments["grant"], 11);
         assert!(matches!(
             lane.receive_timeout(Duration::from_millis(100)),
-            Err(octarium_transport::TransportError::Timeout)
+            Err(TransportError::Timeout)
         ));
         reply(
             &mut lane,

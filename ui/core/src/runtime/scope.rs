@@ -3,27 +3,32 @@
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
+    fmt::{Debug, Formatter},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use crate::ipc::{
-    lease::LeaseScope,
-    output::OutputStreamConnector,
-    request::{RequestError, Requests},
-};
-use crate::store::ClientStore;
-use octarium_api::{BackendError, BackendHandle, ServiceId, SessionKey, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, BackendId, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 use octarium_wire::catalog::WireBootstrap;
 use tokio::sync::Notify;
+
+use crate::{
+    ipc::{
+        lease::LeaseScope,
+        output::OutputStreamConnector,
+        request::{RequestError, Requests},
+    },
+    store::ClientStore,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetachReason {
     Navigate,
     Reconnect,
     LinkLost,
+    Parked,
     Released,
     Reset,
     Shutdown,
@@ -37,10 +42,33 @@ pub struct WorkspaceLocation {
     pub local: bool,
 }
 
+#[derive(Clone)]
+pub struct BackendRequests {
+    pub backend: BackendId,
+    pub requests: Arc<Requests>,
+}
+
+impl Debug for BackendRequests {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackendRequests")
+            .field("backend", &self.backend)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for BackendRequests {
+    fn eq(&self, other: &Self) -> bool {
+        self.backend == other.backend && Arc::ptr_eq(&self.requests, &other.requests)
+    }
+}
+
+impl Eq for BackendRequests {}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceCatalog {
     pub connected: bool,
     pub workspaces: Vec<WorkspaceLocation>,
+    pub backend_requests: Vec<BackendRequests>,
 }
 
 pub struct ScopeAttachment<'a> {
@@ -196,6 +224,7 @@ pub fn shared_client_resource<T: Clone + Send + Sync + 'static>(
 mod tests {
     use octarium_api::BackendId;
     use octarium_domain::workspace::WorkspaceId;
+    use tokio::runtime::Builder;
 
     use super::*;
 
@@ -226,10 +255,7 @@ mod tests {
 
     #[test]
     fn publication_slot_wakes_ui_drains_once_and_overwrites_stale_value() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
             let wake = Arc::new(Notify::new());
             let slot = PublicationSlot::new(wake.clone());

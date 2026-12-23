@@ -156,7 +156,7 @@ impl SessionController {
         for owner in previous {
             self.permission_decisions
                 .inherit(&mut owner.permission_decisions);
-        self.extension_responses
+            self.extension_responses
                 .inherit(&mut owner.extension_responses);
         }
         self.record_permission_removals();

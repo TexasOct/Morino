@@ -1,10 +1,14 @@
 //! Toolkit-free reference compensation, decoded byte maps and native block adaptation.
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 use ::markdown::mdast::Node;
+use nsh_base::text_view::{Block, Inline};
 use nsh_core::element::SharedString;
 
-use super::{super::Definitions, DocumentDefinitions};
+use super::{
+    super::{Definitions, SourceContext},
+    DocumentDefinitions,
+};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Marks {
@@ -335,9 +339,9 @@ fn bracket_pairs(
     start: usize,
     end: usize,
     excluded: &[Range<usize>],
-) -> std::collections::BTreeMap<usize, usize> {
+) -> BTreeMap<usize, usize> {
     let mut opens = Vec::new();
-    let mut pairs = std::collections::BTreeMap::new();
+    let mut pairs = BTreeMap::new();
     let mut escaped_next = false;
     // Build once for this inline span. An unclosed candidate must not cause
     // another whole-suffix scan for every later opening bracket.
@@ -386,10 +390,7 @@ fn decoded_label(raw: &str) -> String {
     text
 }
 
-fn emitted_identifiers<'a>(
-    node: &'a Node,
-    out: &mut std::collections::BTreeMap<usize, (&'a str, usize)>,
-) {
+fn emitted_identifiers<'a>(node: &'a Node, out: &mut BTreeMap<usize, (&'a str, usize)>) {
     if let Node::LinkReference(reference) = node
         && let Some(position) = node.position()
     {
@@ -449,7 +450,7 @@ pub(in super::super) fn resolved_references(
     let end = position.end.offset;
     let mut excluded = Vec::new();
     exclusions(node, &mut excluded);
-    let mut emitted = std::collections::BTreeMap::new();
+    let mut emitted = BTreeMap::new();
     emitted_identifiers(node, &mut emitted);
     let mut links = Vec::new();
     link_spans(node, &mut links);
@@ -539,7 +540,7 @@ pub(in super::super) fn resolved_references(
 
 pub(in super::super) fn parse(
     node: &Node,
-    cx: &super::super::SourceContext<'_>,
+    cx: &SourceContext<'_>,
     definitions: &Definitions,
 ) -> Option<ReferenceBlock> {
     let heading = match node {
@@ -591,35 +592,34 @@ pub(in super::super) fn parse(
 }
 
 impl ReferenceBlock {
-    pub(in super::super) fn native_block(&self) -> nsh_base::text_view::Block {
+    pub(in super::super) fn native_block(&self) -> Block {
         let content = self
             .runs
             .iter()
             .map(|run| {
-                let mut inline =
-                    nsh_base::text_view::Inline::text(self.text[run.display.clone()].to_owned());
+                let mut inline = Inline::text(self.text[run.display.clone()].to_owned());
                 if run.marks.code {
-                    inline = nsh_base::text_view::Inline::Code {
+                    inline = Inline::Code {
                         code: self.text[run.display.clone()].to_owned(),
                     };
                 }
                 if run.marks.strong {
-                    inline = nsh_base::text_view::Inline::Strong {
+                    inline = Inline::Strong {
                         content: vec![inline],
                     };
                 }
                 if run.marks.emphasis {
-                    inline = nsh_base::text_view::Inline::Emphasis {
+                    inline = Inline::Emphasis {
                         content: vec![inline],
                     };
                 }
                 if run.marks.strike {
-                    inline = nsh_base::text_view::Inline::Strikethrough {
+                    inline = Inline::Strikethrough {
                         content: vec![inline],
                     };
                 }
                 if let Some(url) = &run.marks.link {
-                    inline = nsh_base::text_view::Inline::Link {
+                    inline = Inline::Link {
                         url: url.to_string(),
                         title: None,
                         content: vec![inline],
@@ -629,13 +629,13 @@ impl ReferenceBlock {
             })
             .collect();
         match self.heading {
-            Some(level) => nsh_base::text_view::Block::Heading {
+            Some(level) => Block::Heading {
                 level,
                 content,
                 anchor: None,
                 align: Default::default(),
             },
-            None => nsh_base::text_view::Block::paragraph(content),
+            None => Block::paragraph(content),
         }
     }
 }

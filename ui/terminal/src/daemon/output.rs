@@ -4,26 +4,27 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::exchange::output::{
-    self as binary, OutputEvent,
-    attach::{AttachError, Attached},
-};
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
 use octarium_sync::PoisonExt;
-use tokio::sync::Notify;
-
-use octarium_ui_core::ipc::{async_runtime, output::OutputCancel};
+use octarium_ui_core::ipc::{async_runtime, lease::Revocable, output::OutputCancel};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
 };
+use tokio::sync::Notify;
 
-use super::{PtyLane, PtyOutput};
+use super::{
+    PtyLane, WirePtyOutput,
+    exchange::output::{
+        self, OutputEvent,
+        attach::{AttachError, Attached},
+    },
+};
 
 mod input;
 pub(super) use input::InputWriter;
-pub(crate) use octarium_ui_core::ipc::lease::LeaseScope as OutputScope;
+pub(crate) use octarium_ui_core::ipc::lease::LeaseScope;
 #[cfg(feature = "test-support")]
 #[path = "../../tests/support/daemon_output_fixture.rs"]
 pub mod fixture;
@@ -78,7 +79,7 @@ impl Shared {
     }
 }
 
-impl octarium_ui_core::ipc::lease::Revocable for Shared {
+impl Revocable for Shared {
     fn revoke_deferred(&self, error: String) -> Option<octarium_ui_core::ipc::lease::Wake> {
         Shared::revoke_deferred(self, error)
     }
@@ -133,7 +134,7 @@ pub(super) struct OutputStream {
 impl OutputStream {
     pub(super) fn open(
         lane: &PtyLane,
-        scope: &OutputScope,
+        scope: &LeaseScope,
         request: WirePtyOutputAttach,
     ) -> Result<Self, BackendError> {
         scope
@@ -282,7 +283,7 @@ impl OutputStream {
                 };
                 // Credit cannot wait behind a PTY write; input is separately
                 // bounded to one original operation and shares no JSON RPC.
-                if binary::send(&mut writer, ack, credit.input.take())
+                if output::send(&mut writer, ack, credit.input.take())
                     .await
                     .is_err()
                 {
@@ -311,7 +312,7 @@ impl OutputStream {
         }
         wake();
     }
-    pub(super) fn try_pull(&self) -> Result<Option<PtyOutput>, BackendError> {
+    pub(super) fn try_pull(&self) -> Result<Option<WirePtyOutput>, BackendError> {
         let mut inbox = self.shared.inbox.lock_or_recover();
         if inbox.stopping {
             return Err(BackendError::new(
@@ -331,7 +332,7 @@ impl OutputStream {
                 return Ok(None);
             }
         };
-        let mut output = PtyOutput {
+        let mut output = WirePtyOutput {
             schema: WIRE_SCHEMA_VERSION,
             first: inbox.cursor,
             next: inbox.cursor,

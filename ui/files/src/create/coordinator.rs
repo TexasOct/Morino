@@ -1,6 +1,7 @@
 //! Bounded off-UI file-create custody. Recovery has no Execute path.
 use std::{
     collections::HashSet,
+    panic::AssertUnwindSafe,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
@@ -11,20 +12,19 @@ use std::{
 use octarium_api::{
     BackendError, BackendId, ErrorCode, ServiceId,
     files::operations::{
-        FileCreateKind, FileCreateObservation, FileOperationId, FileOperationIntent,
-        FileOperationKey,
+        FileCreateKind, FileCreateObservation, FileOperationAuthority, FileOperationId,
+        FileOperationIntent, FileOperationKey,
     },
 };
-
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::async_runtime::spawn_blocking;
-
-use super::exchange::{
-    CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
-};
+use octarium_ui_core::ipc::{async_runtime::spawn_blocking, request::RequestError};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::exchange::FileCreateOriginal;
+use super::exchange::{
+    CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
+};
 
 /// An exact Files lane with the workspace acquisition retained until the job settles.
 #[derive(Clone)]
@@ -522,7 +522,7 @@ fn bounded_detail(mut detail: String) -> String {
 fn error(code: ErrorCode, detail: impl Into<String>) -> BackendError {
     BackendError::new(code, detail)
 }
-fn remote_error(failure: octarium_ui_core::ipc::request::RequestError) -> BackendError {
+fn remote_error(failure: RequestError) -> BackendError {
     error(
         ErrorCode::UnknownOutcome,
         bounded_detail(failure.to_string()),
@@ -540,7 +540,7 @@ use crate::create::PreparationPhase;
 pub struct PreparationProgress {
     pub phase: PreparationPhase,
     /// Evidence for display only, never authority to reconstruct a grant.
-    pub authority: Option<octarium_api::files::operations::FileOperationAuthority>,
+    pub authority: Option<FileOperationAuthority>,
     pub ready_until: Option<Instant>,
     /// Busy/invalid-name errors leave Ready and the original grant intact.
     pub error: Option<BackendError>,
@@ -800,7 +800,7 @@ struct PreparationRequest {
 }
 
 struct Reservation {
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    _permit: OwnedSemaphorePermit,
     backends: Arc<Mutex<HashSet<BackendId>>>,
     backend: BackendId,
 }
@@ -815,13 +815,13 @@ impl Drop for Reservation {
 /// Pool bounds directory preparations to `MAX_PREPARATIONS` via semaphore and
 /// dispatches each job on the shared blocking pool, keeping zero idle threads.
 struct Pool {
-    permits: Arc<tokio::sync::Semaphore>,
+    permits: Arc<Semaphore>,
     backends: Arc<Mutex<HashSet<BackendId>>>,
 }
 impl Pool {
     fn start() -> Result<Self, BackendError> {
         Ok(Self {
-            permits: Arc::new(tokio::sync::Semaphore::new(MAX_PREPARATIONS)),
+            permits: Arc::new(Semaphore::new(MAX_PREPARATIONS)),
             backends: Arc::new(Mutex::new(HashSet::new())),
         })
     }
@@ -888,7 +888,7 @@ impl Pool {
         };
         drop(backends);
         spawn_blocking(move || {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| job.run()));
         });
         Ok(ticket)
     }
@@ -1106,10 +1106,12 @@ mod tests {
     };
 
     use super::*;
-    use crate::create::PreparedFileCreate;
-    use crate::create::test_requests::{
-        ScriptedRequests, authority, backend, capture_reply, original_reply, receipt, service,
-        workspace,
+    use crate::create::{
+        PreparedFileCreate,
+        test_requests::{
+            ScriptedRequests, authority, backend, capture_reply, original_reply, receipt, service,
+            workspace,
+        },
     };
 
     mod admission {

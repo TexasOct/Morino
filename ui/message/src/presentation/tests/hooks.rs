@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use octarium_domain::{
     ActivityState,
     session::{
@@ -7,6 +9,7 @@ use octarium_domain::{
 };
 
 use super::*;
+use crate::groups::ActivityGroups;
 
 fn observation(state: HookState) -> TimelineItem {
     TimelineItem::Hook(HookObservation {
@@ -18,7 +21,7 @@ fn observation(state: HookState) -> TimelineItem {
             text: "hook timed out after 10s".into(),
         }],
         status_message: None,
-        duration: Some(std::time::Duration::from_millis(10001)),
+        duration: Some(Duration::from_millis(10001)),
         live: true,
         raw: json!({"retained":"hook evidence"}),
     })
@@ -106,7 +109,7 @@ fn pre_tool_hook_is_grouped_auxiliary_without_an_operation_counter() {
         };
         assert!(!info.kind.is_tool());
         assert!(presentation.tool_rows.is_empty());
-        let mut groups = crate::groups::ActivityGroups::default();
+        let mut groups = ActivityGroups::default();
         groups.rebuild(&presentation.rows, |_| false);
         assert_eq!(groups.headers.len(), 1);
         let group = groups.headers.values().next().unwrap();
@@ -171,7 +174,7 @@ fn live_hook_updates_and_background_output_refresh_without_restarting_or_duplica
         .unwrap()
         .key;
     hook.state = HookState::Failed;
-    hook.duration = Some(std::time::Duration::from_millis(1001));
+    hook.duration = Some(Duration::from_millis(1001));
     hook.entries.push(HookEntry {
         kind: HookEntryKind::Error,
         text: "hook timed out after 1s".into(),
@@ -201,7 +204,7 @@ fn live_hook_updates_and_background_output_refresh_without_restarting_or_duplica
         state: ActivityState::Succeeded,
         result: json!({}),
         is_error: false,
-        execution_duration: Some(std::time::Duration::from_secs(2)),
+        execution_duration: Some(Duration::from_secs(2)),
         projection: None,
     });
     assert!(p.tool_states_changed(read(&state.timeline, &state.activities)));

@@ -16,14 +16,13 @@ mod exchange;
 pub mod rename;
 mod rows;
 
-pub use rows::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
-
 pub use exchange::{
     RegistryCommand, archives, authority, project_branches, project_settings,
     register_project_on_lane, register_workspace, remove_project, select_project_agent,
     set_host_name, set_project_archived, set_workspace_archived, snapshot, snapshot_async,
     validate_project,
 };
+pub use rows::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 
 /// Keeps an original registration pending until its project is published by
 /// the registry that admitted it.

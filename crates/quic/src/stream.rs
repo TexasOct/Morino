@@ -1,5 +1,10 @@
 //! One QUIC bidirectional stream exposed as a synchronous framed lane.
-use std::{fmt, io::ErrorKind, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    io::{Error, ErrorKind},
+    sync::Arc,
+    time::Duration,
+};
 
 use octarium_protocol::{HEADER_BYTES, Limits};
 use octarium_transport::{Transport, TransportError};
@@ -55,7 +60,7 @@ impl Transport for QuicStream {
         };
         match result {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(TransportError::Io(std::io::Error::other(error.to_string()))),
+            Ok(Err(error)) => Err(TransportError::Io(Error::other(error.to_string()))),
             Err(_) => Err(TransportError::Timeout),
         }
     }
@@ -98,7 +103,7 @@ async fn read_frame(
     ) as usize;
     let total = HEADER_BYTES.saturating_add(length);
     if total > HEADER_BYTES + Limits::default().max_bulk_frame as usize {
-        return Err(TransportError::Io(std::io::Error::new(
+        return Err(TransportError::Io(Error::new(
             ErrorKind::InvalidData,
             format!("QUIC frame declares {length} payload bytes above the transport ceiling"),
         )));
@@ -120,14 +125,14 @@ async fn fill_to(
                 return Err(if buffer.is_empty() {
                     TransportError::Closed
                 } else {
-                    TransportError::Io(std::io::Error::new(
+                    TransportError::Io(Error::new(
                         ErrorKind::UnexpectedEof,
                         "the QUIC stream ended in the middle of a frame",
                     ))
                 });
             }
             Err(error) => {
-                return Err(TransportError::Io(std::io::Error::other(error.to_string())));
+                return Err(TransportError::Io(Error::other(error.to_string())));
             }
         }
     }

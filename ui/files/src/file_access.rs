@@ -2,7 +2,8 @@
 use std::path::{Path, PathBuf};
 
 use octarium_api::{WorkspaceKey, files::SaveTarget};
-use octarium_domain::files::{FileFingerprint, LineEnding};
+use octarium_domain::files::{FileFingerprint, FileOperationError, LineEnding};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::{
@@ -11,9 +12,7 @@ use octarium_wire::{
     },
     ids::WirePath,
 };
-
-use octarium_domain::files::FileOperationError;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+use serde_json::Value;
 
 impl AccessError {
     pub fn into_file_error(
@@ -224,7 +223,7 @@ impl<'a> FileAccess<'a> {
         }
     }
 
-    fn arguments(&self, operation: WireFileOperation) -> Result<serde_json::Value, RequestError> {
+    fn arguments(&self, operation: WireFileOperation) -> Result<Value, RequestError> {
         Ok(serde_json::to_value(WireFileAccess {
             schema: WIRE_SCHEMA_VERSION,
             workspace: self.workspace.into(),

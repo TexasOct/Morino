@@ -5,6 +5,7 @@
 //! window is what a switch paints and what the anchor positions inside; an
 //! element alone would restore a pinned row with blank space around it.
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     path::PathBuf,
     sync::{
@@ -17,8 +18,9 @@ use std::{
 
 use octarium_api::{SessionKey, snapshots::ViewportSource};
 use octarium_ui_core::store::private::{PrivateBlobStore, hex_digest};
-use octarium_ui_message::transcripts::CapturedViewport;
+use octarium_ui_message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
 use serde::{Deserialize, Serialize};
+use tokio::runtime::Handle;
 
 pub type Previews = HashMap<SessionKey, Preview>;
 pub type Handoffs = HashMap<SessionKey, Handoff>;
@@ -40,7 +42,7 @@ impl PartialEq for Preview {
 #[derive(Clone, PartialEq)]
 pub struct Handoff {
     pub since: Instant,
-    pub anchor: octarium_ui_message::navigation::ViewportAnchor,
+    pub anchor: ViewportAnchor,
 }
 
 const BUDGET: usize = 16 * 1024 * 1024;
@@ -103,28 +105,18 @@ pub struct Cache {
 
 impl Cache {
     pub fn open_bookmarks(root: PathBuf) -> Self {
-        Self::open_document(root, true)
+        let store = PrivateBlobStore::new(root.join("session-bookmarks-v1"), BUDGET);
+        let bytes = store.load().ok().flatten();
+        Self {
+            store: Some(Arc::new(store)),
+            markers: true,
+            entries: decode(bytes.as_deref(), true),
+            ..Self::default()
+        }
     }
     /// Preview content that never reaches disk.
     pub fn memory() -> Self {
         Self::default()
-    }
-    fn open_document(root: PathBuf, markers: bool) -> Self {
-        let store = PrivateBlobStore::new(
-            root.join(if markers {
-                "session-bookmarks-v1"
-            } else {
-                "transcript-cache-v1"
-            }),
-            BUDGET,
-        );
-        let bytes = store.load().ok().flatten();
-        Self {
-            store: Some(Arc::new(store)),
-            markers,
-            entries: decode(bytes.as_deref(), markers),
-            ..Self::default()
-        }
     }
 
     pub fn get(&self, key: &SessionKey) -> Option<Arc<Excerpt>> {
@@ -189,7 +181,7 @@ impl Cache {
         }
     }
 
-    pub fn flush(&mut self, runtime: &tokio::runtime::Handle, now: Instant) {
+    pub fn flush(&mut self, runtime: &Handle, now: Instant) {
         if let Some(writing) = &self.writing {
             match writing.try_recv() {
                 Ok(Some(batch)) => {
@@ -235,7 +227,7 @@ impl Cache {
         self.writing = Some(result);
     }
 
-    pub fn finish(&mut self, runtime: &tokio::runtime::Handle) {
+    pub fn finish(&mut self, runtime: &Handle) {
         // Best effort on shutdown, off the UI and with a bounded wait even
         // when the filesystem stalls. This cache is never a durability gate.
         if let Some(writing) = &self.writing {
@@ -279,7 +271,7 @@ fn decode(bytes: Option<&[u8]>, markers: bool) -> HashMap<SessionKey, Arc<Excerp
 
 fn trim_memory(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) {
     let mut ordered: Vec<_> = entries.values().cloned().collect();
-    ordered.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    ordered.sort_unstable_by_key(|entry| Reverse(entry.saved));
     let mut bytes = 0usize;
     entries.clear();
     for entry in ordered.into_iter().take(MAX_ENTRIES) {
@@ -295,7 +287,7 @@ fn trim_memory(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) {
 /// JSON file (including escaping, keys and checksums).
 fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
     let mut sorted: Vec<_> = entries.values().cloned().collect();
-    sorted.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    sorted.sort_unstable_by_key(|entry| Reverse(entry.saved));
     let mut bytes = vec![b'['];
     entries.clear();
     for entry in sorted.into_iter().take(MAX_ENTRIES) {
@@ -351,29 +343,22 @@ fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Ins
     }
 }
 
-/// Drop the retired content cache from earlier builds. Preview text is
-/// process-local now, so `transcript-cache-v1` holds only stale excerpts; the
-/// durable half lives in `session-bookmarks-v1` and contains no text.
-pub fn remove_legacy_excerpt_cache(root: &std::path::Path) {
-    // Best effort: a missing directory, a foreign owner or a transient IO error
-    // never blocks startup. Nothing but our own discarded cache is removed.
-    let _ = std::fs::remove_dir_all(root.join("transcript-cache-v1"));
-}
-
 #[cfg(test)]
 mod tests {
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+
     use super::*;
-    use octarium_api::ServiceId;
 
     #[test]
     fn memory_cache_keeps_a_valid_viewport_excerpt_without_scheduling_disk_io() {
-        let backend = octarium_api::BackendId::parse("viewport-memory").unwrap();
+        let backend = BackendId::parse("viewport-memory").unwrap();
         let key = SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
             },
-            session: octarium_domain::SessionId::new("session"),
+            session: SessionId::new("session"),
         };
         let preview = fixture_preview(key.clone(), ServiceId { backend, epoch: 1 }, Instant::now());
         let mut cache = Cache::memory();
@@ -384,23 +369,5 @@ mod tests {
         assert!(captured.capture.as_ref() == preview.entry.capture.as_ref());
         assert_eq!(captured.source, preview.entry.source);
         assert!(cache.pending.is_empty());
-    }
-
-    #[test]
-    fn the_retired_excerpt_cache_is_removed_and_bookmarks_survive() {
-        let root = tempfile::tempdir().unwrap();
-        let legacy = root.path().join("transcript-cache-v1");
-        std::fs::create_dir_all(&legacy).unwrap();
-        std::fs::write(legacy.join("previews.json"), b"[]").unwrap();
-        let bookmarks = root.path().join("session-bookmarks-v1");
-        std::fs::create_dir_all(&bookmarks).unwrap();
-        std::fs::write(bookmarks.join("previews.json"), b"[]").unwrap();
-
-        remove_legacy_excerpt_cache(root.path());
-
-        assert!(!legacy.exists());
-        assert!(bookmarks.join("previews.json").exists());
-        // Calling it again on a clean directory is a no-op.
-        remove_legacy_excerpt_cache(root.path());
     }
 }

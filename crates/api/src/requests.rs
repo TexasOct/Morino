@@ -1,14 +1,18 @@
 //! Bounded admission and result correlation shared by service implementations.
 use std::{
     num::NonZeroUsize,
-    sync::{Arc, Condvar, Mutex, mpsc},
+    panic::AssertUnwindSafe,
+    sync::{Arc, Condvar, Mutex, PoisonError, TryLockError, mpsc},
+    task::{Poll, Waker},
     time::Duration,
 };
 
 use crate::{
+    commands::CommandResult,
     error::{BackendError, ErrorCode},
     events::Wake,
     identity::{RequestId, ServiceId},
+    queries::QueryResult,
 };
 
 #[cfg(test)]
@@ -22,14 +26,14 @@ mod tests {
         //! Event-driven observation of the original immutable completion.
         use std::{
             future::Future as _,
-            task::{Context, Poll, Wake as TaskWake, Waker},
+            task::{Context, Poll, Wake, Waker},
         };
 
         use super::*;
 
         #[derive(Default)]
         struct Signal(AtomicUsize);
-        impl TaskWake for Signal {
+        impl Wake for Signal {
             fn wake(self: Arc<Self>) {
                 self.0.fetch_add(1, Ordering::SeqCst);
             }
@@ -354,8 +358,8 @@ pub enum RequestPhase {
 #[derive(Clone, Debug)]
 pub enum RetainedOutcome {
     Pending(RequestPhase),
-    Command(Result<Box<crate::commands::CommandResult>, BackendError>),
-    Query(Result<Box<crate::queries::QueryResult>, BackendError>),
+    Command(Result<Box<CommandResult>, BackendError>),
+    Query(Result<Box<QueryResult>, BackendError>),
     /// The original observer received the only successful payload.
     TransientCompleted,
     Expired,
@@ -439,7 +443,7 @@ impl<T: Clone> RequestHandle<T> {
     /// cancelling the operation when this observer is dropped. A single bounded
     /// completion observer wakes the current task; no timer polls the request.
     pub async fn completed(&self) -> Result<T, BackendError> {
-        let signal = Arc::new(Mutex::new(None::<std::task::Waker>));
+        let signal = Arc::new(Mutex::new(None::<Waker>));
         let notified = Arc::downgrade(&signal);
         let wake: Wake = Arc::new(move || {
             let Some(notified) = notified.upgrade() else {
@@ -447,7 +451,7 @@ impl<T: Clone> RequestHandle<T> {
             };
             let waker = notified
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .take();
             if let Some(waker) = waker {
                 waker.wake();
@@ -455,27 +459,25 @@ impl<T: Clone> RequestHandle<T> {
         });
         let mut registered = false;
         std::future::poll_fn(move |cx| {
-            *signal
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cx.waker().clone());
+            *signal.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
             if !registered {
                 match self.notify_when_complete(wake.clone()) {
                     Ok(()) => registered = true,
                     Err(error) if error.code == ErrorCode::Busy => {
                         cx.waker().wake_by_ref();
-                        return std::task::Poll::Pending;
+                        return Poll::Pending;
                     }
-                    Err(error) => return std::task::Poll::Ready(Err(error)),
+                    Err(error) => return Poll::Ready(Err(error)),
                 }
             }
             match self.try_poll() {
-                Ok(RequestPoll::Ready(result)) => std::task::Poll::Ready(result),
-                Ok(RequestPoll::Pending) => std::task::Poll::Pending,
+                Ok(RequestPoll::Ready(result)) => Poll::Ready(result),
+                Ok(RequestPoll::Pending) => Poll::Pending,
                 Err(error) if error.code == ErrorCode::Busy => {
                     cx.waker().wake_by_ref();
-                    std::task::Poll::Pending
+                    Poll::Pending
                 }
-                Err(error) => std::task::Poll::Ready(Err(error)),
+                Err(error) => Poll::Ready(Err(error)),
             }
         })
         .await
@@ -622,7 +624,7 @@ pub struct AdmittedRequest<P, T> {
 /// Coalescing notification that one service lifetime admitted a new request.
 /// It only schedules a later worker drain; it must return promptly and never
 /// block on the queue or touch a UI entity.
-pub type RequestWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+pub type RequestWake = Arc<dyn Fn() + Send + Sync>;
 
 /// Sequence numbers for operations which share a request namespace.
 #[derive(Clone, Default)]
@@ -787,15 +789,13 @@ pub(crate) fn failed() -> BackendError {
 fn notify_wakes(wakes: Vec<Wake>) {
     for wake in wakes {
         // A failed observer must not change the outcome or strand other clients.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()));
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| wake()));
     }
 }
 
-pub(crate) fn lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
+pub(crate) fn lock_error<T>(error: TryLockError<T>) -> BackendError {
     match error {
-        std::sync::TryLockError::WouldBlock => {
-            BackendError::new(ErrorCode::Busy, "service state is busy")
-        }
-        std::sync::TryLockError::Poisoned(_) => failed(),
+        TryLockError::WouldBlock => BackendError::new(ErrorCode::Busy, "service state is busy"),
+        TryLockError::Poisoned(_) => failed(),
     }
 }

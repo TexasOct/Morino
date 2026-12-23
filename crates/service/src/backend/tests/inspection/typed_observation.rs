@@ -1,6 +1,8 @@
 //! Typed observation inspection over the exact captured target.
 
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::CommandResult;
+use octarium_pi::{self as pi, process::RuntimeEventKind};
 
 use super::*;
 
@@ -12,7 +14,7 @@ fn typed_observation_inspection_dispatches_exact_opaque_target_through_existing_
     let target = seed_observation(&mut h, &key, "epoch-a");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let request =
-        crate::pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap();
+        pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap();
     let before = h.command_count("prompt");
     let handle = h
         .backend
@@ -44,7 +46,7 @@ fn typed_observation_inspection_dispatches_exact_opaque_target_through_existing_
     assert_eq!(h.command_count("prompt"), before + 1);
     assert_eq!(
         h.trace.lock().unwrap().commands.last().unwrap().2,
-        crate::pi::protocol::subagents::observation::inspection_command(&request).unwrap()
+        pi::protocol::subagents::observation::inspection_command(&request).unwrap()
     );
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before + 1);
@@ -67,8 +69,7 @@ fn typed_observation_inspection_rejects_foreign_epoch_node_and_generation_before
             _ => captured.generation += 1,
         }
         let request =
-            crate::pi::protocol::subagents::observation::new_inspection_request(target, 100)
-                .unwrap();
+            pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap();
         let handle = h
             .backend
             .command(Command::InspectSubagentObservation {
@@ -95,8 +96,7 @@ fn typed_observation_inspection_rechecks_epoch_capability_and_cancellation_on_or
         let target = seed_observation(&mut h, &key, "epoch-a");
         let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
         let request =
-            crate::pi::protocol::subagents::observation::new_inspection_request(target, 100)
-                .unwrap();
+            pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap();
         let handle = h
             .backend
             .command(Command::InspectSubagentObservation {
@@ -169,10 +169,10 @@ fn observation_inspection_wrong_command_runtime_event_retains_terminal_policy() 
     let receipt = h.issued("get_commands");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(
             serde_json::json!({"type":"response", "id":receipt, "command":"get_state", "success":true, "data":{"commands":[{"name":"subagents-inspect-rpc"}]}}),
         )),
     });

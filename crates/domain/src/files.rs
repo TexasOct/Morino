@@ -1,5 +1,11 @@
 //! Neutral disk revision, file operation, draft, and resource state values.
-use std::{path::Path, sync::Arc};
+use std::{
+    fmt::{Display, Formatter},
+    path::Path,
+    sync::Arc,
+};
+
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     session::identity::SessionId,
@@ -25,7 +31,7 @@ pub const MAX_EDITABLE_LOGICAL_LINES: usize = 50_000;
 pub const DEFAULT_HISTORY_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FileFingerprint {
     pub size: u64,
     #[serde(default, deserialize_with = "deserialize_opt_u128")]
@@ -36,14 +42,14 @@ pub struct FileFingerprint {
 
 fn deserialize_opt_u128<'de, D>(deserializer: D) -> Result<Option<u128>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
     struct OptU128Visitor;
 
     impl<'de> serde::de::Visitor<'de> for OptU128Visitor {
         type Value = Option<u128>;
 
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
             formatter.write_str("null or a non-negative timestamp integer")
         }
 
@@ -55,7 +61,7 @@ where
             Ok(None)
         }
 
-        fn visit_some<D2: serde::Deserializer<'de>>(
+        fn visit_some<D2: Deserializer<'de>>(
             self,
             deserializer: D2,
         ) -> Result<Self::Value, D2::Error> {
@@ -86,7 +92,7 @@ where
     deserializer.deserialize_any(OptU128Visitor)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum LineEnding {
     None,
     Lf,
@@ -142,8 +148,8 @@ impl FileOperationError {
     }
 }
 
-impl std::fmt::Display for FileOperationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FileOperationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Denied => formatter.write_str("workspace file access was denied"),
             Self::Missing => formatter.write_str("workspace file is missing"),
@@ -265,8 +271,8 @@ pub enum DraftAdapterError {
     Storage(String),
 }
 
-impl std::fmt::Display for DraftAdapterError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for DraftAdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Storage(detail) => write!(formatter, "draft storage failed: {detail}"),
             other => write!(formatter, "{other:?}"),
@@ -276,7 +282,7 @@ impl std::fmt::Display for DraftAdapterError {
 
 impl std::error::Error for DraftAdapterError {}
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DraftSourceState {
     Dirty,
@@ -286,7 +292,7 @@ pub enum DraftSourceState {
     Failed,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileDraft {
     pub workspace_id: WorkspaceId,

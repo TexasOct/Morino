@@ -1,13 +1,11 @@
 //! Isolated native routing regressions. By default only detached coverage runs.
 #[cfg(target_os = "macos")]
 mod edit {
-    pub use octarium_client::nsh::framework::gpui::probes::install_edit_in as install_in;
+    pub use octarium_client::nsh::framework::gpui::probes::install_edit_in;
 }
 #[cfg(target_os = "macos")]
 mod keyboard {
-    pub use octarium_client::nsh::framework::gpui::probes::{
-        ProbeKeyboard as Keyboard, keyboard_route as route,
-    };
+    pub use octarium_client::nsh::framework::gpui::probes::{ProbeKeyboard, keyboard_route};
 }
 
 #[cfg(target_os = "macos")]
@@ -23,7 +21,7 @@ mod native_coverage {
 #[cfg(target_os = "macos")]
 mod native_overlay {
     pub use octarium_client::nsh::framework::gpui::probes::{
-        overlay_layer_of_class as layer_of_class, overlay_limit as limit,
+        overlay_layer_of_class, overlay_limit,
     };
 }
 #[cfg(target_os = "macos")]
@@ -63,11 +61,11 @@ fn assert_detached_overlay() {
     root.setLayer(Some(&base_layer));
     overlay.setLayer(Some(&overlay_layer));
 
-    assert!(native_overlay::layer_of_class(&attachment, NSTextView::class()).is_none());
+    assert!(native_overlay::overlay_layer_of_class(&attachment, NSTextView::class()).is_none());
     root.addSubview(&attachment);
-    assert!(native_overlay::layer_of_class(&attachment, NSTextView::class()).is_none());
+    assert!(native_overlay::overlay_layer_of_class(&attachment, NSTextView::class()).is_none());
     root.addSubview(&overlay);
-    native_overlay::limit(native_overlay::layer_of_class(
+    native_overlay::overlay_limit(native_overlay::overlay_layer_of_class(
         &attachment,
         NSTextView::class(),
     ));

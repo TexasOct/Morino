@@ -1,6 +1,9 @@
-use octarium_domain::session::{
-    conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
-    projection::ConversationState,
+use octarium_domain::{
+    ActivityState,
+    session::{
+        conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
+        projection::ConversationState,
+    },
 };
 use octarium_pi::{
     history::entry::decode_history_batch,
@@ -75,14 +78,14 @@ fn terminal_compaction_error_is_visible_but_retry_and_abort_are_not_failures() {
             assert_eq!(state.phase, ConversationPhase::Failed);
             assert!(
                 matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
-                if item.state == octarium_domain::ActivityState::Failed && item.error.as_deref() == Some("\tcompaction failed\n"))
+                if item.state == ActivityState::Failed && item.error.as_deref() == Some("\tcompaction failed\n"))
             );
             state.apply(PiEvent::AgentSettled);
             assert_eq!(state.phase, ConversationPhase::Failed);
         } else {
             assert!(
                 matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
-                if item.state == if aborted { octarium_domain::ActivityState::Cancelled } else { octarium_domain::ActivityState::Queued })
+                if item.state == if aborted { ActivityState::Cancelled } else { ActivityState::Queued })
             );
             assert_ne!(state.phase, ConversationPhase::Failed);
         }

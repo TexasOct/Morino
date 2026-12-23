@@ -27,7 +27,7 @@ use crate::{
     },
     view::{
         mailbox::Mailbox,
-        protocol::{self, Command, Frame, GeometryState},
+        protocol::{Command, Frame, GeometryState, RemoteStroke},
     },
 };
 
@@ -153,7 +153,7 @@ pub(super) async fn run(parts: Parts<'_>) {
                     meta.source = (mount, generation);
                     meta.custody_ready = true;
                     drop(meta);
-                    if admission.remote != protocol::RemoteStroke::Released {
+                    if admission.remote != RemoteStroke::Released {
                         output.fail(admission_meta, "Retained remote mouse button is not confirmed released; remount cannot clear it".into());
                     }
                 }

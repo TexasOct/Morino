@@ -136,6 +136,7 @@ pub fn decode_levels(data: Value) -> Result<Vec<ThinkingLevel>, String> {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::ConversationState;
     use serde_json::json;
 
     use super::{ThinkingLevel, decode_levels, decode_model, decode_models, decode_selection};
@@ -262,7 +263,7 @@ mod tests {
         let super::super::DecodedRecord::Event(event) = decoded else {
             panic!("typed event")
         };
-        let mut state = crate::domain::ConversationState::default();
+        let mut state = ConversationState::default();
         state.apply(*event);
         assert_eq!(state.current_thinking_level.as_deref(), Some("max"));
         assert!(state.timeline.is_empty());

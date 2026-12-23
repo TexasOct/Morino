@@ -1,17 +1,19 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
+use std::{any::Any, cell::RefCell, rc::Rc};
+
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_i18n::I18n;
 use octarium_ui_kit::file_links::FileTarget;
 use octarium_ui_surface::{
     frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body},
-    plugin::InstanceKey,
-    plugin::ResourceKey,
+    plugin::{InstanceKey, ResourceKey},
 };
-use std::{cell::RefCell, rc::Rc};
 
 use super::{
-    KIND, RetainedTerminalHost, TerminalFocus, TerminalFont, TerminalInputRecovery, WindowMounts,
+    KIND, PanelFocus, RetainedTerminalHost, TerminalFont, TerminalInputRecovery, WindowMounts,
 };
+use crate::{binding::BindingView, view::KIND_NAME};
 
 type TerminalActions = Rc<dyn Fn(&WorkspaceKey, u64) -> TerminalDockActions>;
 
@@ -29,24 +31,24 @@ pub enum Observation {
 type OpenFile = Box<dyn Fn(LeafId, &FileTarget) -> bool>;
 
 pub struct TerminalDock {
-    pub bindings: Box<dyn Fn() -> Option<Vec<crate::binding::BindingView>>>,
+    pub bindings: Box<dyn Fn() -> Option<Vec<BindingView>>>,
     pub mounts: WindowMounts,
     pub geometry: Memo<Projection>,
     pub placements: Signal<Placements>,
     pub workspace_visible: Memo<bool>,
     pub compact: Memo<bool>,
     pub font: Memo<TerminalFont>,
-    pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
     pub observation: Rc<dyn Fn() -> Observation>,
     pub primary_surface: Rc<dyn Fn(LeafId) -> bool>,
     pub has_leaf: Rc<dyn Fn(LeafId) -> bool>,
     pub activate: Rc<dyn Fn(ResourceKey)>,
-    pub native_clip_guard: Rc<dyn Fn() -> Box<dyn std::any::Any>>,
+    pub native_clip_guard: Rc<dyn Fn() -> Box<dyn Any>>,
     pub actions: TerminalActions,
 }
 
 pub struct TerminalDockActions {
-    pub focus: TerminalFocus,
+    pub focus: PanelFocus,
     pub open_file: OpenFile,
     pub recover_input: Box<dyn FnOnce(TerminalInputRecovery)>,
     pub close_settled: Box<dyn Fn(LeafId)>,
@@ -78,7 +80,7 @@ impl TerminalDock {
                 let placements = self.placements;
                 let instance = InstanceKey::new(
                     Some(serde_json::to_string(&workspace).unwrap_or_default()),
-                    ResourceKey::new(crate::view::KIND_NAME, request.to_string()),
+                    ResourceKey::new(KIND_NAME, request.to_string()),
                 );
                 let placed = instance.clone();
                 let owner = computed(move || placements.with(|p| p.leaf_of(&placed)));
@@ -158,10 +160,7 @@ impl TerminalDock {
                 focus.on_focus_in(move || {
                     if owner.get_untracked().is_some() && visible.get_untracked() {
                         keyboard.entered();
-                        activate(ResourceKey::new(
-                            crate::view::KIND_NAME,
-                            request.to_string(),
-                        ))
+                        activate(ResourceKey::new(KIND_NAME, request.to_string()))
                     }
                 });
                 retained_tile_body(

@@ -1,4 +1,5 @@
 //! Popup motion shares NSH's presence lifecycle and Reduced Motion handling.
+use nsh_base::{ContextMenuElement, ContextMenuEvents, MenuElement, MenuEvent, SelectElement};
 use nsh_core::{element::StyleRefinement, prelude::*};
 
 use crate::design::{dimension, motion::POPUP_TRAVEL, space};
@@ -26,7 +27,7 @@ fn hidden(s: StyleRefinement, side: Signal<Option<Placement>>) -> StyleRefinemen
         .translate_y(move || px(offset(side.get()).1))
 }
 
-pub(super) fn menu(position: impl Fn(&nsh_base::MenuEvent) + 'static) -> nsh_base::MenuElement {
+pub(super) fn menu(position: impl Fn(&MenuEvent) + 'static) -> MenuElement {
     let side = signal(None);
     nsh_base::menu()
         .offset(Points(space::XS))
@@ -36,8 +37,8 @@ pub(super) fn menu(position: impl Fn(&nsh_base::MenuEvent) + 'static) -> nsh_bas
         .popup_starting_style(move |s| hidden(s, side))
         .popup_ending_class(EXIT)
         .popup_ending_style(move |s| hidden(s, side))
-        .on_position(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::Position(placement, ..) = event {
+        .on_position(move |event: &MenuEvent| {
+            if let MenuEvent::Position(placement, ..) = event {
                 side.set(Some(*placement));
             }
             position(event);
@@ -45,9 +46,7 @@ pub(super) fn menu(position: impl Fn(&nsh_base::MenuEvent) + 'static) -> nsh_bas
         .child(reset_side_on_unmount(side))
 }
 
-pub fn context_menu(
-    position: impl Fn(&nsh_base::ContextMenuEvents) + 'static,
-) -> nsh_base::ContextMenuElement {
+pub fn context_menu(position: impl Fn(&ContextMenuEvents) + 'static) -> ContextMenuElement {
     let side = signal(None);
     nsh_base::context_menu()
         .offset(Points(2.0))
@@ -57,8 +56,8 @@ pub fn context_menu(
         .popup_starting_style(move |s| hidden(s, side))
         .popup_ending_class(EXIT)
         .popup_ending_style(move |s| hidden(s, side))
-        .on_position(move |event: &nsh_base::ContextMenuEvents| {
-            if let nsh_base::ContextMenuEvents::Position(placement, ..) = event {
+        .on_position(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::Position(placement, ..) = event {
                 side.set(Some(*placement));
             }
             position(event);
@@ -68,7 +67,7 @@ pub fn context_menu(
 
 // Select may cover its trigger instead of sitting beside it and does not
 // expose the resolved side. In that case use a fade without translation.
-pub(crate) fn select() -> nsh_base::SelectElement {
+pub(crate) fn animated_select() -> SelectElement {
     nsh_base::select()
         .popup_class("transition-opacity duration-150 ease-out")
         .popup_starting_class("opacity-0 transition-none")

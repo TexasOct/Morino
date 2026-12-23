@@ -1,18 +1,25 @@
 //! Worker-owned publication facts. Native display state and presentation-only
 //! errors never enter the mailbox or the worker's authority checks.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
+    observe::summary::WorkspaceActivity,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_core::ipc::outbound::LinkHealthSnapshot;
-
-use octarium_ui_core::runtime::profile::ProfileId;
 pub(crate) use octarium_ui_core::runtime::reconnect::ReconnectSnapshot;
+use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
+use octarium_wire::surface::WireSurfaceSnapshot;
+use tokio::sync::Notify;
+
+pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 
 #[derive(Clone, PartialEq)]
 pub struct HostArchive {
@@ -42,13 +49,13 @@ pub enum HostChange {
     Name(String),
     ProjectArchived { project: ProjectId, archived: bool },
     ProjectName { project: ProjectId, name: String },
-    RegisterProject(std::path::PathBuf),
+    RegisterProject(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DaemonEndpointSummary {
     Unix {
-        socket: std::path::PathBuf,
+        socket: PathBuf,
     },
     Remote {
         host: String,
@@ -113,6 +120,8 @@ pub struct DaemonRow {
     pub connecting: bool,
     pub connected: bool,
     pub connect_supported: bool,
+    pub can_manage_host: bool,
+    pub can_manage_pairing: bool,
     pub member_feed: MemberFeedState,
     pub link_health: Option<LinkHealthSnapshot>,
     pub reconnect: ReconnectSnapshot,
@@ -122,11 +131,8 @@ pub struct DaemonRow {
     pub workspaces: Vec<WorkspaceRow>,
 }
 
-pub fn workspace_activity_rank(
-    activity: Option<&octarium_api::observe::summary::WorkspaceActivity>,
-) -> (u8, std::cmp::Reverse<usize>) {
+pub fn workspace_activity_rank(activity: Option<&WorkspaceActivity>) -> (u8, Reverse<usize>) {
     use octarium_api::observe::summary::Activity;
-    use std::cmp::Reverse;
     match activity {
         Some(row) => match row.activity {
             Activity::NeedsAttention => (0, Reverse(row.running)),
@@ -158,9 +164,11 @@ pub struct Snapshot {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub registry_service: Option<ServiceId>,
     pub registry_request: Option<u64>,
-    pub member_activity:
-        Arc<HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>>,
-    pub populated_workspaces: Arc<std::collections::HashSet<WorkspaceKey>>,
+    pub member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    pub populated_workspaces: Arc<HashSet<WorkspaceKey>>,
+    pub surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
+    pub surface_sync_backends: Arc<HashSet<BackendId>>,
+    pub revalidate_seq: u64,
     pub archive: ArchiveView,
     pub registry_version: Option<RegistryVersion>,
     pub status: Status,
@@ -210,6 +218,22 @@ impl Snapshot {
             })
     }
 
+    pub fn workspaces_for_backend(&self, backend: &BackendId) -> &[WorkspaceRow] {
+        self.daemon_for_backend(backend)
+            .map(|daemon| daemon.workspaces.as_slice())
+            .unwrap_or_else(|| {
+                if self
+                    .registry_service
+                    .as_ref()
+                    .is_some_and(|s| &s.backend == backend)
+                {
+                    self.workspaces.as_slice()
+                } else {
+                    &[]
+                }
+            })
+    }
+
     pub fn connecting(request: u64) -> Self {
         Self {
             request,
@@ -217,6 +241,9 @@ impl Snapshot {
             registry_service: None,
             member_activity: Default::default(),
             populated_workspaces: Default::default(),
+            surface_snapshots: Default::default(),
+            surface_sync_backends: Default::default(),
+            revalidate_seq: 0,
             registry_request: None,
             registry_version: None,
             archive: Default::default(),
@@ -329,7 +356,7 @@ impl Snapshot {
     }
 
     fn pick_preferred_workspace(&self, backend: Option<&BackendId>) -> Option<WorkspaceKey> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let mut candidates = Vec::new();
         for row in self.all_connected_workspaces() {
             if backend.is_some_and(|target| &row.key.backend != target) {
@@ -369,21 +396,27 @@ impl Snapshot {
             .map(|(_, row)| row.key.clone())
     }
 
-    pub fn unique_workspace_for_project_path(
-        &self,
-        path: &std::path::Path,
-    ) -> Option<WorkspaceKey> {
-        let backend = self
-            .selected
-            .as_ref()
-            .map(|key| key.backend.clone())
-            .or_else(|| self.workspaces.first().map(|row| row.key.backend.clone()))?;
-        let mut rows = self
-            .workspaces
-            .iter()
-            .filter(|row| row.key.backend == backend && row.project_id.as_path() == path);
-        let row = rows.next()?;
-        rows.next().is_none().then(|| row.key.clone())
+    pub fn unique_workspace_for_project_path(&self, path: &Path) -> Option<WorkspaceKey> {
+        let mut seen = HashSet::new();
+        let all: Vec<&WorkspaceRow> = self
+            .all_connected_workspaces()
+            .filter(|row| seen.insert(row.key.clone()))
+            .collect();
+        if let Some(selected) = &self.selected {
+            let mut on_backend = all.iter().filter(|row| {
+                row.key.backend == selected.backend && row.project_id.as_path() == path
+            });
+            if let Some(first) = on_backend.next()
+                && on_backend.next().is_none()
+            {
+                return Some(first.key.clone());
+            }
+        }
+        let mut matches = all
+            .into_iter()
+            .filter(|row| row.project_id.as_path() == path);
+        let first = matches.next()?;
+        matches.next().is_none().then(|| first.key.clone())
     }
 
     pub fn project_create_scope(
@@ -549,7 +582,7 @@ impl Snapshot {
 /// blocks the UI thread.
 #[derive(Default)]
 pub struct Latest {
-    pub model_wake: Arc<tokio::sync::Notify>,
+    pub model_wake: Arc<Notify>,
     pub model: Option<Snapshot>,
 }
 
@@ -566,6 +599,7 @@ impl Latest {
 #[cfg(test)]
 mod tests {
     use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
 
@@ -598,7 +632,7 @@ mod tests {
         let backend = BackendId::parse("registry-test").unwrap();
         let selected = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("selected").unwrap(),
+            workspace: WorkspaceId::parse("selected").unwrap(),
         };
         let mut model = Snapshot::connecting(42);
         model.selected = Some(selected.clone());
@@ -619,7 +653,7 @@ mod tests {
         WorkspaceRow {
             key: WorkspaceKey {
                 backend: service.backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse(id).unwrap(),
+                workspace: WorkspaceId::parse(id).unwrap(),
             },
             title: id.to_owned(),
             project: "Project".into(),
@@ -672,6 +706,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -695,6 +731,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -723,6 +761,8 @@ mod tests {
                 connecting: false,
                 connected: false,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Unknown,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -843,6 +883,8 @@ mod tests {
             connecting: false,
             connected: true,
             connect_supported: true,
+            can_manage_host: false,
+            can_manage_pairing: false,
             member_feed: MemberFeedState::Live,
             link_health: None,
             reconnect: ReconnectSnapshot::default(),
@@ -989,6 +1031,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1012,6 +1056,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1031,5 +1077,69 @@ mod tests {
             Some(Some(v_secondary))
         );
         assert_eq!(model.registry_version_for_row(4, &primary), None);
+    }
+
+    #[test]
+    fn unique_workspace_for_project_path_finds_secondary_daemon_workspaces() {
+        let primary = BackendId::parse("primary").unwrap();
+        let secondary = BackendId::parse("secondary").unwrap();
+        let sec_key = WorkspaceKey {
+            backend: secondary.clone(),
+            workspace: WorkspaceId::parse("ws-sec").unwrap(),
+        };
+        let target_path = std::path::Path::new("/remote/only");
+        let project_id = ProjectId::from_persisted_path(target_path).unwrap();
+        let mut model = Snapshot::connecting(1);
+        model.workspaces = vec![WorkspaceRow {
+            key: WorkspaceKey {
+                backend: primary,
+                workspace: WorkspaceId::parse("ws-pri").unwrap(),
+            },
+            title: "Primary".into(),
+            project: "Local".into(),
+            project_id: ProjectId::from_persisted_path(std::path::Path::new("/local/only"))
+                .unwrap(),
+            checkout: None,
+            naming: None,
+        }];
+        model.daemons = vec![DaemonRow {
+            id: None,
+            key: "sec".into(),
+            label: "Sec".into(),
+            primary: false,
+            endpoint: DaemonEndpointSummary::Remote {
+                host: "127.0.0.1".into(),
+                port: 9000,
+            },
+            service: Some(ServiceId {
+                backend: secondary.clone(),
+                epoch: 2,
+            }),
+            hostname: None,
+            verified_backend: Some(secondary),
+            connecting: false,
+            connected: true,
+            connect_supported: false,
+            can_manage_host: false,
+            can_manage_pairing: false,
+            member_feed: MemberFeedState::Live,
+            link_health: None,
+            reconnect: ReconnectSnapshot::default(),
+            error: None,
+            registry_version: None,
+            projects: Vec::new(),
+            workspaces: vec![WorkspaceRow {
+                key: sec_key.clone(),
+                title: "Remote".into(),
+                project: "Remote".into(),
+                project_id,
+                checkout: None,
+                naming: None,
+            }],
+        }];
+        assert_eq!(
+            model.unique_workspace_for_project_path(target_path),
+            Some(sec_key)
+        );
     }
 }

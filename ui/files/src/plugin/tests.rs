@@ -17,36 +17,48 @@ use octarium_api::{
     BackendError, BackendId, DraftScope, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     files::FilesClientPersistence, identity::FileKey,
 };
-use octarium_domain::files::{DraftAdapterError, FileDraft};
 use octarium_domain::{
+    files::{DraftAdapterError, FileDraft},
     settings::file_tree::{FileTreePreferenceChange, FileTreePreferences},
     workspace::WorkspaceId,
 };
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
 use octarium_sync::PoisonExt;
-use octarium_transport::TransportError;
-use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
-use octarium_ui_core::runtime::{
-    scope::{PrewarmTarget, ScopeAttachment},
-    tasks::FeatureTasks,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_transport::{Transport, TransportError};
+use octarium_ui_core::{
+    ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests},
+    runtime::{
+        scope::{PrewarmTarget, ScopeAttachment},
+        tasks::{FeatureTasks, TaskKey},
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
 };
-use tokio::sync::Notify;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::{WireBootstrap, WireCapabilities},
+    files::{
+        OPERATION_FILE_ACCESS, WireFileAccess, WireFileOperation, WireFileReply, WireFileValue,
+    },
+    ids::{WirePath, WireServiceId, WireWorkspaceKey},
+};
+use tokio::{runtime::Builder, sync::Notify};
 
-mod create;
-
-use super::*;
 use crate::{
     FilesTreePath, TreeProjectionKey,
     browser::{FilesAction, FilesIntent},
+    create::FileCreateTarget,
     runtime::{
         DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
     },
 };
 
+mod create;
+
+use super::*;
+
 struct DummyTransport;
 
-impl octarium_transport::Transport for DummyTransport {
+impl Transport for DummyTransport {
     fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
         Ok(())
     }
@@ -101,14 +113,16 @@ impl FilesWorkspaceOwner for TestOwner {
         false
     }
 
-    fn register_file_creation(&self) -> crate::create::FileCreateTarget {
-        crate::create::FileCreateTarget::new(
+    fn register_file_creation(&self) -> FileCreateTarget {
+        FileCreateTarget::new(
             self.requests.clone(),
             self.key.clone(),
-            &octarium_wire::catalog::WireBootstrap {
-                schema: octarium_wire::WIRE_SCHEMA_VERSION,
-                service: octarium_wire::ids::WireServiceId::from(&self.service),
-                capabilities: octarium_wire::catalog::WireCapabilities::catalog(),
+            &WireBootstrap {
+                schema: WIRE_SCHEMA_VERSION,
+                service: WireServiceId::from(&self.service),
+                capabilities: WireCapabilities::catalog(),
+                can_manage_host: true,
+                can_manage_pairing: true,
             },
         )
     }
@@ -228,7 +242,7 @@ struct TestTasks;
 impl FeatureTasks for TestTasks {
     fn spawn_boxed(
         &mut self,
-        _: octarium_ui_core::runtime::tasks::TaskKey,
+        _: TaskKey,
         future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>,
     ) {
         tokio::spawn(future);
@@ -305,10 +319,7 @@ fn workspace_owner(
 
 #[test]
 fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     rt.block_on(async {
         let env = env(3);
         let (files, mut feature) = build::<TestOwner, _>(&env, NoopDraftHost);
@@ -419,7 +430,7 @@ fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
         feature.event(
             WorkerEvent::ScopeDetached {
                 scope: &attachment,
-                reason: octarium_ui_core::runtime::worker::DetachReason::LinkLost,
+                reason: DetachReason::LinkLost,
             },
             &mut host,
         );
@@ -438,7 +449,7 @@ fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
         feature.event(
             WorkerEvent::ScopeDetached {
                 scope: &attachment,
-                reason: octarium_ui_core::runtime::worker::DetachReason::Unselected,
+                reason: DetachReason::Unselected,
             },
             &mut host,
         );
@@ -450,7 +461,7 @@ fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
 
 #[test]
 fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_time()
         .build()
@@ -539,13 +550,6 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
 fn mutate_executes_rename_and_delete_for_current_scope_and_refreshes_parent() {
     use octarium_domain::files::FileOperationError;
     use octarium_protocol::Outcome;
-    use octarium_wire::{
-        WIRE_SCHEMA_VERSION,
-        files::{
-            OPERATION_FILE_ACCESS, WireFileAccess, WireFileOperation, WireFileReply, WireFileValue,
-        },
-        ids::WirePath,
-    };
 
     use crate::{
         browser::FilesScope,
@@ -553,7 +557,7 @@ fn mutate_executes_rename_and_delete_for_current_scope_and_refreshes_parent() {
         mutate::{MutationTarget, TreeMutation},
     };
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_time()
         .build()
@@ -564,7 +568,7 @@ fn mutate_executes_rename_and_delete_for_current_scope_and_refreshes_parent() {
             backend: backend.clone(),
             workspace: WorkspaceId::new(),
         };
-        let wire_workspace = octarium_wire::ids::WireWorkspaceKey::from(&workspace);
+        let wire_workspace = WireWorkspaceKey::from(&workspace);
         let scripted = ScriptedRequests::new(backend, move |request| {
             if request.name.as_str() != OPERATION_FILE_ACCESS {
                 return None;

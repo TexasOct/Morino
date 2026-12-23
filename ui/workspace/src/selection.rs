@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use octarium_api::{BackendSnapshot, ServiceId, WorkspaceKey};
+use octarium_api::{BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
 
 use crate::{ObservationError, SourceError, WorkspaceLease, WorkspaceOwner};
 
@@ -103,7 +103,7 @@ impl WorkspaceSelection {
 pub struct SelectionRequest {
     pub request: u64,
     pub key: WorkspaceKey,
-    pub hints: Vec<octarium_api::SessionKey>,
+    pub hints: Vec<SessionKey>,
 }
 
 pub struct Opening<'a> {
@@ -167,7 +167,7 @@ impl<W: WorkspaceLease> ObservedLease<W> {
 }
 
 pub fn validate_snapshot(
-    snapshot: &octarium_api::BackendSnapshot,
+    snapshot: &BackendSnapshot,
     service: &ServiceId,
     key: &WorkspaceKey,
 ) -> Result<(), String> {
@@ -196,13 +196,16 @@ pub fn retain_readings(
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+
     use super::*;
 
     #[test]
     fn startup_selection_waits_for_registry_and_settles_once() {
         let key = WorkspaceKey {
-            backend: octarium_api::BackendId::parse("backend").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("saved").unwrap(),
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::parse("saved").unwrap(),
         };
         let mut startup = StartupSelection::default();
         assert_eq!(startup.observe(false, None, |_| unreachable!()), None);

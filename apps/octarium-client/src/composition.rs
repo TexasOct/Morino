@@ -7,3 +7,5 @@ pub(crate) mod daemon_bridge;
 pub(crate) mod plugins;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod services;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod surface_sync;

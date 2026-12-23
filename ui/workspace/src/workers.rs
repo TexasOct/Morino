@@ -116,6 +116,9 @@ fn reborrow<'a>(event: &WorkerEvent<'a>) -> WorkerEvent<'a> {
         WorkerEvent::CatalogUpdated { catalog } => WorkerEvent::CatalogUpdated { catalog },
         WorkerEvent::Archived { key } => WorkerEvent::Archived { key },
         WorkerEvent::LocaleChanged(locale) => WorkerEvent::LocaleChanged(*locale),
+        WorkerEvent::ActivityChanged(mode) => WorkerEvent::ActivityChanged(*mode),
+        WorkerEvent::Revalidate { reason } => WorkerEvent::Revalidate { reason: *reason },
+        WorkerEvent::MemoryWarning => WorkerEvent::MemoryWarning,
         WorkerEvent::Shutdown => WorkerEvent::Shutdown,
     }
 }
@@ -130,6 +133,8 @@ mod tests {
         time::Duration,
     };
 
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_core::runtime::tasks::{FeatureTasks, TaskKey};
 
     use super::*;
@@ -233,8 +238,8 @@ mod tests {
 
     fn key() -> WorkspaceKey {
         WorkspaceKey {
-            backend: octarium_api::BackendId::parse("b").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("w").unwrap(),
+            backend: BackendId::parse("b").unwrap(),
+            workspace: WorkspaceId::parse("w").unwrap(),
         }
     }
 

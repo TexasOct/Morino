@@ -7,13 +7,14 @@
 //! to the service; this reader validates every result against the scope,
 //! repository authority and revision it was asked for.
 use std::{
-    collections::VecDeque,
-    path::PathBuf,
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    thread::Builder,
 };
 
 use octarium_api::{
@@ -28,13 +29,16 @@ use octarium_api::{
     observe::resources::GitOverview,
 };
 use octarium_sync::PoisonExt;
+use octarium_ui_surface::plugin::RequestKind;
+use serde::{Deserialize, Serialize};
+use tokio::runtime::Handle;
 
 use crate::{
     port::{GitCancel, GitCompletion, GitJobResult, GitService, PreparedGit},
     setup::{GitSetup, SetupStep},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GitScope {
     pub workspace: WorkspaceKey,
     pub request: u64,
@@ -44,7 +48,7 @@ pub struct GitScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceGitSummary {
     pub branch: Option<String>,
-    pub worktree: std::path::PathBuf,
+    pub worktree: PathBuf,
     pub linked_worktree: bool,
 }
 
@@ -87,7 +91,7 @@ impl OverviewDemand {
 pub const LOG_PAGE: usize = 100;
 pub const LOG_WINDOW_MAX: usize = 400;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum GitLogPage {
     /// Replace window from HEAD (`skip = 0`). Unlike `Observe`, keeps the
     /// selected commit if it remains in the window.
@@ -98,7 +102,7 @@ pub enum GitLogPage {
     Newer { skip: usize, count: usize },
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Serialize)]
 pub enum GitAction {
     Observe,
     /// Paged observation over commit history. Unlike `Observe`, it keeps the
@@ -150,8 +154,7 @@ pub enum GitPresence {
 }
 
 impl GitAction {
-    pub fn request_kind(&self) -> octarium_ui_surface::plugin::RequestKind {
-        use octarium_ui_surface::plugin::RequestKind;
+    pub fn request_kind(&self) -> RequestKind {
         match self {
             Self::Observe | Self::Probe | Self::Log(_) | Self::Graph(_) | Self::Timeline(_) => {
                 RequestKind::BackgroundRead
@@ -168,7 +171,7 @@ impl GitAction {
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Serialize)]
 pub struct GitIntent {
     pub scope: GitScope,
     pub generation: u64,
@@ -216,7 +219,7 @@ pub struct GitView {
 }
 
 fn valid_parents(changes: &GitCommitChanges) -> bool {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     changes.parent_commits.len() <= 16
         && changes
             .parent_commits
@@ -473,7 +476,6 @@ enum Outcome {
 
 impl Outcome {
     fn from_result(action: &GitAction, result: GitJobResult) -> Self {
-        use GitOperationResult as Reply;
         fn checked<T>(
             result: GitJobResult,
             decode: impl FnOnce(GitOperationResult) -> Option<T>,
@@ -488,39 +490,39 @@ impl Outcome {
         }
         match action {
             GitAction::Probe => Self::Probe(checked(result, |reply| match reply {
-                Reply::Probe(probe) => Some(probe),
+                GitOperationResult::Probe(probe) => Some(probe),
                 _ => None,
             })),
             GitAction::Graph(_) | GitAction::Timeline(_) => {
                 Self::Graph(checked(result, |reply| match reply {
-                    Reply::Graph(page) => Some(page),
+                    GitOperationResult::Graph(page) => Some(page),
                     _ => None,
                 }))
             }
             GitAction::Changes(_) => Self::Changes(checked(result, |reply| match reply {
-                Reply::CommitChanges(changes) => Some(changes),
+                GitOperationResult::CommitChanges(changes) => Some(changes),
                 _ => None,
             })),
             GitAction::Diff(..) => Self::Diff(checked(result, |reply| match reply {
-                Reply::CommitDiff(diff) => Some(diff),
+                GitOperationResult::CommitDiff(diff) => Some(diff),
                 _ => None,
             })),
             GitAction::WorktreeDiff(_) => {
                 Self::WorktreeDiff(checked(result, |reply| match reply {
-                    Reply::WorktreeDiff(diff) => Some(diff),
+                    GitOperationResult::WorktreeDiff(diff) => Some(diff),
                     _ => None,
                 }))
             }
             GitAction::Init(_) => Self::Snapshot(GitCompletion {
                 mutation: None,
                 observation: checked(result, |reply| match reply {
-                    Reply::Initialized(observation) => Some(observation),
+                    GitOperationResult::Initialized(observation) => Some(observation),
                     _ => None,
                 }),
             }),
             _ => Self::Snapshot(
                 match checked(result, |reply| match reply {
-                    Reply::Snapshot {
+                    GitOperationResult::Snapshot {
                         mutation,
                         observation,
                     } => Some(GitCompletion {
@@ -577,7 +579,7 @@ struct WarmProject {
 
 enum GitExecutor {
     Async {
-        handle: tokio::runtime::Handle,
+        handle: Handle,
         running: Arc<AtomicBool>,
     },
     Thread(mpsc::SyncSender<()>),
@@ -590,15 +592,14 @@ pub struct GitReader {
     executor: GitExecutor,
     results: Arc<Mutex<Option<Completed>>>,
     active: Option<Cancel>,
-    diff_cache:
-        std::collections::VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
+    diff_cache: VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
     warm: VecDeque<WarmProject>,
     /// The current graph came from the warm copy, so a lower live revision
     /// replaces it instead of being refused as stale.
     warm_restored: bool,
     service_id: Option<ServiceId>,
     service: Option<GitService>,
-    workspace_root: Option<std::path::PathBuf>,
+    workspace_root: Option<PathBuf>,
     pub view: GitView,
 }
 
@@ -606,7 +607,7 @@ impl GitReader {
     pub fn start() -> std::io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Job>));
         let results = Arc::new(Mutex::new(None));
-        let executor = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let executor = if let Ok(handle) = Handle::try_current() {
             GitExecutor::Async {
                 handle,
                 running: Arc::new(AtomicBool::new(false)),
@@ -615,7 +616,7 @@ impl GitReader {
             let worker_pending = pending.clone();
             let (wake, wakes) = mpsc::sync_channel(1);
             let worker_results = results.clone();
-            std::thread::Builder::new()
+            Builder::new()
                 .name("octarium-git-reads".into())
                 .spawn(move || {
                     while wakes.recv().is_ok() {
@@ -644,13 +645,49 @@ impl GitReader {
         scope: GitScope,
         service_id: ServiceId,
         service: GitService,
-        workspace_root: std::path::PathBuf,
+        workspace_root: PathBuf,
     ) {
         self.withdraw();
         self.service_id = Some(service_id);
         self.service = Some(service);
         self.workspace_root = Some(workspace_root);
         self.view.scope = Some(scope);
+    }
+
+    pub fn attach_retaining_view(
+        &mut self,
+        scope: GitScope,
+        service_id: ServiceId,
+        service: GitService,
+        workspace_root: PathBuf,
+    ) {
+        let same_workspace = self
+            .view
+            .scope
+            .as_ref()
+            .is_some_and(|previous| previous.workspace == scope.workspace);
+        let same_root = self.view.overview.as_ref().is_none_or(|overview| {
+            matches!(
+                overview.as_ref(),
+                GitOverview::Repository { repository, .. }
+                    if repository.workspace_root == workspace_root
+            )
+        });
+        if same_workspace && same_root && self.view.presence != GitPresence::Unknown {
+            if let Some(cancel) = self.active.take() {
+                cancel.cancel();
+            }
+            self.pending.lock_or_recover().take();
+            self.view.generation = self.view.generation.saturating_add(1);
+            self.service_id = Some(service_id);
+            self.service = Some(service);
+            self.workspace_root = Some(workspace_root);
+            self.view.scope = Some(scope);
+            self.view.loading = false;
+            self.view.error = None;
+            return;
+        }
+        self.attach(scope, service_id, service, workspace_root);
     }
 
     pub fn hide(&mut self) {
@@ -687,7 +724,7 @@ impl GitReader {
     pub fn accept_overview(
         &mut self,
         overview: &GitOverview,
-        root: &std::path::Path,
+        root: &Path,
     ) -> Option<WorkspaceGitSummary> {
         self.view.cached_overview = None;
         self.view.overview_pending = false;
@@ -702,9 +739,22 @@ impl GitReader {
                 self.fail_overview("Foreign Git workspace authority refused");
                 return None;
             }
+            let prev_head_oid = self.view.status().and_then(|s| s.head.oid.clone());
             self.view.presence = GitPresence::Repository;
             self.view.overview = Some(Arc::new(overview.clone()));
             self.view.diagnostic = None;
+            if prev_head_oid.is_some()
+                && prev_head_oid != status.head.oid
+                && !self.view.loading
+                && self.view.snapshot.is_some()
+                && let Some(scope) = self.view.scope.clone()
+            {
+                self.submit(GitIntent {
+                    scope,
+                    generation: self.view.generation,
+                    action: GitAction::Log(GitLogPage::Latest(LOG_PAGE)),
+                });
+            }
             return Some(WorkspaceGitSummary {
                 branch: status.head.branch.clone(),
                 worktree: repository.worktree_root.clone(),
@@ -1273,7 +1323,7 @@ impl GitReader {
                         return Err("Stale Git timeline page refused".into());
                     }
                     let mut commits = previous.value.commits.clone();
-                    let mut seen: std::collections::HashSet<String> =
+                    let mut seen: HashSet<String> =
                         commits.iter().map(|commit| commit.oid.clone()).collect();
                     for commit in page.value.commits.drain(..) {
                         if seen.insert(commit.oid.clone()) {
@@ -1449,10 +1499,14 @@ impl GitReader {
         observation: GitObservation<GitSnapshot>,
     ) -> Result<(), String> {
         self.validate_observation(scope, &observation)?;
+        self.install_observation(observation);
+        Ok(())
+    }
+
+    fn install_observation(&mut self, observation: GitObservation<GitSnapshot>) {
         self.view.log_offset = 0;
         self.view.log_has_older = observation.value.log.len() >= LOG_PAGE;
         self.view.snapshot = Some(Arc::new(observation));
-        Ok(())
     }
 
     /// The controller service that produced the accepted facts. A workspace
@@ -1543,7 +1597,8 @@ impl GitReader {
             }
             GitLogPage::Older { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {
-                    return self.apply_observation(scope, incoming);
+                    self.install_observation(incoming);
+                    return Ok(());
                 };
                 if previous.value.status.head.oid != incoming.value.status.head.oid {
                     self.submit(GitIntent {
@@ -1557,29 +1612,8 @@ impl GitReader {
                     return Ok(());
                 }
                 let page_full = incoming.value.log.len() >= count;
-                // A legacy backend or mock that ignores `skip` resends from 0:
-                // widen `Latest(skip + count)` once when more commits remain.
-                if skip > 0 && incoming.value.log.first() == previous.value.log.first() {
-                    if incoming.value.log.len() > previous.value.log.len() {
-                        self.view.log_offset = 0;
-                        self.view.log_has_older = incoming.value.log.len() >= skip + count;
-                        self.view.snapshot = Some(Arc::new(incoming));
-                    } else if incoming.value.log.len() >= count && skip + count <= 5000 {
-                        self.submit(GitIntent {
-                            scope: scope.clone(),
-                            generation: self.view.generation,
-                            action: GitAction::Log(GitLogPage::Latest(skip + count)),
-                        });
-                    } else {
-                        self.view.log_offset = 0;
-                        self.view.log_has_older = false;
-                        self.view.snapshot = Some(Arc::new(incoming));
-                    }
-                    return Ok(());
-                }
                 let mut combined = previous.value.log.clone();
-                let mut seen: std::collections::HashSet<String> =
-                    combined.iter().map(|c| c.oid.clone()).collect();
+                let mut seen: HashSet<String> = combined.iter().map(|c| c.oid.clone()).collect();
                 for commit in incoming.value.log {
                     if seen.insert(commit.oid.clone()) {
                         combined.push(commit);
@@ -1599,7 +1633,8 @@ impl GitReader {
             }
             GitLogPage::Newer { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {
-                    return self.apply_observation(scope, incoming);
+                    self.install_observation(incoming);
+                    return Ok(());
                 };
                 if previous.value.status.head.oid != incoming.value.status.head.oid {
                     self.submit(GitIntent {
@@ -1613,7 +1648,7 @@ impl GitReader {
                     return Ok(());
                 }
                 let _ = count;
-                let existing: std::collections::HashSet<String> =
+                let existing: HashSet<String> =
                     previous.value.log.iter().map(|c| c.oid.clone()).collect();
                 let mut combined: Vec<GitCommit> = incoming
                     .value
@@ -1687,7 +1722,7 @@ impl GitReader {
         Ok(())
     }
 
-    fn root_path(&self) -> Result<std::path::PathBuf, String> {
+    fn root_path(&self) -> Result<PathBuf, String> {
         self.workspace_root
             .clone()
             .ok_or_else(|| "Git setup without a bound workspace".to_owned())
@@ -1716,11 +1751,8 @@ impl GitReader {
     }
 }
 
-fn should_silence_bg_error(
-    kind: octarium_ui_surface::plugin::RequestKind,
-    error: &BackendError,
-) -> bool {
-    kind == octarium_ui_surface::plugin::RequestKind::BackgroundRead
+fn should_silence_bg_error(kind: RequestKind, error: &BackendError) -> bool {
+    kind == RequestKind::BackgroundRead
         && (octarium_ui_surface::plugin::is_link_failure_code(error.code)
             || octarium_ui_surface::plugin::is_link_failure_text(&error.detail))
 }

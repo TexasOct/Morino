@@ -4,18 +4,19 @@
 //! bridge. The catalog below installs feature providers and their connection
 //! adapters through the Surface registry and service container.
 
-use crate::{
-    composition::{
-        daemon_bridge::bridge as daemon_bridge, plugins::install_plugins,
-        services::install_connection_services,
-    },
-    runtime::Connection,
+use std::{
+    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
+
 use nsh_core::prelude::{Signal, batch, cleanup, computed, signal, spawn};
 use octarium_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::WorkerPlugin,
 };
+use octarium_ui_kit::occlusion::Occlusion;
+use octarium_ui_settings::view::panel::SettingsPanel;
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
     plugin::{HostSnapshot, LinkPhase, PluginRegistry, start_workers},
@@ -24,9 +25,12 @@ use octarium_ui_workspace::{
     hosts::{HostConnectionPhase, selected_link_phase},
     snapshot::Snapshot,
 };
-use std::{
-    rc::Rc,
-    sync::{Arc, atomic::AtomicBool},
+
+use crate::{
+    composition::{
+        daemon_bridge::bridge, plugins::install_plugins, services::install_connection_services,
+    },
+    runtime::Connection,
 };
 
 /// Generic host assembly for the desktop client.
@@ -37,10 +41,10 @@ pub struct AppHost {
 
 impl AppHost {
     /// A host with every built-in plugin installed and no backend attached.
-    pub fn new(settings: octarium_ui_settings::view::panel::SettingsPanel) -> Self {
+    pub fn new(settings: SettingsPanel) -> Self {
         let mut registry = PluginRegistry::new();
         let services = FrameServices::default();
-        octarium_ui_kit::occlusion::Occlusion::install();
+        Occlusion::install();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         super::preferences::provide(&settings);
         install_plugins(&mut registry, &services, settings);
@@ -122,7 +126,7 @@ impl AppHost {
                 };
             }
         };
-        self.services.daemon = daemon_bridge(&connection, model, &self.services.services);
+        self.services.daemon = bridge(&connection, model, &self.services.services);
         install_connection_services(&self.services, &connection, model);
         let locale = snapshot.locale;
         let localized = connection.clone();
@@ -153,7 +157,7 @@ impl AppHost {
         });
         // A native edit and a contended mailbox need a retry even without a
         // new daemon snapshot. Keep those retries in the same batch as wakes.
-        nsh_core::prelude::set_interval(std::time::Duration::from_millis(16), move || poll());
+        nsh_core::prelude::set_interval(Duration::from_millis(16), move || poll());
         let stopping = connection.clone();
         cleanup(move || {
             task.cancel();

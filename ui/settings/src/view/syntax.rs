@@ -3,15 +3,24 @@
 //! and operation receipts come from the shared syntax service.
 use std::{future::Future, path::PathBuf, pin::Pin, rc::Rc};
 
-use nsh_base::{SelectItem, SelectValue};
+use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::syntax::SyntaxThemePreferences;
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::{
+    self as ui_kit,
+    design::FeedbackLevel,
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{SETTINGS_NOTE, SETTINGS_TITLE},
+        weight::EMPHASIS,
+    },
+};
 
-use super::{
-    copy::Copy,
-    panel::{Feedback, SettingsPanel},
+use super::{copy::Copy, panel::SettingsPanel};
+use crate::style::{
+    dimension::{SETTINGS_LABEL_MIN, SETTINGS_ROW_INSET_Y},
+    typography::SETTINGS_ROW,
 };
 
 pub(super) mod resources;
@@ -62,8 +71,8 @@ pub enum SyntaxOperationKind {
 impl SyntaxOperationKind {
     fn label(self, copy: Copy) -> String {
         copy.text(match self {
-            Self::Reload => T::SettingsSyntaxReload,
-            Self::Import => T::SettingsSyntaxImport,
+            Self::Reload => MessageId::SettingsSyntaxReload,
+            Self::Import => MessageId::SettingsSyntaxImport,
         })
     }
 }
@@ -399,22 +408,28 @@ impl SyntaxResourceState {
         }
     }
 
-    pub(super) fn local_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
-        use octarium_ui_kit::design::FeedbackLevel as L;
+    pub(super) fn local_level(&self) -> FeedbackLevel {
         match &self.local {
-            LocalOperation::NotStarted { .. } | LocalOperation::Rejected { .. } => L::Error,
-            LocalOperation::Unavailable { .. } | LocalOperation::Unconfirmed { .. } => L::Warning,
-            LocalOperation::Admitted { owner, .. } if self.owner != Some(*owner) => L::Warning,
-            LocalOperation::Completed { diagnostics, .. } if !diagnostics.is_empty() => L::Warning,
-            _ => L::Info,
+            LocalOperation::NotStarted { .. } | LocalOperation::Rejected { .. } => {
+                FeedbackLevel::Error
+            }
+            LocalOperation::Unavailable { .. } | LocalOperation::Unconfirmed { .. } => {
+                FeedbackLevel::Warning
+            }
+            LocalOperation::Admitted { owner, .. } if self.owner != Some(*owner) => {
+                FeedbackLevel::Warning
+            }
+            LocalOperation::Completed { diagnostics, .. } if !diagnostics.is_empty() => {
+                FeedbackLevel::Warning
+            }
+            _ => FeedbackLevel::Info,
         }
     }
-    pub(super) fn external_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
-        use octarium_ui_kit::design::FeedbackLevel as L;
+    pub(super) fn external_level(&self) -> FeedbackLevel {
         match self.external.as_ref().map(|operation| &operation.state) {
-            Some(SyntaxOperationState::Rejected { .. }) => L::Error,
-            Some(SyntaxOperationState::Unconfirmed) => L::Warning,
-            _ => L::Info,
+            Some(SyntaxOperationState::Rejected { .. }) => FeedbackLevel::Error,
+            Some(SyntaxOperationState::Unconfirmed) => FeedbackLevel::Warning,
+            _ => FeedbackLevel::Info,
         }
     }
 
@@ -429,13 +444,13 @@ impl SyntaxResourceState {
                     (
                         "reason",
                         if self.owner.is_none() {
-                            copy.text(T::SettingsSyntaxResourcesNone)
+                            copy.text(MessageId::SettingsSyntaxResourcesNone)
                         } else {
                             error.clone()
                         },
                     ),
                 ]);
-                T::SettingsOperationNotStarted
+                MessageId::SettingsOperationNotStarted
             }
             LocalOperation::Admitted {
                 owner,
@@ -445,11 +460,11 @@ impl SyntaxResourceState {
             } => {
                 args.extend([("kind", kind.label(copy)), ("id", request.0.to_string())]);
                 if self.owner != Some(*owner) {
-                    T::SettingsOperationUnconfirmed
+                    MessageId::SettingsOperationUnconfirmed
                 } else if *running {
-                    T::SettingsOperationRunning
+                    MessageId::SettingsOperationRunning
                 } else {
-                    T::SettingsOperationAdmitted
+                    MessageId::SettingsOperationAdmitted
                 }
             }
             LocalOperation::Completed {
@@ -465,13 +480,13 @@ impl SyntaxResourceState {
                     (
                         "summary",
                         if self.owner != Some(*owner) {
-                            copy.text(T::SettingsPreviousOwner)
+                            copy.text(MessageId::SettingsPreviousOwner)
                         } else {
                             String::new()
                         },
                     ),
                 ]);
-                T::SettingsOperationCompleted
+                MessageId::SettingsOperationCompleted
             }
             LocalOperation::Rejected {
                 owner,
@@ -486,21 +501,21 @@ impl SyntaxResourceState {
                     (
                         "summary",
                         if self.owner != Some(*owner) {
-                            copy.text(T::SettingsPreviousOwner)
+                            copy.text(MessageId::SettingsPreviousOwner)
                         } else {
                             String::new()
                         },
                     ),
                 ]);
-                T::SettingsOperationFailed
+                MessageId::SettingsOperationFailed
             }
             LocalOperation::Unconfirmed { kind, request, .. } => {
                 args.extend([("kind", kind.label(copy)), ("id", request.0.to_string())]);
-                T::SettingsOperationUnconfirmed
+                MessageId::SettingsOperationUnconfirmed
             }
             LocalOperation::Unavailable { kind } => {
                 args.extend([("kind", kind.label(copy)), ("id", String::new())]);
-                T::SettingsOperationUnconfirmed
+                MessageId::SettingsOperationUnconfirmed
             }
         };
         copy.format(id, &args)
@@ -515,10 +530,16 @@ impl SyntaxResourceState {
             return None;
         }
         let (id, reason) = match &operation.state {
-            SyntaxOperationState::Pending => (T::SettingsExternalRunning, String::new()),
-            SyntaxOperationState::Completed { .. } => (T::SettingsExternalCompleted, String::new()),
-            SyntaxOperationState::Rejected { error } => (T::SettingsExternalFailed, error.clone()),
-            SyntaxOperationState::Unconfirmed => (T::SettingsOperationUnconfirmed, String::new()),
+            SyntaxOperationState::Pending => (MessageId::SettingsExternalRunning, String::new()),
+            SyntaxOperationState::Completed { .. } => {
+                (MessageId::SettingsExternalCompleted, String::new())
+            }
+            SyntaxOperationState::Rejected { error } => {
+                (MessageId::SettingsExternalFailed, error.clone())
+            }
+            SyntaxOperationState::Unconfirmed => {
+                (MessageId::SettingsOperationUnconfirmed, String::new())
+            }
         };
         Some(copy.format(
             id,
@@ -544,29 +565,93 @@ impl SyntaxResourceState {
 }
 
 pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
-    let feedback = panel.feedback;
-    let catalog = panel.catalog;
     let copy = panel.copy;
     let preview = panel.syntax_preview;
+    let is_dark = panel.is_dark();
+    let blocked = panel.interaction_blocked();
+    let preview_override = signal(None::<bool>);
+    let preview_dark = computed(move || preview_override.get().unwrap_or_else(|| is_dark.get()));
     let title = if dark {
-        T::SyntaxDarkTheme
+        MessageId::SyntaxDarkTheme
     } else {
-        T::SyntaxLightTheme
+        MessageId::SyntaxLightTheme
     };
-    view()
+    let content = view()
         .flex_col()
-        .modern_type(style::typography::SETTINGS_ROW)
-        .child(octarium_ui_kit::row::setting_row(
+        .modern_type(SETTINGS_ROW)
+        .child(crate::style::setting_row(
             move || copy.text(title),
-            Some(move || stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)),
+            None::<fn() -> String>,
             options(panel, dark),
-        ))
-        .child(dynamic(move || {
-            preview.get().map_or_else(
-                || view().into_element(),
-                |render| view().pb(px(space::MD)).child(render(dark)).into_element(),
-            )
-        }))
+        ));
+    if !dark {
+        return content;
+    }
+    content.child(dynamic(move || {
+        preview.get().map_or_else(
+            || view().into_element(),
+            |render| {
+                view()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .pb(px(SETTINGS_ROW_INSET_Y))
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .pt(px(space::XS))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        style::icon("code")
+                                            .w(px(13.0))
+                                            .h(px(13.0))
+                                            .text_color(style::color(ColorRole::Quiet)),
+                                    )
+                                    .child(
+                                        text(move || copy.text(MessageId::SettingsSyntaxPreview))
+                                            .modern_type(SETTINGS_NOTE)
+                                            .font_weight(EMPHASIS)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .truncate(),
+                                    ),
+                            )
+                            .child(ui_kit::control::segmented_toggle(
+                                vec![
+                                    ui_kit::control::SegmentedOption {
+                                        icon: "sun",
+                                        label: Rc::new(move || {
+                                            copy.text(MessageId::SettingsSyntaxPreviewLight)
+                                        }),
+                                        test_id: "syntax-preview-toggle-light",
+                                    },
+                                    ui_kit::control::SegmentedOption {
+                                        icon: "moon",
+                                        label: Rc::new(move || {
+                                            copy.text(MessageId::SettingsSyntaxPreviewDark)
+                                        }),
+                                        test_id: "syntax-preview-toggle-dark",
+                                    },
+                                ],
+                                move || usize::from(preview_dark.get()),
+                                move || blocked.get(),
+                                || false,
+                                move |index| preview_override.set(Some(index == 1)),
+                                "syntax-preview-mode-toggle",
+                            )),
+                    )
+                    .child(dynamic(move || render(preview_dark.get())))
+                    .into_element()
+            },
+        )
+    }))
 }
 
 fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
@@ -582,13 +667,16 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
     let blocked =
         computed(move || composing.get() || search_composing.get() || import_picker_open.get());
     let title = if dark {
-        T::SyntaxDarkTheme
+        MessageId::SyntaxDarkTheme
     } else {
-        T::SyntaxLightTheme
+        MessageId::SyntaxLightTheme
     };
-    style::settings_select()
+    crate::style::settings_select()
         .items(move || {
-            let mut items = vec![SelectItem::new("default", copy.text(T::SyntaxDefault))];
+            let mut items = vec![SelectItem::new(
+                "default",
+                copy.text(MessageId::SyntaxDefault),
+            )];
             if let Some(view) = catalog.get() {
                 items.extend(
                     view.themes
@@ -607,8 +695,8 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
         })
         .disabled(move || blocked.get())
         .accessibility_label(move || Some(copy.text(title).into()))
-        .on_open_change(move |event: &nsh_base::SelectEvent| {
-            if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(open, _) = event {
                 expanded.set(*open);
                 picker_open.set(*open);
             }
@@ -633,11 +721,11 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
             }
         })
         .trigger(
-            octarium_ui_kit::input::select_trigger(
+            ui_kit::input::select_trigger(
                 "code",
                 move || {
                     let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
-                        return copy.text(T::SyntaxDefault);
+                        return copy.text(MessageId::SyntaxDefault);
                     };
                     catalog
                         .get()
@@ -671,31 +759,27 @@ fn resources(
         .items_center()
         .justify_between()
         .gap(px(space::MD))
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
+        .py(px(SETTINGS_ROW_INSET_Y))
         .child(
             view()
                 .flex_col()
                 .flex_1()
-                .min_w(px(dimension::SETTINGS_LABEL_MIN))
+                .min_w(px(SETTINGS_LABEL_MIN))
                 .gap(px(space::XXS))
                 .child(
-                    text(move || copy.text(T::SettingsSyntaxResources))
-                        .modern_type(style::typography::SETTINGS_TITLE)
-                        .font_weight(style::weight::EMPHASIS),
+                    text(move || copy.text(MessageId::SettingsSyntaxResources))
+                        .modern_type(SETTINGS_TITLE)
+                        .font_weight(EMPHASIS),
                 )
                 .child(
                     text(move || match catalog.get() {
-                        None => copy.text(T::SettingsSyntaxResourcesNone),
+                        None => copy.text(MessageId::SettingsSyntaxResourcesNone),
                         Some(view) => copy.format(
-                            T::SettingsSyntaxResourcesCount,
-                            &[
-                                ("count", view.themes.len().to_string()),
-                                ("used", view.syntax_revision.to_string()),
-                                ("window", view.theme_revision.to_string()),
-                            ],
+                            MessageId::SettingsSyntaxThemesCount,
+                            &[("count", view.themes.len().to_string())],
                         ),
                     })
-                    .modern_type(style::typography::SETTINGS_NOTE)
+                    .modern_type(SETTINGS_NOTE)
                     .text_color(style::color(ColorRole::Muted)),
                 ),
         )
@@ -752,7 +836,9 @@ fn action_buttons(
         .gap(px(space::SM))
         .child(
             labeled_button(ButtonTone::Surface, ButtonSize::Medium, "refresh-cw")
-                .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
+                .accessibility_label(move || {
+                    Some(copy.text(MessageId::SettingsSyntaxReload).into())
+                })
                 .disabled_style(move |s| {
                     s.opacity(move || style::availability_opacity(reload_busy.get().is_busy(), 1.0))
                 })
@@ -768,7 +854,7 @@ fn action_buttons(
                         );
                     }
                 })
-                .child(text(move || copy.text(T::SettingsSyntaxReload))),
+                .child(text(move || copy.text(MessageId::SettingsSyntaxReload))),
         )
         .child(when(
             move || {
@@ -779,7 +865,9 @@ fn action_buttons(
             move || {
                 let import_panel = import_panel.clone();
                 labeled_button(ButtonTone::AccentSoft, ButtonSize::Medium, "import")
-                    .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
+                    .accessibility_label(move || {
+                        Some(copy.text(MessageId::SettingsSyntaxImport).into())
+                    })
                     .disabled_style(move |s| {
                         s.opacity(move || {
                             style::availability_opacity(import_busy.get().is_busy(), 1.0)
@@ -825,38 +913,9 @@ fn action_buttons(
                             }
                         });
                     })
-                    .child(text(move || copy.text(T::SettingsSyntaxImport)))
+                    .child(text(move || copy.text(MessageId::SettingsSyntaxImport)))
             },
         ))
-}
-
-/// Current choice, pending write and persisted evidence are separate statements:
-/// "Persisted" requires a loaded snapshot with no pending or failed write.
-fn stored_text(
-    copy: Copy,
-    feedback: &Feedback,
-    catalog: Option<&SyntaxCatalogView>,
-    dark: bool,
-) -> String {
-    let Some(id) = stored_id(&feedback.preferences.syntax, dark) else {
-        return copy.format(
-            T::SettingsSyntaxStored,
-            &[("name", copy.text(T::SyntaxDefault))],
-        );
-    };
-    let detail = match catalog {
-        None => Some(T::SettingsSyntaxResourcesNone),
-        Some(view) if view.themes.iter().any(|theme| theme.id == id) => None,
-        Some(_) => Some(T::SyntaxMissingTheme),
-    };
-    if let Some(detail) = detail {
-        copy.format(
-            T::SettingsSyntaxStoredDetail,
-            &[("name", id), ("reason", copy.text(detail))],
-        )
-    } else {
-        copy.format(T::SettingsSyntaxStored, &[("name", id)])
-    }
 }
 
 fn stored_id(syntax: &SyntaxThemePreferences, dark: bool) -> Option<String> {

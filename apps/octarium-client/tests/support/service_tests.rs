@@ -5,32 +5,47 @@
 //! private runtime state behind it are wrapped instead of widened.
 #![doc(hidden)]
 #![allow(clippy::needless_pass_by_value)]
-use std::sync::Arc;
-
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+use std::sync::{atomic::AtomicBool, mpsc::Receiver};
 use std::{
-    path::PathBuf,
-    sync::{atomic::AtomicBool, mpsc::Receiver},
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octarium_api::snapshots::RegistrySnapshot;
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{
+    BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    observe::{Status, StreamId},
+    snapshots::{SessionSnapshot, ViewportSource},
+};
+use octarium_domain::workspace::ClientFormFactor;
+use octarium_paths::UserPaths;
+use octarium_ui_core::ipc::request::RequestError;
+use octarium_ui_git::ipc::RemoteGit;
+use octarium_ui_terminal::daemon::PtyLane;
+use octarium_wire::surface::{WireSurfaceMutateReply, WireSurfaceMutation, WireSurfaceSnapshot};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::ClientControl;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use crate::ipc::fixtures::scripted_registry_daemon;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use crate::ipc::{CompletedPairing, PairInput, pair_with_host};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use crate::management::{LocalLaunch, LocalProfile, ensure_private_directory};
 pub use crate::persistence::preferences::{
     ClientDraftPersistenceHost, DeviceFileTreePreferences, LocalFileTreePreferences,
     load_local_preferences, open_profile_preferences, open_remote_preferences,
 };
+use crate::{
+    LinkHealthSnapshot, RemoteClient, RemoteError, RemoteWorkspace, ipc::surface::SurfaceStream,
+};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use crate::{
+    ipc::fixtures::scripted_registry_daemon,
+    management::{LocalLaunch, LocalProfile, ensure_private_directory},
+};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use crate::runtime::{ClientInstaller, Feature, FeatureOwner};
+pub use crate::{
+    ipc::{CompletedPairing, PairInput, pair_with_host},
+    runtime::{ClientInstaller, Feature, FeatureOwner},
+};
 
 /// A backend-owner failure, kept public without widening the runtime's `Failure`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -89,6 +104,14 @@ impl BackendOwner {
     }
 }
 
+/// Derive the client data directory under an iOS app container root.
+pub fn ios_client_directory(home: &Path) -> PathBuf {
+    let home = home.as_os_str().to_os_string();
+    UserPaths::from_ios_environment(|name| (name == "HOME").then(|| home.clone()))
+        .client()
+        .to_path_buf()
+}
+
 /// The client runtime connection, restricted to the operations a service case drives.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct Connection(crate::runtime::Connection);
@@ -116,7 +139,7 @@ impl ProfileChange {
 }
 
 /// A daemon link that should be treated as dead after its misses.
-pub fn is_dead_link(health: Option<crate::LinkHealthSnapshot>) -> bool {
+pub fn is_dead_link(health: Option<LinkHealthSnapshot>) -> bool {
     crate::daemon::is_dead_link(health)
 }
 
@@ -184,7 +207,7 @@ impl Connection {
     pub fn select_with_hints(
         &self,
         key: WorkspaceKey,
-        hints: Vec<octarium_api::SessionKey>,
+        hints: Vec<SessionKey>,
     ) -> Result<u64, String> {
         self.0.select_with_hints(key, hints)
     }
@@ -227,6 +250,14 @@ impl Connection {
         self.0.reload_daemons()
     }
 
+    /// Forward a normalized platform lifecycle, power, network, or memory signal.
+    pub fn send_platform_signal(
+        &self,
+        signal: octarium_ui_core::runtime::activity::PlatformSignal,
+    ) {
+        self.0.send_platform_signal(signal);
+    }
+
     /// Load the registered daemon profile catalog.
     pub fn load_daemon_profiles(
         &self,
@@ -254,7 +285,7 @@ impl Connection {
     }
 
     /// Return the currently attached workspace lane for `workspace`, if any.
-    pub fn workspace_lane(&self, workspace: &WorkspaceKey) -> Option<Arc<crate::RemoteWorkspace>> {
+    pub fn workspace_lane(&self, workspace: &WorkspaceKey) -> Option<Arc<RemoteWorkspace>> {
         self.0.workspace_lane(workspace)
     }
 
@@ -282,20 +313,29 @@ impl Connection {
     ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
         self.0.edit_daemon_profiles(revision, change.into_runtime())
     }
+
+    /// Queue a non-blocking `surface.mutate.v1` mutation for `backend`.
+    pub fn send_surface_mutation(
+        &self,
+        backend: &octarium_api::BackendId,
+        mutation: WireSurfaceMutation,
+    ) -> bool {
+        self.0.send_surface_mutation(backend, mutation)
+    }
 }
 
-impl crate::RemoteWorkspace {
-    pub fn git(&self) -> octarium_ui_git::ipc::RemoteGit {
-        octarium_ui_git::ipc::RemoteGit::new(self.requests().clone(), self.key().clone(), |error| {
+impl RemoteWorkspace {
+    pub fn git(&self) -> RemoteGit {
+        RemoteGit::new(self.requests().clone(), self.key().clone(), |error| {
             crate::ipc::backend::remote_failed(error.into())
         })
     }
 
     pub fn verify_viewport_source(
         &self,
-        key: &octarium_api::SessionKey,
-        source: &octarium_api::snapshots::ViewportSource,
-    ) -> Result<bool, crate::RemoteError> {
+        key: &SessionKey,
+        source: &ViewportSource,
+    ) -> Result<bool, RemoteError> {
         use octarium_ui_sessions::runtime::SessionsWorkspaceOwner as _;
         let Some(receipt) = self
             .detail_workspace()
@@ -303,30 +343,26 @@ impl crate::RemoteWorkspace {
         else {
             return Ok(false);
         };
-        receipt
-            .wait(self.requests())
-            .map_err(crate::RemoteError::from)
+        receipt.wait(self.requests()).map_err(RemoteError::from)
     }
 
     pub fn observe_session_detail(
         &self,
-        key: octarium_api::SessionKey,
-        timeline_limit: std::num::NonZeroU64,
-    ) -> Result<SessionDetail, crate::RemoteError> {
+        key: SessionKey,
+        timeline_limit: NonZeroU64,
+    ) -> Result<SessionDetail, RemoteError> {
         if &key.workspace != self.key() {
-            return Err(crate::RemoteError::Operation(
-                octarium_api::BackendError::new(
-                    octarium_api::ErrorCode::Denied,
-                    "session does not belong to this workspace",
-                ),
-            ));
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::Denied,
+                "session does not belong to this workspace",
+            )));
         }
         self.client()
             .observe_session_detail(&self.backend().identity(), key, timeline_limit)
     }
 
     #[cfg(unix)]
-    pub async fn subscribe_files(&self) -> Result<crate::RemoteSubscription, crate::RemoteError> {
+    pub async fn subscribe_files(&self) -> Result<crate::RemoteSubscription, RemoteError> {
         let (id, stream) = self.client().subscribe_local();
         octarium_ui_files::browser::open_directory_stream(self.requests(), id, self.key()).await?;
         Ok(stream)
@@ -335,10 +371,7 @@ impl crate::RemoteWorkspace {
     #[cfg(unix)]
     pub fn observe_git_overview(
         &self,
-    ) -> Result<
-        octarium_ui_git::ipc::overview::Overview,
-        octarium_ui_core::ipc::request::RequestError,
-    > {
+    ) -> Result<octarium_ui_git::ipc::overview::Overview, RequestError> {
         self.client()
             .observe_git_overview(&self.backend().identity(), self.key().clone())
     }
@@ -347,15 +380,15 @@ impl crate::RemoteWorkspace {
 pub struct SessionDetail(octarium_ui_sessions::controller::transport::detail::SessionDetail);
 
 impl SessionDetail {
-    pub fn id(&self) -> &octarium_api::observe::StreamId {
+    pub fn id(&self) -> &StreamId {
         self.0.id()
     }
 
-    pub fn status(&self) -> octarium_api::observe::Status {
+    pub fn status(&self) -> Status {
         self.0.status()
     }
 
-    pub fn viewport_source(&self) -> Option<octarium_api::snapshots::ViewportSource> {
+    pub fn viewport_source(&self) -> Option<ViewportSource> {
         self.0.viewport_source()
     }
 
@@ -363,26 +396,50 @@ impl SessionDetail {
         self.0.received_revision()
     }
 
-    pub fn poll(
-        &mut self,
-    ) -> Result<Option<&octarium_api::snapshots::SessionSnapshot>, crate::RemoteError> {
-        self.0.poll().map_err(crate::RemoteError::from)
+    pub fn poll(&mut self) -> Result<Option<&SessionSnapshot>, RemoteError> {
+        self.0.poll().map_err(RemoteError::from)
     }
 }
 
-impl crate::RemoteClient {
-    pub fn pty_lane(&self) -> octarium_ui_terminal::daemon::PtyLane {
-        self.shared_resource(|requests, connector| {
-            octarium_ui_terminal::daemon::PtyLane::new(requests.clone(), connector)
-        })
+pub struct SurfaceObserver(SurfaceStream);
+
+impl SurfaceObserver {
+    #[allow(clippy::result_unit_err)]
+    pub fn poll(&mut self) -> Result<Option<WireSurfaceSnapshot>, ()> {
+        self.0.poll()
+    }
+}
+
+impl RemoteClient {
+    pub fn observe_surface(
+        self: &Arc<Self>,
+        service: &ServiceId,
+        form_factor: ClientFormFactor,
+    ) -> Result<SurfaceObserver, RequestError> {
+        self.register_surface(service, form_factor)
+            .map(SurfaceObserver)
+    }
+
+    pub fn mutate_surface(
+        &self,
+        mutation: WireSurfaceMutation,
+    ) -> Result<WireSurfaceMutateReply, RequestError> {
+        crate::async_runtime::block_on(crate::ipc::surface::mutate_surface(
+            self.requests(),
+            mutation,
+        ))
+    }
+
+    pub fn pty_lane(&self) -> PtyLane {
+        self.shared_resource(|requests, connector| PtyLane::new(requests.clone(), connector))
     }
 
     pub fn observe_session_detail(
         self: &Arc<Self>,
         service: &ServiceId,
-        key: octarium_api::SessionKey,
-        timeline_limit: std::num::NonZeroU64,
-    ) -> Result<SessionDetail, crate::RemoteError> {
+        key: SessionKey,
+        timeline_limit: NonZeroU64,
+    ) -> Result<SessionDetail, RemoteError> {
         octarium_ui_sessions::controller::transport::detail::SessionDetail::open(
             self.requests().clone(),
             service,
@@ -391,7 +448,7 @@ impl crate::RemoteClient {
             None,
         )
         .map(SessionDetail)
-        .map_err(crate::RemoteError::from)
+        .map_err(RemoteError::from)
     }
 
     #[cfg(unix)]
@@ -399,10 +456,7 @@ impl crate::RemoteClient {
         &self,
         service: &ServiceId,
         workspace: WorkspaceKey,
-    ) -> Result<
-        octarium_ui_git::ipc::overview::Overview,
-        octarium_ui_core::ipc::request::RequestError,
-    > {
+    ) -> Result<octarium_ui_git::ipc::overview::Overview, RequestError> {
         octarium_ui_git::ipc::overview::Overview::open(
             self.requests().clone(),
             self.control_lane(),

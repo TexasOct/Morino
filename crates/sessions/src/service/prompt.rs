@@ -2,23 +2,28 @@
 
 use std::sync::TryLockError;
 
-use octarium_agent_protocol::{PromptDelivery, SessionIntent};
-use octarium_api::identity::RuntimeLease;
-use octarium_domain::session::presentation::ComposerMode;
-
-use super::{
-    ExecutionFeedback, MAX_START_RETRIES, PromptFailure, RetiringStart, RuntimeAdapter,
-    RuntimeService, StartAttemptFailure,
+use octarium_agent_protocol::{
+    AgentResponse, PromptDelivery, Receipt, SessionIntent, SettingsDiscovery,
 };
-use crate::{
-    domain::SessionId,
-    runtime::{
-        RuntimeStatus,
-        host::{AcceptedPrompt, DeferredIntent, PromptReceipt},
+use octarium_api::{QueuedText, identity::RuntimeLease};
+use octarium_domain::{
+    SessionId,
+    session::{
+        DraftMode, PromptImage, message::NormalizedMessage, presentation::ComposerMode,
+        prompt::PromptInputPolicy,
     },
 };
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+use super::{
+    AgentRuntimeHost, ExecutionFeedback, MAX_START_RETRIES, PromptFailure, RetiringStart,
+    RuntimeService, StartAttemptFailure,
+};
+use crate::runtime::{
+    AgentStatus,
+    host::{AcceptedPrompt, DeferredIntent, PromptReceipt},
+};
+
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// Deferred prompt intent, if the session holds one.
     pub fn deferred_prompt(&self, id: &SessionId) -> Option<PromptReceipt> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
@@ -48,7 +53,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         text: String,
-        images: Vec<octarium_domain::session::PromptImage>,
+        images: Vec<PromptImage>,
         queue: bool,
         mode: ComposerMode,
     ) {
@@ -74,7 +79,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         text: String,
-        images: Vec<octarium_domain::session::PromptImage>,
+        images: Vec<PromptImage>,
         queue: bool,
         mode: ComposerMode,
     ) {
@@ -108,7 +113,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: Option<u64>,
-        input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
+        input: Option<PromptInputPolicy>,
         settings_ready: bool,
     ) {
         if let Some(owned) = self.sessions.get_mut(id) {
@@ -174,9 +179,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .prompt_input
             .filter(|(generation, _)| Some(*generation) == owned.generation)
             .map(|(_, input)| input);
-        let session_discovery = self.session_profile(id).is_some_and(|profile| {
-            profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-        });
+        let session_discovery = self
+            .session_profile(id)
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session);
         if session_discovery && (input.is_none() || owned.prompt_settings_ready != owned.generation)
         {
             // Startup authorization is not input-discovery authorization. Wait
@@ -219,14 +224,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map_err(|error| PromptFailure::Feedback(error.into()))
             .and_then(|()| match self.runtime.try_lock() {
                 Ok(mut runtime) => match runtime.status(id) {
-                    RuntimeStatus::Running {
+                    AgentStatus::Running {
                         generation: current,
                     } if current == generation => runtime
                         .send(id, command)
                         .map(|receipt| receipt.0)
                         .map_err(|error| PromptFailure::Feedback(error.into())),
-                    RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
-                    RuntimeStatus::Stopping {
+                    AgentStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
+                    AgentStatus::Stopping {
                         generation: current,
                     } => {
                         if current == generation
@@ -239,7 +244,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
                         }
                     }
-                    RuntimeStatus::NotRunning => {
+                    AgentStatus::NotRunning => {
                         if supports_recovery
                             && (service_pending_exit || runtime.has_pending_exit(id, generation))
                         {
@@ -333,12 +338,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     fn deferred_prompt_intent(
         &self,
         id: &SessionId,
-    ) -> Option<(
-        String,
-        Vec<octarium_domain::session::PromptImage>,
-        bool,
-        ComposerMode,
-    )> {
+    ) -> Option<(String, Vec<PromptImage>, bool, ComposerMode)> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
         let DeferredIntent::Prompt {
             text,
@@ -352,7 +352,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn matching_prompt_images(
         &self,
         id: &SessionId,
-        message: &octarium_domain::session::message::NormalizedMessage,
+        message: &NormalizedMessage,
     ) -> Option<String> {
         self.sessions.get(id)?.host.matching_prompt_request(message)
     }
@@ -367,7 +367,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        receipt: &octarium_agent_protocol::Receipt,
+        receipt: &Receipt,
     ) -> bool {
         // Settlement of an already committed dispatch is not fresh admission.
         // Closing/quarantine may follow commitment, and the queue acknowledgement
@@ -380,10 +380,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         else {
             return false;
         };
-        let queued = owned.host.accepted_prompts.iter().any(|prompt| {
-            prompt.request_id == receipt.0
-                && prompt.slot != octarium_domain::session::DraftMode::Prompt
-        });
+        let queued = owned
+            .host
+            .accepted_prompts
+            .iter()
+            .any(|prompt| prompt.request_id == receipt.0 && prompt.slot != DraftMode::Prompt);
         if queued {
             owned.host.consume_prompt_request(&receipt.0);
         }
@@ -393,7 +394,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn prompt_image_response(
         &mut self,
         id: &SessionId,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) -> Option<AcceptedPrompt> {
         if let Some(owned) = self.sessions.get_mut(id) {
             let queued = response.queued();
@@ -411,7 +412,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         steering: Vec<String>,
         follow_up: Vec<String>,
-    ) -> octarium_api::QueuedText {
+    ) -> QueuedText {
         self.sessions
             .get_mut(id)
             .map(|o| o.host.cleared_payload(steering, follow_up))

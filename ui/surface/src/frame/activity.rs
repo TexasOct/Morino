@@ -54,6 +54,7 @@ pub struct Observation<S> {
     pub outcome: Option<Outcome>,
     pub receipt: Option<String>,
     pub initially_unread: bool,
+    pub acknowledged: bool,
 }
 
 impl<S> Observation<S> {
@@ -65,6 +66,7 @@ impl<S> Observation<S> {
             outcome: self.outcome,
             receipt: self.receipt,
             initially_unread: self.initially_unread,
+            acknowledged: self.acknowledged,
         }
     }
 }
@@ -128,7 +130,7 @@ impl<K: Eq + Hash, S: PartialEq> Ledger<K, S> {
             .receipt
             .clone()
             .or_else(|| previous.and_then(|entry| entry.completed_receipt.clone()));
-        let unread = if reading {
+        let unread = if reading || observed.acknowledged {
             None
         } else if completed {
             observed.outcome
@@ -225,6 +227,7 @@ mod tests {
             outcome,
             receipt: receipt.map(str::to_owned),
             initially_unread,
+            acknowledged: false,
         }
     }
 
@@ -344,5 +347,26 @@ mod tests {
 
         ledger.close(&("ws-a", 2));
         assert_eq!(ledger.indicator(&("ws-a", 2)), Indicator::default());
+    }
+
+    #[test]
+    fn ledger_acknowledged_clears_unread_and_prevents_resurrection_on_scope_change() {
+        let mut ledger = Ledger::<u64, u64>::default();
+        ledger.observe(
+            1,
+            obs(1, false, false, Some(Outcome::Success), Some("r1"), true),
+            false,
+        );
+        assert_eq!(ledger.indicator(&1).status, StatusLight::Done);
+
+        let mut acked = obs(1, false, false, Some(Outcome::Success), Some("r1"), true);
+        acked.acknowledged = true;
+        ledger.observe(1, acked, false);
+        assert_eq!(ledger.indicator(&1).status, StatusLight::Normal);
+
+        let mut new_scope = obs(2, false, false, Some(Outcome::Success), Some("r1"), true);
+        new_scope.acknowledged = true;
+        ledger.observe(1, new_scope, false);
+        assert_eq!(ledger.indicator(&1).status, StatusLight::Normal);
     }
 }

@@ -11,8 +11,8 @@ use octarium_ui_surface::{
     frame::{WorkspaceStatusRollup, activity::combine_status},
     plugin::WorkspaceVcsSummary,
 };
-pub(in crate::nsh) use octarium_ui_workspace::navigator::NavigatorMode as Mode;
-pub(in crate::nsh::sidebar) use octarium_ui_workspace::navigator::NavigatorTarget as Target;
+pub(in crate::nsh) use octarium_ui_workspace::navigator::NavigatorMode;
+pub(in crate::nsh::sidebar) use octarium_ui_workspace::navigator::NavigatorTarget;
 use octarium_ui_workspace::{
     navigator::{ActivityLevel, NavigatorRow, WorkspaceNavigator},
     snapshot::Snapshot,
@@ -59,7 +59,7 @@ pub(in crate::nsh::sidebar) struct Summary {
 pub(in crate::nsh::sidebar) struct Row {
     pub(super) service: Option<ServiceId>,
     pub(super) request: u64,
-    pub(super) target: Target,
+    pub(super) target: NavigatorTarget,
     pub(super) occurrence: usize,
     pub(super) title: String,
     pub(super) diagnostic: Option<&'static str>,
@@ -91,19 +91,27 @@ pub(in crate::nsh::sidebar) struct SidebarProjection {
 }
 
 impl SidebarProjection {
-    pub(in crate::nsh::sidebar) fn toggle(&mut self, project: &ProjectId) {
-        self.navigator.toggle(project);
+    pub(in crate::nsh::sidebar) fn toggle(
+        &mut self,
+        backend: Option<&BackendId>,
+        project: &ProjectId,
+    ) {
+        self.navigator.toggle(backend, project);
     }
 
-    pub(in crate::nsh::sidebar) fn expand(&mut self, project: &ProjectId) {
-        self.navigator.expand(project);
+    pub(in crate::nsh::sidebar) fn expand(
+        &mut self,
+        backend: Option<&BackendId>,
+        project: &ProjectId,
+    ) {
+        self.navigator.expand(backend, project);
     }
 
     pub(in crate::nsh::sidebar) fn rows(
         &mut self,
         model: &Snapshot,
         facts: RowFacts,
-        mode: Mode,
+        mode: NavigatorMode,
         store: Option<&ClientStore>,
         host_filter: Option<&str>,
     ) -> Vec<Row> {
@@ -140,16 +148,31 @@ impl SidebarProjection {
         self.vcs.retain(|key, _| model.has_workspace(key));
 
         let mut status_overrides: HashMap<WorkspaceKey, ActivityLevel> = HashMap::new();
+        let active_override = workspace_statuses.active;
         for (key, bg_status) in workspace_statuses.background {
             if bg_status == StatusLight::Normal {
                 continue;
             }
-            let daemon_status = status_light(ActivityLevel::for_workspace(model, &key));
-            let merged = combine_status(bg_status, daemon_status);
+            let merged = if active_override
+                .as_ref()
+                .is_some_and(|(active_ws, _)| active_ws == &key)
+            {
+                bg_status
+            } else {
+                let daemon_status = status_light(ActivityLevel::for_workspace(model, &key));
+                combine_status(bg_status, daemon_status)
+            };
             status_overrides.insert(key, activity_level(merged));
         }
-        if let Some((active_ws, active_status)) = workspace_statuses.active {
-            status_overrides.insert(active_ws, activity_level(active_status));
+        if let Some((active_ws, active_status)) = active_override {
+            let mut merged = active_status;
+            if let Some(&bg_status) = status_overrides.get(&active_ws) {
+                merged = combine_status(merged, status_light(bg_status));
+            }
+            if ActivityLevel::for_workspace(model, &active_ws) == ActivityLevel::Running {
+                merged = combine_status(merged, StatusLight::Running);
+            }
+            status_overrides.insert(active_ws, activity_level(merged));
         }
 
         self.navigator
@@ -179,8 +202,8 @@ impl SidebarProjection {
             section_start,
         } = row;
         let workspace_key = match &target {
-            Target::Workspace(_, key) => Some(key),
-            Target::Project(_) => None,
+            NavigatorTarget::Workspace(_, key) => Some(key),
+            NavigatorTarget::Project(_) => None,
         };
         let summary = summary.map(|summary| {
             let valid = diagnostic.is_none();
@@ -213,7 +236,7 @@ impl SidebarProjection {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_workspace::snapshot::{
@@ -234,7 +257,7 @@ mod tests {
             backend: backend.clone(),
             epoch: 2,
         };
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
         let ws = WorkspaceKey {
             backend,
             workspace: WorkspaceId::parse("ws-1").unwrap(),
@@ -271,7 +294,7 @@ mod tests {
                 vcs_observed: Some((ws.clone(), summary.clone())),
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -285,7 +308,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -294,16 +317,15 @@ mod tests {
 
     #[test]
     fn sidebar_rolls_up_active_tab_decay_background_done_and_member_activity_fallback() {
-        use octarium_api::{
-            BackendId,
-            observe::summary::{Activity as MemberActivity, WorkspaceActivity},
-        };
-        use octarium_domain::workspace::WorkspaceId;
-        use octarium_ui_workspace::snapshot::{ProjectRow, WorkspaceRow};
         use std::sync::Arc;
 
+        use octarium_api::{
+            BackendId,
+            observe::summary::{Activity, WorkspaceActivity},
+        };
+
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
         let ws_active = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("ws-active").unwrap(),
@@ -321,14 +343,14 @@ mod tests {
         member_activity.insert(
             ws_active.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Error,
+                activity: Activity::Error,
                 running: 0,
             },
         );
         member_activity.insert(
             ws_bg_running.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Active,
+                activity: Activity::Active,
                 running: 1,
             },
         );
@@ -388,7 +410,7 @@ mod tests {
                     ]),
                 },
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
@@ -411,12 +433,61 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
         assert_eq!(fallback_rows[0].title, "Active");
         assert_eq!(fallback_rows[0].status(), StatusLight::Error);
+
+        // 3. Active tab Normal does not erase background Done or daemon Running on the active workspace.
+        let rows_with_active_bg = projection.rows(
+            &model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup {
+                    active: Some((ws_active.clone(), StatusLight::Normal)),
+                    background: HashMap::from([(ws_active.clone(), StatusLight::Done)]),
+                },
+            },
+            NavigatorMode::Activity,
+            None,
+            None,
+        );
+        let active_row = rows_with_active_bg
+            .iter()
+            .find(|row| row.title == "Active")
+            .unwrap();
+        assert_eq!(active_row.status(), StatusLight::Done);
+
+        let mut running_model = model;
+        running_model.member_activity = Arc::new(HashMap::from([(
+            ws_active.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 1,
+            },
+        )]));
+        let rows_with_active_running = projection.rows(
+            &running_model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup {
+                    active: Some((ws_active, StatusLight::Normal)),
+                    background: HashMap::new(),
+                },
+            },
+            NavigatorMode::Activity,
+            None,
+            None,
+        );
+        let active_row = rows_with_active_running
+            .iter()
+            .find(|row| row.title == "Active")
+            .unwrap();
+        assert_eq!(active_row.status(), StatusLight::Running);
     }
 
     #[test]
@@ -435,8 +506,8 @@ mod tests {
             backend: remote_backend.clone(),
             epoch: 2,
         };
-        let p_local = ProjectId::from_persisted_path(std::path::Path::new("/tmp/local")).unwrap();
-        let p_remote = ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -494,6 +565,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -517,6 +590,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -549,7 +624,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -570,7 +645,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -599,7 +674,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );

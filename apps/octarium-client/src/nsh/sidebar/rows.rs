@@ -2,13 +2,15 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::menu::tooltip;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, StatusLight, dimension, motion, space, typography, weight,
+use octarium_ui_kit::{
+    menu::tooltip,
+    style::{
+        self, ColorRole, ModernStyled, StatusLight, dimension, motion, space, typography, weight,
+    },
 };
 
 use super::{
-    model::{Row, Target, message},
+    model::{NavigatorTarget, Row, message},
     tr,
 };
 use crate::nsh::app::Locale;
@@ -94,6 +96,9 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::XXS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+        })
         .child(
             view()
                 .flex_row()
@@ -101,27 +106,40 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(7.0))
+                .style_when(style::is_touch_layout, |s| s.gap(px(space::SM)))
                 .child(if project {
-                    style::icon("chevron-right")
-                        .w(px(dimension::DISCLOSURE_ICON))
-                        .h(px(dimension::DISCLOSURE_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted))
-                        .rotate(move || {
-                            deg(if row.with(|row| row.expanded) {
-                                90.0
-                            } else {
-                                0.0
-                            })
+                    style::adaptive_icon(
+                        "chevron-right",
+                        dimension::DISCLOSURE_ICON,
+                        dimension::MOBILE_ICON_XS,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted))
+                    .rotate(move || {
+                        deg(if row.with(|row| row.expanded) {
+                            90.0
+                        } else {
+                            0.0
                         })
-                        .style_when(
-                            || !reduce_motion(),
-                            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                        )
-                        .accessibility_elements_hidden(true)
-                        .into_element()
+                    })
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                    )
+                    .accessibility_elements_hidden(true)
+                    .into_element()
                 } else {
-                    view().hidden().into_element()
+                    view()
+                        .flex_none()
+                        .w(px(dimension::SIDEBAR_STATUS_SLOT))
+                        .h(px(dimension::SIDEBAR_STATUS_SLOT))
+                        .items_center()
+                        .justify_center()
+                        .child(when(
+                            move || row.with(Row::status) != StatusLight::Normal,
+                            move || status_light(row, copy),
+                        ))
+                        .into_element()
                 })
                 .child(
                     view()
@@ -135,11 +153,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                                 .style_when(move || project, |s| s.font_weight(weight::EMPHASIS))
                                 .truncate(),
                         ),
-                )
-                .child(when(
-                    move || !project && row.with(Row::status) != StatusLight::Normal,
-                    move || status_light(row, copy),
-                )),
+                ),
         )
         .child(when(move || !project, move || row_metadata(row, copy)))
 }
@@ -148,8 +162,8 @@ fn status_light(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
     let light = computed(move || row.with(Row::status));
     view()
         .flex_none()
-        .w(px(10.0))
-        .h(px(10.0))
+        .w(px(dimension::SIDEBAR_STATUS_SLOT))
+        .h(px(dimension::SIDEBAR_STATUS_SLOT))
         .items_center()
         .justify_center()
         .accessible(true)
@@ -190,6 +204,11 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::SM))
+        .pl(px(dimension::SIDEBAR_STATUS_SLOT + 7.0))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_META_GAP))
+                .pl(px(dimension::SIDEBAR_STATUS_SLOT + space::SM))
+        })
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
@@ -213,22 +232,27 @@ fn metadata_fact(
     view()
         .flex_row()
         .min_w(px(0.0))
-        .flex_1()
+        .flex_shrink(1.0)
         .items_center()
         .gap(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_INLINE_GAP))
+        })
         .text_color(style::color(ColorRole::Muted))
         .style_when(move || value().is_none(), |s| s.hidden())
         .child(
-            style::icon(icon)
-                .size(px(dimension::COMPACT_ICON))
+            style::adaptive_icon(icon, dimension::COMPACT_ICON, dimension::MOBILE_ICON_XS)
                 .flex_none()
                 .accessibility_elements_hidden(true),
         )
         .child(
             text(move || value().unwrap_or_default())
-                .flex_1()
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
                 .modern_type(typography::WORKSPACE_METADATA)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                })
                 .font_weight(weight::REGULAR)
                 .truncate(),
         )
@@ -236,8 +260,8 @@ fn metadata_fact(
 
 pub(super) fn row_label(row: &Row, copy: Locale) -> String {
     match &row.target {
-        Target::Project(_) => row.title.clone(),
-        Target::Workspace(_, _) => {
+        NavigatorTarget::Project(_) => row.title.clone(),
+        NavigatorTarget::Workspace(_, _) => {
             let status_text = tr(copy, message(row.status()));
             let Some(summary) = &row.summary else {
                 return format!("{} · {status_text}", row.title);

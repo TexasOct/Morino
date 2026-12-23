@@ -22,6 +22,7 @@ pub mod navigator;
 pub mod plugin;
 pub mod ports;
 pub mod runtime;
+pub(crate) mod style;
 pub mod surface;
 pub mod view;
 
@@ -33,6 +34,6 @@ pub use navigator::{
     projection::{TreeProjectionItem, TreeProjectionKey, TreeProjectionKind},
 };
 pub use ports::{
-    DirectoryChanges, DirectoryReplica, DirectoryUpdate, DirectoryWatch, WorkspaceError,
-    WorkspaceNode, WorkspaceService,
+    DirectoryChanges, DirectoryEntry, DirectoryFailure, DirectoryReplica, DirectoryUpdate,
+    DirectoryWatch, WorkspaceService,
 };

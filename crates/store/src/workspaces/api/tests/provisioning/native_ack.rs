@@ -1,7 +1,8 @@
 //! Trusted native-response persistence, not an executor or native adapter test.
 use octarium_api::{ServiceId, identity::RuntimeLease};
+use serde_json::Value;
 
-use super::*;
+use super::{super::super::REGISTRY_WRITE_FAULT, *};
 use crate::workspaces::{WorkspaceDispatchAdmission, WorkspaceNativeAckRecorder};
 
 fn recording(
@@ -36,33 +37,35 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
         .reserve_workspace_original(request(project, 0), &Policy)
         .unwrap();
     let recorder = recording(&adapter, &record, u128::MAX, "native-request");
-    let path = paths.backend_state_path("native-ack-history");
-    let dispatched = fs::read(&path).unwrap();
+    let dispatched = shard_bytes(&paths, "native-ack-history");
     assert!(
         adapter
             .workspace_native_ack(&record.original.client, &record.original.intent.operation)
             .unwrap()
             .is_none()
     );
-    assert_eq!(fs::read(&path).unwrap(), dispatched);
+    assert_eq!(shard_bytes(&paths, "native-ack-history"), dispatched);
     // Native acceptance may arrive before an unrelated live-resource removal.
     // Persisting that historical response must not require a new live lease.
     adapter
         .remove_workspace(&record.original.workspace)
         .unwrap();
-    let before = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+    let before = read_state(&paths, "native-ack-history");
     let receipt = recorder.record(11).unwrap();
     receipt.validate_against(&record, &receipt.armed).unwrap();
     assert_eq!(receipt.revision, before.revision + 1);
     assert_eq!(receipt.historical_lease().service.epoch, u128::MAX);
-    let bytes = fs::read(&path).unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["version"], crate::persistence::BACKEND_STATE_VERSION);
+    let bytes = shard_bytes(&paths, "native-ack-history");
+    let json: Value = serde_json::from_slice(&bytes.1).unwrap();
+    assert_eq!(
+        json["version"],
+        crate::persistence::BACKEND_BINDINGS_SHARD_VERSION
+    );
     assert_eq!(
         json["provisioningNativeAcks"][0]["service_epoch"],
         u128::MAX.to_string()
     );
-    let state = decode_backend_state(&bytes).unwrap();
+    let state = read_state(&paths, "native-ack-history");
     assert_eq!(state.provisioning, before.provisioning);
     assert_eq!(state.provisioning_dispatch, before.provisioning_dispatch);
     assert_eq!(
@@ -72,7 +75,7 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
     assert!(!state.workspaces.contains_key(&record.original.workspace));
     drop(adapter);
     let reopened =
-        WorkspaceRegistryAdapter::open_published(paths, "native-ack-history", backend_id())
+        WorkspaceRegistryAdapter::open_published(paths.clone(), "native-ack-history", backend_id())
             .unwrap();
     assert_eq!(
         reopened
@@ -91,7 +94,7 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
     );
     // Identical trusted receipt recording is a no-write historical read; a
     // different response cannot overwrite the immutable original evidence.
-    super::super::super::REGISTRY_WRITE_FAULT.with(|fault| fault.set(1));
+    REGISTRY_WRITE_FAULT.with(|fault| fault.set(1));
     let duplicate = reopened
         .mutate(|state| {
             state.record_workspace_native_ack(
@@ -104,7 +107,7 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
         })
         .unwrap();
     assert_eq!(duplicate, receipt);
-    super::super::super::REGISTRY_WRITE_FAULT.with(|fault| assert_eq!(fault.replace(0), 1));
+    REGISTRY_WRITE_FAULT.with(|fault| assert_eq!(fault.replace(0), 1));
     assert!(
         reopened
             .mutate(|state| state.record_workspace_native_ack(
@@ -124,12 +127,12 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
             }))
             .is_err()
     );
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "native-ack-history"), bytes);
     assert!(matches!(
         reopened.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(_)
     ));
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "native-ack-history"), bytes);
 }
 
 #[test]
@@ -140,22 +143,24 @@ fn native_ack_lost_write_receipt_is_unknown_and_observation_never_replays() {
             .reserve_workspace_original(request(project, 0), &Policy)
             .unwrap();
         let recorder = recording(&adapter, &record, 9, "native-request");
-        let path = paths.backend_state_path("native-ack-uncertain");
-        let before = fs::read(&path).unwrap();
-        super::super::super::REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
+        let before = shard_bytes(&paths, "native-ack-uncertain");
+        REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
         assert_eq!(recorder.record(4).unwrap_err().code, ErrorCode::WriteFailed);
         let observed = adapter
             .workspace_native_ack(&record.original.client, &record.original.intent.operation)
             .unwrap();
         assert_eq!(observed.is_some(), fault == 2);
         if fault == 1 {
-            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(shard_bytes(&paths, "native-ack-uncertain"), before);
         }
         drop(adapter);
-        let reopened =
-            WorkspaceRegistryAdapter::open_published(paths, "native-ack-uncertain", backend_id())
-                .unwrap();
-        let bytes = fs::read(&path).unwrap();
+        let reopened = WorkspaceRegistryAdapter::open_published(
+            paths.clone(),
+            "native-ack-uncertain",
+            backend_id(),
+        )
+        .unwrap();
+        let bytes = shard_bytes(&paths, "native-ack-uncertain");
         assert_eq!(
             reopened
                 .workspace_native_ack(&record.original.client, &record.original.intent.operation)
@@ -166,7 +171,7 @@ fn native_ack_lost_write_receipt_is_unknown_and_observation_never_replays() {
             reopened.arm_workspace_dispatch(&record).unwrap(),
             WorkspaceDispatchAdmission::AlreadyArmed(_)
         ));
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(shard_bytes(&paths, "native-ack-uncertain"), bytes);
     }
 }
 
@@ -178,11 +183,10 @@ fn native_ack_invalid_correlation_or_stale_activation_cannot_publish() {
             .reserve_workspace_original(request(project, 0), &Policy)
             .unwrap();
         let recorder = recording(&adapter, &record, 9, "native-request");
-        let path = paths.backend_state_path("native-ack-refusal");
-        let before = fs::read(&path).unwrap();
+        let before = shard_bytes(&paths, "native-ack-refusal");
         let activation = fs::read(paths.activation_path()).unwrap();
         if case != 0 {
-            let mut value: serde_json::Value = serde_json::from_slice(&activation).unwrap();
+            let mut value: Value = serde_json::from_slice(&activation).unwrap();
             if case == 1 {
                 value["generation"] = "another-generation".into();
             } else {
@@ -191,7 +195,7 @@ fn native_ack_invalid_correlation_or_stale_activation_cannot_publish() {
             fs::write(paths.activation_path(), serde_json::to_vec(&value).unwrap()).unwrap();
         }
         assert!(recorder.record(if case == 0 { 0 } else { 4 }).is_err());
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, "native-ack-refusal"), before);
         fs::write(paths.activation_path(), activation).unwrap();
         assert!(
             adapter
@@ -203,38 +207,29 @@ fn native_ack_invalid_correlation_or_stale_activation_cannot_publish() {
 }
 
 #[test]
-fn native_ack_v4_upgrade_is_read_only_until_real_write_and_strict_at_every_boundary() {
+fn native_ack_validation_is_strict_at_every_boundary() {
     let (_dir, adapter, paths, project) = setup("native-ack-v4");
     let record = adapter
         .reserve_workspace_original(request(project, 0), &Policy)
         .unwrap();
     let recorder = recording(&adapter, &record, u128::MAX, "native-request");
-    let path = paths.backend_state_path("native-ack-v4");
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    old["version"] = 4.into();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    let legacy = serde_json::to_vec(&old).unwrap();
-    fs::write(&path, &legacy).unwrap();
-    let before = decode_backend_state(&legacy).unwrap();
+    let before = read_state(&paths, "native-ack-v4");
     assert!(
         adapter
             .workspace_native_ack(&record.original.client, &record.original.intent.operation)
             .unwrap()
             .is_none()
     );
-    assert_eq!(fs::read(&path).unwrap(), legacy);
     let receipt = recorder.record(4).unwrap();
-    let bytes = fs::read(&path).unwrap();
-    let current = decode_backend_state(&bytes).unwrap();
+    let current = read_state(&paths, "native-ack-v4");
+    let bytes = serde_json::to_vec(&current).unwrap();
     assert_eq!(current.version, crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(current.revision, before.revision + 1);
     assert_eq!(current.provisioning, before.provisioning);
     assert_eq!(current.provisioning_dispatch, before.provisioning_dispatch);
     assert_eq!(current.session_read_cursors, before.session_read_cursors);
     assert_eq!(current.provisioning_native_acks, [receipt]);
-    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
     for case in 0..15 {
         let mut bad = value.clone();
         match case {
@@ -243,7 +238,7 @@ fn native_ack_v4_upgrade_is_read_only_until_real_write_and_strict_at_every_bound
                     .unwrap()
                     .remove("provisioningNativeAcks");
             }
-            1 => bad["provisioningNativeAcks"] = serde_json::Value::Null,
+            1 => bad["provisioningNativeAcks"] = Value::Null,
             2 => bad["provisioningNativeAcks"][0]["unknown"] = true.into(),
             3 => bad["provisioningNativeAcks"][0]["armed"]["unknown"] = true.into(),
             4 => bad["provisioningNativeAcks"][0]["service_epoch"] = 9.into(),
@@ -272,16 +267,15 @@ fn native_ack_v4_upgrade_is_read_only_until_real_write_and_strict_at_every_bound
             "case {case}"
         );
     }
-    for version in 1..=4 {
+    for version in 1..crate::persistence::BACKEND_STATE_VERSION {
         let mut mixed = value.clone();
         mixed["version"] = version.into();
         assert!(decode_backend_state(&serde_json::to_vec(&mixed).unwrap()).is_err());
     }
-    for extra in [",\"version\":5}", ",\"provisioningNativeAcks\":[]}"] {
+    for extra in [",\"version\":8}", ",\"provisioningNativeAcks\":[]}"] {
         let mut duplicate = serde_json::to_vec(&value).unwrap();
         duplicate.pop();
         duplicate.extend_from_slice(extra.as_bytes());
         assert!(decode_backend_state(&duplicate).is_err());
     }
-    assert_eq!(fs::read(&path).unwrap(), bytes);
 }

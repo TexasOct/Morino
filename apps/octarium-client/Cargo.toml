@@ -151,12 +151,14 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSObjCRuntime",
     "NSNotification",
     "NSObject",
+    "NSOperation",
     "NSProcessInfo",
     "NSRange",
     "NSRunLoop",
     "NSString",
     "NSTimer",
     "NSURL",
+    "block2",
     "objc2-core-foundation",
 ] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [

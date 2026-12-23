@@ -1,13 +1,12 @@
 //! Background-only lifecycle entrypoint. Business authentication remains in the
 //! injected connector; this crate never executes workspace or agent operations.
-mod local;
-mod model;
-
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+mod local;
+mod model;
 
 pub use model::{
     ChangeIntent, ChangePlan, FailureKind, LocalLaunch, LocalProfile, ManagementError,
@@ -22,12 +21,12 @@ pub use octarium_paths::private::{
 /// Companions are part of the bundle, not user configuration: they are resolved
 /// beside the running executable, so a packaged app never starts a binary from a
 /// recorded or user-supplied path.
-pub fn bundled_daemon() -> std::path::PathBuf {
+pub fn bundled_daemon() -> PathBuf {
     local::companion(local::DAEMON)
 }
 
 /// The `octarium-supervisor` that ships inside this installation.
-pub fn bundled_supervisor() -> std::path::PathBuf {
+pub fn bundled_supervisor() -> PathBuf {
     local::companion(local::SUPERVISOR)
 }
 
@@ -80,10 +79,7 @@ pub fn reload_local(profile: &LocalProfile) -> Result<ManagementSnapshot, Manage
 /// permits an authorized local start. Never retry a business mutation here.
 pub trait Connector: Send + Sync {
     type Connection;
-    fn connect(
-        &self,
-        socket: &std::path::Path,
-    ) -> Result<(Self::Connection, String), ManagementError>;
+    fn connect(&self, socket: &Path) -> Result<(Self::Connection, String), ManagementError>;
 }
 
 pub struct DaemonManager<C> {

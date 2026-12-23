@@ -307,6 +307,7 @@ mod tests {
     use octarium_domain::session::{
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
+        subagents::{ChildMessageEvidence, observation::ObservationInspectReply},
     };
     use serde_json::json;
 
@@ -337,10 +338,9 @@ mod tests {
                 json!({"role":"assistant"}),
             )),
         };
-        let mut reply: octarium_domain::session::subagents::observation::ObservationInspectReply =
-            serde_json::from_value(raw.clone()).unwrap();
-        reply.stream.as_mut().unwrap().messages[0].normalized = Some(Box::new(
-            octarium_domain::session::subagents::ChildMessageEvidence {
+        let mut reply: ObservationInspectReply = serde_json::from_value(raw.clone()).unwrap();
+        reply.stream.as_mut().unwrap().messages[0].normalized =
+            Some(Box::new(ChildMessageEvidence {
                 message: NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text("same text".into())],
@@ -348,8 +348,7 @@ mod tests {
                 ),
                 execution: vec![],
                 append_message: true,
-            },
-        ));
+            }));
         ObservationInspection {
             reply,
             history: Some(HistoryBatch {

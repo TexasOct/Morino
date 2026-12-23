@@ -85,6 +85,16 @@ impl Recoveries {
         for recovery in recoveries {
             self.discover_key(&recovery.key);
         }
+        if let Some(custody) = &mut self.custody {
+            for transfer in &mut custody.transfers {
+                if matches!(transfer.phase, Phase::Claim)
+                    && !recoveries.iter().any(|r| r.key == transfer.key)
+                {
+                    transfer.phase = Phase::Done;
+                    transfer.status = "Returned queue work was already recovered.".into();
+                }
+            }
+        }
     }
     pub(crate) fn discover_key(&mut self, key: &QueueRecoveryKey) {
         let Some(custody) = &mut self.custody else {
@@ -174,6 +184,13 @@ impl Recoveries {
                                 "Returned queue work saved locally and acknowledged.".into();
                         }
                         Err(error)
+                            if error.code == ErrorCode::NotFound
+                                && valid_request(&request, &custody.service) =>
+                        {
+                            transfer.phase = Phase::Done;
+                            transfer.status = "Returned queue work was already recovered.".into();
+                        }
+                        Err(error)
                             if retryable(error.code)
                                 && valid_request(&request, &custody.service) =>
                         {
@@ -214,10 +231,6 @@ impl Recoveries {
                                 format!("Returned work retained; local draft unavailable: {error}");
                             continue;
                         }
-                        if composers.recovery_ambiguous(&transfer.key) {
-                            transfer.status = "Legacy import proof has ambiguous ownership. Returned work retained; no import or ACK.".into();
-                            continue;
-                        }
                         if !composers.recovery_durable(&transfer.key) {
                             changed |=
                                 composers.import_recovery(&transfer.key, payloads, snapshot, true);
@@ -253,6 +266,11 @@ impl Recoveries {
                         transfer.unresolved = Some(handle);
                         transfer.phase = Phase::Blocked;
                         transfer.status = "Invalid recovery request identity; no replay.".into();
+                        changed = true;
+                    }
+                    Err(error) if error.code == ErrorCode::NotFound => {
+                        transfer.phase = Phase::Done;
+                        transfer.status = "Returned queue work was already recovered.".into();
                         changed = true;
                     }
                     Err(error) if retryable(error.code) => transfer.defer(now, error.to_string()),
@@ -308,18 +326,27 @@ impl Transfer {
     }
 }
 fn retryable(code: ErrorCode) -> bool {
-    matches!(code, ErrorCode::Busy | ErrorCode::NotFound)
+    code == ErrorCode::Busy
 }
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, identity::RuntimeLease, requests::RequestQueue};
+    use std::num::NonZeroUsize;
+
+    use octarium_api::{
+        BackendError, BackendId, SessionDraft, SessionDraftPersistence,
+        identity::RuntimeLease,
+        requests::{RequestQueue, RequestReceiver},
+    };
+    use octarium_domain::{
+        ConversationDrafts, SessionId, session::PromptImage, workspace::WorkspaceId,
+    };
 
     use super::*;
     pub(super) fn custody() -> (
         Recoveries,
         QueueRecoveryKey,
-        octarium_api::requests::RequestReceiver<Command, CommandResult>,
+        RequestReceiver<Command, CommandResult>,
     ) {
         let service = ServiceId {
             backend: BackendId::parse("recovery-test").unwrap(),
@@ -327,7 +354,7 @@ mod tests {
         };
         let workspace = WorkspaceKey {
             backend: service.backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            workspace: WorkspaceId::new(),
         };
         let key = QueueRecoveryKey {
             operation: RequestId {
@@ -338,13 +365,13 @@ mod tests {
                 service: service.clone(),
                 session: SessionKey {
                     workspace: workspace.clone(),
-                    session: octarium_domain::SessionId::new("test"),
+                    session: SessionId::new("test"),
                 },
                 generation: 2,
             },
         };
         let (queue, receiver) =
-            RequestQueue::bounded(service.clone(), std::num::NonZeroUsize::new(8).unwrap());
+            RequestQueue::bounded(service.clone(), NonZeroUsize::new(8).unwrap());
         let consumer = QueueRecoveryConsumer::new(move |command| queue.submit(command), || {});
         let recoveries = Recoveries {
             custody: Some(Custody {
@@ -395,6 +422,48 @@ mod tests {
         assert!(!composers.recovery_durable(&key));
     }
     #[test]
+    fn not_found_claim_and_disappeared_discovery_settle_without_retry() {
+        let (mut recoveries, key, receiver) = custody();
+        recoveries.discover(&[QueueRecoverySnapshot {
+            key: key.clone(),
+            payloads: vec![],
+        }]);
+        let mut composers = Composers::without_persistence();
+        let snapshots = HashMap::new();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        let request = receiver.try_recv().unwrap();
+        assert!(request.completion.begin_execution().unwrap());
+        request
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::NotFound,
+                "already claimed",
+            )))
+            .unwrap();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(matches!(
+            recoveries.custody.as_ref().unwrap().transfers[0].phase,
+            Phase::Done
+        ));
+        assert!(recoveries.is_settled());
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(receiver.try_recv().is_err());
+
+        // Pending Phase::Claim removed from discovery settles immediately.
+        let (mut recoveries, key2, receiver2) = custody();
+        recoveries.discover(&[QueueRecoverySnapshot {
+            key: key2,
+            payloads: vec![],
+        }]);
+        recoveries.discover(&[]);
+        assert!(matches!(
+            recoveries.custody.as_ref().unwrap().transfers[0].phase,
+            Phase::Done
+        ));
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(receiver2.try_recv().is_err());
+    }
+    #[test]
     fn malformed_claim_does_not_import_or_ack_and_withdraw_retains_original_observer() {
         let (mut recoveries, key, receiver) = custody();
         recoveries.discover_key(&key);
@@ -416,45 +485,40 @@ mod tests {
         assert!(!composers.recovery_durable(&key));
     }
     pub(super) struct DraftPort {
-        pub(super) queue: RequestQueue<octarium_api::SessionDraft, octarium_api::SessionDraft>,
+        pub(super) queue: RequestQueue<SessionDraft, SessionDraft>,
     }
-    impl octarium_api::SessionDraftPersistence for DraftPort {
+    impl SessionDraftPersistence for DraftPort {
         fn commit_document(
             &self,
             _: SessionKey,
-            document: octarium_api::SessionDraft,
-        ) -> Result<RequestHandle<octarium_api::SessionDraft>, octarium_api::BackendError> {
+            document: SessionDraft,
+        ) -> Result<RequestHandle<SessionDraft>, BackendError> {
             self.queue.submit(document)
         }
-        fn load(
-            &self,
-            _: SessionKey,
-        ) -> Result<RequestHandle<octarium_api::SessionDraft>, octarium_api::BackendError> {
-            self.queue.submit(octarium_api::SessionDraft::default())
+        fn load(&self, _: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError> {
+            self.queue.submit(SessionDraft::default())
         }
         fn commit(
             &self,
             _: SessionKey,
             revision: u64,
-            drafts: octarium_domain::ConversationDrafts,
+            drafts: ConversationDrafts,
             imported: Vec<QueueRecoveryKey>,
-        ) -> Result<RequestHandle<octarium_api::SessionDraft>, octarium_api::BackendError> {
+        ) -> Result<RequestHandle<SessionDraft>, BackendError> {
             self.queue
-                .submit(octarium_api::SessionDraft::new(revision, drafts, imported))
+                .submit(SessionDraft::new(revision, drafts, imported))
         }
     }
     #[test]
     fn successful_claim_waits_for_durable_proof_then_retries_ack_with_same_key_and_token() {
         let (mut recoveries, key, receiver) = custody();
-        let (disk, disk_requests) = RequestQueue::bounded(
-            key.lease.service.clone(),
-            std::num::NonZeroUsize::new(8).unwrap(),
-        );
+        let (disk, disk_requests) =
+            RequestQueue::bounded(key.lease.service.clone(), NonZeroUsize::new(8).unwrap());
         let mut composers = Composers::without_persistence();
         composers.insert_loaded_test_draft(
             key.lease.session.clone(),
             Arc::new(DraftPort { queue: disk }),
-            octarium_api::SessionDraft::default(),
+            SessionDraft::default(),
         );
         let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
             &key.lease.session,
@@ -468,7 +532,7 @@ mod tests {
             service: key.lease.service.clone(),
             sequence: 88,
         };
-        let image = octarium_domain::session::PromptImage {
+        let image = PromptImage {
             mime_type: "image/png".into(),
             data: "exact".into(),
             display_name: None,
@@ -502,7 +566,7 @@ mod tests {
         assert!(receiver.try_recv().is_err()); // accepted disk request is not durability
         commit
             .completion
-            .complete(Ok(octarium_api::SessionDraft::new(
+            .complete(Ok(SessionDraft::new(
                 1,
                 commit.payload.drafts().clone(),
                 commit.payload.imported().to_vec(),
@@ -518,10 +582,7 @@ mod tests {
             matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: token } if actual == &key && token == &claim)
         );
         ack.completion
-            .complete(Err(octarium_api::BackendError::new(
-                ErrorCode::Busy,
-                "known ACK refusal",
-            )))
+            .complete(Err(BackendError::new(ErrorCode::Busy, "known ACK refusal")))
             .unwrap();
         recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(receiver.try_recv().is_err());
@@ -554,17 +615,16 @@ mod tests {
     }
 
     mod receipt_origin_tests {
-        use octarium_api::DraftScope;
-        use octarium_api::{SessionDraft, requests::RequestQueue};
+        use std::num::NonZeroUsize;
+
+        use octarium_api::{BackendError, DraftScope, SessionDraft, requests::RequestQueue};
         use octarium_domain::{
             ConversationDrafts,
             session::{PromptFile, PromptImage},
         };
 
+        use super::{super::*, DraftPort, custody};
         use crate::controller::SessionDraftStore;
-
-        use super::super::*;
-        use super::{DraftPort, custody};
 
         fn settle(composers: &mut Composers) {
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -705,76 +765,61 @@ mod tests {
             settle(&mut composers);
         }
         #[test]
-        fn failed_persistence_never_authorizes_ack_and_legacy_proof_is_not_late_proof() {
-            for legacy in [false, true] {
-                let (mut recoveries, key, receiver) = custody();
-                let (disk, disk_requests) = RequestQueue::bounded(
-                    key.lease.service.clone(),
-                    std::num::NonZeroUsize::new(8).unwrap(),
-                );
-                let mut composers = Composers::without_persistence();
-                let document = SessionDraft::new(
-                    1,
-                    ConversationDrafts {
-                        prompt: "original".into(),
-                        ..Default::default()
+        fn failed_persistence_never_authorizes_ack() {
+            let (mut recoveries, key, receiver) = custody();
+            let (disk, disk_requests) =
+                RequestQueue::bounded(key.lease.service.clone(), NonZeroUsize::new(8).unwrap());
+            let mut composers = Composers::without_persistence();
+            let document = SessionDraft::new(
+                1,
+                ConversationDrafts {
+                    prompt: "original".into(),
+                    ..Default::default()
+                },
+                vec![],
+            );
+            composers.insert_loaded_test_draft(
+                key.lease.session.clone(),
+                Arc::new(DraftPort { queue: disk }),
+                document,
+            );
+            let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
+                &key.lease.session,
+            ));
+            let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
+            recoveries.discover_key(&key);
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            let request = receiver.try_recv().unwrap();
+            request.completion.begin_execution().unwrap();
+            request
+                .completion
+                .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                    request: request.completion.id().clone(),
+                    key: key.clone(),
+                    claim: RequestId {
+                        service: key.lease.service.clone(),
+                        sequence: 98,
                     },
-                    if legacy { vec![key.clone()] } else { vec![] },
-                );
-                composers.insert_loaded_test_draft(
-                    key.lease.session.clone(),
-                    Arc::new(DraftPort { queue: disk }),
-                    document,
-                );
-                let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
-                    &key.lease.session,
-                ));
-                let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
-                recoveries.discover_key(&key);
+                    payloads: batch("late"),
+                }))
+                .unwrap();
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            composers.tick();
+            let request = disk_requests.try_recv().unwrap();
+            request.completion.begin_execution().unwrap();
+            request
+                .completion
+                .complete(Err(BackendError::new(
+                    ErrorCode::WriteFailed,
+                    "disk refused",
+                )))
+                .unwrap();
+            composers.tick();
+            for _ in 0..3 {
                 recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                let request = receiver.try_recv().unwrap();
-                request.completion.begin_execution().unwrap();
-                request
-                    .completion
-                    .complete(Ok(CommandResult::QueueRecoveryClaimed {
-                        request: request.completion.id().clone(),
-                        key: key.clone(),
-                        claim: RequestId {
-                            service: key.lease.service.clone(),
-                            sequence: 98,
-                        },
-                        payloads: batch("late"),
-                    }))
-                    .unwrap();
-                recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                composers.tick();
-                if legacy {
-                    assert!(
-                        disk_requests.try_recv().is_err(),
-                        "ambiguous legacy proof must neither append nor commit"
-                    );
-                    assert!(composers.recovery_ambiguous(&key));
-                } else {
-                    let request = disk_requests.try_recv().unwrap();
-                    request.completion.begin_execution().unwrap();
-                    request
-                        .completion
-                        .complete(Err(octarium_api::BackendError::new(
-                            ErrorCode::WriteFailed,
-                            "disk refused",
-                        )))
-                        .unwrap();
-                    composers.tick();
-                }
-                for _ in 0..3 {
-                    recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                }
-                assert!(!composers.recovery_durable(&key));
-                assert!(
-                    receiver.try_recv().is_err(),
-                    "failed/ambiguous import must never ACK"
-                );
             }
+            assert!(!composers.recovery_durable(&key));
+            assert!(receiver.try_recv().is_err(), "failed import must never ACK");
         }
     }
 }

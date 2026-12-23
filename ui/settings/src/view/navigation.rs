@@ -1,17 +1,34 @@
-//! One retained Settings document, with a directory that reveals stable anchors.
-use nsh_core::{element::Composition, prelude::*};
-use octarium_i18n::message::MessageId as T;
+//! One retained Settings document, with a flat 6-category directory.
+use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
+use octarium_domain::settings::fonts::FontTarget;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, labeled_button},
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
     row::section_heading,
-};
-use octarium_ui_kit::{
-    design::{breakpoint, weight},
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{self, CARD, MOBILE_CARD},
+        space, typography,
+    },
 };
 
-use super::{copy::Copy, panel::SettingsPanel};
+use super::{
+    copy::Copy,
+    panel::SettingsPanel,
+    updates::{ReleasePhase, UpdateStatus},
+};
+use crate::style::{
+    dimension::{
+        SETTINGS_GROUP_GAP, SETTINGS_INSET_COMPACT_X, SETTINGS_INSET_COMPACT_Y,
+        SETTINGS_INSET_DENSE_X, SETTINGS_INSET_DENSE_Y, SETTINGS_INSET_X, SETTINGS_INSET_Y,
+        SETTINGS_NAV_INSET_X, SETTINGS_NAV_INSET_Y, SETTINGS_NAV_ROW_INSET_X, SETTINGS_READING,
+        SETTINGS_SEARCH_GAP, SETTINGS_SEARCH_MARGIN_BOTTOM, SETTINGS_SEARCH_MARGIN_TOP,
+        SETTINGS_SEARCH_MARGIN_X,
+    },
+    typography::SETTINGS_NAV,
+};
 
 pub(super) mod document;
 use document::Section;
@@ -27,31 +44,78 @@ pub(super) enum Page {
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 3] = [Self::Language, Self::Shortcuts, Self::About];
-    pub(super) fn caption(self) -> T {
+    const PREFERENCES: [Self; 3] = [Self::Shortcuts, Self::Language, Self::About];
+    const ALL: [Self; 6] = [
+        Self::Appearance,
+        Self::Fonts,
+        Self::Syntax,
+        Self::Shortcuts,
+        Self::Language,
+        Self::About,
+    ];
+    pub(super) fn index(self) -> usize {
         match self {
-            Self::Appearance => T::SettingsAppearance,
-            Self::Fonts => T::SettingsFonts,
-            Self::Syntax => T::SettingsCodeHighlighting,
-            Self::Language => T::LocaleAccessibility,
-            Self::Shortcuts => T::SettingsShortcuts,
-            Self::About => T::SettingsAbout,
+            Self::Appearance => 0,
+            Self::Fonts => 1,
+            Self::Syntax => 2,
+            Self::Shortcuts => 3,
+            Self::Language => 4,
+            Self::About => 5,
+        }
+    }
+    pub(super) fn caption(self) -> MessageId {
+        match self {
+            Self::Appearance => MessageId::SettingsAppearance,
+            Self::Fonts => MessageId::SettingsFonts,
+            Self::Syntax => MessageId::SettingsCodeHighlighting,
+            Self::Language => MessageId::LocaleAccessibility,
+            Self::Shortcuts => MessageId::SettingsShortcuts,
+            Self::About => MessageId::SettingsAbout,
+        }
+    }
+    pub(super) fn caption_for(self, mobile: bool) -> MessageId {
+        if mobile && self == Self::About {
+            MessageId::SettingsAboutMobile
+        } else {
+            self.caption()
         }
     }
 }
 fn compact() -> bool {
-    window().width.0 <= breakpoint::COMPACT
+    use_context::<style::MobileSurface>()
+        .map_or_else(|| window().width.0 <= breakpoint::COMPACT, |s| s.0.get())
+}
+pub(in crate::view) fn mobile_pruned() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
+        || (use_context::<style::MobileSurface>().is_some_and(|surface| surface.0.get())
+            && style::is_touch_device())
 }
 const SOLID_ONLY: bool = cfg!(any(target_os = "ios", target_os = "android"));
 
+#[cfg(test)]
 fn sections(solid_only: bool) -> impl Iterator<Item = Section> {
-    Section::ALL
-        .into_iter()
-        .filter(move |section| !solid_only || *section != Section::Material)
+    sections_for(solid_only, false)
+}
+
+pub(super) fn sections_for(solid_only: bool, mobile: bool) -> impl Iterator<Item = Section> {
+    Section::ALL.into_iter().filter(move |section| {
+        (!solid_only || *section != Section::Material)
+            && (!mobile
+                || matches!(
+                    section,
+                    Section::Theme
+                        | Section::Accent
+                        | Section::SyntaxLight
+                        | Section::SyntaxDark
+                        | Section::Language
+                        | Section::Updates
+                ))
+    })
 }
 
 fn matches(copy: Copy, page: Page, query: &str) -> bool {
-    sections(SOLID_ONLY)
+    let pruned = mobile_pruned();
+    sections_for(SOLID_ONLY || pruned, pruned)
         .filter(|section| section.page() == page)
         .any(|section| section_matches(copy, section, query))
 }
@@ -76,7 +140,8 @@ fn first_search_result(copy: Copy, query: &str) -> Option<Section> {
     if query.is_empty() {
         return None;
     }
-    sections(SOLID_ONLY).find(|&section| {
+    let pruned = mobile_pruned();
+    sections_for(SOLID_ONLY || pruned, pruned).find(|&section| {
         section_matches(copy, section, query)
             || (section == Section::first(section.page())
                 && matches_caption(&copy.text(section.page().caption()), query))
@@ -102,13 +167,13 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(section_heading(move || copy.text(T::SettingsTitle)))
+        .child(section_heading(move || copy.text(MessageId::SettingsTitle)))
         .child(
             search_field_frame(
                 None::<fn() -> bool>,
                 search_inner_input()
-                    .label(move || copy.text(T::SettingsSearchLabel))
-                    .placeholder(move || copy.text(T::SettingsSearch))
+                    .label(move || copy.text(MessageId::SettingsSearchLabel))
+                    .placeholder(move || copy.text(MessageId::SettingsSearch))
                     .value(move || search.get())
                     .on_change(move |value: &str| search.set(value.to_owned()))
                     .on_submit(move |value: &str| {
@@ -128,10 +193,29 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         composing.get() || picker_open.get() || syntax_picker_open.get()
                     }),
             )
-            .gap(px(dimension::SETTINGS_SEARCH_GAP))
-            .mx(px(dimension::SETTINGS_SEARCH_MARGIN_X))
-            .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
-            .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
+            .child(
+                icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
+                    .w(px(18.0))
+                    .h(px(18.0))
+                    .test_id("settings-search-clear")
+                    .accessibility_label(move || {
+                        Some(copy.text(MessageId::SettingsSearchClear).into())
+                    })
+                    .style_when(move || search.get().is_empty(), |s| s.hidden())
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || {
+                        composing.get() || picker_open.get() || syntax_picker_open.get()
+                    })
+                    .on_press(move || {
+                        if !composing.get() && !picker_open.get() && !syntax_picker_open.get() {
+                            search.set(String::new());
+                        }
+                    }),
+            )
+            .gap(px(SETTINGS_SEARCH_GAP))
+            .mx(px(SETTINGS_SEARCH_MARGIN_X))
+            .mt(px(SETTINGS_SEARCH_MARGIN_TOP))
+            .mb(px(SETTINGS_SEARCH_MARGIN_BOTTOM))
             .style_when(compact, |s| {
                 s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
             }),
@@ -140,47 +224,23 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             octarium_ui_kit::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
-                .child(
-                    view()
-                        .flex_col()
-                        .px(px(dimension::SETTINGS_NAV_INSET_X))
-                        .py(px(dimension::SETTINGS_NAV_INSET_Y))
-                        .child(group(panel.clone(), &Page::INTERFACE, T::SettingsInterface))
-                        .child(group(
-                            panel.clone(),
-                            &Page::PREFERENCES,
-                            T::SettingsPreferences,
-                        ))
-                        .child(
-                            text(move || copy.text(T::SettingsSearchEmpty))
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Muted))
-                                .p(px(space::LG))
-                                .style_when(
-                                    move || {
-                                        Page::INTERFACE
-                                            .into_iter()
-                                            .chain(Page::PREFERENCES)
-                                            .any(|page| matches(copy, page, &search.get()))
-                                    },
-                                    |s| s.hidden(),
-                                ),
-                        ),
-                ),
+                .child(nav_list(panel.clone())),
         )
         .child(
             view()
                 .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
                 .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
                 .child(
-                    labeled_button(ButtonTone::Secondary, ButtonSize::Medium, "chevron-left")
+                    labeled_button(ButtonTone::Ghost, ButtonSize::Medium, "chevron-left")
                         .w_full()
-                        .rounded(px(style::shape::INPUT))
+                        .justify_start()
+                        .rounded(px(shape::INPUT))
                         .modern_type(typography::SIDEBAR_FOOTER)
+                        .text_color(style::color(ColorRole::Muted))
                         .px(px(space::SM))
-                        .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
+                        .accessibility_label(move || {
+                            Some(copy.text(MessageId::SettingsReturn).into())
+                        })
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .on_press(move || {
@@ -188,177 +248,241 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                                 open.set(false);
                             }
                         })
-                        .child(text(move || copy.text(T::SettingsReturn))),
+                        .child(text(move || copy.text(MessageId::SettingsReturn))),
                 ),
         )
 }
-fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoElement {
+
+fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let search = panel.search;
     let blocked = panel.interaction_blocked();
     let document = panel.document;
     let detail = panel.detail;
-    let mut group = view()
-        .flex_col()
-        .style_when(
-            move || !items.iter().any(|item| matches(copy, *item, &search.get())),
-            |s| s.hidden(),
-        )
-        .child(
-            text(move || copy.text(caption))
-                .modern_type(typography::SIDEBAR_HEADING)
-                .font_weight(weight::STRONG)
-                .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-                .text_color(style::color(ColorRole::Quiet))
-                .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                .pt(px(space::MD))
-                .pb(px(space::XS)),
-        );
-    for &item in items {
-        let mut category = view()
-            .flex_col()
-            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
-            .child(
-                style::settings_nav()
-                    .w_full()
-                    .justify_start()
-                    .selected(move || {
-                        matches!(item, Page::Language | Page::Shortcuts | Page::About)
-                            && document.active.get() == Section::first(item)
-                    })
-                    .selected_style(|s| {
-                        s.bg(style::raised_surface())
-                            .text_color(style::color(ColorRole::Text))
-                    })
-                    .modern_type(typography::SETTINGS_NAV)
-                    .font_weight(weight::EMPHASIS)
-                    .text_color(style::color(ColorRole::Body))
-                    .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                    .py(px(6.5))
-                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || blocked.get())
-                    .accessibility_label(move || Some(copy.text(item.caption()).into()))
-                    .on_press(move || {
-                        if !blocked.get() {
-                            document.jump(Section::first(item));
-                            detail.set(true);
-                        }
-                    })
-                    .child(
-                        style::icon(match item {
-                            Page::Appearance => "palette",
-                            Page::Fonts => "case-sensitive",
-                            Page::Syntax => "code",
-                            Page::Language => "globe",
-                            Page::Shortcuts => "keyboard",
-                            Page::About => "info",
-                        })
-                        .w(px(14.0))
-                        .h(px(14.0))
-                        .text_color(style::color(ColorRole::Quiet)),
-                    )
-                    .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
-            );
-        for section in sections(SOLID_ONLY).filter(|section| {
-            section.page() == item
-                && !matches!(item, Page::Language | Page::Shortcuts | Page::About)
-        }) {
-            category = category.child(
-                style::settings_nav()
-                    .justify_start()
-                    .w(auto())
-                    .self_stretch()
-                    .ml(px(dimension::SETTINGS_NAV_CHILD_INSET))
-                    .pl(px(10.0))
-                    .pr(px(space::SM))
-                    .py(px(5.0))
-                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
-                    .rounded(px(style::shape::CONTROL))
-                    .border(px(dimension::BORDER))
-                    .border_color(AdaptiveColor::TRANSPARENT)
-                    .modern_type(typography::SETTINGS_NOTE)
-                    .text_color(style::color(ColorRole::Muted))
-                    .selected(move || document.active.get() == section)
-                    .selected_style(|s| {
-                        s.bg(style::raised_surface())
-                            .border_color(style::surface_border())
-                            .text_color(style::color(ColorRole::Text))
-                            .font_weight(weight::EMPHASIS)
-                    })
-                    .hover(|s| {
-                        s.bg(AdaptiveColor::TRANSPARENT)
-                            .text_color(style::color(ColorRole::Text))
-                            .selected(|s| {
-                                s.bg(style::raised_surface())
-                                    .border_color(style::surface_border())
-                                    .text_color(style::color(ColorRole::Text))
-                            })
-                    })
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || blocked.get())
-                    .style_when(
-                        move || !section_matches(copy, section, &search.get()),
-                        |s| s.hidden(),
-                    )
-                    .accessibility_label(move || {
-                        Some(
-                            format!(
-                                "{} · {}",
-                                copy.text(item.caption()),
-                                copy.text(section.caption())
-                            )
-                            .into(),
-                        )
-                    })
-                    .on_press(move || {
-                        if !blocked.get() {
-                            document.jump(section);
-                            detail.set(true);
-                        }
-                    })
-                    .child(text(move || copy.text(section.caption())).min_w(px(0.0))),
-            );
+    let updates = panel.updates;
+    let active_page = computed(move || document.active.get().page());
+    let row_frames = signal([None::<(f32, f32)>; Page::ALL.len()]);
+    let indicator = computed(move || {
+        let active = active_page.get();
+        if !matches(copy, active, &search.get()) {
+            return None;
         }
-        group = group.child(category);
+        row_frames.with(|frames| frames[active.index()])
+    });
+    let has_update_badge = computed(move || {
+        updates.with(|model| {
+            matches!(
+                model.status,
+                UpdateStatus::Release {
+                    phase: ReleasePhase::Available | ReleasePhase::Ready,
+                    ..
+                }
+            )
+        })
+    });
+    let heading = |caption: MessageId, items: &'static [Page], top_pad: f32| {
+        text(move || copy.text(caption))
+            .modern_type(typography::SIDEBAR_HEADING)
+            .font_weight(weight::STRONG)
+            .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
+            .text_color(style::color(ColorRole::Quiet))
+            .px(px(SETTINGS_NAV_ROW_INSET_X))
+            .pt(px(top_pad))
+            .pb(px(space::XS))
+            .style_when(
+                move || !items.iter().any(|item| matches(copy, *item, &search.get())),
+                |s| s.hidden(),
+            )
+    };
+    let show_divider = move || {
+        Page::INTERFACE
+            .iter()
+            .any(|item| matches(copy, *item, &search.get()))
+            && Page::PREFERENCES
+                .iter()
+                .any(|item| matches(copy, *item, &search.get()))
+    };
+    let mut list = view()
+        .relative()
+        .flex_col()
+        .gap(px(2.0))
+        .mx(px(SETTINGS_NAV_INSET_X))
+        .my(px(SETTINGS_NAV_INSET_Y))
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .top(move || px(indicator.get().map_or(0.0, |(y, _)| y)))
+                .h(move || px(indicator.get().map_or(0.0, |(_, h)| h)))
+                .rounded(px(shape::CONTROL))
+                .bg(style::color(ColorRole::SelectedRow))
+                .shadow(style::selected_row_shadows())
+                .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                .style_when(move || indicator.get().is_none(), |s| s.opacity(0.0))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .test_id("settings-nav-indicator"),
+        )
+        .child(heading(
+            MessageId::SettingsInterface,
+            &Page::INTERFACE,
+            space::XS,
+        ));
+
+    let make_row = |item: Page| {
+        let index = item.index();
+        crate::style::settings_nav()
+            .w_full()
+            .justify_start()
+            .gap(px(space::SM))
+            .selected(move || active_page.get() == item)
+            .selected_style(|s| {
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .text_color(style::color(ColorRole::Text))
+                    .font_weight(weight::EMPHASIS)
+            })
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+                    .selected(|s| s.bg(AdaptiveColor::TRANSPARENT))
+            })
+            .modern_type(SETTINGS_NAV)
+            .font_weight(weight::MEDIUM)
+            .text_color(style::color(ColorRole::Body))
+            .px(px(SETTINGS_NAV_ROW_INSET_X))
+            .py(px(7.0))
+            .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
+            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .accessibility_label(move || Some(copy.text(item.caption()).into()))
+            .on_layout(move |bounds: &Bounds<Points>| {
+                let rect = (bounds.origin.y.0, bounds.size.height.0);
+                if rect.1 <= 0.0 {
+                    return;
+                }
+                let changed = row_frames.with_untracked(|frames| frames[index] != Some(rect));
+                if changed {
+                    row_frames.update(|frames| frames[index] = Some(rect));
+                }
+            })
+            .on_press(move || {
+                if !blocked.get() {
+                    if !reduce_motion() && active_page.get_untracked() != item {
+                        animate_layout(nsh_core::LayoutAnimation {
+                            update: Some(LayoutTransition::new(
+                                LayoutCurve::FittedSpring {
+                                    damping_ratio: motion::TAB_INDICATOR_DAMPING,
+                                },
+                                motion::TAB_INDICATOR_MS,
+                            )),
+                            ..nsh_core::LayoutAnimation::default()
+                        });
+                    }
+                    document.jump(Section::first(item));
+                    detail.set(true);
+                }
+            })
+            .child(
+                style::icon(match item {
+                    Page::Appearance => "palette",
+                    Page::Fonts => "case-sensitive",
+                    Page::Syntax => "code",
+                    Page::Shortcuts => "keyboard",
+                    Page::Language => "globe",
+                    Page::About => "info",
+                })
+                .w(px(14.0))
+                .h(px(14.0))
+                .flex_none()
+                .style_when(
+                    move || active_page.get() == item,
+                    |s| s.text_color(style::color(ColorRole::Accent)),
+                )
+                .style_when(
+                    move || active_page.get() != item,
+                    |s| s.text_color(style::color(ColorRole::Quiet)),
+                ),
+            )
+            .child(
+                text(move || copy.text(item.caption()))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate(),
+            )
+            .child((item == Page::About).then(|| {
+                view()
+                    .test_id("settings-nav-update-dot")
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(style::color(ColorRole::Accent))
+                    .style_when(move || !has_update_badge.get(), |s| s.hidden())
+                    .accessibility_elements_hidden(true)
+            }))
+    };
+
+    for item in Page::INTERFACE {
+        list = list.child(make_row(item));
     }
-    group
+    list = list
+        .child(
+            style::divider()
+                .my(px(space::SM))
+                .mx(px(SETTINGS_NAV_ROW_INSET_X))
+                .style_when(move || !show_divider(), |s| s.hidden()),
+        )
+        .child(heading(
+            MessageId::SettingsPreferences,
+            &Page::PREFERENCES,
+            space::XXS,
+        ));
+    for item in Page::PREFERENCES {
+        list = list.child(make_row(item));
+    }
+    list.child(
+        text(move || copy.text(MessageId::SettingsSearchEmpty))
+            .modern_type(typography::SETTINGS_NOTE)
+            .text_color(style::color(ColorRole::Muted))
+            .p(px(space::LG))
+            .style_when(
+                move || {
+                    Page::ALL
+                        .into_iter()
+                        .any(|page| matches(copy, page, &search.get()))
+                },
+                |s| s.hidden(),
+            ),
+    )
 }
 
 /// Direct children of the content column: layout origins are content-relative.
-pub(super) fn anchor(
-    panel: &SettingsPanel,
-    section: Section,
-    content: impl IntoElement,
-) -> impl IntoElement {
+pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl IntoElement) -> View {
     let document = panel.document;
     let page = section.page();
     let is_first = section == Section::first(page);
-    let is_last = sections(SOLID_ONLY).filter(|s| s.page() == page).last() == Some(section);
+    let pruned = mobile_pruned();
+    let is_last = sections_for(SOLID_ONLY || pruned, pruned)
+        .filter(|s| s.page() == page)
+        .last()
+        == Some(section);
+    let radius = if compact() { MOBILE_CARD } else { CARD };
     let mut card = view()
         .flex_col()
         .min_w(px(0.0))
         .px(px(18.0))
+        .style_when(compact, |s| {
+            s.px(px(16.0)).border_curve(style::mobile_border_curve())
+        })
         .bg(style::surface_fill(style::SurfaceRole::Card))
-        .border_l(px(dimension::BORDER))
-        .border_r(px(dimension::BORDER))
-        .border_color(style::surface_edge(style::SurfaceRole::Card))
         .child(content);
     if is_first {
-        card = card
-            .rounded_t(px(style::shape::CARD))
-            .border_t(px(dimension::BORDER))
-            .border_t_color(style::color(ColorRole::SoftBorder));
-    } else {
-        card = card
-            .border_t(px(dimension::BORDER))
-            .border_t_color(style::color(ColorRole::SoftBorder));
+        card = card.rounded_t(px(radius));
     }
     if is_last {
-        card = card
-            .rounded_b(px(style::shape::CARD))
-            .border_b(px(dimension::BORDER))
-            .border_b_color(style::color(ColorRole::SoftBorder));
+        card = card.rounded_b(px(radius));
     }
     view()
         .flex_col()
@@ -378,6 +502,8 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
     let copy = panel.copy;
     let blocked = panel.interaction_blocked();
     let reset = panel.clone();
+    let modified = panel.page_is_modified(page);
+    let caption = move || page.caption_for(mobile_pruned());
     view()
         .flex_row()
         .items_center()
@@ -386,12 +512,19 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .pt(px(if page == Page::Appearance {
             space::XS
         } else {
-            dimension::SETTINGS_GROUP_GAP
+            SETTINGS_GROUP_GAP
         }))
+        .style_when(compact, |s| {
+            s.pt(px(if page == Page::Appearance {
+                space::XS
+            } else {
+                space::XL
+            }))
+        })
         .pb(px(space::SM))
         .px(px(4.0))
         .child(
-            text(move || copy.text(page.caption()))
+            text(move || copy.text(caption()))
                 .modern_type(typography::SETTINGS_TITLE)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text))
@@ -401,15 +534,23 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .child((page != Page::About).then(|| {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
+                .style_when(compact, |s| s.min_h(px(36.0)).px(px(space::SM)))
+                .hit_slop(nsh_core::EdgeInsets {
+                    top: px(4.0),
+                    right: px(2.0),
+                    bottom: px(4.0),
+                    left: px(2.0),
+                })
                 .text_color(style::color(ColorRole::Quiet))
+                .style_when(move || !modified.get(), |s| s.hidden())
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
                     Some(
                         format!(
                             "{} · {}",
-                            copy.text(T::SettingsResetGroup),
-                            copy.text(page.caption())
+                            copy.text(MessageId::SettingsResetGroup),
+                            copy.text(caption())
                         )
                         .into(),
                     )
@@ -420,7 +561,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                     }
                 })
                 .child(
-                    text(move || copy.text(T::SettingsResetGroup))
+                    text(move || copy.text(MessageId::SettingsResetGroup))
                         .modern_type(typography::SETTINGS_NOTE),
                 )
         }))
@@ -432,7 +573,80 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let save = panel.clone();
     let blocked = panel.interaction_blocked();
-    octarium_ui_kit::style::quiet_scroll()
+    let active_page = computed(move || document.active.get().page());
+    let detail = panel.detail;
+    let category_bar = when(compact, move || {
+        let mut row = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .py(px(space::XS));
+        for target in Page::ALL {
+            if mobile_pruned()
+                && !matches!(
+                    target,
+                    Page::Appearance | Page::Syntax | Page::Language | Page::About
+                )
+            {
+                continue;
+            }
+            let is_active = move || active_page.get() == target;
+            row = row.child(style::press_feedback(
+                nsh_base::button()
+                    .test_id(format!("settings-cat-{target:?}").to_lowercase().as_str())
+                    .flex_none()
+                    .min_h(px(36.0))
+                    .px(px(14.0))
+                    .hit_slop(nsh_core::EdgeInsets {
+                        top: px(4.0),
+                        right: px(2.0),
+                        bottom: px(4.0),
+                        left: px(2.0),
+                    })
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border_curve(style::mobile_border_curve())
+                    .bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Muted))
+                    .selected(is_active)
+                    .selected_style(|s| {
+                        s.bg(style::color(ColorRole::Accent))
+                            .text_color(style::color(ColorRole::OnAccent))
+                            .font_weight(weight::EMPHASIS)
+                    })
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .on_press(move || {
+                        if !blocked.get_untracked() {
+                            document.jump(Section::first(target));
+                            detail.set(true);
+                        }
+                    })
+                    .child(
+                        text(move || copy.text(target.caption_for(mobile_pruned())))
+                            .modern_type(typography::SECONDARY)
+                            .text_color(move || {
+                                style::color(if is_active() {
+                                    ColorRole::OnAccent
+                                } else {
+                                    ColorRole::Muted
+                                })
+                            }),
+                    ),
+                motion::PRESS_SCALE,
+            ));
+        }
+        view()
+            .test_id("settings-mobile-categories")
+            .flex_none()
+            .w_full()
+            .px(px(SETTINGS_INSET_COMPACT_X))
+            .py(px(space::XS))
+            .bg(style::surface_fill(style::SurfaceRole::Canvas))
+            .child(style::quiet_scroll_x().w_full().child(row))
+    });
+    let doc_scroll = octarium_ui_kit::style::quiet_scroll()
         .test_id("settings-document")
         .element_ref(&document.viewport)
         .on_layout(move |bounds: &Bounds<Points>| document.viewport_layout(bounds))
@@ -446,20 +660,21 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                 .flex_col()
                 .on_layout(move |bounds: &Bounds<Points>| document.content_layout(bounds))
                 .w_full()
-                .max_w(px(dimension::SETTINGS_READING))
+                .max_w(px(SETTINGS_READING))
                 .mx(auto())
-                .px(px(dimension::SETTINGS_INSET_X))
-                .py(px(dimension::SETTINGS_INSET_Y))
+                .px(px(SETTINGS_INSET_X))
+                .py(px(SETTINGS_INSET_Y))
                 .style_when(
                     || window().width.0 <= breakpoint::DENSE,
                     |s| {
-                        s.px(px(dimension::SETTINGS_INSET_DENSE_X))
-                            .py(px(dimension::SETTINGS_INSET_DENSE_Y))
+                        s.px(px(SETTINGS_INSET_DENSE_X))
+                            .py(px(SETTINGS_INSET_DENSE_Y))
                     },
                 )
                 .style_when(compact, |s| {
-                    s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
-                        .py(px(dimension::SETTINGS_INSET_COMPACT_Y))
+                    s.px(px(SETTINGS_INSET_COMPACT_X))
+                        .pt(px(space::MD))
+                        .pb(move || px(SETTINGS_INSET_COMPACT_Y + safe_area().bottom.0))
                 })
                 .child(anchor(&panel, Section::Theme, panel.theme()))
                 .child(anchor(
@@ -467,51 +682,44 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     Section::Accent,
                     super::preset::category(panel.clone()),
                 ))
-                .child((!SOLID_ONLY).then(|| {
+                .child({
+                    let pruned = mobile_pruned();
+                    (!SOLID_ONLY && !pruned).then(|| {
+                        anchor(
+                            &panel,
+                            Section::Material,
+                            super::material::controls(panel.clone()),
+                        )
+                    })
+                })
+                .child((!mobile_pruned()).then(|| {
                     anchor(
                         &panel,
-                        Section::Material,
-                        super::material::controls(panel.clone()),
+                        Section::UnifiedFont,
+                        super::fonts::row(panel.clone(), FontTarget::Unified),
                     )
                 }))
-                .child(anchor(
-                    &panel,
-                    Section::UnifiedFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Unified,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::UiFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Ui,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::FileFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::File,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::TerminalFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Terminal,
-                    ),
-                ))
-                .child(
-                    text(move || copy.text(T::SettingsFontEntryHint))
-                        .modern_secondary()
-                        .mt(px(space::SM))
-                        .px(px(4.0)),
-                )
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::UiFont,
+                        super::fonts::row(panel.clone(), FontTarget::Ui),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::FileFont,
+                        super::fonts::row(panel.clone(), FontTarget::File),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::TerminalFont,
+                        super::fonts::row(panel.clone(), FontTarget::Terminal),
+                    )
+                }))
                 .child(anchor(
                     &panel,
                     Section::SyntaxLight,
@@ -522,20 +730,24 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     Section::SyntaxDark,
                     super::syntax::row(panel.clone(), true),
                 ))
-                .child(anchor(
-                    &panel,
-                    Section::Resources,
-                    super::syntax::resource_section(panel.clone()),
-                ))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Resources,
+                        super::syntax::resource_section(panel.clone()),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Shortcuts,
+                        super::shortcuts::category(panel.clone()),
+                    )
+                }))
                 .child(anchor(
                     &panel,
                     Section::Language,
                     super::locale::category(panel.clone()),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::Shortcuts,
-                    super::shortcuts::category(panel.clone()),
                 ))
                 .child(anchor(
                     &panel,
@@ -547,17 +759,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         .flex_row()
                         .flex_wrap()
                         .items_center()
+                        .justify_end()
                         .gap(px(space::SM))
-                        .mt(px(dimension::SETTINGS_GROUP_GAP))
+                        .mt(px(SETTINGS_GROUP_GAP))
                         .pt(px(space::MD))
                         .px(px(4.0))
-                        .child(
-                            text(move || copy.text(T::SettingsImmediate))
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Quiet))
-                                .flex_1()
-                                .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
-                        )
+                        .style_when(move || !feedback.get().can_save(), |s| s.hidden())
                         .child(
                             labeled_button(
                                 ButtonTone::AccentSoft,
@@ -565,14 +772,20 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 "refresh-cw",
                             )
                             .accessibility_label(move || {
-                                Some(copy.text(T::SettingsRetrySave).into())
+                                Some(copy.text(MessageId::SettingsRetrySave).into())
                             })
-                            .style_when(move || !feedback.get().can_save(), |s| s.hidden())
                             .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_press(move || save.save())
-                            .child(text(move || copy.text(T::SettingsRetrySave))),
+                            .child(text(move || copy.text(MessageId::SettingsRetrySave))),
                         ),
                 ),
-        )
+        );
+    view()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .child(category_bar)
+        .child(doc_scroll)
 }

@@ -3,11 +3,12 @@
 use std::{sync::Arc, time::Duration};
 
 use octarium_agent_protocol::{
-    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
-    AgentProfile, Capability, SessionRecoverySupport,
+    AgentCapabilities, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey,
+    AgentObservation, AgentProfile, Capability, SessionRecoverySupport,
 };
-use octarium_api::{CommandResult, ErrorCode};
+use octarium_api::{CommandResult, ErrorCode, identity::SessionKey};
 use octarium_domain::session::{event::SessionEvent, message::MessageDelta};
+use octarium_pi::process::RuntimeEventKind;
 
 use super::*;
 
@@ -63,7 +64,7 @@ fn harness_p4() -> Harness {
     h
 }
 
-fn trigger_crash(h: &mut Harness, key: &octarium_api::identity::SessionKey, generation: u64) {
+fn trigger_crash(h: &mut Harness, key: &SessionKey, generation: u64) {
     {
         let rt_arc = h.worker.state.services.runtime.test_runtime();
         rt_arc.lock().unwrap().running.remove(&key.session);
@@ -72,11 +73,11 @@ fn trigger_crash(h: &mut Harness, key: &octarium_api::identity::SessionKey, gene
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(7) },
+        kind: RuntimeEventKind::Exited { code: Some(7) },
     });
 }
 
-fn drain_until_detached(h: &mut Harness, key: &octarium_api::identity::SessionKey) {
+fn drain_until_detached(h: &mut Harness, key: &SessionKey) {
     for _ in 0..10 {
         let _ = h.worker.state.services.runtime.request_poll();
         h.run_jobs();
@@ -386,7 +387,7 @@ fn p4_concurrent_sessions_fault_injection_bounded_metrics() {
                     observation: AgentObservation::synthetic(),
                     session_id: key.session.clone(),
                     generation: gen_now - 1,
-                    kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(9) },
+                    kind: RuntimeEventKind::Exited { code: Some(9) },
                 });
             }
             let prompt = admit_test_prompt(&mut h, key, &format!("round-{round}-session-{idx}"));
@@ -405,12 +406,10 @@ fn p4_concurrent_sessions_fault_injection_bounded_metrics() {
                     session_id: key.session.clone(),
                     generation: gen_now,
                     observation: AgentObservation::synthetic(),
-                    kind: octarium_agent_protocol::AgentEvent::Diagnostic(
-                        octarium_agent_protocol::AgentDiagnostic::Advisory {
-                            code: "acp_backpressure_exceeded".into(),
-                            detail: "injected backpressure fault".into(),
-                        },
-                    ),
+                    kind: AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                        code: "acp_backpressure_exceeded".into(),
+                        detail: "injected backpressure fault".into(),
+                    }),
                 });
                 trigger_crash(&mut h, key, gen_now);
                 drain_until_detached(&mut h, key);

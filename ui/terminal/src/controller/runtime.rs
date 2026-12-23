@@ -5,9 +5,10 @@
 //! outcome retained verbatim. No read is retried, no input is replayed, and no
 //! parser work runs on the UI thread.
 use std::{
+    panic::AssertUnwindSafe,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -23,13 +24,16 @@ use alacritty_terminal::{
     vte::ansi::Rgb,
 };
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_sync::PoisonExt;
 use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 
 use super::{TerminalScope, operation::Completion, wait};
 use crate::{
+    images::Store,
     palette::default_color,
-    pty::{Pty, PtyOpener},
+    perf::Counter,
+    pty::{ProgramStatus, Pty, PtyOpener},
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize, TerminalStartError},
 };
 
@@ -52,7 +56,7 @@ const TURN: Duration = Duration::from_millis(20);
 const EXITED_TURN: Duration = Duration::from_millis(200);
 
 struct State {
-    images: Arc<crate::images::Store>,
+    images: Arc<Store>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<crate::termini::Stream>>,
     dirty: AtomicBool,
@@ -62,7 +66,7 @@ struct State {
     exited: AtomicBool,
     title: Mutex<String>,
     agent: Mutex<Option<Arc<TerminalAgentSnapshot>>>,
-    program_status: Mutex<Option<crate::pty::ProgramStatus>>,
+    program_status: Mutex<Option<ProgramStatus>>,
     resume_selection: Mutex<Option<Option<String>>>,
     error: Mutex<Option<String>>,
     exit_code: Mutex<Option<u32>>,
@@ -80,7 +84,7 @@ impl State {
     fn observe_agent(
         &self,
         agent: Option<TerminalAgentSnapshot>,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        terminal: &WorkspaceTerminalId,
     ) -> Result<(), String> {
         if agent
             .as_ref()
@@ -166,7 +170,7 @@ impl EventListener for TerminalEvents {
                         .fetch_add(1, Ordering::AcqRel)
                         .saturating_add(1);
                     *self.state.clipboard.lock_or_recover() = Some((serial, text));
-                    crate::perf::count(crate::perf::Counter::ClipboardStore);
+                    crate::perf::count(Counter::ClipboardStore);
                 }
                 None
             }
@@ -174,7 +178,7 @@ impl EventListener for TerminalEvents {
             // what this terminal already advertised, so nothing changes for a
             // program that asked.
             Event::ClipboardLoad(_, format) => {
-                crate::perf::count(crate::perf::Counter::ClipboardLoadDenied);
+                crate::perf::count(Counter::ClipboardLoadDenied);
                 Some(format(""))
             }
             Event::TextAreaSizeRequest(format) => {
@@ -225,12 +229,12 @@ impl Runtime {
     #[cfg(test)]
     pub(super) fn observe(
         remote: Box<dyn Pty>,
-        terminal: octarium_domain::workspace::WorkspaceTerminalId,
+        terminal: WorkspaceTerminalId,
     ) -> Result<Arc<Self>, TerminalStartError> {
         Self::observe_with(
             remote,
             terminal,
-            Arc::new(crate::images::Store::default()),
+            Arc::new(Store::default()),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             None,
         )
@@ -239,8 +243,8 @@ impl Runtime {
     /// Called on the launch executor, never on the UI thread.
     fn observe_with(
         remote: Box<dyn Pty>,
-        terminal: octarium_domain::workspace::WorkspaceTerminalId,
-        images: Arc<crate::images::Store>,
+        terminal: WorkspaceTerminalId,
+        images: Arc<Store>,
         #[cfg(any(target_os = "macos", target_os = "ios"))] termini: Option<
             Arc<crate::termini::Stream>,
         >,
@@ -343,7 +347,7 @@ impl Runtime {
         let worker = thread::Builder::new()
             .name(format!("terminal-observer-{}", remote.id()))
             .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     observe::run(
                         remote.as_ref(),
                         observe::Parts {
@@ -480,7 +484,7 @@ impl Runtime {
 }
 
 impl Runtime {
-    pub(super) fn program_status(&self) -> Option<crate::pty::ProgramStatus> {
+    pub(super) fn program_status(&self) -> Option<ProgramStatus> {
         self.state.program_status.lock_or_recover().clone()
     }
 }
@@ -575,8 +579,8 @@ impl Runtime {
         let mut worker = loop {
             match self.worker.try_lock() {
                 Ok(worker) => break worker,
-                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => {
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => {
                     if Instant::now() >= deadline {
                         return CloseSettlement::JoinPending;
                     }
@@ -640,7 +644,7 @@ pub(super) struct ScopedFactory {
     opener: PtyOpener,
     scope: TerminalScope,
     attached: Option<u64>,
-    images: Option<Arc<crate::images::Store>>,
+    images: Option<Arc<Store>>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<crate::termini::Stream>>,
 }
@@ -668,7 +672,7 @@ impl ScopedFactory {
         }
     }
 
-    pub(super) fn with_images(mut self, images: Option<Arc<crate::images::Store>>) -> Self {
+    pub(super) fn with_images(mut self, images: Option<Arc<Store>>) -> Self {
         self.images = images;
         self
     }
@@ -707,8 +711,7 @@ impl TerminalFactory for ScopedFactory {
         Runtime::observe_with(
             remote,
             self.scope.terminal().clone(),
-            self.images
-                .unwrap_or_else(|| Arc::new(crate::images::Store::default())),
+            self.images.unwrap_or_else(|| Arc::new(Store::default())),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             self.termini,
         )

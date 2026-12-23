@@ -10,17 +10,22 @@ use std::collections::HashMap;
 use nsh_core::prelude::*;
 use octarium_api::SessionKey;
 use octarium_domain::workspace::SessionTabLabel;
+use octarium_ui_kit::brand::AgentMark;
 
 use crate::{
     controller::mailbox::Watermarks,
     plugin::SessionsPublication,
     reading::{history::projection::HistoryView, row::SessionRow, viewport_cache},
-    window::tab::{SavedLabel, SessionTabFacts, SessionTabSnapshot},
+    window::tab::{SavedLabel, SessionTabFacts, SessionTabSnapshot, SettingsFacts},
 };
 
 /// The window's session projection.
 #[derive(Clone, Default, PartialEq)]
 pub struct SessionsStore {
+    /// True once an authoritative `BackendSnapshot` has landed for the active
+    /// scope, so missing session tabs represent closed sessions rather than
+    /// cold connect/reconnect lag.
+    pub snapshot_ready: bool,
     /// The assembled rows, in the order the dock and the activity fold read.
     pub rows: Vec<SessionRow>,
     pub watermarks: Watermarks,
@@ -47,6 +52,7 @@ impl SessionsStore {
     /// authority for what still exists.
     pub fn apply(&mut self, publication: SessionsPublication, preserve_error: bool) {
         let SessionsPublication {
+            snapshot_ready,
             watermarks,
             sessions,
             history,
@@ -58,6 +64,7 @@ impl SessionsStore {
             creation_settled,
             error,
         } = publication;
+        self.snapshot_ready = snapshot_ready;
         self.watermarks = watermarks;
         self.rows = sessions;
         self.history = history;
@@ -84,13 +91,10 @@ impl SessionsStore {
     /// The exact facts one session tab merges: an observed row wins until it
     /// loads history, and a saved label carries a cold or unnamed session.
     pub fn tab_facts(&self, key: &SessionKey, cached: Option<&SessionTabLabel>) -> SessionTabFacts {
-        let settings = self
-            .session_tabs
-            .get(key)
-            .map(|facts| crate::window::tab::SettingsFacts {
-                agent: facts.settings_agent.clone(),
-                history_loading: facts.history_loading,
-            });
+        let settings = self.session_tabs.get(key).map(|facts| SettingsFacts {
+            agent: facts.settings_agent.clone(),
+            history_loading: facts.history_loading,
+        });
         SessionTabFacts::from_host(
             self.row(key).map(|row| row.title.clone()),
             settings,
@@ -208,7 +212,7 @@ pub fn tab_label(
     store: Signal<SessionsStore>,
     key: &SessionKey,
     cached: Option<&SessionTabLabel>,
-) -> (String, Option<&'static octarium_ui_kit::brand::AgentMark>) {
+) -> (String, Option<&'static AgentMark>) {
     tab_facts(store, key, cached).merged()
 }
 

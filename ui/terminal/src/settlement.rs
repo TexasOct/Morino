@@ -1,16 +1,19 @@
 //! Physical launch ownership independent of the view that displays it.
 use std::{
+    panic::AssertUnwindSafe,
     path::Path,
     sync::{Arc, Condvar, Mutex},
+    thread::Builder,
     time::Instant,
 };
 
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
 use octarium_sync::PoisonExt;
 
 use crate::runtime::{TerminalFactory, TerminalRuntime, TerminalStartError};
 
 struct State<R> {
-    logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
+    logging: Option<(Logger, LogContext)>,
     started: Instant,
     result: Option<Result<Arc<R>, String>>,
     no_process: bool,
@@ -43,9 +46,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
             None => false,
         }
     }
-    pub(crate) fn pending_with_logging(
-        logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
-    ) -> Self {
+    pub(crate) fn pending_with_logging(logging: Option<(Logger, LogContext)>) -> Self {
         Self(Arc::new((
             Mutex::new(State {
                 logging,
@@ -138,19 +139,18 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         let settlement = Self::pending_with_logging(factory.logging_context());
         let root = root.to_path_buf();
         let started = settlement.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = Builder::new()
             .name("terminal-launch".into())
             .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    factory.spawn_classified(&root)
-                }))
-                .unwrap_or_else(|_| {
-                    Err(TerminalStartError::new(
-                        "worker",
-                        "unknown",
-                        "terminal launch panicked".into(),
-                    ))
-                });
+                let result =
+                    std::panic::catch_unwind(AssertUnwindSafe(|| factory.spawn_classified(&root)))
+                        .unwrap_or_else(|_| {
+                            Err(TerminalStartError::new(
+                                "worker",
+                                "unknown",
+                                "terminal launch panicked".into(),
+                            ))
+                        });
                 match result {
                     Ok(runtime) => started.complete_classified(Ok(runtime), "spawn", "none"),
                     Err(error) => {
@@ -184,10 +184,10 @@ impl<R: TerminalRuntime> StartSettlement<R> {
     }
 }
 
-const FIELDS: &[octarium_logging::FieldSpec] = &[
-    octarium_logging::FieldSpec::new(
+const FIELDS: &[FieldSpec] = &[
+    FieldSpec::new(
         "stage",
-        octarium_logging::FieldKind::Label(&[
+        FieldKind::Label(&[
             "unknown",
             "admission",
             "environment",
@@ -202,9 +202,9 @@ const FIELDS: &[octarium_logging::FieldSpec] = &[
             "adoption",
         ]),
     ),
-    octarium_logging::FieldSpec::new(
+    FieldSpec::new(
         "reason",
-        octarium_logging::FieldKind::Label(&[
+        FieldKind::Label(&[
             "none",
             "cancelled",
             "unknown",
@@ -217,43 +217,47 @@ const FIELDS: &[octarium_logging::FieldSpec] = &[
             "unsupported",
         ]),
     ),
-    octarium_logging::FieldSpec::new("duration_ms", octarium_logging::FieldKind::Unsigned),
+    FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
-static START_COMPLETED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+static START_COMPLETED: EventSpec = EventSpec::new(
     "octarium::terminal",
-    octarium_logging::Level::Debug,
+    Level::Debug,
     "terminal.start.completed",
     "Original terminal launch completed",
     FIELDS,
 );
-static START_FAILED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+static START_FAILED: EventSpec = EventSpec::new(
     "octarium::terminal",
-    octarium_logging::Level::Error,
+    Level::Error,
     "terminal.start.failed",
     "Original terminal launch failed",
     FIELDS,
 );
-static START_CANCELLED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+static START_CANCELLED: EventSpec = EventSpec::new(
     "octarium::terminal",
-    octarium_logging::Level::Info,
+    Level::Info,
     "terminal.start.cancelled",
     "Original terminal launch retired before adoption",
     FIELDS,
 );
-pub static INVENTORY: &[&octarium_logging::EventSpec] =
-    &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
+pub static INVENTORY: &[&EventSpec] = &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
 #[cfg(test)]
 mod tests {
+    use octarium_logging::LoggingOptions;
+    use serde_json::Value;
+
+    use super::{INVENTORY, StartSettlement};
+    use crate::test_support::Fixture;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(INVENTORY).unwrap();
     }
 
     #[test]
     fn cancelled_start_and_duplicate_completion_are_not_generic_errors() {
         let root = tempfile::tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),
@@ -261,11 +265,10 @@ mod tests {
         .unwrap();
         let logger = guard.logger();
         let directory = logger.directory().unwrap().to_path_buf();
-        let settlement =
-            super::StartSettlement::<crate::test_support::Fixture>::pending_with_logging(Some((
-                logger.clone(),
-                Default::default(),
-            )));
+        let settlement = StartSettlement::<Fixture>::pending_with_logging(Some((
+            logger.clone(),
+            Default::default(),
+        )));
         settlement.request_close();
         settlement.complete(Err("PRIVATE_ERROR_SENTINEL".into()));
         settlement.complete(Err("PRIVATE_LATE_SENTINEL".into()));
@@ -284,7 +287,7 @@ mod tests {
                 if path.extension().unwrap() == "jsonl" {
                     events.extend(
                         text.lines()
-                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                            .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                     );
                 }
             }

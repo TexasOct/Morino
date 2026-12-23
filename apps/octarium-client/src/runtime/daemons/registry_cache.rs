@@ -4,26 +4,27 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll, Waker},
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-use tokio::task::JoinHandle;
 
 use octarium_api::{
-    BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
-    snapshots::RegistrySnapshot,
+    BackendId, ServiceId, WorkspaceKey,
+    observe::summary::WorkspaceActivity,
+    snapshots::{RegistrySnapshot, RegistryVersion},
 };
+use octarium_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
 use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
+use octarium_wire::surface::WireSurfaceSnapshot;
+use tokio::task::JoinHandle;
 
-use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate};
-
-const REGISTRY_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate, SurfaceUpdate};
 
 #[derive(Default)]
 pub(super) struct CachedRegistry {
     pub(super) service: Option<ServiceId>,
-    pub(super) version: Option<octarium_api::snapshots::RegistryVersion>,
+    pub(super) version: Option<RegistryVersion>,
     pub(super) host_name: Option<String>,
     pub(super) projects: Vec<snapshot::ProjectRow>,
     pub(super) workspaces: Vec<snapshot::WorkspaceRow>,
@@ -31,6 +32,8 @@ pub(super) struct CachedRegistry {
     pub(super) member_backend: Option<BackendId>,
     pub(super) member_feed: MemberFeedState,
     pub(super) member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
+    pub(super) surface_snapshot: Option<Arc<WireSurfaceSnapshot>>,
+    pub(super) surface_supported: bool,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
 }
@@ -75,7 +78,8 @@ impl CachedRegistry {
         self.service = Some(service);
         self.projects = projects;
         self.workspaces = workspaces;
-        self.next_registry_refresh = Some(Instant::now() + REGISTRY_REFRESH_INTERVAL);
+        self.next_registry_refresh =
+            Some(Instant::now() + PlatformSyncPolicy::current().registry_foreground_interval);
     }
 
     pub(super) fn refresh(&mut self, service: &ServiceId, registry: &RegistrySnapshot) -> bool {
@@ -112,6 +116,8 @@ impl CachedRegistry {
         self.cancel_registry_refresh();
         self.mark_members_stale();
         self.populated_workspaces.clear();
+        self.surface_snapshot = None;
+        self.surface_supported = false;
         self.service = None;
     }
 
@@ -145,28 +151,70 @@ impl CachedRegistry {
         }
     }
 
+    pub(super) fn poll_surface(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
+        let supported = connected && owner.supports_surface_sync();
+        let mut changed = self.surface_supported != supported;
+        self.surface_supported = supported;
+        if !supported {
+            if self.surface_snapshot.take().is_some() {
+                changed = true;
+            }
+            return changed;
+        }
+        let service = self.service.as_ref().filter(|_| connected);
+        match owner.poll_surface(service) {
+            SurfaceUpdate::Unchanged => changed,
+            SurfaceUpdate::Unavailable => changed,
+            SurfaceUpdate::Snapshot(next) => {
+                let replace = self
+                    .surface_snapshot
+                    .as_deref()
+                    .is_none_or(|current| current.revision != next.revision || current != &next);
+                if replace {
+                    self.surface_snapshot = Some(Arc::new(next));
+                    changed = true;
+                }
+                changed
+            }
+        }
+    }
+
     pub(super) fn poll_registry(
         &mut self,
         owner: &BackendOwner,
         connected: bool,
+        activity: ClientActivityMode,
+        policy: &PlatformSyncPolicy,
         waker: &Waker,
     ) -> bool {
         if !connected || self.service.is_none() {
             self.cancel_registry_refresh();
             return false;
         }
+        let interval = match activity {
+            ClientActivityMode::ForegroundActive => Some(policy.registry_foreground_interval),
+            ClientActivityMode::VisibleUnfocused => Some(policy.registry_unfocused_interval),
+            ClientActivityMode::Background | ClientActivityMode::SystemSuspended => None,
+        };
         if let Some(task) = &mut self.registry_refresh {
             return match Pin::new(task).poll(&mut Context::from_waker(waker)) {
                 Poll::Pending => false,
                 Poll::Ready(result) => {
                     self.registry_refresh = None;
-                    self.next_registry_refresh = Some(Instant::now() + REGISTRY_REFRESH_INTERVAL);
+                    self.next_registry_refresh = interval.map(|delay| Instant::now() + delay);
                     match result {
                         Ok(Ok((service, snapshot))) => self.refresh(&service, &snapshot),
                         _ => false,
                     }
                 }
             };
+        }
+        let Some(interval) = interval else {
+            return false;
+        };
+        if self.next_registry_refresh.is_none() {
+            self.next_registry_refresh = Some(Instant::now() + interval);
+            return false;
         }
         if let Some(service) = self.service.clone()
             && self
@@ -185,13 +233,12 @@ impl CachedRegistry {
                         .map_err(|_| ())
                 }));
             } else {
-                self.next_registry_refresh = Some(Instant::now() + REGISTRY_REFRESH_INTERVAL);
+                self.next_registry_refresh = Some(Instant::now() + interval);
             }
         }
         false
     }
 
-    #[cfg(test)]
     pub(super) fn schedule_registry_refresh_now(&mut self) {
         self.next_registry_refresh = Some(Instant::now());
     }

@@ -1,6 +1,6 @@
 //! Exclusive file-create vocabulary, separate from editor Save/Recreate.
 //! Object evidence is correlation only; live directory grants stay in the daemon.
-use octarium_api::{self as api, files::operations};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, files::operations};
 use octarium_domain::workspace::WorkspaceId;
 use serde::{Deserialize, Serialize};
 
@@ -22,22 +22,21 @@ pub struct WireFileCreateScope {
     pub workspace: String,
 }
 impl WireFileCreateScope {
-    pub fn to_api(&self) -> Result<(api::ServiceId, api::WorkspaceKey), WireBackendError> {
+    pub fn to_api(&self) -> Result<(ServiceId, WorkspaceKey), WireBackendError> {
         if self.epoch == 0 {
             return Err(WireBackendError::invalid(
                 "file create service epoch is zero",
             ));
         }
-        let backend =
-            api::BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?;
+        let backend = BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?;
         let workspace = WorkspaceId::parse(&self.workspace)
             .map_err(|error| WireBackendError::invalid(error.to_string()))?;
         Ok((
-            api::ServiceId {
+            ServiceId {
                 backend: backend.clone(),
                 epoch: self.epoch,
             },
-            api::WorkspaceKey { backend, workspace },
+            WorkspaceKey { backend, workspace },
         ))
     }
 }
@@ -52,8 +51,7 @@ pub struct WireFileOperationKey {
 impl WireFileOperationKey {
     pub fn to_api(&self) -> Result<operations::FileOperationKey, WireBackendError> {
         Ok(operations::FileOperationKey {
-            backend: api::BackendId::parse(self.backend.clone())
-                .map_err(WireBackendError::invalid)?,
+            backend: BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?,
             workspace: WorkspaceId::parse(&self.workspace)
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?,
             operation: operations::FileOperationId::parse(self.operation.clone())
@@ -75,11 +73,15 @@ impl From<&operations::FileOperationKey> for WireFileOperationKey {
 #[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WireFileObjectIdentity {
     Unix { device: u64, inode: u64 },
+    Windows { volume: u32, file_index: u64 },
 }
 impl From<operations::FileObjectIdentity> for WireFileObjectIdentity {
     fn from(value: operations::FileObjectIdentity) -> Self {
         match value {
             operations::FileObjectIdentity::Unix { device, inode } => Self::Unix { device, inode },
+            operations::FileObjectIdentity::Windows { volume, file_index } => {
+                Self::Windows { volume, file_index }
+            }
         }
     }
 }
@@ -87,6 +89,9 @@ impl From<WireFileObjectIdentity> for operations::FileObjectIdentity {
     fn from(value: WireFileObjectIdentity) -> Self {
         match value {
             WireFileObjectIdentity::Unix { device, inode } => Self::Unix { device, inode },
+            WireFileObjectIdentity::Windows { volume, file_index } => {
+                Self::Windows { volume, file_index }
+            }
         }
     }
 }
@@ -102,16 +107,20 @@ pub struct WireFileOperationAuthority {
 }
 impl WireFileOperationAuthority {
     pub fn to_api(&self) -> Result<operations::FileOperationAuthority, WireBackendError> {
-        let value = operations::FileOperationAuthority {
-            service_epoch: self.service_epoch,
-            root: self.root.into(),
-            parent: self.parent.into(),
-            parent_relative: self.parent_relative.clone(),
-        };
+        let value = self.decode();
         value
             .validate()
             .map_err(|error| WireBackendError::from(&error))?;
         Ok(value)
+    }
+
+    fn decode(&self) -> operations::FileOperationAuthority {
+        operations::FileOperationAuthority {
+            service_epoch: self.service_epoch,
+            root: self.root.into(),
+            parent: self.parent.into(),
+            parent_relative: self.parent_relative.clone(),
+        }
     }
 }
 impl From<&operations::FileOperationAuthority> for WireFileOperationAuthority {
@@ -157,16 +166,20 @@ pub struct WireFileOperationIntent {
 }
 impl WireFileOperationIntent {
     pub fn to_api(&self) -> Result<operations::FileOperationIntent, WireBackendError> {
-        let value = operations::FileOperationIntent {
-            key: self.key.to_api()?,
-            authority: self.authority.to_api()?,
-            kind: self.kind.into(),
-            name: self.name.clone(),
-        };
+        let value = self.decode()?;
         value
             .validate()
             .map_err(|error| WireBackendError::from(&error))?;
         Ok(value)
+    }
+
+    fn decode(&self) -> Result<operations::FileOperationIntent, WireBackendError> {
+        Ok(operations::FileOperationIntent {
+            key: self.key.to_api()?,
+            authority: self.authority.decode(),
+            kind: self.kind.into(),
+            name: self.name.clone(),
+        })
     }
 }
 impl From<&operations::FileOperationIntent> for WireFileOperationIntent {
@@ -257,7 +270,7 @@ impl WireFileOperationRecord {
             }
         };
         let value = operations::FileOperationRecord {
-            intent: self.intent.to_api()?,
+            intent: self.intent.decode()?,
             revision: self.revision,
             status,
         };
@@ -421,6 +434,7 @@ impl WireFileCreateReply {
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::BackendId;
     use serde_json::{Value, json};
 
     use super::*;
@@ -428,7 +442,7 @@ mod tests {
     fn intent() -> operations::FileOperationIntent {
         operations::FileOperationIntent {
             key: operations::FileOperationKey {
-                backend: api::BackendId::parse("file-create").unwrap(),
+                backend: BackendId::parse("file-create").unwrap(),
                 workspace: WorkspaceId::new(),
                 operation: operations::FileOperationId::parse("12".repeat(24)).unwrap(),
             },
@@ -577,6 +591,27 @@ mod tests {
     }
 
     #[test]
+    fn nested_record_rejects_invalid_authority_and_intent_at_the_public_boundary() {
+        let record = operations::FileOperationRecord {
+            intent: intent(),
+            revision: 1,
+            status: operations::FileOperationStatus::Prepared,
+        };
+        let mut wire = WireFileOperationRecord::from(&record);
+        wire.intent.authority.service_epoch = 0;
+        wire.intent.name = "../invalid".into();
+        let authority_error = wire.intent.authority.to_api().unwrap_err();
+        assert_eq!(wire.intent.to_api().unwrap_err(), authority_error);
+        assert_eq!(wire.to_api().unwrap_err(), authority_error);
+
+        wire.intent.authority.service_epoch = record.intent.authority.service_epoch;
+        assert_eq!(
+            wire.to_api().unwrap_err(),
+            wire.intent.to_api().unwrap_err()
+        );
+    }
+
+    #[test]
     fn all_original_receipts_round_trip_and_validate_their_actual_phase_revision() {
         let intent = intent();
         let entry = operations::FileObjectIdentity::Unix {
@@ -682,5 +717,18 @@ mod tests {
             },
         };
         assert!(reply.validate().is_err());
+    }
+
+    #[test]
+    fn windows_object_identity_round_trips() {
+        let native = operations::FileObjectIdentity::Windows {
+            volume: 0x1234_5678,
+            file_index: 0xfeed_face_cafe_babe,
+        };
+        let wire = WireFileObjectIdentity::from(native);
+        let json = serde_json::to_value(wire).unwrap();
+        assert_eq!(json["platform"], "windows");
+        let decoded: WireFileObjectIdentity = serde_json::from_value(json).unwrap();
+        assert_eq!(operations::FileObjectIdentity::from(decoded), native);
     }
 }

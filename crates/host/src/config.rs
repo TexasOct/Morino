@@ -2,18 +2,20 @@
 
 use std::path::PathBuf;
 
+use octarium_paths::UserPaths;
+
 /// Capture the shared per-user paths once before constructing backend owners.
 pub struct StartupConfig {
     pub session_root_override: Option<PathBuf>,
-    pub metadata_path: PathBuf,
+    pub data_dir: PathBuf,
 }
 
 impl StartupConfig {
     pub fn from_environment() -> Self {
-        let paths = octarium_paths::UserPaths::discover();
+        let paths = UserPaths::discover();
         Self {
             session_root_override: Some(paths.sessions().to_path_buf()),
-            metadata_path: paths.metadata(),
+            data_dir: paths.data().to_path_buf(),
         }
     }
 }

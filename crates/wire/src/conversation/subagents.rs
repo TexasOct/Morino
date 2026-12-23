@@ -6,7 +6,17 @@
 
 use std::collections::VecDeque;
 
-use octarium_domain::session::subagents as domain_subagents;
+use octarium_domain::session::subagents::{
+    self,
+    observation::{
+        InspectProducer, ObservationContentLoss, ObservationControlReceipt, ObservationControls,
+        ObservationCoverage, ObservationFieldErrors, ObservationFields, ObservationIdentity,
+        ObservationInspectReply, ObservationInspectRequest, ObservationInspection,
+        ObservationMetadata, ObservationNode, ObservationOmitted, ObservationRunner,
+        ObservationSavedDetail, ObservationSnapshot, ObservationSteerRequest, ObservationStream,
+        ObservationStreamMessage, ObservationTarget, ObservationTruncated, RetainedObservation,
+    },
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -42,8 +52,8 @@ pub struct WireSessionLiveness {
     pub subagents_registered: bool,
 }
 
-impl From<&domain_subagents::SessionLiveness> for WireSessionLiveness {
-    fn from(value: &domain_subagents::SessionLiveness) -> Self {
+impl From<&subagents::SessionLiveness> for WireSessionLiveness {
+    fn from(value: &subagents::SessionLiveness) -> Self {
         Self {
             active: value.active,
             subagents_registered: value.subagents_registered,
@@ -51,7 +61,7 @@ impl From<&domain_subagents::SessionLiveness> for WireSessionLiveness {
     }
 }
 
-impl From<WireSessionLiveness> for domain_subagents::SessionLiveness {
+impl From<WireSessionLiveness> for subagents::SessionLiveness {
     fn from(value: WireSessionLiveness) -> Self {
         Self {
             active: value.active,
@@ -71,7 +81,7 @@ pub enum WireSubagentNodeKind {
 
 unit_enum_conversions!(
     WireSubagentNodeKind,
-    domain_subagents::SubagentNodeKind,
+    subagents::SubagentNodeKind,
     [Subagent, Workflow, Step, HostStep]
 );
 
@@ -90,7 +100,7 @@ pub enum WireSubagentState {
 
 unit_enum_conversions!(
     WireSubagentState,
-    domain_subagents::SubagentState,
+    subagents::SubagentState,
     [
         Queued, Running, Complete, Failed, Partial, Paused, Stopped, Rejected
     ]
@@ -107,8 +117,8 @@ pub struct WireSubagentActivity {
     pub tool_count: Option<u64>,
 }
 
-impl From<&domain_subagents::SubagentActivity> for WireSubagentActivity {
-    fn from(value: &domain_subagents::SubagentActivity) -> Self {
+impl From<&subagents::SubagentActivity> for WireSubagentActivity {
+    fn from(value: &subagents::SubagentActivity) -> Self {
         Self {
             state: value.state.clone(),
             current_tool: value.current_tool.clone(),
@@ -120,7 +130,7 @@ impl From<&domain_subagents::SubagentActivity> for WireSubagentActivity {
     }
 }
 
-impl From<WireSubagentActivity> for domain_subagents::SubagentActivity {
+impl From<WireSubagentActivity> for subagents::SubagentActivity {
     fn from(value: WireSubagentActivity) -> Self {
         Self {
             state: value.state,
@@ -143,7 +153,7 @@ pub enum WireHostMonitorKind {
 
 unit_enum_conversions!(
     WireHostMonitorKind,
-    domain_subagents::HostMonitorKind,
+    subagents::HostMonitorKind,
     [Command, Ci, Gate]
 );
 
@@ -159,7 +169,7 @@ pub enum WireHostMonitorState {
 
 unit_enum_conversions!(
     WireHostMonitorState,
-    domain_subagents::HostMonitorState,
+    subagents::HostMonitorState,
     [Pending, Running, Done, Cancelled, Error]
 );
 
@@ -173,7 +183,7 @@ pub enum WireHostMonitorVerdict {
 
 unit_enum_conversions!(
     WireHostMonitorVerdict,
-    domain_subagents::HostMonitorVerdict,
+    subagents::HostMonitorVerdict,
     [Pass, Fail, Inconclusive]
 );
 
@@ -192,8 +202,8 @@ pub struct WireSubagentHostStep {
     pub report: Option<String>,
 }
 
-impl From<&domain_subagents::SubagentHostStep> for WireSubagentHostStep {
-    fn from(value: &domain_subagents::SubagentHostStep) -> Self {
+impl From<&subagents::SubagentHostStep> for WireSubagentHostStep {
+    fn from(value: &subagents::SubagentHostStep) -> Self {
         Self {
             kind: value.kind.into(),
             provider: value.provider.clone(),
@@ -209,7 +219,7 @@ impl From<&domain_subagents::SubagentHostStep> for WireSubagentHostStep {
     }
 }
 
-impl From<WireSubagentHostStep> for domain_subagents::SubagentHostStep {
+impl From<WireSubagentHostStep> for subagents::SubagentHostStep {
     fn from(value: WireSubagentHostStep) -> Self {
         Self {
             kind: value.kind.into(),
@@ -235,8 +245,8 @@ pub struct WireObservationIdentity {
     pub node_id: String,
 }
 
-impl From<&domain_subagents::observation::ObservationIdentity> for WireObservationIdentity {
-    fn from(value: &domain_subagents::observation::ObservationIdentity) -> Self {
+impl From<&ObservationIdentity> for WireObservationIdentity {
+    fn from(value: &ObservationIdentity) -> Self {
         Self {
             owner_session_uuid: value.owner_session_uuid.clone(),
             provider_id: value.provider_id.clone(),
@@ -246,7 +256,7 @@ impl From<&domain_subagents::observation::ObservationIdentity> for WireObservati
     }
 }
 
-impl From<WireObservationIdentity> for domain_subagents::observation::ObservationIdentity {
+impl From<WireObservationIdentity> for ObservationIdentity {
     fn from(value: WireObservationIdentity) -> Self {
         Self {
             owner_session_uuid: value.owner_session_uuid,
@@ -264,8 +274,8 @@ pub struct WireObservationTarget {
     pub epoch: String,
 }
 
-impl From<&domain_subagents::observation::ObservationTarget> for WireObservationTarget {
-    fn from(value: &domain_subagents::observation::ObservationTarget) -> Self {
+impl From<&ObservationTarget> for WireObservationTarget {
+    fn from(value: &ObservationTarget) -> Self {
         Self {
             identity: (&value.identity).into(),
             epoch: value.epoch.clone(),
@@ -273,7 +283,7 @@ impl From<&domain_subagents::observation::ObservationTarget> for WireObservation
     }
 }
 
-impl From<WireObservationTarget> for domain_subagents::observation::ObservationTarget {
+impl From<WireObservationTarget> for ObservationTarget {
     fn from(value: WireObservationTarget) -> Self {
         Self {
             identity: value.identity.into(),
@@ -298,8 +308,8 @@ pub struct WireSubagentNode {
     pub children: Vec<WireSubagentNode>,
 }
 
-impl From<&domain_subagents::SubagentNode> for WireSubagentNode {
-    fn from(value: &domain_subagents::SubagentNode) -> Self {
+impl From<&subagents::SubagentNode> for WireSubagentNode {
+    fn from(value: &subagents::SubagentNode) -> Self {
         Self {
             id: value.id.clone(),
             observation_target: value.observation_target.as_ref().map(Into::into),
@@ -316,7 +326,7 @@ impl From<&domain_subagents::SubagentNode> for WireSubagentNode {
     }
 }
 
-impl From<WireSubagentNode> for domain_subagents::SubagentNode {
+impl From<WireSubagentNode> for subagents::SubagentNode {
     fn from(value: WireSubagentNode) -> Self {
         Self {
             id: value.id,
@@ -344,8 +354,8 @@ pub struct WireSubagentCaps {
     pub max_serialized_bytes: usize,
 }
 
-impl From<&domain_subagents::SubagentCaps> for WireSubagentCaps {
-    fn from(value: &domain_subagents::SubagentCaps) -> Self {
+impl From<&subagents::SubagentCaps> for WireSubagentCaps {
+    fn from(value: &subagents::SubagentCaps) -> Self {
         Self {
             max_runs: value.max_runs,
             max_children_per_node: value.max_children_per_node,
@@ -356,7 +366,7 @@ impl From<&domain_subagents::SubagentCaps> for WireSubagentCaps {
     }
 }
 
-impl From<WireSubagentCaps> for domain_subagents::SubagentCaps {
+impl From<WireSubagentCaps> for subagents::SubagentCaps {
     fn from(value: WireSubagentCaps) -> Self {
         Self {
             max_runs: value.max_runs,
@@ -376,8 +386,8 @@ pub struct WireSubagentOmitted {
     pub byte_limit_exceeded: bool,
 }
 
-impl From<&domain_subagents::SubagentOmitted> for WireSubagentOmitted {
-    fn from(value: &domain_subagents::SubagentOmitted) -> Self {
+impl From<&subagents::SubagentOmitted> for WireSubagentOmitted {
+    fn from(value: &subagents::SubagentOmitted) -> Self {
         Self {
             runs: value.runs,
             children: value.children,
@@ -386,7 +396,7 @@ impl From<&domain_subagents::SubagentOmitted> for WireSubagentOmitted {
     }
 }
 
-impl From<WireSubagentOmitted> for domain_subagents::SubagentOmitted {
+impl From<WireSubagentOmitted> for subagents::SubagentOmitted {
     fn from(value: WireSubagentOmitted) -> Self {
         Self {
             runs: value.runs,
@@ -404,8 +414,8 @@ pub struct WireObservationCompanion {
     pub epoch: String,
 }
 
-impl From<&domain_subagents::ObservationCompanion> for WireObservationCompanion {
-    fn from(value: &domain_subagents::ObservationCompanion) -> Self {
+impl From<&subagents::ObservationCompanion> for WireObservationCompanion {
+    fn from(value: &subagents::ObservationCompanion) -> Self {
         Self {
             version: value.version,
             owner_session_uuid: value.owner_session_uuid.clone(),
@@ -414,7 +424,7 @@ impl From<&domain_subagents::ObservationCompanion> for WireObservationCompanion 
     }
 }
 
-impl From<WireObservationCompanion> for domain_subagents::ObservationCompanion {
+impl From<WireObservationCompanion> for subagents::ObservationCompanion {
     fn from(value: WireObservationCompanion) -> Self {
         Self {
             version: value.version,
@@ -436,8 +446,8 @@ pub struct WireSubagentSnapshot {
     pub runs: Vec<WireSubagentNode>,
 }
 
-impl From<&domain_subagents::SubagentSnapshot> for WireSubagentSnapshot {
-    fn from(value: &domain_subagents::SubagentSnapshot) -> Self {
+impl From<&subagents::SubagentSnapshot> for WireSubagentSnapshot {
+    fn from(value: &subagents::SubagentSnapshot) -> Self {
         Self {
             kind: value.kind.clone(),
             observation_companion: value.observation_companion.as_ref().map(Into::into),
@@ -450,7 +460,7 @@ impl From<&domain_subagents::SubagentSnapshot> for WireSubagentSnapshot {
     }
 }
 
-impl From<WireSubagentSnapshot> for domain_subagents::SubagentSnapshot {
+impl From<WireSubagentSnapshot> for subagents::SubagentSnapshot {
     fn from(value: WireSubagentSnapshot) -> Self {
         Self {
             kind: value.kind,
@@ -474,7 +484,7 @@ pub enum WireObservationNodeKind {
 
 unit_enum_conversions!(
     WireObservationNodeKind,
-    domain_subagents::observation::ObservationNodeKind,
+    subagents::observation::ObservationNodeKind,
     [Run, Agent, HostStep]
 );
 
@@ -488,7 +498,7 @@ pub enum WireObservationFreshness {
 
 unit_enum_conversions!(
     WireObservationFreshness,
-    domain_subagents::observation::ObservationFreshness,
+    subagents::observation::ObservationFreshness,
     [Live, LastKnown, Disconnected]
 );
 
@@ -501,7 +511,7 @@ pub enum WireObservationExecution {
 
 unit_enum_conversions!(
     WireObservationExecution,
-    domain_subagents::observation::ObservationExecution,
+    subagents::observation::ObservationExecution,
     [Foreground, Async]
 );
 
@@ -512,8 +522,8 @@ pub struct WireObservationRunner {
     pub machine: Option<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationRunner> for WireObservationRunner {
-    fn from(value: &domain_subagents::observation::ObservationRunner) -> Self {
+impl From<&ObservationRunner> for WireObservationRunner {
+    fn from(value: &ObservationRunner) -> Self {
         Self {
             kind: value.kind.clone(),
             provider: value.provider.clone(),
@@ -522,7 +532,7 @@ impl From<&domain_subagents::observation::ObservationRunner> for WireObservation
     }
 }
 
-impl From<WireObservationRunner> for domain_subagents::observation::ObservationRunner {
+impl From<WireObservationRunner> for ObservationRunner {
     fn from(value: WireObservationRunner) -> Self {
         Self {
             kind: value.kind,
@@ -537,13 +547,13 @@ pub struct WireObservationControls {
     pub steer: bool,
 }
 
-impl From<&domain_subagents::observation::ObservationControls> for WireObservationControls {
-    fn from(value: &domain_subagents::observation::ObservationControls) -> Self {
+impl From<&ObservationControls> for WireObservationControls {
+    fn from(value: &ObservationControls) -> Self {
         Self { steer: value.steer }
     }
 }
 
-impl From<WireObservationControls> for domain_subagents::observation::ObservationControls {
+impl From<WireObservationControls> for ObservationControls {
     fn from(value: WireObservationControls) -> Self {
         Self { steer: value.steer }
     }
@@ -574,8 +584,8 @@ pub struct WireObservationNode {
     pub children: Vec<WireObservationNode>,
 }
 
-impl From<&domain_subagents::observation::ObservationNode> for WireObservationNode {
-    fn from(value: &domain_subagents::observation::ObservationNode) -> Self {
+impl From<&ObservationNode> for WireObservationNode {
+    fn from(value: &ObservationNode) -> Self {
         Self {
             identity: (&value.identity).into(),
             parent: value.parent.as_ref().map(Into::into),
@@ -601,7 +611,7 @@ impl From<&domain_subagents::observation::ObservationNode> for WireObservationNo
     }
 }
 
-impl From<WireObservationNode> for domain_subagents::observation::ObservationNode {
+impl From<WireObservationNode> for ObservationNode {
     fn from(value: WireObservationNode) -> Self {
         Self {
             identity: value.identity.into(),
@@ -635,8 +645,8 @@ pub struct WireObservationCoverage {
     pub limitations: Vec<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationCoverage> for WireObservationCoverage {
-    fn from(value: &domain_subagents::observation::ObservationCoverage) -> Self {
+impl From<&ObservationCoverage> for WireObservationCoverage {
+    fn from(value: &ObservationCoverage) -> Self {
         Self {
             complete: value.complete,
             modes: value.modes.clone(),
@@ -645,7 +655,7 @@ impl From<&domain_subagents::observation::ObservationCoverage> for WireObservati
     }
 }
 
-impl From<WireObservationCoverage> for domain_subagents::observation::ObservationCoverage {
+impl From<WireObservationCoverage> for ObservationCoverage {
     fn from(value: WireObservationCoverage) -> Self {
         Self {
             complete: value.complete,
@@ -662,8 +672,8 @@ pub struct WireObservationOmitted {
     pub history: u64,
 }
 
-impl From<&domain_subagents::observation::ObservationOmitted> for WireObservationOmitted {
-    fn from(value: &domain_subagents::observation::ObservationOmitted) -> Self {
+impl From<&ObservationOmitted> for WireObservationOmitted {
+    fn from(value: &ObservationOmitted) -> Self {
         Self {
             roots: value.roots,
             nodes: value.nodes,
@@ -672,7 +682,7 @@ impl From<&domain_subagents::observation::ObservationOmitted> for WireObservatio
     }
 }
 
-impl From<WireObservationOmitted> for domain_subagents::observation::ObservationOmitted {
+impl From<WireObservationOmitted> for ObservationOmitted {
     fn from(value: WireObservationOmitted) -> Self {
         Self {
             roots: value.roots,
@@ -698,8 +708,8 @@ pub struct WireObservationSnapshot {
     pub history_error: Option<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationSnapshot> for WireObservationSnapshot {
-    fn from(value: &domain_subagents::observation::ObservationSnapshot) -> Self {
+impl From<&ObservationSnapshot> for WireObservationSnapshot {
+    fn from(value: &ObservationSnapshot) -> Self {
         Self {
             kind: value.kind.clone(),
             inventory_mode: value.inventory_mode.clone(),
@@ -716,7 +726,7 @@ impl From<&domain_subagents::observation::ObservationSnapshot> for WireObservati
     }
 }
 
-impl From<WireObservationSnapshot> for domain_subagents::observation::ObservationSnapshot {
+impl From<WireObservationSnapshot> for ObservationSnapshot {
     fn from(value: WireObservationSnapshot) -> Self {
         Self {
             kind: value.kind,
@@ -746,7 +756,7 @@ pub enum WireObservationField {
 
 unit_enum_conversions!(
     WireObservationField,
-    domain_subagents::observation::ObservationField,
+    subagents::observation::ObservationField,
     [Available, Unattributed, Absent, Unsupported, Unavailable]
 );
 
@@ -757,8 +767,8 @@ pub struct WireObservationFields {
     pub output: WireObservationField,
 }
 
-impl From<&domain_subagents::observation::ObservationFields> for WireObservationFields {
-    fn from(value: &domain_subagents::observation::ObservationFields) -> Self {
+impl From<&ObservationFields> for WireObservationFields {
+    fn from(value: &ObservationFields) -> Self {
         Self {
             task: value.task.into(),
             transcript: value.transcript.into(),
@@ -767,7 +777,7 @@ impl From<&domain_subagents::observation::ObservationFields> for WireObservation
     }
 }
 
-impl From<WireObservationFields> for domain_subagents::observation::ObservationFields {
+impl From<WireObservationFields> for ObservationFields {
     fn from(value: WireObservationFields) -> Self {
         Self {
             task: value.task.into(),
@@ -783,8 +793,8 @@ pub struct WireObservationFieldErrors {
     pub output: Option<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationFieldErrors> for WireObservationFieldErrors {
-    fn from(value: &domain_subagents::observation::ObservationFieldErrors) -> Self {
+impl From<&ObservationFieldErrors> for WireObservationFieldErrors {
+    fn from(value: &ObservationFieldErrors) -> Self {
         Self {
             transcript: value.transcript.clone(),
             output: value.output.clone(),
@@ -792,7 +802,7 @@ impl From<&domain_subagents::observation::ObservationFieldErrors> for WireObserv
     }
 }
 
-impl From<WireObservationFieldErrors> for domain_subagents::observation::ObservationFieldErrors {
+impl From<WireObservationFieldErrors> for ObservationFieldErrors {
     fn from(value: WireObservationFieldErrors) -> Self {
         Self {
             transcript: value.transcript,
@@ -810,8 +820,8 @@ pub struct WireObservationTruncated {
     pub transcript: bool,
 }
 
-impl From<&domain_subagents::observation::ObservationTruncated> for WireObservationTruncated {
-    fn from(value: &domain_subagents::observation::ObservationTruncated) -> Self {
+impl From<&ObservationTruncated> for WireObservationTruncated {
+    fn from(value: &ObservationTruncated) -> Self {
         Self {
             task: value.task,
             messages: value.messages,
@@ -821,7 +831,7 @@ impl From<&domain_subagents::observation::ObservationTruncated> for WireObservat
     }
 }
 
-impl From<WireObservationTruncated> for domain_subagents::observation::ObservationTruncated {
+impl From<WireObservationTruncated> for ObservationTruncated {
     fn from(value: WireObservationTruncated) -> Self {
         Self {
             task: value.task,
@@ -841,7 +851,7 @@ pub enum WireObservationStreamPhase {
 
 unit_enum_conversions!(
     WireObservationStreamPhase,
-    domain_subagents::observation::ObservationStreamPhase,
+    subagents::observation::ObservationStreamPhase,
     [Streaming, Complete]
 );
 
@@ -853,17 +863,17 @@ pub enum WireInspectionMessageKind {
     ToolResult,
 }
 
-impl From<&domain_subagents::InspectionMessageKind> for WireInspectionMessageKind {
-    fn from(value: &domain_subagents::InspectionMessageKind) -> Self {
+impl From<&subagents::InspectionMessageKind> for WireInspectionMessageKind {
+    fn from(value: &subagents::InspectionMessageKind) -> Self {
         match value {
-            domain_subagents::InspectionMessageKind::Text => Self::Text,
-            domain_subagents::InspectionMessageKind::ToolCall => Self::ToolCall,
-            domain_subagents::InspectionMessageKind::ToolResult => Self::ToolResult,
+            subagents::InspectionMessageKind::Text => Self::Text,
+            subagents::InspectionMessageKind::ToolCall => Self::ToolCall,
+            subagents::InspectionMessageKind::ToolResult => Self::ToolResult,
         }
     }
 }
 
-impl From<WireInspectionMessageKind> for domain_subagents::InspectionMessageKind {
+impl From<WireInspectionMessageKind> for subagents::InspectionMessageKind {
     fn from(value: WireInspectionMessageKind) -> Self {
         match value {
             WireInspectionMessageKind::Text => Self::Text,
@@ -892,10 +902,8 @@ pub struct WireObservationStreamMessage {
     pub canonical_id: Option<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationStreamMessage>
-    for WireObservationStreamMessage
-{
-    fn from(value: &domain_subagents::observation::ObservationStreamMessage) -> Self {
+impl From<&ObservationStreamMessage> for WireObservationStreamMessage {
+    fn from(value: &ObservationStreamMessage) -> Self {
         Self {
             raw_message: value.raw_message.clone(),
             tool_event: value.tool_event.clone(),
@@ -915,9 +923,7 @@ impl From<&domain_subagents::observation::ObservationStreamMessage>
     }
 }
 
-impl From<WireObservationStreamMessage>
-    for domain_subagents::observation::ObservationStreamMessage
-{
+impl From<WireObservationStreamMessage> for ObservationStreamMessage {
     fn from(value: WireObservationStreamMessage) -> Self {
         Self {
             normalized: None,
@@ -949,8 +955,8 @@ pub struct WireObservationMetadata {
     pub context_window: Option<u64>,
 }
 
-impl From<&domain_subagents::observation::ObservationMetadata> for WireObservationMetadata {
-    fn from(value: &domain_subagents::observation::ObservationMetadata) -> Self {
+impl From<&ObservationMetadata> for WireObservationMetadata {
+    fn from(value: &ObservationMetadata) -> Self {
         Self {
             model: value.model.clone(),
             provider: value.provider.clone(),
@@ -961,7 +967,7 @@ impl From<&domain_subagents::observation::ObservationMetadata> for WireObservati
     }
 }
 
-impl From<WireObservationMetadata> for domain_subagents::observation::ObservationMetadata {
+impl From<WireObservationMetadata> for ObservationMetadata {
     fn from(value: WireObservationMetadata) -> Self {
         Self {
             model: value.model,
@@ -980,8 +986,8 @@ pub struct WireObservationContentLoss {
     pub unidentified: bool,
 }
 
-impl From<&domain_subagents::observation::ObservationContentLoss> for WireObservationContentLoss {
-    fn from(value: &domain_subagents::observation::ObservationContentLoss) -> Self {
+impl From<&ObservationContentLoss> for WireObservationContentLoss {
+    fn from(value: &ObservationContentLoss) -> Self {
         Self {
             canonical_ids: value.canonical_ids.clone(),
             unidentified: value.unidentified,
@@ -989,7 +995,7 @@ impl From<&domain_subagents::observation::ObservationContentLoss> for WireObserv
     }
 }
 
-impl From<WireObservationContentLoss> for domain_subagents::observation::ObservationContentLoss {
+impl From<WireObservationContentLoss> for ObservationContentLoss {
     fn from(value: WireObservationContentLoss) -> Self {
         let mut content_loss = Self::default();
         content_loss.canonical_ids = value.canonical_ids;
@@ -1012,8 +1018,8 @@ pub struct WireObservationStream {
     pub messages: Vec<WireObservationStreamMessage>,
 }
 
-impl From<&domain_subagents::observation::ObservationStream> for WireObservationStream {
-    fn from(value: &domain_subagents::observation::ObservationStream) -> Self {
+impl From<&ObservationStream> for WireObservationStream {
+    fn from(value: &ObservationStream) -> Self {
         Self {
             attempt: value.attempt.clone(),
             sequence: value.sequence,
@@ -1028,7 +1034,7 @@ impl From<&domain_subagents::observation::ObservationStream> for WireObservation
     }
 }
 
-impl From<WireObservationStream> for domain_subagents::observation::ObservationStream {
+impl From<WireObservationStream> for ObservationStream {
     fn from(value: WireObservationStream) -> Self {
         Self {
             attempt: value.attempt,
@@ -1059,8 +1065,8 @@ pub struct WireInspectionMessage {
     pub is_error: Option<bool>,
 }
 
-impl From<&domain_subagents::InspectionMessage> for WireInspectionMessage {
-    fn from(value: &domain_subagents::InspectionMessage) -> Self {
+impl From<&subagents::InspectionMessage> for WireInspectionMessage {
+    fn from(value: &subagents::InspectionMessage) -> Self {
         Self {
             raw_message: value.raw_message.clone(),
             tool_event: value.tool_event.clone(),
@@ -1076,7 +1082,7 @@ impl From<&domain_subagents::InspectionMessage> for WireInspectionMessage {
     }
 }
 
-impl From<WireInspectionMessage> for domain_subagents::InspectionMessage {
+impl From<WireInspectionMessage> for subagents::InspectionMessage {
     fn from(value: WireInspectionMessage) -> Self {
         Self {
             normalized: None,
@@ -1102,8 +1108,8 @@ pub struct WireInspectionTruncated {
     pub final_output: bool,
 }
 
-impl From<&domain_subagents::InspectionTruncated> for WireInspectionTruncated {
-    fn from(value: &domain_subagents::InspectionTruncated) -> Self {
+impl From<&subagents::InspectionTruncated> for WireInspectionTruncated {
+    fn from(value: &subagents::InspectionTruncated) -> Self {
         Self {
             task: value.task,
             messages: value.messages,
@@ -1112,7 +1118,7 @@ impl From<&domain_subagents::InspectionTruncated> for WireInspectionTruncated {
     }
 }
 
-impl From<WireInspectionTruncated> for domain_subagents::InspectionTruncated {
+impl From<WireInspectionTruncated> for subagents::InspectionTruncated {
     fn from(value: WireInspectionTruncated) -> Self {
         Self {
             task: value.task,
@@ -1135,7 +1141,7 @@ pub enum WireInspectionErrorCode {
 
 unit_enum_conversions!(
     WireInspectionErrorCode,
-    domain_subagents::InspectionErrorCode,
+    subagents::InspectionErrorCode,
     [
         InvalidRequest,
         NotFound,
@@ -1152,8 +1158,8 @@ pub struct WireInspectionError {
     pub message: String,
 }
 
-impl From<&domain_subagents::InspectionError> for WireInspectionError {
-    fn from(value: &domain_subagents::InspectionError) -> Self {
+impl From<&subagents::InspectionError> for WireInspectionError {
+    fn from(value: &subagents::InspectionError) -> Self {
         Self {
             code: value.code.into(),
             message: value.message.clone(),
@@ -1161,7 +1167,7 @@ impl From<&domain_subagents::InspectionError> for WireInspectionError {
     }
 }
 
-impl From<WireInspectionError> for domain_subagents::InspectionError {
+impl From<WireInspectionError> for subagents::InspectionError {
     fn from(value: WireInspectionError) -> Self {
         Self {
             code: value.code.into(),
@@ -1179,8 +1185,8 @@ pub struct WireChildHistoryTruncated {
     pub partial_records: u64,
 }
 
-impl From<&domain_subagents::ChildHistoryTruncated> for WireChildHistoryTruncated {
-    fn from(value: &domain_subagents::ChildHistoryTruncated) -> Self {
+impl From<&subagents::ChildHistoryTruncated> for WireChildHistoryTruncated {
+    fn from(value: &subagents::ChildHistoryTruncated) -> Self {
         Self {
             earlier: value.earlier,
             oversized_records: value.oversized_records,
@@ -1190,7 +1196,7 @@ impl From<&domain_subagents::ChildHistoryTruncated> for WireChildHistoryTruncate
     }
 }
 
-impl From<WireChildHistoryTruncated> for domain_subagents::ChildHistoryTruncated {
+impl From<WireChildHistoryTruncated> for subagents::ChildHistoryTruncated {
     fn from(value: WireChildHistoryTruncated) -> Self {
         Self {
             earlier: value.earlier,
@@ -1214,8 +1220,8 @@ pub struct WireChildSessionHistory {
     pub error: Option<String>,
 }
 
-impl From<&domain_subagents::ChildSessionHistory> for WireChildSessionHistory {
-    fn from(value: &domain_subagents::ChildSessionHistory) -> Self {
+impl From<&subagents::ChildSessionHistory> for WireChildSessionHistory {
+    fn from(value: &subagents::ChildSessionHistory) -> Self {
         Self {
             version: value.version,
             session_id: value.session_id.clone(),
@@ -1229,7 +1235,7 @@ impl From<&domain_subagents::ChildSessionHistory> for WireChildSessionHistory {
     }
 }
 
-impl From<WireChildSessionHistory> for domain_subagents::ChildSessionHistory {
+impl From<WireChildSessionHistory> for subagents::ChildSessionHistory {
     fn from(value: WireChildSessionHistory) -> Self {
         Self {
             locator: None,
@@ -1253,22 +1259,22 @@ pub enum WireInspectProducer {
     Plugin,
 }
 
-impl From<&domain_subagents::observation::InspectProducer> for WireInspectProducer {
-    fn from(value: &domain_subagents::observation::InspectProducer) -> Self {
+impl From<&InspectProducer> for WireInspectProducer {
+    fn from(value: &InspectProducer) -> Self {
         match value {
-            domain_subagents::observation::InspectProducer::Capture => Self::Capture,
-            domain_subagents::observation::InspectProducer::Plugin => Self::Plugin,
+            InspectProducer::Capture => Self::Capture,
+            InspectProducer::Plugin => Self::Plugin,
         }
     }
 }
 
-impl From<domain_subagents::observation::InspectProducer> for WireInspectProducer {
-    fn from(value: domain_subagents::observation::InspectProducer) -> Self {
+impl From<InspectProducer> for WireInspectProducer {
+    fn from(value: InspectProducer) -> Self {
         (&value).into()
     }
 }
 
-impl From<WireInspectProducer> for domain_subagents::observation::InspectProducer {
+impl From<WireInspectProducer> for InspectProducer {
     fn from(value: WireInspectProducer) -> Self {
         match value {
             WireInspectProducer::Capture => Self::Capture,
@@ -1303,8 +1309,8 @@ pub struct WireObservationInspectReply {
     pub error: Option<WireInspectionError>,
 }
 
-impl From<&domain_subagents::observation::ObservationInspectReply> for WireObservationInspectReply {
-    fn from(value: &domain_subagents::observation::ObservationInspectReply) -> Self {
+impl From<&ObservationInspectReply> for WireObservationInspectReply {
+    fn from(value: &ObservationInspectReply) -> Self {
         Self {
             stream: value.stream.as_ref().map(Into::into),
             history: value.history.as_ref().map(Into::into),
@@ -1331,7 +1337,7 @@ impl From<&domain_subagents::observation::ObservationInspectReply> for WireObser
     }
 }
 
-impl From<WireObservationInspectReply> for domain_subagents::observation::ObservationInspectReply {
+impl From<WireObservationInspectReply> for ObservationInspectReply {
     fn from(value: WireObservationInspectReply) -> Self {
         Self {
             stream: value.stream.map(Into::into),
@@ -1366,8 +1372,8 @@ pub struct WireObservationInspection {
     pub source: String,
 }
 
-impl From<&domain_subagents::observation::ObservationInspection> for WireObservationInspection {
-    fn from(value: &domain_subagents::observation::ObservationInspection) -> Self {
+impl From<&ObservationInspection> for WireObservationInspection {
+    fn from(value: &ObservationInspection) -> Self {
         Self {
             history: value.history.as_ref().map(Into::into),
             reply: (&value.reply).into(),
@@ -1376,7 +1382,7 @@ impl From<&domain_subagents::observation::ObservationInspection> for WireObserva
     }
 }
 
-impl From<WireObservationInspection> for domain_subagents::observation::ObservationInspection {
+impl From<WireObservationInspection> for ObservationInspection {
     fn from(value: WireObservationInspection) -> Self {
         Self {
             history: value.history.map(Into::into),
@@ -1394,10 +1400,8 @@ pub struct WireObservationInspectRequest {
     pub limit: usize,
 }
 
-impl From<&domain_subagents::observation::ObservationInspectRequest>
-    for WireObservationInspectRequest
-{
-    fn from(value: &domain_subagents::observation::ObservationInspectRequest) -> Self {
+impl From<&ObservationInspectRequest> for WireObservationInspectRequest {
+    fn from(value: &ObservationInspectRequest) -> Self {
         Self {
             request_id: value.request_id.clone(),
             target: (&value.target).into(),
@@ -1406,9 +1410,7 @@ impl From<&domain_subagents::observation::ObservationInspectRequest>
     }
 }
 
-impl From<WireObservationInspectRequest>
-    for domain_subagents::observation::ObservationInspectRequest
-{
+impl From<WireObservationInspectRequest> for ObservationInspectRequest {
     fn from(value: WireObservationInspectRequest) -> Self {
         Self {
             request_id: value.request_id,
@@ -1427,8 +1429,8 @@ pub struct WireObservationSteerRequest {
     pub receipt_only: bool,
 }
 
-impl From<&domain_subagents::observation::ObservationSteerRequest> for WireObservationSteerRequest {
-    fn from(value: &domain_subagents::observation::ObservationSteerRequest) -> Self {
+impl From<&ObservationSteerRequest> for WireObservationSteerRequest {
+    fn from(value: &ObservationSteerRequest) -> Self {
         Self {
             request_id: value.request_id.clone(),
             target: (&value.target).into(),
@@ -1438,7 +1440,7 @@ impl From<&domain_subagents::observation::ObservationSteerRequest> for WireObser
     }
 }
 
-impl From<WireObservationSteerRequest> for domain_subagents::observation::ObservationSteerRequest {
+impl From<WireObservationSteerRequest> for ObservationSteerRequest {
     fn from(value: WireObservationSteerRequest) -> Self {
         Self {
             request_id: value.request_id,
@@ -1460,7 +1462,7 @@ pub enum WireControlDeliveryState {
 
 unit_enum_conversions!(
     WireControlDeliveryState,
-    domain_subagents::observation::ControlDeliveryState,
+    subagents::observation::ControlDeliveryState,
     [Queued, Delivered, Refused, Unknown]
 );
 
@@ -1475,10 +1477,8 @@ pub struct WireObservationControlReceipt {
     pub reason: Option<String>,
 }
 
-impl From<&domain_subagents::observation::ObservationControlReceipt>
-    for WireObservationControlReceipt
-{
-    fn from(value: &domain_subagents::observation::ObservationControlReceipt) -> Self {
+impl From<&ObservationControlReceipt> for WireObservationControlReceipt {
+    fn from(value: &ObservationControlReceipt) -> Self {
         Self {
             kind: value.kind.clone(),
             version: value.version,
@@ -1490,9 +1490,7 @@ impl From<&domain_subagents::observation::ObservationControlReceipt>
     }
 }
 
-impl From<WireObservationControlReceipt>
-    for domain_subagents::observation::ObservationControlReceipt
-{
+impl From<WireObservationControlReceipt> for ObservationControlReceipt {
     fn from(value: WireObservationControlReceipt) -> Self {
         Self {
             kind: value.kind,
@@ -1515,8 +1513,8 @@ pub struct WireObservationSavedDetail {
     pub source: String,
 }
 
-impl From<&domain_subagents::observation::ObservationSavedDetail> for WireObservationSavedDetail {
-    fn from(value: &domain_subagents::observation::ObservationSavedDetail) -> Self {
+impl From<&ObservationSavedDetail> for WireObservationSavedDetail {
+    fn from(value: &ObservationSavedDetail) -> Self {
         Self {
             identity: (&value.identity).into(),
             task: value.task.clone(),
@@ -1528,7 +1526,7 @@ impl From<&domain_subagents::observation::ObservationSavedDetail> for WireObserv
     }
 }
 
-impl From<WireObservationSavedDetail> for domain_subagents::observation::ObservationSavedDetail {
+impl From<WireObservationSavedDetail> for ObservationSavedDetail {
     fn from(value: WireObservationSavedDetail) -> Self {
         Self {
             identity: value.identity.into(),
@@ -1551,8 +1549,8 @@ pub struct WireRetainedObservation {
     pub history_error: Option<String>,
 }
 
-impl From<&domain_subagents::observation::RetainedObservation> for WireRetainedObservation {
-    fn from(value: &domain_subagents::observation::RetainedObservation) -> Self {
+impl From<&RetainedObservation> for WireRetainedObservation {
+    fn from(value: &RetainedObservation) -> Self {
         Self {
             snapshot: value.snapshot.as_ref().map(Into::into),
             inspections: value.inspections.iter().map(Into::into).collect(),
@@ -1564,7 +1562,7 @@ impl From<&domain_subagents::observation::RetainedObservation> for WireRetainedO
     }
 }
 
-impl From<&WireSessionLiveness> for domain_subagents::SessionLiveness {
+impl From<&WireSessionLiveness> for subagents::SessionLiveness {
     fn from(value: &WireSessionLiveness) -> Self {
         Self {
             active: value.active,
@@ -1573,13 +1571,13 @@ impl From<&WireSessionLiveness> for domain_subagents::SessionLiveness {
     }
 }
 
-impl From<&WireRetainedObservation> for domain_subagents::observation::RetainedObservation {
+impl From<&WireRetainedObservation> for RetainedObservation {
     fn from(value: &WireRetainedObservation) -> Self {
         value.clone().into()
     }
 }
 
-impl From<WireRetainedObservation> for domain_subagents::observation::RetainedObservation {
+impl From<WireRetainedObservation> for RetainedObservation {
     fn from(value: WireRetainedObservation) -> Self {
         let mut observation = Self::default();
         observation.snapshot = value.snapshot.map(Into::into);
@@ -1598,19 +1596,19 @@ mod tests {
 
     #[test]
     fn subagent_snapshot_roundtrips_owned_values() {
-        let snapshot = domain_subagents::SubagentSnapshot {
+        let snapshot = subagents::SubagentSnapshot {
             kind: "subagents".into(),
             observation_companion: None,
             version: 3,
             generated_at: 12.5,
-            caps: domain_subagents::SubagentCaps {
+            caps: subagents::SubagentCaps {
                 max_runs: 4,
                 max_children_per_node: 4,
                 max_depth: 2,
                 max_string_length: 1_024,
                 max_serialized_bytes: 8_192,
             },
-            omitted: domain_subagents::SubagentOmitted {
+            omitted: subagents::SubagentOmitted {
                 runs: 0,
                 children: 0,
                 byte_limit_exceeded: false,
@@ -1621,7 +1619,7 @@ mod tests {
         let json = serde_json::to_value(&wire).unwrap();
         assert_eq!(json["generatedAt"], 12.5);
         assert_eq!(json["caps"]["maxDepth"], 2);
-        let restored: domain_subagents::SubagentSnapshot = wire.into();
+        let restored: subagents::SubagentSnapshot = wire.into();
         assert_eq!(restored.version, 3);
     }
 

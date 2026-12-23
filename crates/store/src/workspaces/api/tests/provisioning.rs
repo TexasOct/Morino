@@ -1,14 +1,20 @@
 //! Registry-only first-Send reservation regressions, not executor tests.
-mod dispatch;
-mod native_ack;
+use std::path::Path;
+
 use octarium_api::{
-    ErrorCode,
+    BackendError, ErrorCode,
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceNameProvenance};
+use octarium_domain::workspace::{
+    ProjectId, TerminalAgentKind, WorkspaceDefinition, WorkspaceNameProvenance,
+};
+use serde_json::Value;
 
-use super::*;
-use crate::persistence::{BackendStateV3, decode_backend_state};
+use super::{super::REGISTRY_WRITE_FAULT, *};
+mod dispatch;
+mod native_ack;
+
+use crate::persistence::decode_backend_state;
 
 struct Policy;
 impl WorkspaceReservationPreflight for Policy {
@@ -17,7 +23,7 @@ impl WorkspaceReservationPreflight for Policy {
         agent: &str,
         settings: &WorkspaceDraftSettings,
         payload: &WorkspaceDraftPayload,
-    ) -> Result<(), octarium_api::BackendError> {
+    ) -> Result<(), BackendError> {
         if agent != "pi"
             || settings.thinking.as_deref().is_some_and(|s| s != "low")
             || settings.model.is_some()
@@ -26,7 +32,7 @@ impl WorkspaceReservationPreflight for Policy {
                 .iter()
                 .any(|a| matches!(a, WorkspaceDraftAttachment::Image { .. }))
         {
-            return Err(octarium_api::BackendError::new(
+            return Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "unsupported cached agent/settings/payload",
             ));
@@ -82,7 +88,6 @@ fn setup(
 #[test]
 fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomically() {
     let (_dir, adapter, paths, project) = setup("reservation-identities");
-    let path = paths.backend_state_path("reservation-identities");
     let mut retained = Vec::new();
     for (index, session) in [
         "s".repeat(128),
@@ -108,11 +113,11 @@ fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomical
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             panic!("invalid identity must be refused before host preflight")
         }
     }
-    let before = fs::read(&path).unwrap();
+    let before = shard_bytes(&paths, "reservation-identities");
     for session in [
         String::new(),
         "s".repeat(513),
@@ -128,7 +133,7 @@ fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomical
                 .code,
             ErrorCode::InvalidInput
         );
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, "reservation-identities"), before);
     }
     for agent in [
         "a".repeat(129),
@@ -145,7 +150,7 @@ fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomical
                 .code,
             ErrorCode::InvalidInput
         );
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, "reservation-identities"), before);
     }
     drop(adapter);
     let reopened =
@@ -164,14 +169,13 @@ fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomical
 #[test]
 fn reservation_atomically_retains_original_destination_epoch_settings_and_restart() {
     let (_dir, adapter, paths, project) = setup("reservation");
-    let path = paths.backend_state_path("reservation");
-    let before = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+    let before = read_state(&paths, "reservation");
     let mut original = request(project, 1);
     original.intent.target.settings.thinking = Some("low".into());
     let record = adapter
         .reserve_workspace_original(original.clone(), &Policy)
         .unwrap();
-    let state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+    let state = read_state(&paths, "reservation");
     assert_eq!(state.revision, before.revision + 1);
     assert_eq!(state.provisioning, vec![record.clone()]);
     assert_eq!(record.original, original);
@@ -193,7 +197,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
     assert!(!state.workspace_naming[&original.workspace].auto_name_settled);
     assert_eq!(state.project_agents, before.project_agents);
     assert_eq!(state.session_bindings, before.session_bindings);
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "reservation");
     struct Unavailable;
     impl WorkspaceReservationPreflight for Unavailable {
         fn validate_session(
@@ -201,7 +205,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             panic!("duplicate must be an original read, not a fresh preflight");
         }
     }
@@ -213,7 +217,8 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
     );
     drop(adapter);
     let reopened =
-        WorkspaceRegistryAdapter::open_published(paths, "reservation", backend_id()).unwrap();
+        WorkspaceRegistryAdapter::open_published(paths.clone(), "reservation", backend_id())
+            .unwrap();
     assert_eq!(
         reopened
             .workspace_reservation(&original.client, &original.intent.operation)
@@ -226,7 +231,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
             .unwrap(),
         record
     );
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "reservation"), bytes);
     for changed in 0..7 {
         let mut conflict = original.clone();
         match changed {
@@ -241,7 +246,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
             4 => conflict.session = SessionId::new("different"),
             5 => {
                 conflict.intent.target.project =
-                    ProjectId::from_persisted_path(std::path::Path::new("/elsewhere")).unwrap()
+                    ProjectId::from_persisted_path(Path::new("/elsewhere")).unwrap()
             }
             _ => conflict.intent.payload.attachments.reverse(),
         }
@@ -254,7 +259,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
                 .reserve_workspace_original(conflict, &Policy)
                 .is_err()
         );
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(shard_bytes(&paths, "reservation"), bytes);
     }
 }
 
@@ -270,7 +275,7 @@ fn preflight_rejection_after_concurrent_commit_returns_only_the_exact_original()
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             let adapter = self.adapter;
             let competing = self.competing.clone();
             std::thread::scope(|scope| {
@@ -280,7 +285,7 @@ fn preflight_rejection_after_concurrent_commit_returns_only_the_exact_original()
                     .unwrap()
                     .unwrap();
             });
-            Err(octarium_api::BackendError::new(
+            Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "policy unavailable after another observer committed",
             ))
@@ -310,10 +315,7 @@ fn preflight_rejection_after_concurrent_commit_returns_only_the_exact_original()
         } else {
             assert_eq!(result.unwrap(), record);
         }
-        let state = decode_backend_state(
-            &fs::read(paths.backend_state_path("concurrent-duplicate")).unwrap(),
-        )
-        .unwrap();
+        let state = read_state(&paths, "concurrent-duplicate");
         assert_eq!(state.provisioning, vec![record.clone()]);
         assert_eq!(state.revision, record.revision);
         assert_eq!(state.workspaces.len(), 2);
@@ -332,7 +334,7 @@ fn preflight_reentrant_snapshot_and_rejection_never_publish_or_write() {
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             // The reservation must not hold registry locks here: this call
             // previously reported `WouldBlock` instead of reading a snapshot.
             assert!(self.adapter.try_snapshot().is_ok());
@@ -343,15 +345,14 @@ fn preflight_reentrant_snapshot_and_rejection_never_publish_or_write() {
                     .iter()
                     .any(|workspace| workspace.project_id == self.project)
             );
-            Err(octarium_api::BackendError::new(
+            Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "policy refused after reading authority",
             ))
         }
     }
     let (_dir, adapter, paths, project) = setup("reentrant");
-    let path = paths.backend_state_path("reentrant");
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "reentrant");
     let workspaces = adapter.snapshot().workspaces.len();
     let refused = adapter
         .reserve_workspace_original(
@@ -363,7 +364,7 @@ fn preflight_reentrant_snapshot_and_rejection_never_publish_or_write() {
         )
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unsupported);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "reentrant"), bytes);
     assert_eq!(adapter.snapshot().workspaces.len(), workspaces);
 }
 
@@ -381,10 +382,10 @@ fn preflight_authority_mutation_is_revalidated_before_commit() {
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             assert!(self.adapter.try_snapshot().is_ok());
             self.adapter
-                .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
+                .register_workspace(WorkspaceDefinition {
                     id: self.workspace.clone(),
                     project_id: self.project.clone(),
                     checkout: None,
@@ -415,8 +416,7 @@ fn preflight_authority_mutation_is_revalidated_before_commit() {
             .unwrap(),
         None
     );
-    let state =
-        decode_backend_state(&fs::read(paths.backend_state_path("revalidate")).unwrap()).unwrap();
+    let state = read_state(&paths, "revalidate");
     assert!(state.provisioning.is_empty());
     assert_eq!(
         state.workspaces[&original.workspace].name,
@@ -427,8 +427,7 @@ fn preflight_authority_mutation_is_revalidated_before_commit() {
 #[test]
 fn preflight_refusals_missing_foreign_project_and_terminal_have_no_effects() {
     let (_dir, adapter, paths, project) = setup("preflight");
-    let path = paths.backend_state_path("preflight");
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "preflight");
     for case in 0..7 {
         let mut original = request(project.clone(), case);
         match case {
@@ -439,13 +438,13 @@ fn preflight_refusals_missing_foreign_project_and_terminal_have_no_effects() {
             }
             1 => {
                 original.intent.target.agent = WorkspaceDraftAgent::Terminal {
-                    product: octarium_domain::workspace::TerminalAgentKind::ClaudeCode,
+                    product: TerminalAgentKind::ClaudeCode,
                 }
             }
             2 => original.intent.target.settings.thinking = Some("invalid".into()),
             3 => {
                 original.intent.target.project =
-                    ProjectId::from_persisted_path(std::path::Path::new("/missing")).unwrap()
+                    ProjectId::from_persisted_path(Path::new("/missing")).unwrap()
             }
             4 => original.intent.target.backend = BackendId::parse("foreign").unwrap(),
             5 => original.intent.payload.text = "x".repeat(4 * 1024 * 1024 + 1),
@@ -464,7 +463,7 @@ fn preflight_refusals_missing_foreign_project_and_terminal_have_no_effects() {
                 .reserve_workspace_original(original, &Policy)
                 .is_err()
         );
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(shard_bytes(&paths, "preflight"), bytes);
     }
 }
 
@@ -473,9 +472,8 @@ fn uncertain_write_before_and_after_publication_never_changes_proposed_identity(
     for fault in [1, 2] {
         let (_dir, adapter, paths, project) = setup("uncertain");
         let original = request(project, 1);
-        let path = paths.backend_state_path("uncertain");
-        let before = fs::read(&path).unwrap();
-        super::super::REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
+        let before = shard_bytes(&paths, "uncertain");
+        REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
         assert!(
             adapter
                 .reserve_workspace_original(original.clone(), &Policy)
@@ -486,7 +484,7 @@ fn uncertain_write_before_and_after_publication_never_changes_proposed_identity(
             .unwrap();
         assert_eq!(observed.is_some(), fault == 2);
         if fault == 1 {
-            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(shard_bytes(&paths, "uncertain"), before);
         }
         drop(adapter);
         let adapter =
@@ -523,13 +521,12 @@ fn capacity_never_evicts_originals_and_exact_duplicate_is_read_only() {
         retained.push(original);
     }
     assert_eq!(adapter.snapshot().workspaces.len(), MAX_LIVE_WORKSPACES);
-    let path = paths.backend_state_path("capacity");
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "capacity");
     let refused = adapter
         .reserve_workspace_original(request(project.clone(), MAX_LIVE_WORKSPACES), &Policy)
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unsupported);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "capacity"), bytes);
 
     for original in &retained[1..] {
         adapter.remove_workspace(&original.workspace).unwrap();
@@ -542,14 +539,14 @@ fn capacity_never_evicts_originals_and_exact_duplicate_is_read_only() {
             .unwrap();
         adapter.remove_workspace(&original.workspace).unwrap();
     }
-    let state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+    let state = read_state(&paths, "capacity");
     assert_eq!(state.provisioning.len(), MAX_WORKSPACE_RESERVATIONS);
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "capacity");
     let refused = adapter
         .reserve_workspace_original(request(project, MAX_WORKSPACE_RESERVATIONS), &Policy)
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Oversized);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "capacity"), bytes);
     let first = retained[0].clone();
     assert_eq!(
         adapter
@@ -558,7 +555,7 @@ fn capacity_never_evicts_originals_and_exact_duplicate_is_read_only() {
             .original,
         first
     );
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "capacity"), bytes);
 }
 
 #[test]
@@ -573,7 +570,7 @@ fn whole_serialized_budget_refuses_atomically_and_large_payload_reopens() {
     adapter
         .reserve_workspace_original(first.clone(), &Policy)
         .unwrap();
-    let path = paths.backend_state_path("budget");
+    let path = paths.backend_bindings_path("budget");
     let bytes = fs::read(&path).unwrap();
     assert!(bytes.len() > crate::persistence::MAX_METADATA_BYTES);
     assert!(bytes.len() < MAX_BACKEND_REGISTRY_BYTES);
@@ -597,48 +594,6 @@ fn whole_serialized_budget_refuses_atomically_and_large_payload_reopens() {
 }
 
 #[test]
-fn strict_v2_upgrade_is_read_only_preserves_fences_and_next_write_is_current_version() {
-    let (_dir, adapter, paths, project) = setup("v2-upgrade");
-    let original = request(project, 1);
-    let path = paths.backend_state_path("v2-upgrade");
-    let state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
-    let mut old = serde_json::to_value(&state).unwrap();
-    old["version"] = 2.into();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    old.as_object_mut().unwrap().remove("provisioning");
-    old.as_object_mut().unwrap().remove("provisioningDispatch");
-    let bytes = serde_json::to_vec(&old).unwrap();
-    fs::write(&path, &bytes).unwrap();
-    drop(adapter);
-    let adapter =
-        WorkspaceRegistryAdapter::open_published(paths.clone(), "v2-upgrade", backend_id())
-            .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(decode_backend_state(&bytes).unwrap(), state);
-    adapter
-        .reserve_workspace_original(original, &Policy)
-        .unwrap();
-    let current: BackendStateV3 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current.version, crate::persistence::BACKEND_STATE_VERSION);
-    assert_eq!(current.revision, state.revision + 1);
-    assert_eq!(current.session_bindings, state.session_bindings);
-    for (id, naming) in &state.workspace_naming {
-        assert_eq!(&current.workspace_naming[id], naming);
-    }
-    let mut malformed = serde_json::to_value(&current).unwrap();
-    malformed.as_object_mut().unwrap().remove("provisioning");
-    assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
-    malformed = serde_json::to_value(&current).unwrap();
-    malformed["version"] = (crate::persistence::BACKEND_STATE_VERSION + 1).into();
-    assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
-    malformed = old;
-    malformed["provisioning"] = serde_json::json!([]);
-    assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
-}
-
-#[test]
 fn corrupt_original_is_not_repaired_and_foreign_client_cannot_claim_it() {
     let (_dir, adapter, paths, project) = setup("corrupt-original");
     let original = request(project, 1);
@@ -659,9 +614,8 @@ fn corrupt_original_is_not_repaired_and_foreign_client_cannot_claim_it() {
             .reserve_workspace_original(conflict, &Policy)
             .is_err()
     );
-    let path = paths.backend_state_path("corrupt-original");
-    let state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
-    let mut corrupt = serde_json::to_value(&state).unwrap();
+    let path = paths.backend_bindings_path("corrupt-original");
+    let mut corrupt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     corrupt["provisioning"][0]["membership_epoch"] = (record.membership_epoch + 1).into();
     let damaged = serde_json::to_vec(&corrupt).unwrap();
     fs::write(&path, &damaged).unwrap();
@@ -684,8 +638,7 @@ fn removed_destination_keeps_historical_original_but_never_reallocates_it() {
         .reserve_workspace_original(original.clone(), &Policy)
         .unwrap();
     adapter.remove_workspace(&original.workspace).unwrap();
-    let path = paths.backend_state_path("historical");
-    let bytes = fs::read(&path).unwrap();
+    let bytes = shard_bytes(&paths, "historical");
     assert_eq!(
         adapter
             .reserve_workspace_original(original.clone(), &Policy)
@@ -699,7 +652,7 @@ fn removed_destination_keeps_historical_original_but_never_reallocates_it() {
             .iter()
             .any(|w| w.id == original.workspace)
     );
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "historical"), bytes);
 }
 
 #[test]
@@ -729,8 +682,7 @@ fn racing_checkout_allocators_cannot_replace_the_first_durable_destination() {
         })
         .unwrap();
     assert!(!created);
-    let state = decode_backend_state(&fs::read(paths.backend_state_path("checkout-race")).unwrap())
-        .unwrap();
+    let state = read_state(&paths, "checkout-race");
     assert_eq!(state.provisioning, vec![observed]);
     assert_eq!(
         state.workspaces[&original.workspace].checkout.as_ref(),

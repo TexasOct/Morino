@@ -4,15 +4,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::nsh::native::NativeView;
 use cef::*;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::NSRect;
 use octarium_domain::workspace::BrowserUrl;
+pub(in crate::nsh) use octarium_ui_browser::view::CHROMIUM_COMPONENT;
 use serde_json::{Value, json};
 
-pub(in crate::nsh) use octarium_ui_browser::view::CHROMIUM_COMPONENT as COMPONENT;
+use crate::nsh::native::NativeView;
 
 type Events = Arc<Mutex<Vec<(&'static str, Value)>>>;
 type Emit = Box<dyn Fn(&str, Value)>;
@@ -239,9 +239,12 @@ wrap_display_handler! {
             }
         }
         fn on_address_change(
-            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
+            &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
         ) {
-            if frame.is_some_and(|frame| frame.is_main() != 0)
+            // Full navigations commit on successful load. Same-document changes
+            // (e.g. pushState) can arrive without a load-end event.
+            if browser.is_some_and(|browser| browser.is_loading() == 0)
+                && frame.is_some_and(|frame| frame.is_main() != 0)
                 && let Some(url) = url
             {
                 let url = CefStringUtf8::from(url).to_string();

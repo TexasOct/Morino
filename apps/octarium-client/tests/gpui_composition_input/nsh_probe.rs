@@ -2,13 +2,16 @@
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    ffi::OsStr,
     rc::Rc,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
+use nsh_base::{MenuEvent, SwipeDirection};
 use nsh_core::{element::input, prelude::*};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_app_kit::{
@@ -17,8 +20,14 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_client::nsh::native::NativeView;
+use octarium_ui_kit::{
+    self as ui_kit,
+    occlusion::{Occlusion, Popup},
+    style::ColorRole,
+};
+use serde_json::Value;
 
-use super::native::FocusGate;
+use super::native::{FocusGate, Host};
 
 static ACTIONS: AtomicUsize = AtomicUsize::new(0);
 static CONFIRMS: AtomicUsize = AtomicUsize::new(0);
@@ -51,7 +60,7 @@ fn measured(name: &'static str, element: ElementRef) {
                     ],
                 );
             }
-            timer(std::time::Duration::from_millis(16)).await;
+            timer(Duration::from_millis(16)).await;
         }
     });
 }
@@ -80,9 +89,10 @@ fn assert_drawable_counts() {
             .and_then(|view| view.layer())
             .and_then(|layer| layer.downcast::<objc2_quartz_core::CAMetalLayer>().ok())
             .expect("GPUI base Metal layer");
-        let overlay = super::native::overlay::layer(&attachment).expect("GPUI overlay Metal layer");
+        let overlay =
+            super::native::overlay::overlay_layer(&attachment).expect("GPUI overlay Metal layer");
         let enabled = std::env::var_os("MORINO_GPUI_OVERLAY_DOUBLE_BUFFER").as_deref()
-            == Some(std::ffi::OsStr::new("1"));
+            == Some(OsStr::new("1"));
         assert_eq!(base.maximumDrawableCount(), 3);
         assert_eq!(overlay.maximumDrawableCount(), if enabled { 2 } else { 3 });
     });
@@ -122,8 +132,8 @@ impl NativeView for Input {
     fn view(&self) -> Retained<NSView> {
         self.0.clone()
     }
-    fn set_prop(&mut self, _: &str, _: Option<&serde_json::Value>) {}
-    fn command(&mut self, name: &str, _: &serde_json::Value) {
+    fn set_prop(&mut self, _: &str, _: Option<&Value>) {}
+    fn command(&mut self, name: &str, _: &Value) {
         if name == "restoreFocus"
             && let Some(window) = self.1.window()
         {
@@ -143,12 +153,12 @@ impl nsh_core::element::Component for Fixture {
 }
 
 fn fixture(focus_gate: FocusGate) -> impl IntoElement {
-    octarium_ui_kit::occlusion::Occlusion::install();
-    super::presentation::install(focus_gate);
+    Occlusion::install();
+    super::presentation::install_presentation(focus_gate);
     let owner = Owner::current();
     let viewport = element_ref();
     measured("slot", viewport);
-    let slot = octarium_ui_kit::native::present(
+    let slot = ui_kit::native::present(
         native("probe"),
         view().relative().w(px(400.)).h(px(200.)),
         |native| native.w(px(400.)).h(px(200.)),
@@ -176,12 +186,12 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
             let next = FOCUS_SECOND.load(Ordering::SeqCst);
             if next != seen {
                 seen = next;
-                second_input.command("restoreFocus", serde_json::Value::Null);
+                second_input.command("restoreFocus", Value::Null);
             }
-            timer(std::time::Duration::from_millis(16)).await;
+            timer(Duration::from_millis(16)).await;
         }
     });
-    let popup = octarium_ui_kit::occlusion::Popup::new();
+    let popup = Popup::new();
     view()
         .w_full()
         .h_full()
@@ -190,8 +200,8 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
             popup
                 .menu()
                 .open(move || Some(open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(next, _) = event {
                         popup.open_change(*next);
                         open.set(*next);
                     }
@@ -248,7 +258,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
                 .h(px(200.))
                 .child(slot),
         )
-        .child(octarium_ui_kit::native::present(
+        .child(ui_kit::native::present(
             native("second-probe").element_ref(&second_input),
             view()
                 .absolute()
@@ -263,13 +273,13 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         // below the menu popup so the menu probes keep their own clicks.
         .child(
             view()
-                .element_ref(&octarium_ui_kit::occlusion::region(|| true))
+                .element_ref(&ui_kit::occlusion::region(|| true))
                 .absolute()
                 .left(px(20.))
                 .top(px(140.))
                 .child(
                     nsh_base::toast()
-                        .swipe_direction(|| Some(nsh_base::SwipeDirection::Right))
+                        .swipe_direction(|| Some(SwipeDirection::Right))
                         .on_dismiss_request(move || {
                             DISMISSES.fetch_add(1, Ordering::SeqCst);
                         })
@@ -281,8 +291,8 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         .child(when(
             move || dialog.get(),
             move || {
-                octarium_ui_kit::occlusion::modal();
-                let confirm = octarium_ui_kit::occlusion::region(|| true);
+                ui_kit::occlusion::modal();
+                let confirm = ui_kit::occlusion::region(|| true);
                 measured("confirm", confirm);
                 nsh_base::dialog()
                     .label("Test Dialog")
@@ -322,9 +332,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
                         confirm_label: Rc::new(|| "Save".to_owned()),
                         dismiss_label: Rc::new(|| "Cancel".to_owned()),
                         check_label: Rc::new(String::new),
-                        status: Rc::new(|| {
-                            (String::new(), octarium_ui_kit::style::ColorRole::Text)
-                        }),
+                        status: Rc::new(|| (String::new(), ColorRole::Text)),
                         editable: enabled,
                         confirmable: enabled,
                         cancellable: enabled,
@@ -506,22 +514,22 @@ fn appkit_drag(win: &NSWindow, from: [f32; 2], delta: [f32; 2]) {
         0.0,
     );
 }
-async fn settle(any: &g::AnyWindowHandle, cx: &mut g::AsyncApp, millis: u64) {
+async fn settle(any: &gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, millis: u64) {
     for _ in 0..(millis / 25).max(1) {
         any.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(25))
+            .timer(Duration::from_millis(25))
             .await;
     }
 }
-use nsh_platform_gpui::gpui as g;
+use nsh_platform_gpui::gpui;
 pub fn run() {
-    use g::AppContext;
+    use gpui::AppContext;
     use nsh_platform_gpui::{AppOptions, AppView, Components};
     gpui_platform::application().run(|cx| {
-        cx.set_activation_policy(g::ActivationPolicy::Regular);
+        cx.set_activation_policy(gpui::ActivationPolicy::Regular);
         cx.activate(true);
-        let focus_gate = super::native::FocusGate::default();
+        let focus_gate = FocusGate::default();
         let components = Components::default();
         for (name, second) in [("probe", false), ("second-probe", true)] {
             let gate = focus_gate.clone();
@@ -539,18 +547,18 @@ pub fn run() {
                     EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor.clone()));
                     INPUTS.with_borrow_mut(|inputs| inputs.push(slot.clone()));
                 }
-                Box::new(super::native::Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
+                Box::new(Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
             }));
         }
-        let opened = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
+        let opened = cx.open_window(gpui::WindowOptions { show: true, focus: true, window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(500.), gpui::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
             let v = AppView::new(AppOptions { components, ..Default::default() }, w, cx);
             v.load(nsh_platform_gpui::App::Rust(nsh_platform_gpui::Root::new::<Fixture>(move || focus_gate.clone()))); v
         }));
         let h = cx.foreground_executor().block_on(opened).unwrap();
-        let any: g::AnyWindowHandle = h.into();
+        let any: gpui::AnyWindowHandle = h.into();
         cx.spawn(async move |cx| {
             for _ in 0..80 {
-                cx.background_executor().timer(std::time::Duration::from_millis(25)).await;
+                cx.background_executor().timer(Duration::from_millis(25)).await;
                 any.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
                 if native_ready() && positions().lock().unwrap().contains_key("trigger") { break; }
             }

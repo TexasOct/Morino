@@ -1,4 +1,7 @@
 //! Typed create routing; editor save/recreate authority cannot enter this path.
+use std::path::Path;
+
+use octarium_api::WorkspaceKey;
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -14,7 +17,11 @@ use crate::{
     ipc::outcome::{completed, failed},
 };
 
-pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+pub(crate) fn answer_create(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
     let payload: WireFileCreateRequest = match serde_json::from_value(request.arguments.clone()) {
         Ok(payload) => payload,
         Err(error) => {
@@ -37,7 +44,7 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
 fn validate_scope(
     state: &DaemonState,
     scope: &WireFileCreateScope,
-) -> Result<octarium_api::WorkspaceKey, WireBackendError> {
+) -> Result<WorkspaceKey, WireBackendError> {
     let (service, workspace) = scope.to_api()?;
     let current = state.bootstrap().service.to_api()?;
     if service.backend != current.backend {
@@ -65,11 +72,8 @@ fn run(
             parent_relative,
         } => {
             let workspace = validate_scope(state, &scope)?;
-            let capture = state.capture_file_create(
-                origin,
-                &workspace,
-                std::path::Path::new(&parent_relative),
-            )?;
+            let capture =
+                state.capture_file_create(origin, &workspace, Path::new(&parent_relative))?;
             Ok(WireFileCreateValue::Captured {
                 scope,
                 grant: capture.grant,

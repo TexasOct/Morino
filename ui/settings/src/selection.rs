@@ -8,11 +8,12 @@ use octarium_domain::settings::{
     fonts::FontTarget,
     locale::LocalePreference,
     material::MaterialIntensity,
+    shortcuts::ShortcutPatch,
     syntax::SyntaxThemePatch,
 };
 
 use crate::{
-    SettingsIntent, SettingsState,
+    SettingsIntent, SettingsPreferences, SettingsState,
     preferences::{Category, Preferences, Update},
 };
 
@@ -50,7 +51,7 @@ pub struct Selection {
     locale: Custody,
     fonts: Custody,
     shortcuts: Custody,
-    shortcut_patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+    shortcut_patch: ShortcutPatch,
     materials: Custody,
     syntax_light: Custody,
     syntax_dark: Custody,
@@ -159,11 +160,7 @@ impl Selection {
         self.submit(SettingsIntent::SyntaxTheme { dark, id }, worker);
     }
 
-    pub fn select_shortcuts(
-        &mut self,
-        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
-        worker: Option<&Preferences>,
-    ) {
+    pub fn select_shortcuts(&mut self, patch: ShortcutPatch, worker: Option<&Preferences>) {
         self.submit(SettingsIntent::Shortcuts(patch), worker);
     }
 
@@ -342,7 +339,7 @@ impl Selection {
 
     fn adopt_online(
         &mut self,
-        loaded: crate::SettingsPreferences,
+        loaded: SettingsPreferences,
         clear_surface_error: bool,
         worker: Option<&Preferences>,
     ) {

@@ -9,16 +9,20 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use nsh_core::prelude::{AnyElement, Memo, ReadSignal};
 use octarium_i18n::I18n;
-use octarium_ui_kit::design::{TypeRole, typography};
-use octarium_ui_kit::style::StatusLight;
+use octarium_ui_kit::{
+    design::{TypeRole, typography},
+    style::StatusLight,
+};
+use serde_json::Value;
 
 use crate::{
-    plugin::ResourceKey,
+    frame::ResourceStagePlacement,
     plugin::{
+        ResourceKey,
         command::HostCommand,
         daemon::DaemonBridge,
         demand::{DemandHandle, DemandKey, DemandLedger},
-        descriptor::WidthPolicy,
+        descriptor::{DrawerWidthContext, DrawerWidthRange, WidthPolicy},
         event::{DomainEvent, EventBus, EventSubscription},
         guard::{GuardArbitrator, GuardKind, GuardLease},
         native::NativeHost,
@@ -98,7 +102,7 @@ pub struct HostSnapshot {
     /// Resources currently tucked while another leaf is maximized.
     pub tucked_resources: Memo<Vec<ResourceKey>>,
     /// Stage & spatial slot placement across every open tiling resource.
-    pub stage_placements: Memo<Vec<crate::frame::ResourceStagePlacement>>,
+    pub stage_placements: Memo<Vec<ResourceStagePlacement>>,
     pub workspace_id: Memo<Option<String>>,
     pub locale: ReadSignal<Rc<RefCell<I18n>>>,
     pub font_tokens: Memo<FontTokens>,
@@ -266,7 +270,7 @@ impl HostBridge {
     pub fn subscribe_event(
         &self,
         topic: &'static str,
-        handler: impl Fn(&serde_json::Value) + 'static,
+        handler: impl Fn(&Value) + 'static,
     ) -> EventSubscription {
         self.dependencies.events.subscribe(topic, handler)
     }
@@ -332,16 +336,12 @@ pub fn width_context(
     snapshot: &HostSnapshot,
     viewport_width: f32,
     has_open_kind: impl Fn(&'static str) -> bool + 'static,
-) -> crate::plugin::descriptor::DrawerWidthContext {
-    crate::plugin::descriptor::DrawerWidthContext::new(
-        viewport_width,
-        snapshot.maximized.get(),
-        has_open_kind,
-    )
+) -> DrawerWidthContext {
+    DrawerWidthContext::new(viewport_width, snapshot.maximized.get(), has_open_kind)
 }
 
 /// A policy that always answers the same range.
-pub fn fixed_width_policy(range: crate::plugin::descriptor::DrawerWidthRange) -> WidthPolicy {
+pub fn fixed_width_policy(range: DrawerWidthRange) -> WidthPolicy {
     Rc::new(move |_| range)
 }
 

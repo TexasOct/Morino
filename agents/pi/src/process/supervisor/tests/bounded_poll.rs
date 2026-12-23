@@ -1,15 +1,21 @@
 //! Additive bounded raw Pi poll: examined quota, conservative empty proof and
 //! completion ownership. Channel-backed controls only; no subprocess/provider.
 
-use std::path::Path;
+use std::{path::Path, sync::atomic::Ordering};
 
-use octarium_agent_protocol::QueueCustody as _;
+use octarium_agent_protocol::{
+    self as agent_protocol, AgentObservation, NativeSessionIdentity, QueueCustody as _,
+};
 
-use super::*;
+use super::{
+    super::{CHANNEL_CAPACITY, DEFERRED_EVENT_BYTES},
+    *,
+};
+use crate::protocol::RpcResponse;
 
 fn event(session: &SessionId, generation: u64, label: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr(label.to_owned()),
@@ -18,7 +24,7 @@ fn event(session: &SessionId, generation: u64, label: &str) -> RuntimeEvent {
 
 fn exit_event(session: &SessionId, generation: u64, code: i32) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Exited { code: Some(code) },
@@ -27,7 +33,7 @@ fn exit_event(session: &SessionId, generation: u64, code: i32) -> RuntimeEvent {
 
 fn response_event(session: &SessionId, generation: u64, request: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: response_record(request),
@@ -67,10 +73,10 @@ fn get_state_event(
     session_file: &Path,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(DecodedRecord::Response(crate::pi::protocol::RpcResponse {
+        kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
             id: Some(request.to_owned()),
             command: Some("get_state".into()),
             success: true,
@@ -117,7 +123,7 @@ fn bounded_poll_delivers_deferred_prefix_then_receiver_fifo_without_loss() {
 
 #[test]
 fn confirm_native_start_rejects_a_full_deferred_queue_before_sending() {
-    let cap = super::super::CHANNEL_CAPACITY;
+    let cap = CHANNEL_CAPACITY;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     let prefix: Vec<_> = (0..cap)
         .map(|index| event(&session, 1, &format!("deferred-prefix-{index}")))
@@ -170,7 +176,7 @@ fn confirm_native_start_rejects_a_full_deferred_queue_before_sending() {
 
 #[test]
 fn confirm_native_start_fills_the_last_deferred_slot_then_rejects() {
-    let cap = super::super::CHANNEL_CAPACITY;
+    let cap = CHANNEL_CAPACITY;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     let prefix: Vec<_> = (0..cap - 1)
         .map(|index| event(&session, 1, &format!("deferred-prefix-{index}")))
@@ -208,7 +214,7 @@ fn confirm_native_start_fills_the_last_deferred_slot_then_rejects() {
 
 #[test]
 fn cached_native_identity_skips_the_deferred_capacity_check() {
-    let cap = super::super::CHANNEL_CAPACITY;
+    let cap = CHANNEL_CAPACITY;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     for index in 0..cap {
         defer(
@@ -216,9 +222,9 @@ fn cached_native_identity_skips_the_deferred_capacity_check() {
             &event(&session, 1, &format!("deferred-prefix-{index}")),
         );
     }
-    let native = octarium_agent_protocol::NativeSessionIdentity::new(
+    let native = NativeSessionIdentity::new(
         SessionId::new("cached-native"),
-        octarium_agent_protocol::NativeSessionRef::opaque("test", "cached"),
+        agent_protocol::NativeSessionRef::opaque("test", "cached"),
     );
     supervisor
         .native_sessions
@@ -448,7 +454,7 @@ fn exact_quota_before_empty_receive_does_not_advance_custody_proof() {
         "the next call observes the actually empty queue"
     );
 
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.drained(&session, 1));
 }
 
@@ -464,10 +470,7 @@ fn input_quota_exhaustion_retains_live_records_and_pending_completions() {
         .completions
         .insert(session.clone(), vec![completion.clone()]);
     let runtime = supervisor.runtimes.get_mut(&session).unwrap();
-    runtime
-        .worker
-        .reaped
-        .store(true, std::sync::atomic::Ordering::Release);
+    runtime.worker.reaped.store(true, Ordering::Release);
     assert!(runtime.worker.finished_without_consuming());
     assert!(runtime.worker.io_finished());
 
@@ -563,10 +566,7 @@ fn status_rejects_proof_when_the_final_reap_joins_a_generation() {
     let mut supervisor = RuntimeSupervisor::new("pi");
     let session = SessionId::new("joined-at-final-reap");
     let (mut handle, _commands) = channel_runtime(7, 1);
-    handle
-        .worker
-        .reaped
-        .store(true, std::sync::atomic::Ordering::Release);
+    handle.worker.reaped.store(true, Ordering::Release);
     handle.worker.report = Some(ExitReport::Exited { code: Some(0) });
     supervisor.runtimes.insert(session.clone(), handle);
 
@@ -600,7 +600,7 @@ fn status_rejects_proof_when_the_final_reap_joins_a_generation() {
 
 #[test]
 fn confirm_native_start_refuses_at_the_deferred_byte_allowance_until_an_exact_pop_reopens_it() {
-    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let cap = DEFERRED_EVENT_BYTES;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     let prefix_a = event(&session, 1, "deferred-prefix-a");
     let prefix_b = event(&session, 1, "deferred-prefix-b");
@@ -700,7 +700,7 @@ fn confirm_native_start_refuses_at_the_deferred_byte_allowance_until_an_exact_po
 
 #[test]
 fn matching_identity_reply_is_admitted_beyond_the_deferred_byte_allowance() {
-    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let cap = DEFERRED_EVENT_BYTES;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     let resolved = std::env::temp_dir().join("native.jsonl");
     let prefix = event(&session, 1, "deferred-prefix");
@@ -736,7 +736,7 @@ fn matching_identity_reply_is_admitted_beyond_the_deferred_byte_allowance() {
     assert_eq!(native.session_id, SessionId::new("native-identity"));
     assert_eq!(
         native.locator,
-        octarium_agent_protocol::NativeSessionRef::file(resolved.clone())
+        agent_protocol::NativeSessionRef::file(resolved.clone())
     );
     assert_eq!(
         supervisor.event_rx.queued_bytes(),
@@ -772,7 +772,7 @@ fn matching_identity_reply_is_admitted_beyond_the_deferred_byte_allowance() {
 
 #[test]
 fn a_mismatched_identity_reply_gets_no_deferred_byte_exemption() {
-    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let cap = DEFERRED_EVENT_BYTES;
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
     let prefix = event(&session, 1, "deferred-prefix");
     supervisor.defer_runtime_event(prefix.clone(), cap - 4);

@@ -206,6 +206,12 @@ impl CloseQueue {
         }
     }
 
+    /// Drop any queued close entry for a target whose backend entity has
+    /// already closed elsewhere, without emitting backend cancellation RPCs.
+    pub fn retire_target(&mut self, target: &InstanceKey) {
+        self.entries.retain(|entry| &entry.target != target);
+    }
+
     /// Leave every target as it was.
     pub fn cancel(&mut self) {
         for entry in &mut self.entries {
@@ -282,13 +288,13 @@ impl CloseQueue {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
+    use octarium_i18n::message::UiText;
+
     use super::{ClosePhase, CloseQueue};
     use crate::{
         frame::close::{CloseDecision, CloseJob, CloseProgress, ClosePrompt},
-        plugin::InstanceKey,
-        plugin::ResourceKey,
+        plugin::{InstanceKey, ResourceKey},
     };
-    use octarium_i18n::message::UiText;
 
     struct DecisionJob {
         decisions: Rc<RefCell<Vec<CloseDecision>>>,

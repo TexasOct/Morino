@@ -1,29 +1,42 @@
 //! Explicit real-provider control: ignored by normal/offline test runs.
 use std::{
+    cmp::Reverse,
+    path::PathBuf,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
+use octarium_acp::agent::{AcpHost, Catalog, Product};
+use octarium_agent_protocol::{
+    AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
+    NativeSessionRef, ResponsePayload, SessionIntent,
+};
+use octarium_domain::{
+    ConversationState, SessionId,
+    session::{
+        activity::ActivityState,
+        conversation::ConversationPhase,
+        event::SessionEvent,
+        history::SessionEntryKind,
+        message::{ContentBlock, MessageRole},
+    },
+};
+
 #[path = "support/installed_config.rs"]
 mod installed_config;
-use agent_client_protocol::AcpAgentConfig;
-use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::{AcpAgentConfig, v1::schema};
 use installed_config::codex_config;
 
 /// The registration control never opens a real agy session.
 fn agy_config() -> AcpAgentConfig {
     AcpAgentConfig::new(
         std::env::var_os("MORINO_AGY_PATH")
-            .map(std::path::PathBuf::from)
+            .map(PathBuf::from)
             .unwrap_or_else(|| "agy".into()),
     )
     .arg("acp")
 }
 use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent};
-use octarium_domain::{
-    ConversationState,
-    session::{activity::ActivityState, conversation::ConversationPhase, message::ContentBlock},
-};
 
 #[test]
 #[ignore = "requires installed codex-acp and configured Codex credentials; makes a real model request"]
@@ -40,7 +53,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
     stream.set_event_ready_wake(Some(Arc::new(move || {
         let _ = wake_tx.send(());
     })));
-    stream.prompt(vec![acp::ContentBlock::Text(acp::TextContent::new("Run exactly one shell command: printf octarium_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
+    stream.prompt(vec![schema::ContentBlock::Text(schema::TextContent::new("Run exactly one shell command: printf octarium_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
     let mut state = ConversationState::default();
     let mut finished = false;
     let mut started = false;
@@ -52,9 +65,9 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
                     started = true;
                     state.apply(event);
                 }
-                StreamEvent::ImportedHistoryEntry(entry) => state.apply(
-                    octarium_domain::session::event::SessionEvent::EntryAppended { entry: *entry },
-                ),
+                StreamEvent::ImportedHistoryEntry(entry) => {
+                    state.apply(SessionEvent::EntryAppended { entry: *entry })
+                }
                 StreamEvent::Source(Event::PromptFinished { result: Ok(_), .. }) => finished = true,
                 StreamEvent::Source(Event::PromptFinished {
                     result: Err(error), ..
@@ -93,15 +106,8 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
 #[test]
 #[ignore = "requires installed agy with a populated ACP session in the workspace"]
 fn installed_antigravity_reopens_saved_history() {
-    use octarium_acp::agent::{AcpHost, Catalog, Product};
-    use octarium_agent_protocol::{
-        AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
-        ResponsePayload, SessionIntent,
-    };
-    use octarium_domain::{SessionId, session::history::SessionEntryKind};
-
     let workspace = std::env::var_os("MORINO_AGY_HISTORY_WORKSPACE")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .expect("set MORINO_AGY_HISTORY_WORKSPACE to a workspace with saved ACP history")
         .canonicalize()
         .unwrap();
@@ -109,7 +115,7 @@ fn installed_antigravity_reopens_saved_history() {
     let product = Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]);
     let catalog = Catalog::new(product, config.clone());
     let mut saved = catalog.saved_sessions(&workspace, &workspace).unwrap();
-    saved.sort_by_key(|row| std::cmp::Reverse(row.summary.last_activity));
+    saved.sort_by_key(|row| Reverse(row.summary.last_activity));
     let index = std::env::var("MORINO_AGY_HISTORY_INDEX")
         .map(|value| value.parse::<usize>().unwrap())
         .unwrap_or(0);
@@ -140,10 +146,7 @@ fn installed_antigravity_reopens_saved_history() {
                     let ResponsePayload::History(Some(batch)) = response.payload else {
                         panic!("expected loaded ACP history");
                     };
-                    for role in [
-                        octarium_domain::session::message::MessageRole::User,
-                        octarium_domain::session::message::MessageRole::Assistant,
-                    ] {
+                    for role in [MessageRole::User, MessageRole::Assistant] {
                         assert!(batch.entries.iter().any(|entry| matches!(&entry.kind, SessionEntryKind::Message(message) if message.role == role)));
                     }
                     return;
@@ -160,13 +163,6 @@ fn installed_antigravity_reopens_saved_history() {
 #[test]
 #[ignore = "requires installed agy with cached sign-in; opens a real ACP session but sends no prompt"]
 fn installed_antigravity_keeps_its_own_namespace_and_model_provenance() {
-    use octarium_acp::agent::{AcpHost, Catalog, Product};
-    use octarium_agent_protocol::{
-        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, NativeSessionRef, ResponsePayload,
-        SessionIntent,
-    };
-    use octarium_domain::SessionId;
-
     let workspace = tempfile::tempdir().unwrap();
     let config = agy_config();
     let product = Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]);

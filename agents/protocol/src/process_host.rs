@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Current schema version for [`AgentHandoffMeta`].
 pub const AGENT_HANDOFF_SCHEMA: u32 = 1;
@@ -28,7 +29,7 @@ pub struct AgentHandoffMeta {
     pub workspace: PathBuf,
     pub native_session_id: String,
     #[serde(default)]
-    pub agent_state: serde_json::Value,
+    pub agent_state: Value,
 }
 
 /// Specification for launching a piped-stdio child process in a [`ProcessHost`].

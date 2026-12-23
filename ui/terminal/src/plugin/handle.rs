@@ -1,10 +1,15 @@
 //! UI-facing handle for Terminal bindings.
 
-use std::sync::{Arc, atomic::AtomicU64};
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_ui_core::store::PaneTree;
 
 use crate::{
     binding::{Admission, Binding, BindingOwner, Retained, SavedTerminal},
@@ -34,14 +39,6 @@ impl<O: BindingOwner> TerminalHandle<O> {
         self.admission().restore_identity(workspace, id);
     }
 
-    /// Seed a workspace's default binding from its saved layout. The layout
-    /// decides which terminal is the default; the caller supplies the record.
-    pub fn restore_saved_binding(&self, workspace: WorkspaceKey, panes: &PaneTree) {
-        if let Some(id) = SavedTerminal::first_shell(panes) {
-            self.restore_identity(workspace, id);
-        }
-    }
-
     pub fn create(&self) -> Result<Binding<Arc<O>>, String> {
         self.admission().create(None)
     }
@@ -69,7 +66,7 @@ impl<O: BindingOwner> TerminalHandle<O> {
 
     pub fn prepare(&self) -> Result<Binding<Arc<O>>, String> {
         if let Some(current) = self.current()
-            && !current.retired.load(std::sync::atomic::Ordering::Acquire)
+            && !current.retired.load(Ordering::Acquire)
             && current
                 .controller
                 .latest()
@@ -86,6 +83,23 @@ impl<O: BindingOwner> TerminalHandle<O> {
 
     pub fn retained(&self, request: u64) -> Option<Binding<Arc<O>>> {
         self.admission().retained(request)
+    }
+
+    pub fn binding_by_terminal(&self, id: &WorkspaceTerminalId) -> Option<Binding<Arc<O>>> {
+        self.retained.binding_by_terminal(id)
+    }
+
+    pub fn retire_binding(&self, request: u64) {
+        self.retained.retire_binding(request);
+    }
+
+    pub fn authoritative_live_terminals(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+    ) -> Option<HashSet<WorkspaceTerminalId>> {
+        self.retained
+            .authoritative_live_terminals(workspace, service)
     }
 
     pub fn current(&self) -> Option<Binding<Arc<O>>> {

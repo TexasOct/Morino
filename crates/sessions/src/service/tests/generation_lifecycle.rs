@@ -1,5 +1,7 @@
 //! Event delivery, generation retirement, idle release and command receipts.
 
+use std::time::Instant;
+
 use super::*;
 
 /// The empty-poll wake schedules exactly one replacement poll, and a burst is
@@ -168,7 +170,7 @@ fn idle_release_respects_grace_and_exact_generation() {
     harness.open("a");
     let generation = harness.run_start(&id);
 
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     // First tick arms the idle timer but does not release yet.
     assert!(
         harness
@@ -242,7 +244,7 @@ fn mismatched_stop_outcome_does_not_release() {
     let id = SessionId::new("a");
     harness.open("a");
     let generation = harness.run_start(&id);
-    let stale = RuntimeStopOutcome::Stopped {
+    let stale = AgentStopOutcome::Stopped {
         session_id: id.clone(),
         generation: generation + 1,
         code: Some(0),
@@ -320,7 +322,7 @@ fn refused_command_registers_no_receipt() {
         .runtime_for_test()
         .lock()
         .unwrap()
-        .send_error = Some(RuntimeCommandError::Backpressure {
+        .send_error = Some(AgentCommandError::Backpressure {
         session_id: id.clone(),
         capacity: 1,
     });
@@ -328,7 +330,7 @@ fn refused_command_registers_no_receipt() {
     assert_eq!(
         harness.service.send_command(
             &id,
-            crate::pi::agent::commands::intent_from_command(command).unwrap()
+            octarium_pi::agent::commands::intent_from_command(command).unwrap()
         ),
         Err(ExecutionFeedback::Backpressure)
     );
@@ -352,7 +354,7 @@ fn accepted_command_registers_exactly_one_receipt() {
         .service
         .send_command(
             &id,
-            crate::pi::agent::commands::intent_from_command(command).unwrap(),
+            octarium_pi::agent::commands::intent_from_command(command).unwrap(),
         )
         .expect("command accepted");
     let pending = harness

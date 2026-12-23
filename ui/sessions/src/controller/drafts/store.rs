@@ -1,6 +1,12 @@
 //! Private client-local composer documents. Payload and import receipts are
 //! replaced together; no Backend registry or runtime data is written here.
-use std::{fs, io::Read, path::PathBuf, sync::Arc};
+use std::{
+    fmt::Display,
+    fs,
+    io::{ErrorKind, Read},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use octarium_api::{
     BackendError, DraftScope, ErrorCode, QueueRecoveryKey, SessionDraft, SessionDraftPersistence,
@@ -10,7 +16,8 @@ use octarium_domain::{
     ConversationDrafts,
     session::{PromptFile, PromptImage},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use tokio::runtime::Handle;
 #[cfg(test)]
 use {octarium_ui_core::store::private::private_directory_with_sync, std::path::Path};
 
@@ -20,7 +27,6 @@ use octarium_ui_core::store::private::{
     hex_digest, lock_document, private_directory, sync_directory,
 };
 
-const PAYLOAD_VERSION: u32 = 1;
 const HANDOFF_VERSION: u32 = 2;
 const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -48,7 +54,7 @@ impl SessionDraftStore {
     /// Construction performs no filesystem I/O.
     pub fn start_on(
         self,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Result<Arc<dyn SessionDraftPersistence>, BackendError> {
         worker::start(self, runtime)
     }
@@ -72,7 +78,7 @@ impl SessionDraftStore {
                     "expected a regular draft file",
                 ));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(storage(ErrorCode::ReadFailed, error)),
         }
         let mut options = fs::OpenOptions::new();
@@ -84,7 +90,7 @@ impl SessionDraftStore {
         }
         let mut file = match options.open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(storage(ErrorCode::ReadFailed, error)),
         };
         if !file
@@ -110,11 +116,7 @@ impl SessionDraftStore {
         }
         let document: Document = serde_json::from_slice(&bytes)
             .map_err(|error| storage(ErrorCode::ReadFailed, error))?;
-        let valid_version = matches!(
-            (document.version, document.handoff.is_some()),
-            (PAYLOAD_VERSION, false) | (HANDOFF_VERSION, true)
-        );
-        if !valid_version || document.key != *key {
+        if document.version != HANDOFF_VERSION || document.key != *key {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "invalid session draft document identity or version",
@@ -210,11 +212,7 @@ impl SessionDraftStore {
             BackendError::new(ErrorCode::Closed, "session draft revision exhausted")
         })?;
         let document = Document {
-            version: if handoff.is_some() {
-                HANDOFF_VERSION
-            } else {
-                PAYLOAD_VERSION
-            },
+            version: HANDOFF_VERSION,
             key: key.clone(),
             revision,
             drafts: Drafts::from(drafts.clone()),
@@ -320,7 +318,7 @@ struct Document {
     )]
     handoff: Option<WorkspaceDraftHandoff>,
 }
-fn present_handoff<'de, D: serde::Deserializer<'de>>(
+fn present_handoff<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftHandoff>, D::Error> {
     WorkspaceDraftHandoff::deserialize(deserializer).map(Some)
@@ -445,7 +443,7 @@ impl From<Drafts> for ConversationDrafts {
         }
     }
 }
-fn storage(code: ErrorCode, error: impl std::fmt::Display) -> BackendError {
+fn storage(code: ErrorCode, error: impl Display) -> BackendError {
     BackendError::new(code, format!("session draft storage: {error}"))
 }
 

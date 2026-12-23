@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::TerminalAgentRestore;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const STORAGE_ENV: &[&str] = &[
     "HOME",
@@ -66,9 +66,9 @@ impl Context {
             storage_paths,
         })
     }
-    pub(crate) fn wrap(&self, events: &mut [O]) {
+    pub(crate) fn wrap(&self, events: &mut [Observation]) {
         for event in events {
-            if let O::ResumeLocator { locator } = event {
+            if let Observation::ResumeLocator { locator } = event {
                 *locator = locator
                     .take()
                     .and_then(|raw| serde_json::from_str::<NativeSession>(&raw).ok())
@@ -205,7 +205,7 @@ impl Context {
     pub(crate) fn transcript(
         &self,
         session: &NativeSession,
-        identity: impl Fn(&serde_json::Value) -> Option<&str>,
+        identity: impl Fn(&Value) -> Option<&str>,
     ) -> Result<(), String> {
         let file = session
             .file
@@ -227,7 +227,7 @@ impl Context {
             .map_err(|e| e.to_string())?;
         let found = bytes
             .split(|b| *b == b'\n')
-            .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
             .any(|v| identity(&v) == Some(session.id.as_str()));
         if !found {
             return Err("saved native session identity does not match its transcript".into());
@@ -271,7 +271,7 @@ impl Context {
         use std::io::{Seek, SeekFrom};
         let mut output = output;
         output.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        let value: serde_json::Value = serde_json::from_reader(output.take(64 * 1024))
+        let value: Value = serde_json::from_reader(output.take(64 * 1024))
             .map_err(|_| "invalid native session existence response")?;
         if status.success()
             && value
@@ -306,11 +306,11 @@ mod tests {
     #[test]
     fn opaque_restore_binds_kind_workspace_executable_and_environment() {
         let (_dir, context, root) = fixture(TerminalAgentKind::Pi);
-        let mut events = vec![O::ResumeLocator {
+        let mut events = vec![Observation::ResumeLocator {
             locator: native("session-one", Some(&root.join("s.jsonl"))),
         }];
         context.wrap(&mut events);
-        let O::ResumeLocator { locator: Some(raw) } = &events[0] else {
+        let Observation::ResumeLocator { locator: Some(raw) } = &events[0] else {
             panic!()
         };
         let restore =

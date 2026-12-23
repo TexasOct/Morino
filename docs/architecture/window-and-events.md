@@ -60,6 +60,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 工作线程与发布 | [worker](../../ui/surface/src/plugin/worker.rs) 与 `SurfaceUpdates` 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
 | 关闭与失效 | [CloseQueue](../../ui/surface/src/frame/closing.rs) 汇总提示、驱动确认或保存决策并轮询任务。插件核对原操作身份，失败时保留面板。 |
 | 布局存储 | [SurfaceLayoutStore](../../apps/octarium-client/src/persistence/layout.rs) 只读写有大小限制的 V2 文档。进程内按工作区缓存，磁盘只保留最近一次写入。 |
+| 跨端标签与焦点同步 | [surface_sync.rs](../../apps/octarium-client/src/nsh/shell/surface_sync.rs) 订阅 daemon 的 `observe.surface` 并通过 `surface.mutate.v1` FIFO 上报 `File`/`Git`/`Browser` 开闭、Browser URL/标题、焦点及 300ms 防抖端型布局；仅在冷启动、切换工作区、重连/唤醒（`revalidate_seq`）或当前聚焦标签被对端关闭时对齐 daemon `active_tab`，前台双端活跃时不互相抢焦点。后台退休走 `RetirePanels` / `retire_resources_without_primary`，不触发用户导航的 Drawer/侧栏收起；`ClientFormFactor` 仅由编译期目标平台决定（`ios`/`android` 为 `Mobile`，其余为 `Desktop`），与窗口 `compact` 宽度无关。 |
 | 内部组件继承 | 窗口根安装 [`UiScope`](../../ui/kit/src/scope.rs)；panel boundary 等内部包装层用 `UiScope::with` 扩展值并在自己的 owner 上提供。`when` / `each` / `dynamic` 等延迟区域创建的子 owner 会继承同一 scope；组件通过 `current_scope()` / `from_scope::<T>()` 读取，不依赖 mount 期 thread-local 或 feature 专用 hook。 |
 
 ## 如何构建一个功能模块

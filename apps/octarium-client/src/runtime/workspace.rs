@@ -1,5 +1,24 @@
 //! Control connection, project registration and workspace acquisition.
 
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+};
+
+use octarium_api::{ErrorCode, ServiceId, SessionKey, WorkspaceKey};
+
+use crate::{
+    InvalidationReason,
+    logging::FailureCause,
+    runtime::{
+        Worker,
+        connection::{Action, Connection, ProvisionedWorkspace},
+        failure::Failure,
+    },
+};
 mod acquisition;
 pub(crate) mod backend;
 mod connect;
@@ -9,12 +28,6 @@ pub(super) mod prewarm;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    mpsc::{self, Receiver, SyncSender},
-};
-
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_workspace::{
     SourceError,
@@ -22,16 +35,10 @@ use octarium_ui_workspace::{
     snapshot::{Snapshot, Status},
 };
 
-use crate::runtime::{
-    Worker,
-    connection::{Action, Connection, ProvisionedWorkspace},
-    failure::Failure,
-};
-
 pub(crate) type ProjectRegistration = Receiver<Result<ProjectId, String>>;
 
 pub(in crate::runtime) struct AddProject {
-    root: std::path::PathBuf,
+    root: PathBuf,
     request: u64,
     service: ServiceId,
     result: SyncSender<Result<ProjectId, String>>,
@@ -50,7 +57,7 @@ impl Connection {
     /// the coalesced registry publication.
     pub(crate) fn add_project(
         &self,
-        root: std::path::PathBuf,
+        root: PathBuf,
         request: u64,
         service: ServiceId,
     ) -> Result<ProjectRegistration, String> {
@@ -96,7 +103,7 @@ impl Connection {
         key: WorkspaceKey,
         original_request: u64,
         daemon: ServiceId,
-        project: octarium_domain::workspace::ProjectId,
+        project: ProjectId,
     ) -> Result<u64, String> {
         self.submit(Some(original_request), |request| {
             Action::Select(
@@ -174,7 +181,7 @@ impl Worker {
     /// Validate and register the project without provisioning a workspace.
     fn add_project(
         &mut self,
-        root: &std::path::Path,
+        root: &Path,
         request: u64,
         service: &ServiceId,
     ) -> Result<ProjectId, String> {
@@ -211,9 +218,9 @@ pub(super) fn source_failure<E: Into<Failure>>(error: SourceError<E>) -> Failure
     match error {
         SourceError::Lease(error) => error.into(),
         SourceError::Changed => Failure::new(
-            crate::logging::FailureCause::Link(
-                crate::InvalidationReason::StaleEpoch,
-                Some(octarium_api::ErrorCode::StaleService),
+            FailureCause::Link(
+                InvalidationReason::StaleEpoch,
+                Some(ErrorCode::StaleService),
             ),
             "Daemon service changed. Reconnect explicitly.",
         ),

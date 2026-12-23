@@ -4,6 +4,9 @@
 //! the daemon does not serve is answered with `Unsupported`, never with a
 //! fabricated success.
 
+use octarium_domain::workspace::ProjectId;
+
+use crate::{error::WireBackendError, ids::WirePath};
 mod bootstrap;
 mod command;
 mod operations;
@@ -32,9 +35,7 @@ pub use registry::{
     WireWorkspaceRetireRequest,
 };
 
-fn project_id(
-    path: &crate::ids::WirePath,
-) -> Result<octarium_domain::workspace::ProjectId, crate::error::WireBackendError> {
-    octarium_domain::workspace::ProjectId::from_persisted_path(path.as_path())
-        .map_err(|error| crate::error::WireBackendError::invalid(format!("project root: {error}")))
+fn project_id(path: &WirePath) -> Result<ProjectId, WireBackendError> {
+    ProjectId::from_persisted_path(path.as_path())
+        .map_err(|error| WireBackendError::invalid(format!("project root: {error}")))
 }

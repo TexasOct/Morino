@@ -1,9 +1,11 @@
+use octarium_domain::{ConversationState, TimelineItem, session::message::MessageRole};
+
 use super::*;
 
 #[test]
 fn terminal_retention_is_bounded_reported_and_does_not_stop_normal_turns() {
     let mut p = projection();
-    let mut conversation = octarium_domain::ConversationState::default();
+    let mut conversation = ConversationState::default();
     for index in 0..132 {
         let events = p
             .notification(
@@ -22,7 +24,7 @@ fn terminal_retention_is_bounded_reported_and_does_not_stop_normal_turns() {
         conversation
             .timeline
             .iter()
-            .filter(|item| matches!(item, octarium_domain::TimelineItem::Hook(_)))
+            .filter(|item| matches!(item, TimelineItem::Hook(_)))
             .count(),
         128
     );
@@ -30,7 +32,7 @@ fn terminal_retention_is_bounded_reported_and_does_not_stop_normal_turns() {
         conversation
             .timeline
             .iter()
-            .filter(|item| matches!(item, octarium_domain::TimelineItem::HookRetention(_)))
+            .filter(|item| matches!(item, TimelineItem::HookRetention(_)))
             .count(),
         1
     );
@@ -44,10 +46,7 @@ fn hook_context_is_normalized_content_not_execution_or_outcome() {
         {"hookRunId":"source-run","text":"injected context","future":"preserved"}
     ],"future":"outer"});
     let message = normalize(&raw);
-    assert_eq!(
-        message.role,
-        octarium_domain::session::message::MessageRole::System
-    );
+    assert_eq!(message.role, MessageRole::System);
     assert_eq!(message.plain_text(), "injected context");
     assert!(message.annotation);
     assert!(message.tool_call_id.is_none());
@@ -58,10 +57,7 @@ fn hook_context_is_normalized_content_not_execution_or_outcome() {
     let mut future = raw;
     future["fragments"][0]["text"] = json!(42);
     let unknown = normalize(&future);
-    assert!(matches!(
-        unknown.role,
-        octarium_domain::session::message::MessageRole::Unknown(_)
-    ));
+    assert!(matches!(unknown.role, MessageRole::Unknown(_)));
     assert!(unknown.coverage.owns_payload());
     assert_eq!(unknown.raw, future);
 }

@@ -1,22 +1,27 @@
-use std::{sync::Arc, time::Duration};
-
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use tokio::{io::AsyncWriteExt, net::UnixStream, sync::watch};
-
-use super::client::{AttachedEvent, AttachedReader, ContainerClient};
-use super::process::ContainerRegistry;
-use super::protocol::{
-    MAX_META_BYTES, Mode, PROTOCOL_VERSION, ServerFrame, WorkerHealth, WorkerStatus,
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
-use super::server::{ContainerControl, ControlHandler, bind_container_socket, serve};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::Value;
+use tokio::{io::AsyncWriteExt, net::UnixStream, sync::watch, task::JoinHandle, time::Instant};
+
+use super::{
+    client::{AttachedEvent, AttachedReader, ContainerClient},
+    process::ContainerRegistry,
+    protocol::{MAX_META_BYTES, Mode, PROTOCOL_VERSION, ServerFrame, WorkerHealth, WorkerStatus},
+    server::{ContainerControl, ControlHandler, bind_container_socket, serve},
+};
 
 fn start_server(
-    dir: &std::path::Path,
+    dir: &Path,
 ) -> (
-    std::path::PathBuf,
+    PathBuf,
     Arc<ContainerRegistry>,
     watch::Sender<bool>,
-    tokio::task::JoinHandle<()>,
+    JoinHandle<()>,
 ) {
     let sock = dir.join("container.sock");
     let listener = bind_container_socket(&sock).expect("bind container.sock");
@@ -98,7 +103,10 @@ async fn pty_survives_client_disconnect_and_reattaches_without_loss() {
     assert_eq!(list[0].label, "shell");
 
     let (reattached, mut stream2) = client.proc_attach("pty-1", cursor).await.unwrap();
-    assert!(!reattached.clean_handoff, "attach clears clean_handoff flag");
+    assert!(
+        !reattached.clean_handoff,
+        "attach clears clean_handoff flag"
+    );
     stream2.write(b"HELLO_AFTER\n").await.unwrap();
     let mut after = Vec::new();
     while !String::from_utf8_lossy(&after).contains("HELLO_AFTER") {
@@ -171,7 +179,7 @@ async fn pipes_backpressure_drains_all_200_jsonl_lines_before_exit() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 200);
     for (idx, line) in lines.iter().enumerate() {
-        let val: serde_json::Value = serde_json::from_str(line).unwrap();
+        let val: Value = serde_json::from_str(line).unwrap();
         assert_eq!(val["n"].as_u64(), Some((idx + 1) as u64));
     }
 
@@ -262,7 +270,7 @@ async fn shutdown_all_terminates_hosted_processes_and_cleans_runtime_dirs() {
         )
         .await
         .unwrap();
-    let rdir = std::path::PathBuf::from(&s.runtime_dir);
+    let rdir = PathBuf::from(&s.runtime_dir);
     assert!(rdir.is_dir());
 
     registry.shutdown_all().await;
@@ -285,7 +293,7 @@ async fn attached_reader_recv_is_cancel_safe_across_partial_large_frame() {
         first: 0,
         next: payload.len() as u64,
         gap: false,
-        data_b64: B64.encode(&payload),
+        data_b64: STANDARD.encode(&payload),
     };
     let mut line = serde_json::to_vec(&frame).unwrap();
     line.push(b'\n');
@@ -353,7 +361,7 @@ async fn server_attach_handles_large_client_write_without_truncation() {
     stream.write(&payload).await.unwrap();
 
     let mut received = Vec::with_capacity(payload.len());
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while received.len() < payload.len() {
         let ev = tokio::time::timeout_at(deadline, stream.recv())
             .await

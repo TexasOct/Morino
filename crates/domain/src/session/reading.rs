@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use super::{conversation::HistoryApplyMode, history::EntryMeta};
 
 /// Opaque monotonic position inside a single confirmed history epoch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct HistoryCursor {
     pub epoch: u64,
     pub seq: u64,
@@ -300,11 +302,7 @@ impl DurableHistoryLedger {
 
     /// Same-epoch rewind: retire all entries with `seq >= retire_from_seq` and
     /// preserve the current `epoch`.
-    pub fn rewind(
-        &mut self,
-        retire_from_seq: u64,
-        leaf_id: Option<String>,
-    ) -> HistoryMutation {
+    pub fn rewind(&mut self, retire_from_seq: u64, leaf_id: Option<String>) -> HistoryMutation {
         let removed: Vec<u64> = self
             .seq_to_id
             .range(retire_from_seq..)
@@ -537,21 +535,19 @@ impl SessionReadingLayers {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     fn meta(id: &str) -> EntryMeta {
-        EntryMeta::new(Some(id.to_owned()), None, None, serde_json::Value::Null)
+        EntryMeta::new(Some(id.to_owned()), None, None, Value::Null)
     }
 
     #[test]
     fn monotonic_seq_and_idempotent_incremental_commit() {
         let mut ledger = DurableHistoryLedger::new();
-        let first = ledger.commit_incremental(
-            1,
-            &[meta("e1"), meta("e2")],
-            Some("e2".into()),
-            false,
-        );
+        let first =
+            ledger.commit_incremental(1, &[meta("e1"), meta("e2")], Some("e2".into()), false);
         assert_eq!(
             first,
             HistoryMutation::Committed {
@@ -563,12 +559,7 @@ mod tests {
         assert_eq!(ledger.seq_of("e1"), Some(1));
         assert_eq!(ledger.seq_of("e2"), Some(2));
 
-        let dup = ledger.commit_incremental(
-            1,
-            &[meta("e2"), meta("e3")],
-            Some("e3".into()),
-            false,
-        );
+        let dup = ledger.commit_incremental(1, &[meta("e2"), meta("e3")], Some("e3".into()), false);
         assert_eq!(
             dup,
             HistoryMutation::Committed {
@@ -585,7 +576,12 @@ mod tests {
     #[test]
     fn rewind_keeps_epoch_and_replace_bumps_epoch() {
         let mut ledger = DurableHistoryLedger::new();
-        ledger.commit_incremental(1, &[meta("e1"), meta("e2"), meta("e3")], Some("e3".into()), false);
+        ledger.commit_incremental(
+            1,
+            &[meta("e1"), meta("e2"), meta("e3")],
+            Some("e3".into()),
+            false,
+        );
 
         let rewound = ledger.rewind(2, Some("e1".into()));
         assert_eq!(

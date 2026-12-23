@@ -1,6 +1,8 @@
 //! Structural reuse keeps occurrence/source boundaries, never just equal bytes.
+use octarium_domain::session::message::ContentBlock;
+
 use super::*;
-use crate::{domain::session::message::ContentBlock, presentation::ProseBlock};
+use crate::presentation::ProseBlock;
 
 fn prose(key: u64, text: &str) -> DisplayRow {
     DisplayRow {

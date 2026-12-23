@@ -11,24 +11,27 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
-    observe::{CloseReason, Status as DetailStatus},
+    BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    observe::{CloseReason, Status},
     snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_ui_core::store::LayoutRecord;
+use octarium_ui_core::{
+    ipc::request::{RequestError, Requests},
+    store::LayoutRecord,
+};
 
 use crate::{
-    controller::transport::detail::{SessionDetail, ViewportVerification},
     controller::{
         SessionHandle,
-        mailbox::{Admission, SessionInbox},
+        mailbox::SessionInbox,
+        transport::detail::{SessionDetail, ViewportVerification},
     },
-    reading::row::SessionRow,
-    reading::viewport_cache::{self, Excerpt, Preview},
-    window::tab::saved,
+    reading::{
+        row::SessionRow,
+        viewport_cache::{self, Excerpt, Preview},
+    },
 };
 
 /// The application's already acquired workspace lane and its current authority.
@@ -47,7 +50,7 @@ impl DetailWorkspace<'_> {
         waker: &Waker,
     ) -> Result<SessionDetail, RequestError> {
         if &key.workspace != self.key {
-            return Err(RequestError::Operation(octarium_api::BackendError::new(
+            return Err(RequestError::Operation(BackendError::new(
                 ErrorCode::Denied,
                 "session does not belong to this workspace",
             )));
@@ -253,7 +256,7 @@ impl<'a> MountedDemand<'a> {
 #[derive(Clone)]
 struct WarmReading {
     detail: Arc<SessionSnapshot>,
-    source: octarium_api::snapshots::ViewportSource,
+    source: ViewportSource,
     bytes: usize,
     last_used: Instant,
     last_used_seq: u64,
@@ -293,7 +296,7 @@ impl WarmReadings {
         service: ServiceId,
         key: SessionKey,
         detail: Arc<SessionSnapshot>,
-        source: octarium_api::snapshots::ViewportSource,
+        source: ViewportSource,
         now: Instant,
     ) {
         let entry_key = (service, key);
@@ -358,7 +361,7 @@ impl WarmReadings {
         service: &ServiceId,
         key: &SessionKey,
         control: &SessionSnapshot,
-        waker: &std::task::Waker,
+        waker: &Waker,
         now: Instant,
     ) -> Option<WarmVerification> {
         let reading = self.get(service, key, now)?;
@@ -403,8 +406,15 @@ impl PrewarmDetails {
         details: &mut Details,
         waker: &Waker,
     ) -> Self {
-        let hints = saved::readers(workspace.key, &layout, true);
-        if let Some(snapshot) = snapshot {
+        let mut hints = Vec::new();
+        if !layout.cleared
+            && let Some(snapshot) = snapshot
+            && let Some(first) = snapshot
+                .sessions
+                .iter()
+                .find(|session| &session.key.workspace == workspace.key)
+        {
+            hints.push(first.key.clone());
             details.poll_prewarm_details(snapshot, workspace, &hints, waker);
         }
         Self {
@@ -425,13 +435,13 @@ impl PrewarmDetails {
     ) -> bool {
         if let Some(snapshot) = snapshot {
             if let Some(layout) = self.fallback.take()
-                && let Some(key) = saved::first_in_empty_dock(
-                    workspace.key,
-                    &layout,
-                    snapshot.sessions.iter().map(|session| &session.key),
-                )
+                && !layout.cleared
+                && let Some(first) = snapshot
+                    .sessions
+                    .iter()
+                    .find(|session| &session.key.workspace == workspace.key)
             {
-                self.hints.push(key.clone());
+                self.hints.push(first.key.clone());
             }
             details.poll_prewarm_details(snapshot, workspace, &self.hints, waker);
             if details.prewarm_details_ready(snapshot, &self.hints) {
@@ -590,6 +600,12 @@ impl Details {
         self.0.clear();
     }
 
+    pub fn clear_retry_backoffs(&mut self) {
+        for lane in self.0.values_mut() {
+            lane.retry_at = None;
+        }
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         self.0
             .values()
@@ -665,7 +681,7 @@ impl Details {
         snapshot: &BackendSnapshot,
         workspace: &DetailWorkspace<'_>,
         hints: &[SessionKey],
-        waker: &std::task::Waker,
+        waker: &Waker,
     ) {
         self.0.retain(|key, _| {
             hints.contains(key) && snapshot.sessions.iter().any(|session| &session.key == key)
@@ -692,7 +708,7 @@ impl Details {
                 if stream.poll().is_err()
                     || matches!(
                         stream.status(),
-                        DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                        Status::Closed(_) | Status::ResyncRequired(_)
                     )
                 {
                     lane.stream = None;
@@ -721,7 +737,7 @@ impl Details {
             if stream.poll().is_err()
                 || matches!(
                     stream.status(),
-                    DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                    Status::Closed(_) | Status::ResyncRequired(_)
                 )
             {
                 lane.stream = None;
@@ -768,35 +784,18 @@ pub struct DetailRestore<'a> {
 impl SessionInbox {
     pub fn restore_detail_hints(
         &mut self,
-        session: &mut SessionHandle,
+        _session: &mut SessionHandle,
         hints: Vec<SessionKey>,
         pending: &mut HashSet<SessionKey>,
         target: DetailRestore<'_>,
     ) -> Option<String> {
-        let mut error = None;
         for key in hints {
-            if key.workspace != *target.workspace
-                || !pending.insert(key.clone())
-                || target.snapshots.contains_key(&key)
-            {
+            if key.workspace != *target.workspace || !target.snapshots.contains_key(&key) {
                 continue;
             }
-            // Selected saved tabs use the same fenced Open admission as the dock.
-            let admission = Admission {
-                request: target.current_request.load(Ordering::Acquire),
-                published: target.published_request,
-                backend: Some(target.backend),
-                owner: None,
-                snapshots: target.snapshots,
-                project: target.project,
-            };
-            if let Err(failure) =
-                self.restore_session(session, &admission, target.request, target.service, key)
-            {
-                error = Some(failure);
-            }
+            pending.insert(key);
         }
-        error
+        None
     }
 }
 
@@ -921,14 +920,11 @@ impl SessionInbox {
                 let update = stream.poll().map(|view| view.is_some());
                 let status = stream.status();
                 if update.is_err()
-                    || matches!(
-                        status,
-                        DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
-                    )
+                    || matches!(status, Status::Closed(_) | Status::ResyncRequired(_))
                 {
                     if matches!(
                         status,
-                        DetailStatus::Closed(CloseReason::Revoked | CloseReason::Released)
+                        Status::Closed(CloseReason::Revoked | CloseReason::Released)
                     ) || matches!(&update, Err(RequestError::Operation(error)) if error.code == ErrorCode::Denied)
                     {
                         warm_readings.remove(observation_service, key);
@@ -1115,6 +1111,8 @@ fn history_loading(snapshot: &SessionSnapshot) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+
     use octarium_api::BackendId;
     use octarium_domain::{SessionId, workspace::WorkspaceId};
 
@@ -1248,7 +1246,7 @@ mod tests {
         let budget = one_bytes * 3 + 128;
         let source = ViewportSource {
             service: service.clone(),
-            publication: std::num::NonZeroU64::new(1).unwrap(),
+            publication: NonZeroU64::new(1).unwrap(),
         };
         let now = Instant::now();
         let mut warm = WarmReadings::with_budget(8, budget);

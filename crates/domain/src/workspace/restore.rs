@@ -1,4 +1,4 @@
-use std::{fmt, path::Path};
+use std::{error::Error, fmt, path::Path};
 
 use super::identity::{IdentityError, WorkspaceFileId, WorkspaceId};
 
@@ -34,7 +34,7 @@ impl fmt::Display for RestorePathError {
     }
 }
 
-impl std::error::Error for RestorePathError {}
+impl Error for RestorePathError {}
 
 /// Resolves stored workspace identities against the live filesystem.
 ///

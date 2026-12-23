@@ -13,15 +13,20 @@ use std::{
     time::Duration,
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_agent_protocol::process_host::{
     AGENT_HANDOFF_SCHEMA, AdoptedPipes, AdoptionKey, AgentHandoffMeta, HostedProcess, HostedStdio,
     PipesSpawnSpec, ProcessHost,
 };
 use octarium_sync::PoisonExt;
-use process_supervisor::container::client::{AttachedEvent, AttachedStream, ContainerClient};
-use process_supervisor::container::protocol::Mode;
-use tokio::sync::{mpsc, watch};
+use process_supervisor::container::{
+    client::{AttachedEvent, AttachedStream, ContainerClient},
+    protocol::Mode,
+};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, watch},
+};
 
 const DEFAULT_PIPES_LIMIT_BYTES: usize = 2 << 20;
 const CHECKPOINT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -43,7 +48,7 @@ struct ActivePipe {
     meta: Arc<Mutex<AgentHandoffMeta>>,
     stop_tx: watch::Sender<bool>,
     client: ContainerClient,
-    runtime: tokio::runtime::Handle,
+    runtime: Handle,
     registry: Arc<Mutex<HashMap<String, Arc<ActivePipe>>>>,
 }
 
@@ -124,14 +129,14 @@ impl HostedProcess for ActiveHandle {
 /// bridges them to ordinary OS stdio pipe FDs.
 pub struct SupervisorProcessHost {
     client: ContainerClient,
-    runtime: tokio::runtime::Handle,
+    runtime: Handle,
     handoff_active: Arc<AtomicBool>,
     active: Arc<Mutex<HashMap<String, Arc<ActivePipe>>>>,
     pending_adoptions: Mutex<HashMap<AdoptionKey, PendingAdoption>>,
 }
 
 impl SupervisorProcessHost {
-    pub fn new(client: ContainerClient, runtime: tokio::runtime::Handle) -> Self {
+    pub fn new(client: ContainerClient, runtime: Handle) -> Self {
         Self {
             client,
             runtime,
@@ -153,7 +158,7 @@ impl SupervisorProcessHost {
             if summary.mode_kind != "pipes" {
                 continue;
             }
-            let decoded = B64
+            let decoded = STANDARD
                 .decode(summary.meta_b64.as_bytes())
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<AgentHandoffMeta>(&bytes).ok());
@@ -277,9 +282,10 @@ impl ProcessHost for SupervisorProcessHost {
         if !summary.running {
             let client = self.client.clone();
             let id = summary.id.clone();
-            let _ = run_on_runtime(&self.runtime, async move {
-                client.proc_close(id, 100).await
-            });
+            let _ = run_on_runtime(
+                &self.runtime,
+                async move { client.proc_close(id, 100).await },
+            );
             return Ok(None);
         }
         let stdio = self.build_active(
@@ -319,7 +325,7 @@ enum WriterCmd {
 
 #[cfg(unix)]
 fn bridge_attached(
-    runtime: &tokio::runtime::Handle,
+    runtime: &Handle,
     active: Arc<ActivePipe>,
     stream: AttachedStream,
     mut stop_rx: watch::Receiver<bool>,
@@ -345,7 +351,10 @@ fn bridge_attached(
                         if stdin_frozen.load(Ordering::Acquire) {
                             break;
                         }
-                        if stdin_tx.blocking_send(WriterCmd::Write(buf[..n].to_vec())).is_err() {
+                        if stdin_tx
+                            .blocking_send(WriterCmd::Write(buf[..n].to_vec()))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -477,7 +486,7 @@ fn create_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 /// Never call this directly from an async task on a single-threaded Tokio runtime;
 /// async callers must wrap blocking `HostedProcess`/`ProcessHost` calls in
 /// `tokio::task::spawn_blocking`.
-fn run_on_runtime<T, F>(runtime: &tokio::runtime::Handle, fut: F) -> T
+fn run_on_runtime<T, F>(runtime: &Handle, fut: F) -> T
 where
     T: Send + 'static,
     F: Future<Output = T> + Send + 'static,

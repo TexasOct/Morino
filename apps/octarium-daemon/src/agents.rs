@@ -3,6 +3,9 @@
 //! Agent registrations are chosen once in the process that executes sessions.
 //! A client never composes this list: it learns the served agents from the
 //! backend and may choose only among them.
+use octarium_claude::ClaudeConfig;
+use octarium_codex::CodexConfig;
+use tokio::runtime::Handle;
 mod fixture;
 pub(crate) mod process_host;
 mod products;
@@ -19,7 +22,7 @@ pub fn registry() -> AgentRegistry {
 }
 
 fn registry_with_runtime(
-    runtime: Option<tokio::runtime::Handle>,
+    runtime: Option<Handle>,
     process_host: Option<Arc<dyn ProcessHost>>,
 ) -> AgentRegistry {
     let mut registry = AgentRegistry::new();
@@ -35,7 +38,7 @@ fn registry_with_runtime(
             process_host.clone(),
         ))
         .expect("unique built-in agent");
-    let mut codex_config = octarium_codex::CodexConfig::default();
+    let mut codex_config = CodexConfig::default();
     if let Some(host) = &process_host {
         codex_config = codex_config.with_process_host(Arc::clone(host));
     }
@@ -45,7 +48,7 @@ fn registry_with_runtime(
             runtime.clone(),
         ))
         .expect("unique built-in agent");
-    let mut claude_config = octarium_claude::ClaudeConfig::default();
+    let mut claude_config = ClaudeConfig::default();
     if let Some(host) = &process_host {
         claude_config = claude_config.with_process_host(Arc::clone(host));
     }
@@ -66,14 +69,14 @@ pub fn dependencies() -> RuntimeDependencies {
 }
 
 pub fn dependencies_on_with_host(
-    runtime: tokio::runtime::Handle,
+    runtime: Handle,
     process_host: Option<Arc<dyn ProcessHost>>,
 ) -> RuntimeDependencies {
     dependencies_with_runtime(Some(runtime), process_host)
 }
 
 fn dependencies_with_runtime(
-    runtime: Option<tokio::runtime::Handle>,
+    runtime: Option<Handle>,
     process_host: Option<Arc<dyn ProcessHost>>,
 ) -> RuntimeDependencies {
     let legacy = if fixture::requested() {

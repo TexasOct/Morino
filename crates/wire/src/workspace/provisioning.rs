@@ -5,8 +5,18 @@
 use std::path::Path;
 
 use octarium_api::{
-    self as api,
-    workspace::{drafts, provisioning},
+    self as api, BackendId, ServiceId,
+    workspace::{
+        drafts::{
+            self, WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftId,
+            WorkspaceDraftIntent, WorkspaceDraftModel, WorkspaceDraftPayload,
+            WorkspaceDraftSettings, WorkspaceDraftTarget,
+        },
+        provisioning::{
+            self, WorkspaceReservationRecord, WorkspaceReservationRequest,
+            WorkspaceReservationState,
+        },
+    },
 };
 use octarium_domain::{
     SessionId,
@@ -14,7 +24,12 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{check_schema, error::WireBackendError, ids::WireServiceId};
+use crate::{
+    check_schema,
+    error::WireBackendError,
+    ids::{WireServiceId, WireSessionKey},
+    session::WireSessionOptionChange,
+};
 
 pub const OPERATION_WORKSPACE_PROVISIONING: &str = "workspace.provisioning.v1";
 pub const FEATURE_WORKSPACE_PROVISIONING_RESERVE: &str = "workspace.provisioning.reserve.v1";
@@ -37,15 +52,15 @@ pub struct WireWorkspaceDraftModel {
     pub id: String,
 }
 impl WireWorkspaceDraftModel {
-    pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftModel {
-        api::workspace::drafts::WorkspaceDraftModel {
+    pub fn to_api(&self) -> WorkspaceDraftModel {
+        WorkspaceDraftModel {
             provider: self.provider.clone(),
             id: self.id.clone(),
         }
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftModel> for WireWorkspaceDraftModel {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftModel) -> Self {
+impl From<&WorkspaceDraftModel> for WireWorkspaceDraftModel {
+    fn from(value: &WorkspaceDraftModel) -> Self {
         Self {
             provider: value.provider.clone(),
             id: value.id.clone(),
@@ -59,19 +74,19 @@ pub struct WireWorkspaceDraftSettings {
     pub model: Option<WireWorkspaceDraftModel>,
     pub thinking: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<crate::session::WireSessionOptionChange>,
+    pub options: Vec<WireSessionOptionChange>,
 }
 impl WireWorkspaceDraftSettings {
-    pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftSettings {
-        api::workspace::drafts::WorkspaceDraftSettings {
+    pub fn to_api(&self) -> WorkspaceDraftSettings {
+        WorkspaceDraftSettings {
             model: self.model.as_ref().map(WireWorkspaceDraftModel::to_api),
             thinking: self.thinking.clone(),
             options: self.options.iter().cloned().map(Into::into).collect(),
         }
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftSettings> for WireWorkspaceDraftSettings {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftSettings) -> Self {
+impl From<&WorkspaceDraftSettings> for WireWorkspaceDraftSettings {
+    fn from(value: &WorkspaceDraftSettings) -> Self {
         Self {
             model: value.model.as_ref().map(WireWorkspaceDraftModel::from),
             thinking: value.thinking.clone(),
@@ -131,24 +146,24 @@ pub enum WireWorkspaceDraftAgent {
     Terminal { product: WireTerminalAgentKind },
 }
 impl WireWorkspaceDraftAgent {
-    pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftAgent {
+    pub fn to_api(&self) -> WorkspaceDraftAgent {
         match self {
-            Self::Session { agent } => api::workspace::drafts::WorkspaceDraftAgent::Session {
+            Self::Session { agent } => WorkspaceDraftAgent::Session {
                 agent: agent.clone(),
             },
-            Self::Terminal { product } => api::workspace::drafts::WorkspaceDraftAgent::Terminal {
+            Self::Terminal { product } => WorkspaceDraftAgent::Terminal {
                 product: (*product).into(),
             },
         }
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftAgent> for WireWorkspaceDraftAgent {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftAgent) -> Self {
+impl From<&WorkspaceDraftAgent> for WireWorkspaceDraftAgent {
+    fn from(value: &WorkspaceDraftAgent) -> Self {
         match value {
-            api::workspace::drafts::WorkspaceDraftAgent::Session { agent } => Self::Session {
+            WorkspaceDraftAgent::Session { agent } => Self::Session {
                 agent: agent.clone(),
             },
-            api::workspace::drafts::WorkspaceDraftAgent::Terminal { product } => Self::Terminal {
+            WorkspaceDraftAgent::Terminal { product } => Self::Terminal {
                 product: (*product).into(),
             },
         }
@@ -167,11 +182,10 @@ pub struct WireWorkspaceDraftTarget {
     pub settings: WireWorkspaceDraftSettings,
 }
 impl WireWorkspaceDraftTarget {
-    pub fn to_api(&self) -> Result<api::workspace::drafts::WorkspaceDraftTarget, WireBackendError> {
-        Ok(api::workspace::drafts::WorkspaceDraftTarget {
+    pub fn to_api(&self) -> Result<WorkspaceDraftTarget, WireBackendError> {
+        Ok(WorkspaceDraftTarget {
             worktree_base: self.worktree_base.clone(),
-            backend: api::BackendId::parse(self.backend.clone())
-                .map_err(WireBackendError::invalid)?,
+            backend: BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?,
             project: ProjectId::from_persisted_path(Path::new(&self.project))
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?,
             agent: self.agent.to_api(),
@@ -179,8 +193,8 @@ impl WireWorkspaceDraftTarget {
         })
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftTarget> for WireWorkspaceDraftTarget {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftTarget) -> Self {
+impl From<&WorkspaceDraftTarget> for WireWorkspaceDraftTarget {
+    fn from(value: &WorkspaceDraftTarget) -> Self {
         Self {
             worktree_base: value.worktree_base.clone(),
             backend: value.backend.as_str().to_owned(),
@@ -205,30 +219,28 @@ pub enum WireWorkspaceDraftAttachment {
     },
 }
 impl WireWorkspaceDraftAttachment {
-    pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftAttachment {
+    pub fn to_api(&self) -> WorkspaceDraftAttachment {
         match self {
             Self::Image {
                 mime_type,
                 data,
                 display_name,
-            } => api::workspace::drafts::WorkspaceDraftAttachment::Image {
+            } => WorkspaceDraftAttachment::Image {
                 mime_type: mime_type.clone(),
                 data: data.clone(),
                 display_name: display_name.clone(),
             },
-            Self::TextFile { name, text } => {
-                api::workspace::drafts::WorkspaceDraftAttachment::TextFile {
-                    name: name.clone(),
-                    text: text.clone(),
-                }
-            }
+            Self::TextFile { name, text } => WorkspaceDraftAttachment::TextFile {
+                name: name.clone(),
+                text: text.clone(),
+            },
         }
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftAttachment> for WireWorkspaceDraftAttachment {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftAttachment) -> Self {
+impl From<&WorkspaceDraftAttachment> for WireWorkspaceDraftAttachment {
+    fn from(value: &WorkspaceDraftAttachment) -> Self {
         match value {
-            api::workspace::drafts::WorkspaceDraftAttachment::Image {
+            WorkspaceDraftAttachment::Image {
                 mime_type,
                 data,
                 display_name,
@@ -237,12 +249,10 @@ impl From<&api::workspace::drafts::WorkspaceDraftAttachment> for WireWorkspaceDr
                 data: data.clone(),
                 display_name: display_name.clone(),
             },
-            api::workspace::drafts::WorkspaceDraftAttachment::TextFile { name, text } => {
-                Self::TextFile {
-                    name: name.clone(),
-                    text: text.clone(),
-                }
-            }
+            WorkspaceDraftAttachment::TextFile { name, text } => Self::TextFile {
+                name: name.clone(),
+                text: text.clone(),
+            },
         }
     }
 }
@@ -254,8 +264,8 @@ pub struct WireWorkspaceDraftPayload {
     pub attachments: Vec<WireWorkspaceDraftAttachment>,
 }
 impl WireWorkspaceDraftPayload {
-    pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftPayload {
-        api::workspace::drafts::WorkspaceDraftPayload {
+    pub fn to_api(&self) -> WorkspaceDraftPayload {
+        WorkspaceDraftPayload {
             text: self.text.clone(),
             attachments: self
                 .attachments
@@ -265,8 +275,8 @@ impl WireWorkspaceDraftPayload {
         }
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftPayload> for WireWorkspaceDraftPayload {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftPayload) -> Self {
+impl From<&WorkspaceDraftPayload> for WireWorkspaceDraftPayload {
+    fn from(value: &WorkspaceDraftPayload) -> Self {
         Self {
             text: value.text.clone(),
             attachments: value
@@ -288,13 +298,13 @@ pub struct WireWorkspaceDraftIntent {
     pub payload: WireWorkspaceDraftPayload,
 }
 impl WireWorkspaceDraftIntent {
-    pub fn to_api(&self) -> Result<api::workspace::drafts::WorkspaceDraftIntent, WireBackendError> {
-        Ok(api::workspace::drafts::WorkspaceDraftIntent {
+    pub fn to_api(&self) -> Result<WorkspaceDraftIntent, WireBackendError> {
+        Ok(WorkspaceDraftIntent {
             operation: api::workspace::drafts::WorkspaceProvisioningId::parse(
                 self.operation.clone(),
             )
             .map_err(WireBackendError::invalid)?,
-            draft: api::workspace::drafts::WorkspaceDraftId::parse(self.draft.clone())
+            draft: WorkspaceDraftId::parse(self.draft.clone())
                 .map_err(WireBackendError::invalid)?,
             source_revision: self.source_revision,
             target: self.target.to_api()?,
@@ -302,8 +312,8 @@ impl WireWorkspaceDraftIntent {
         })
     }
 }
-impl From<&api::workspace::drafts::WorkspaceDraftIntent> for WireWorkspaceDraftIntent {
-    fn from(value: &api::workspace::drafts::WorkspaceDraftIntent) -> Self {
+impl From<&WorkspaceDraftIntent> for WireWorkspaceDraftIntent {
+    fn from(value: &WorkspaceDraftIntent) -> Self {
         Self {
             operation: value.operation.as_str().to_owned(),
             draft: value.draft.as_str().to_owned(),
@@ -319,16 +329,12 @@ impl From<&api::workspace::drafts::WorkspaceDraftIntent> for WireWorkspaceDraftI
 pub enum WireWorkspaceReservationState {
     Reserved,
 }
-impl From<api::workspace::provisioning::WorkspaceReservationState>
-    for WireWorkspaceReservationState
-{
-    fn from(_: api::workspace::provisioning::WorkspaceReservationState) -> Self {
+impl From<WorkspaceReservationState> for WireWorkspaceReservationState {
+    fn from(_: WorkspaceReservationState) -> Self {
         Self::Reserved
     }
 }
-impl From<WireWorkspaceReservationState>
-    for api::workspace::provisioning::WorkspaceReservationState
-{
+impl From<WireWorkspaceReservationState> for WorkspaceReservationState {
     fn from(_: WireWorkspaceReservationState) -> Self {
         Self::Reserved
     }
@@ -345,24 +351,29 @@ impl WireWorkspaceReservationOriginal {
     pub fn to_api(
         &self,
         client: api::workspace::provisioning::WorkspaceProvisioningClient,
-    ) -> Result<api::workspace::provisioning::WorkspaceReservationRequest, WireBackendError> {
-        let request = api::workspace::provisioning::WorkspaceReservationRequest {
-            client,
-            intent: self.intent.to_api()?,
-            workspace: WorkspaceId::parse(&self.workspace)
-                .map_err(|error| WireBackendError::invalid(error.to_string()))?,
-            session: SessionId::new(&self.session),
-        };
+    ) -> Result<WorkspaceReservationRequest, WireBackendError> {
+        let request = self.decode(client)?;
         request
             .validate()
             .map_err(|error| WireBackendError::from(&error))?;
         Ok(request)
     }
+
+    fn decode(
+        &self,
+        client: api::workspace::provisioning::WorkspaceProvisioningClient,
+    ) -> Result<WorkspaceReservationRequest, WireBackendError> {
+        Ok(WorkspaceReservationRequest {
+            client,
+            intent: self.intent.to_api()?,
+            workspace: WorkspaceId::parse(&self.workspace)
+                .map_err(|error| WireBackendError::invalid(error.to_string()))?,
+            session: SessionId::new(&self.session),
+        })
+    }
 }
-impl From<&api::workspace::provisioning::WorkspaceReservationRequest>
-    for WireWorkspaceReservationOriginal
-{
-    fn from(value: &api::workspace::provisioning::WorkspaceReservationRequest) -> Self {
+impl From<&WorkspaceReservationRequest> for WireWorkspaceReservationOriginal {
+    fn from(value: &WorkspaceReservationRequest) -> Self {
         Self {
             intent: (&value.intent).into(),
             workspace: value.workspace.as_str().to_owned(),
@@ -377,7 +388,7 @@ pub struct WireWorkspaceReservationRecord {
     pub original: WireWorkspaceReservationOriginal,
     pub state: WireWorkspaceReservationState,
     pub revision: u64,
-    pub destination: crate::ids::WireSessionKey,
+    pub destination: WireSessionKey,
     pub membership_epoch: u64,
     pub effective_agent: String,
     pub effective_settings: WireWorkspaceDraftSettings,
@@ -393,12 +404,23 @@ impl WireWorkspaceReservationRecord {
     pub fn to_api(
         &self,
         client: api::workspace::provisioning::WorkspaceProvisioningClient,
-    ) -> Result<api::workspace::provisioning::WorkspaceReservationRecord, WireBackendError> {
-        let record = api::workspace::provisioning::WorkspaceReservationRecord {
-            original: self.original.to_api(client)?,
+    ) -> Result<WorkspaceReservationRecord, WireBackendError> {
+        let original = self.original.decode(client)?;
+        let destination = match self.destination.to_api() {
+            Ok(destination) => destination,
+            Err(error) => {
+                // Report invalid original input before a malformed destination.
+                original
+                    .validate()
+                    .map_err(|error| WireBackendError::from(&error))?;
+                return Err(error);
+            }
+        };
+        let record = WorkspaceReservationRecord {
+            original,
             state: self.state.into(),
             revision: self.revision,
-            destination: self.destination.to_api()?,
+            destination,
             membership_epoch: self.membership_epoch,
             effective_agent: self.effective_agent.clone(),
             effective_settings: self.effective_settings.to_api(),
@@ -409,10 +431,8 @@ impl WireWorkspaceReservationRecord {
         Ok(record)
     }
 }
-impl From<&api::workspace::provisioning::WorkspaceReservationRecord>
-    for WireWorkspaceReservationRecord
-{
-    fn from(value: &api::workspace::provisioning::WorkspaceReservationRecord) -> Self {
+impl From<&WorkspaceReservationRecord> for WireWorkspaceReservationRecord {
+    fn from(value: &WorkspaceReservationRecord) -> Self {
         Self {
             original: (&value.original).into(),
             state: value.state.into(),
@@ -458,7 +478,7 @@ impl WireWorkspaceProvisioningAction {
                     ));
                 }
                 let intent = intent.to_api()?;
-                let request = api::workspace::provisioning::WorkspaceReservationRequest {
+                let request = WorkspaceReservationRequest {
                     client,
                     intent,
                     workspace: WorkspaceId::parse(workspace)
@@ -502,11 +522,11 @@ impl WireWorkspaceProvisioningAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceProvisioningCommand {
     Reserve {
-        expected: api::ServiceId,
-        request: Box<api::workspace::provisioning::WorkspaceReservationRequest>,
+        expected: ServiceId,
+        request: Box<WorkspaceReservationRequest>,
     },
     Inspect {
-        expected: api::ServiceId,
+        expected: ServiceId,
         operation: drafts::WorkspaceProvisioningId,
     },
 }

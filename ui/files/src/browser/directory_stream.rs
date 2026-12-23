@@ -11,14 +11,15 @@ use std::{
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{async_runtime, request::Requests};
-
-use crate::{DirectoryReplica, WorkspaceError};
 use tokio::sync::Notify;
+
+use crate::DirectoryReplica;
 
 mod wire;
 use wire::{DirectoryBaselines, DirectoryStream};
 pub use wire::{
-    DirectoryEntry, DirectoryFailure, DirectoryUpdate, open, supports_directory_patches,
+    DirectoryEntry, DirectoryFailure, DirectoryUpdate, open_directory_stream,
+    supports_directory_patches,
 };
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -136,7 +137,7 @@ fn publish(shared: &Mutex<State>, result: Result<DirectoryUpdate, String>) -> bo
                         .iter()
                         .map(|entry| 128 + entry.name.len() + entry.relative_path.as_os_str().len())
                         .sum::<usize>(),
-                    Err(WorkspaceError::Unreadable(detail)) => detail.len(),
+                    Err(DirectoryFailure::Unreadable(detail)) => detail.len(),
                     Err(_) => 0,
                 };
             if state.updates.len() < MAX_READY && weight <= MAX_READY_BYTES - state.ready_bytes {

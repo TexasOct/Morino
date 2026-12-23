@@ -1,8 +1,12 @@
 //! B5-37-A: actual settings ownership must retire unsent prompt observers.
-use octarium_api::CommandResult;
+use std::time::Instant;
+
+use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use octarium_api::{CommandResult, commands::SettingsIntent};
+use octarium_pi::{self as pi, process::RuntimeEventKind};
+use octarium_sessions::service::START_TIMEOUT;
 
 use super::*;
-use crate::pi::process::RuntimeEventKind;
 
 mod empty_bootstrap;
 mod observations;
@@ -24,14 +28,14 @@ fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_del
             } else {
                 h.reply(&key, generation, &setter, true, None);
                 let read = h.issued("get_state");
-                RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
+                RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({
                     "type":"response", "id":read, "success":malformed,
                     "data": {},
                     "error":"real post-setter synchronization failed"
                 })))
             };
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: record,
@@ -48,10 +52,10 @@ fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_del
                 if unknown {
                     // The real poll has consumed Exited, while its Backend
                     // projection (and original settings outcome) is still held.
-                    assert_eq!(guard.status(&key.session), RuntimeStatus::NotRunning);
+                    assert_eq!(guard.status(&key.session), AgentStatus::NotRunning);
                 } else {
                     assert!(
-                        matches!(guard.status(&key.session), RuntimeStatus::Running { generation: current } if current == generation)
+                        matches!(guard.status(&key.session), AgentStatus::Running { generation: current } if current == generation)
                     );
                 }
                 drop(guard);
@@ -140,7 +144,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                 runtime
                     .lock()
                     .unwrap()
-                    .start(octarium_agent_protocol::AgentLaunchRequest {
+                    .start(AgentLaunchRequest {
                         fresh_membership_epoch: None,
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
@@ -198,7 +202,7 @@ fn synchronizing_is_not_failure_and_accepted_prompt_cannot_be_revoked_or_replaye
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -255,10 +259,10 @@ fn correlated_foreign_identity_quarantine_cannot_deliver_or_replay_unsent_prompt
     let read = h.issued("get_state");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({
             "type":"response", "id":read, "success":true,
             "data":{"sessionId":"foreign-session", "model":{"provider":"p","id":"a"}, "thinkingLevel":"low"}
         }))),
@@ -272,7 +276,7 @@ session_id: key.session.clone(),
     h.worker.inner.pump();
     assert!(matches!(
         h.worker.state.sessions.sessions[&key.session].runtime_state(),
-        crate::domain::RuntimeState::Crashed { .. }
+        octarium_domain::RuntimeState::Crashed { .. }
     ));
     assert!(
         !h.worker
@@ -288,11 +292,9 @@ session_id: key.session.clone(),
     assert_eq!(h.command_count("prompt"), before);
     // The actual stop producer stays held; a foreign state projection is not
     // proof that the quarantined process has completed its stop.
-    h.worker.inner.advance_prompts(
-        std::time::Instant::now()
-            + crate::sessions::service::START_TIMEOUT
-            + Duration::from_secs(1),
-    );
+    h.worker
+        .inner
+        .advance_prompts(Instant::now() + START_TIMEOUT + Duration::from_secs(1));
     let terminal = prompt.try_poll().unwrap();
     assert!(
         matches!(&terminal, RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded),
@@ -317,10 +319,10 @@ fn preprojection_flush_bypass_is_a_sendable_negative_control_for_the_pump_fence(
         h.reply(&key, lease.generation, &setter, true, None);
         let read = h.issued("get_state");
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({
                 "type":"response", "id":read, "success":false, "error":"captured real sync failure"
             }))),
         });
@@ -332,7 +334,7 @@ fn preprojection_flush_bypass_is_a_sendable_negative_control_for_the_pump_fence(
         let original = admit_test_prompt(&mut h, &key, "sendable unsent");
         assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
         assert!(
-            matches!(held.status(&key.session), RuntimeStatus::Running { generation } if generation == lease.generation)
+            matches!(held.status(&key.session), AgentStatus::Running { generation } if generation == lease.generation)
         );
         drop(held);
         assert_eq!(
@@ -378,7 +380,7 @@ fn pending_and_failed_explicit_refresh_keep_original_sync_until_confirmed_succes
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Refresh,
+                intent: SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -459,10 +461,8 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(
-                serde_json::json!({"type":"get_entries"}),
-            )
-            .unwrap(),
+            pi::agent::commands::intent_from_command(serde_json::json!({"type":"get_entries"}))
+                .unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -471,10 +471,10 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         serde_json::json!({"type":"response","id":state,"success":false,"error":"overlapping Sync"}),
     ] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+            kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
         });
     }
     h.worker.state.services.runtime.request_poll();
@@ -507,7 +507,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let _setter = h.thinking_setter(&key);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -527,7 +527,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Retry,
+                intent: SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.inner.run_once();

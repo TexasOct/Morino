@@ -203,82 +203,43 @@ fn a_fresh_grid_replays_only_after_its_geometry_matches_the_controller() {
 }
 
 #[test]
-fn bottom_fade_meets_default_last_row_without_overlap() {
-    use std::collections::HashMap;
-
-    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
-    use octarium_ui_kit::{design::dimension, style::reading_edge_fades_with_bottom};
-
-    use super::super::presentation::GRID_INSET;
-
-    for (pane_height, line_height, expected_top, expected_last_row_end, expected_fade) in [
-        (170.0_f32, 16.0_f32, 10.0_f32, 154.0_f32, 16.0_f32),
-        (180.0, 18.0, 0.0, 162.0, 18.0),
-        (240.0, 24.0, 0.0, 216.0, 18.0),
+fn inset_viewport_uses_every_complete_row_at_each_font_pitch() {
+    for (height, line_height, rows, remainder) in [
+        (170.0, 16.0, 10, 10.0),
+        (180.0, 18.0, 10, 0.0),
+        (240.0, 24.0, 10, 0.0),
+        (32.0, 16.0, 2, 0.0),
     ] {
         let metrics = Metrics {
             cell_width: 8.0,
             line_height,
         };
-        let pane_size = nsh_core::Size::new(px(300.0), px(pane_height));
-        let (_, viewport_rows) = metrics.cells(pane_size);
-        let live_rows = pty_rows(viewport_rows);
-        let top_offset = top_offset_height(pane_height, viewport_rows, line_height);
-        let last_row_end = top_offset + live_rows as f32 * line_height;
-        let fade = bottom_fade_height(Some(pane_size), metrics);
-
-        assert_eq!(top_offset, expected_top);
-        assert_eq!(last_row_end, expected_last_row_end);
-        assert_eq!(fade, expected_fade);
-        assert!(
-            last_row_end <= pane_height - fade,
-            "default last row must not sit under bottom fade: last_row_end={last_row_end} fade_top={}",
-            pane_height - fade
-        );
+        let size = nsh_core::Size::new(px(300.0), px(height));
+        assert_eq!(metrics.cells(size).1, rows);
+        assert_eq!(top_offset_height(height, rows, line_height), remainder);
     }
+}
 
-    assert_eq!(
-        bottom_fade_height(
-            Some(nsh_core::Size::new(px(300.0), px(32.0))),
-            Metrics {
-                cell_width: 8.0,
-                line_height: 16.0,
-            },
-        ),
-        0.0
-    );
+#[test]
+fn grid_container_insets_all_four_edges_equally() {
+    use std::collections::HashMap;
+
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
+
+    use super::super::presentation::GRID_INSET;
 
     #[component]
-    fn TerminalFadeHarness() -> impl IntoElement {
-        let pane_height = 170.0_f32;
-        let line_height = 16.0_f32;
-        let pane_size = nsh_core::Size::new(px(300.0), px(pane_height));
-        let metrics = Metrics {
-            cell_width: 8.0,
-            line_height,
-        };
-        view()
-            .flex_col()
+    fn TerminalGridHarness() -> impl IntoElement {
+        grid_container()
             .w(px(300.0))
-            .h(px(pane_height))
-            .px(px(GRID_INSET))
-            .child(
-                view()
-                    .test_id("full-height-viewport")
-                    .relative()
-                    .flex_1()
-                    .w_full()
-                    .min_h(px(0.0))
-                    .children(reading_edge_fades_with_bottom(move || {
-                        bottom_fade_height(Some(pane_size), metrics)
-                    })),
-            )
+            .h(px(170.0))
+            .child(view().test_id("terminal-viewport").flex_1().w_full())
     }
 
     let size = nsh_core::Size::new(px(300.0), px(170.0));
     let mut core = Core::new(ApproxTextEngine, size);
     core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<TerminalFadeHarness>(|| ()));
+    core.mount_root(&Root::new::<TerminalGridHarness>(|| ()));
 
     let mut ids: HashMap<String, NodeId> = HashMap::new();
     let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
@@ -301,15 +262,36 @@ fn bottom_fade_meets_default_last_row_without_overlap() {
         }
     }
 
-    let viewport = frames[&ids["full-height-viewport"]];
-    let top = frames[&ids["reading-fade-top"]];
-    let bottom = frames[&ids["reading-fade-bottom"]];
+    let viewport = frames[&ids["terminal-viewport"]];
+    assert_eq!(viewport.origin.x.0, GRID_INSET);
+    assert_eq!(viewport.origin.y.0, GRID_INSET);
+    assert_eq!(viewport.size.width.0, 300.0 - 2.0 * GRID_INSET);
+    assert_eq!(viewport.size.height.0, 170.0 - 2.0 * GRID_INSET);
+    assert!(!ids.contains_key("reading-fade-top"));
+    assert!(!ids.contains_key("reading-fade-bottom"));
+}
 
-    assert_eq!(viewport.origin.y.0, 0.0);
-    assert_eq!(viewport.size.height.0, 170.0);
-    assert_eq!(top.origin.y.0, 0.0);
-    assert_eq!(top.size.height.0, dimension::READING_FADE_TOP);
-    assert_eq!(bottom.origin.y.0, 154.0);
-    assert_eq!(bottom.size.height.0, 16.0);
-    assert_eq!(bottom.origin.y.0 + bottom.size.height.0, 170.0);
+#[test]
+fn nsh_terminal_palette_provides_high_contrast_light_and_dark_ansi() {
+    let light = nsh_terminal_palette(false);
+    let dark = nsh_terminal_palette(true);
+    assert!(light.foreground.is_some());
+    assert!(dark.foreground.is_some());
+    assert_eq!(light.background, None);
+    assert_eq!(dark.background, None);
+    let light_ansi = light.ansi.expect("light ANSI palette");
+    let dark_ansi = dark.ansi.expect("dark ANSI palette");
+    assert!(
+        light_ansi.0[7].l < 0.45 && light_ansi.0[15].l < 0.30,
+        "light-mode ANSI white/bright-white must remain readable on light canvas: {:?}, {:?}",
+        light_ansi.0[7],
+        light_ansi.0[15]
+    );
+    assert!(
+        dark_ansi.0[7].l > 0.70 && dark_ansi.0[15].l > 0.90,
+        "dark-mode ANSI white/bright-white must remain bright on dark canvas: {:?}, {:?}",
+        dark_ansi.0[7],
+        dark_ansi.0[15]
+    );
+    assert_ne!(light.foreground, dark.foreground);
 }

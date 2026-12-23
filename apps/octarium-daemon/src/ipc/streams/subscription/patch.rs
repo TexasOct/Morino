@@ -6,7 +6,9 @@ use octarium_api::{
     events::BackendEvent,
     snapshots::{BackendSnapshot, SessionSnapshot},
 };
-use octarium_wire::{error::WireBackendError, lifecycle::WireSubscriptionEventBody};
+use octarium_wire::{
+    error::WireBackendError, lifecycle::WireSubscriptionEventBody, session::WireSessionUpdate,
+};
 
 use super::codec::wire_event;
 
@@ -14,7 +16,6 @@ use super::codec::wire_event;
 pub(super) struct SubscriptionPatchState {
     revision: u64,
     sessions: HashMap<SessionKey, Arc<SessionSnapshot>>,
-    metadata: bool,
     control_only: bool,
 }
 
@@ -22,21 +23,12 @@ impl SubscriptionPatchState {
     pub(super) fn new(snapshot: &BackendSnapshot) -> Self {
         Self {
             revision: snapshot.cursor.revision,
-            metadata: false,
             control_only: false,
             sessions: snapshot
                 .sessions
                 .iter()
                 .map(|session| (session.key.clone(), session.clone()))
                 .collect(),
-        }
-    }
-    pub(super) fn metadata(revision: u64) -> Self {
-        Self {
-            revision,
-            metadata: true,
-            control_only: false,
-            sessions: HashMap::new(),
         }
     }
     pub(super) fn workspace_control(snapshot: &BackendSnapshot) -> Self {
@@ -61,16 +53,8 @@ impl SubscriptionPatchState {
         event
     }
 
-    /// Omitted metadata-mode events must not advance the delivered baseline.
-    pub(super) fn observes(&self, event: &BackendEvent) -> bool {
-        !self.metadata
-            || matches!(
-                event,
-                BackendEvent::SessionChanged(_)
-                    | BackendEvent::SessionRemoved(_)
-                    | BackendEvent::SessionReleased(_)
-                    | BackendEvent::WorkspaceReleased(_)
-            )
+    pub(super) fn observes(&self, _event: &BackendEvent) -> bool {
+        true
     }
     /// The revision this subscription has delivered; patches never cross it.
     pub(super) const fn revision(&self) -> u64 {
@@ -84,42 +68,21 @@ impl SubscriptionPatchState {
         event: &BackendEvent,
         revision: u64,
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
-        if self.metadata {
-            return match event {
-                BackendEvent::SessionChanged(next) => {
-                    Ok(WireSubscriptionEventBody::SessionMetadataChanged {
-                        session: Box::new(octarium_wire::session::WireSessionMetadata::from(
-                            next.as_ref(),
-                        )),
-                    })
-                }
-                _ if self.observes(event) => wire_event(event.clone()),
-                _ => Err(WireBackendError::invalid(
-                    "event is not part of metadata observation",
-                )),
-            };
-        }
         if let BackendEvent::SessionChanged(next) = event
             && let Some(before) = self.sessions.get(&next.key)
         {
             return Ok(WireSubscriptionEventBody::SessionUpdated {
-                update: Box::new(
-                    octarium_wire::session::WireSessionUpdate::between_with_stream_delta(
-                        before,
-                        next,
-                        self.revision,
-                        Some(revision),
-                    )?,
-                ),
+                update: Box::new(WireSessionUpdate::between_with_stream_delta(
+                    before,
+                    next,
+                    self.revision,
+                    Some(revision),
+                )?),
             });
         }
         wire_event(event.clone())
     }
     pub(super) fn commit(&mut self, event: BackendEvent, revision: u64) {
-        if self.metadata {
-            self.revision = revision;
-            return;
-        }
         match event {
             BackendEvent::SessionChanged(session) => {
                 self.sessions.insert(session.key.clone(), session);
@@ -141,7 +104,7 @@ impl SubscriptionPatchState {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use octarium_api::{
         BackendId, ServiceId, SessionKey, WorkspaceKey,
@@ -149,11 +112,22 @@ mod tests {
         identity::EventCursor,
         snapshots::{BackendSnapshot, SessionCommandInventory, SessionSnapshot},
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{
+        ConversationState, RuntimeState, SessionId, SessionSummary, TimelineItem,
+        session::{
+            message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+            projection::{StreamingMessage, WorkCompletion},
+            provenance::StreamEpoch,
+        },
+        workspace::WorkspaceId,
+    };
     use octarium_wire::{
+        conversation::WireTimelineEntryIdentity,
         ids::WireSessionKey,
         lifecycle::{WireSubscriptionEventBody, WireSubscriptionResource},
+        session::WireFieldUpdate,
     };
+    use serde_json::Value;
 
     use super::{
         super::codec::{backend_event_requested, event_requested, wire_event},
@@ -171,7 +145,7 @@ mod tests {
         SessionSnapshot {
             reading_window: None,
             read_state: Default::default(),
-            summary: octarium_domain::SessionSummary {
+            summary: SessionSummary {
                 id: key.session.clone(),
                 session_file: None,
                 workspace_root: "/tmp/session-update".into(),
@@ -179,7 +153,7 @@ mod tests {
                 name_display: None,
                 first_message: None,
                 last_activity: 0,
-                runtime_state: octarium_domain::RuntimeState::Idle,
+                runtime_state: RuntimeState::Idle,
                 unread_activity: false,
             },
             key,
@@ -194,9 +168,9 @@ mod tests {
             editor_text: None,
             revision: 1,
             transcript: Default::default(),
-            conversation: (&octarium_domain::ConversationState::default()).into(),
+            conversation: (&ConversationState::default()).into(),
             settings: Default::default(),
-            runtime: octarium_domain::RuntimeState::Idle,
+            runtime: RuntimeState::Idle,
             queue: vec![],
             queue_state: None,
         }
@@ -253,10 +227,7 @@ mod tests {
             panic!("patch")
         };
         assert_eq!(update.base_revision, 14);
-        assert_eq!(
-            update.fields.commands,
-            octarium_wire::session::WireFieldUpdate::Unchanged
-        );
+        assert_eq!(update.fields.commands, WireFieldUpdate::Unchanged);
         assert_eq!(update.apply(&catalog).unwrap(), settings);
         let WireSubscriptionEventBody::SessionUpdated { update } =
             second.encode(&event, 11).unwrap()
@@ -264,10 +235,7 @@ mod tests {
             panic!("patch")
         };
         assert_eq!(update.base_revision, 10);
-        assert_ne!(
-            update.fields.commands,
-            octarium_wire::session::WireFieldUpdate::Unchanged
-        );
+        assert_ne!(update.fields.commands, WireFieldUpdate::Unchanged);
         assert_eq!(update.apply(&before).unwrap(), settings);
     }
 
@@ -295,7 +263,6 @@ mod tests {
 
     #[test]
     fn workspace_controls_strip_body_before_diffing_and_preserve_completion() {
-        use octarium_domain::session::projection::{StreamingMessage, WorkCompletion};
         use octarium_wire::session::WireSessionSnapshot;
 
         let before = snapshot();
@@ -303,7 +270,7 @@ mod tests {
         after.conversation.streaming = Some(StreamingMessage::default());
         after.transcript.stream = 11;
         after.conversation.work_completion = Some(WorkCompletion {
-            duration: std::time::Duration::from_secs(9),
+            duration: Duration::from_secs(9),
             failed: false,
         });
         after.summary.unread_activity = true;
@@ -343,10 +310,6 @@ mod tests {
 
     #[test]
     fn timeline_appends_only_against_the_delivered_session_baseline() {
-        use octarium_domain::{
-            TimelineItem,
-            session::message::{ContentBlock, MessageRole, NormalizedMessage},
-        };
         use octarium_wire::conversation::WireTimelinePatch;
 
         fn timeline_message(id: &str) -> TimelineItem {
@@ -398,25 +361,19 @@ mod tests {
         };
         assert_eq!(
             append.after.identity,
-            octarium_wire::conversation::WireTimelineEntryIdentity::SourceEntry("c".into())
+            WireTimelineEntryIdentity::SourceEntry("c".into())
         );
         assert_eq!(update.apply(&after).unwrap(), third);
     }
 
     #[test]
     fn a_streaming_token_append_is_delivered_as_a_suffix_delta() {
-        use octarium_domain::session::{
-            message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-            projection::StreamingMessage,
-            provenance::StreamEpoch,
-        };
         use octarium_wire::{
             conversation::WireConversationFieldUpdate, session::WireSessionUpdate,
         };
 
         let mut before = snapshot();
-        let mut message =
-            NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+        let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null);
         message.observation_sequence = Some(11);
         let mut draft = StreamingMessage {
             message: Some(message),
@@ -476,7 +433,8 @@ mod tests {
         let encoded = serde_json::to_vec(&update).unwrap();
         assert_eq!(update.apply(&before).unwrap(), after);
 
-        let legacy = WireSessionUpdate::between(&before, &after, 10).unwrap();
+        let legacy =
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 10, None).unwrap();
         assert!(legacy.stream_delta.is_none());
         assert!(encoded.len() < serde_json::to_vec(&legacy).unwrap().len());
     }

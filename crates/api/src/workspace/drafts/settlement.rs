@@ -1,9 +1,12 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
-use super::execution::{WorkspaceDraftExecution, WorkspaceDraftHandoff, WorkspaceDraftReservation};
-use super::identity::WorkspaceProvisioningId;
 use super::{
-    WorkspaceDraft, WorkspaceDraftIntent, WorkspaceDraftPayload, WorkspaceDraftProposal, invalid,
+    WorkspaceDraft, WorkspaceDraftIntent, WorkspaceDraftPayload, WorkspaceDraftProposal,
+    execution::{WorkspaceDraftExecution, WorkspaceDraftHandoff, WorkspaceDraftReservation},
+    identity::WorkspaceProvisioningId,
+    invalid,
 };
 use crate::error::{BackendError, ErrorCode};
 
@@ -81,7 +84,7 @@ impl WorkspaceDraft {
             return Err(invalid("workspace draft history is full"));
         }
         let mut previous_revision = 0;
-        let mut operations = std::collections::HashSet::new();
+        let mut operations = HashSet::new();
         for entry in &self.settled {
             let intent = &entry.intent;
             if intent.draft != self.draft

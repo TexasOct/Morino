@@ -1,37 +1,35 @@
 //! Non-blocking UI handle for the Sessions runtime plugin.
 
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
 use std::{
     collections::HashSet,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::SyncSender,
     },
 };
 #[cfg(feature = "test-support")]
-use std::{sync::Mutex, time::Instant};
+use std::{sync::atomic::AtomicUsize, time::Instant};
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-#[cfg(feature = "test-support")]
+use octarium_domain::session::DraftMode;
 use octarium_sync::PoisonExt;
 #[cfg(feature = "test-support")]
 use octarium_ui_core::runtime::scope::ScopeStamp;
 use octarium_ui_core::runtime::scope::Scoped;
+use octarium_ui_sessions_demand::DemandSlotAlias;
 use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
-#[cfg(feature = "test-support")]
-use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 use crate::{
     composer::{
         edits::EditAck,
         port::{CompositionPin, FileSearchTicket, SessionPort},
     },
     controller::{
-        AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments,
-        QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
+        AgentIntent, ClearIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent,
+        ImportAttachments, QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission,
+        StopIntent,
         closing::CloseIntent,
         details::MountedDemand,
         mailbox::SessionMailbox,
@@ -39,6 +37,8 @@ use crate::{
     },
     reading::viewport_cache,
 };
+#[cfg(feature = "test-support")]
+use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 
 pub(super) struct SessionRenameQueued(pub(super) Option<(SessionCapture, String, SessionTicket)>);
 
@@ -73,11 +73,14 @@ pub(super) enum SessionCommand {
 #[cfg(feature = "test-support")]
 pub(super) type TestSessionsSeedSlot = Arc<Mutex<Option<(ScopeStamp, Vec<SessionRow>)>>>;
 
+pub(super) type ReadingSessionsSlot = Arc<Mutex<(u64, Option<ServiceId>, HashSet<SessionKey>)>>;
+
 /// Non-blocking UI handle to the Sessions runtime plugin.
 #[derive(Clone)]
 pub struct SessionsHandle {
     pub(super) mailbox: Arc<SessionMailbox>,
-    pub(super) reading_demand: octarium_ui_sessions_demand::DemandSlotAlias,
+    pub(super) reading_demand: DemandSlotAlias,
+    pub(super) reading_sessions: ReadingSessionsSlot,
     pub(super) request: Arc<AtomicU64>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) worker_notify: Arc<Notify>,
@@ -93,7 +96,8 @@ pub struct SessionsHandle {
 
 // Keep alias local so struct signature stays concise.
 mod octarium_ui_sessions_demand {
-    pub(super) type DemandSlotAlias = crate::controller::details::DemandSlot;
+    use crate::controller::details::DemandSlot;
+    pub(super) type DemandSlotAlias = DemandSlot;
 }
 
 impl SessionsHandle {
@@ -180,6 +184,20 @@ impl SessionsHandle {
         }
     }
 
+    pub fn set_reading_sessions(
+        &self,
+        request: u64,
+        service: Option<ServiceId>,
+        sessions: HashSet<SessionKey>,
+    ) {
+        let mut slot = self.reading_sessions.lock_or_recover();
+        let next = (request, service, sessions);
+        if *slot != next {
+            *slot = next;
+            self.worker_notify.notify_one();
+        }
+    }
+
     pub fn try_take(&self) -> Option<Scoped<SessionsPublication>> {
         self.publication.try_take()
     }
@@ -253,7 +271,7 @@ impl SessionPort for SessionsHandle {
     fn edit(
         &self,
         key: SessionKey,
-        slot: octarium_domain::session::DraftMode,
+        slot: DraftMode,
         binding: u64,
         restoration: u64,
         text: String,
@@ -288,13 +306,17 @@ impl SessionPort for SessionsHandle {
         &self,
         request: u64,
         key: SessionKey,
-        mode: octarium_domain::session::DraftMode,
+        mode: DraftMode,
     ) -> Result<(), String> {
         self.mailbox.select_queue_mode(request, key, mode)
     }
 
     fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
         self.mailbox.change_queue_item(request, intent)
+    }
+
+    fn clear_queue(&self, request: u64, intent: ClearIntent) -> Result<(), String> {
+        self.mailbox.clear_queue(request, intent)
     }
 
     fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {

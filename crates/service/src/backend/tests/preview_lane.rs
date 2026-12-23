@@ -5,10 +5,12 @@
 //! the service FIFO; a later preview barrier cannot overtake or free capacity.
 
 use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use octarium_api::SessionKey;
 use octarium_domain::session::{
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
+use serde_json::Value;
 
 use super::*;
 
@@ -16,15 +18,11 @@ fn message(text: &str) -> NormalizedMessage {
     NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text(text.to_owned())],
-        serde_json::Value::Null,
+        Value::Null,
     )
 }
 
-fn preview_envelope(
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    event: SessionEvent,
-) -> AgentEnvelope {
+fn preview_envelope(key: &SessionKey, generation: u64, event: SessionEvent) -> AgentEnvelope {
     AgentEnvelope {
         session_id: key.session.clone(),
         generation,

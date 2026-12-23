@@ -5,7 +5,11 @@
 //! the root `activation-v1.json` manifest is atomically published, so an
 //! interrupted or partial write can never be adopted.
 
-use std::path::{Path, PathBuf};
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    path::{Path, PathBuf},
+};
 
 use octarium_api::BackendId;
 use serde::{Deserialize, Serialize};
@@ -13,9 +17,6 @@ use serde::{Deserialize, Serialize};
 pub const ACTIVATION_VERSION: u32 = 1;
 pub const ACTIVATION_FILE_NAME: &str = "activation-v1.json";
 pub const GENERATIONS_DIR_NAME: &str = "generations";
-pub const BACKEND_STATE_FILE_NAME: &str = "backend-state-v1.json";
-pub const BACKEND_STATE_V6_BACKUP_FILE_NAME: &str = "backend-state-v1.json.v6.bak";
-pub const BACKEND_SHARD_SYNC_DIGEST_FILE_NAME: &str = ".backend-shard-sync";
 pub const BACKEND_REGISTRY_DIR_NAME: &str = "registry";
 pub const BACKEND_REGISTRY_FILE_NAME: &str = "registry.json";
 pub const BACKEND_BINDINGS_DIR_NAME: &str = "bindings";
@@ -82,13 +83,13 @@ pub enum ActivationError {
     InvalidGeneration,
 }
 
-impl std::fmt::Display for ActivationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ActivationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
-impl std::error::Error for ActivationError {}
+impl Error for ActivationError {}
 
 /// Filesystem layout for the split client/backend store.
 ///
@@ -121,21 +122,6 @@ impl SplitStorePaths {
         self.generations_dir().join(generation)
     }
 
-    pub fn backend_state_path(&self, generation: &str) -> PathBuf {
-        self.generation_dir(generation)
-            .join(BACKEND_STATE_FILE_NAME)
-    }
-
-    pub fn backend_state_v6_backup_path(&self, generation: &str) -> PathBuf {
-        self.generation_dir(generation)
-            .join(BACKEND_STATE_V6_BACKUP_FILE_NAME)
-    }
-
-    pub fn backend_shard_sync_digest_path(&self, generation: &str) -> PathBuf {
-        self.generation_dir(generation)
-            .join(BACKEND_SHARD_SYNC_DIGEST_FILE_NAME)
-    }
-
     pub fn backend_registry_path(&self, generation: &str) -> PathBuf {
         self.generation_dir(generation)
             .join(BACKEND_REGISTRY_DIR_NAME)
@@ -152,10 +138,6 @@ impl SplitStorePaths {
         self.generation_dir(generation)
             .join(BACKEND_NAMING_DIR_NAME)
             .join(BACKEND_NAMING_FILE_NAME)
-    }
-
-    pub fn client_state_path(&self, generation: &str) -> PathBuf {
-        self.generation_dir(generation).join(CLIENT_STATE_FILE_NAME)
     }
 
     pub fn client_drafts_dir(&self, generation: &str) -> PathBuf {

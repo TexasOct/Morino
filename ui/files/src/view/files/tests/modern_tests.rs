@@ -1,5 +1,11 @@
+use std::collections::{HashMap, HashSet};
+
 use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    settings::locale::SupportedLocale,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
+use octarium_i18n::I18n;
 
 use super::*;
 use crate::{FilesTreePath, browser::FilesView, navigator::projection::TreeProjectionKey};
@@ -93,9 +99,7 @@ fn RowFixture() -> impl IntoElement {
     let model: Prop<FilesModel> =
         signal_with(FilesModel::from(&source), SignalEquals::Never).into();
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
     let rows = (0..=2)
@@ -138,8 +142,8 @@ fn mounted_historical_rows_keep_fixed_height_typography_and_real_depth() {
         pixel_ratio: 2.0,
         ..Default::default()
     });
-    let mut frames = std::collections::HashMap::new();
-    let mut labels = std::collections::HashMap::new();
+    let mut frames = HashMap::new();
+    let mut labels = HashMap::new();
     let mut typography_checked = 0;
     for item in core.commit().unwrap().items {
         match item {
@@ -212,9 +216,7 @@ fn PanelFixture() -> impl IntoElement {
     root.children = vec![src];
     let model: Prop<FilesModel> = signal_with(FilesModel::from(&value), SignalEquals::Never).into();
     let copy = signal_with(
-        Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(std::cell::RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
     view().w_full().h_full().child(files_panel(
@@ -240,10 +242,10 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
         pixel_ratio: 2.0,
         ..Default::default()
     });
-    let mut parents = std::collections::HashMap::new();
-    let mut frames = std::collections::HashMap::new();
-    let mut texts = std::collections::HashMap::new();
-    let mut styles = std::collections::HashMap::new();
+    let mut parents = HashMap::new();
+    let mut frames = HashMap::new();
+    let mut texts = HashMap::new();
+    let mut styles = HashMap::new();
     let mut refresh_triggers = 0;
     for item in core.commit().unwrap().items {
         match item {
@@ -373,9 +375,7 @@ fn empty_root_renders_empty_state_and_selected_row_uses_selected_surface() {
         TEST_MODEL.with(|slot| *slot.borrow_mut() = Some(state));
         let prop: Prop<FilesModel> = state.into();
         let copy = signal_with(
-            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(std::cell::RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         );
         view()
@@ -404,36 +404,35 @@ fn empty_root_renders_empty_state_and_selected_row_uses_selected_surface() {
     );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<EmptyAndSelectedFixture>(|| ()));
-    let mut labels = std::collections::HashMap::new();
-    let mut texts = std::collections::HashSet::new();
-    let mut styles = std::collections::HashMap::new();
-    let collect =
-        |core: &mut Core<ApproxTextEngine>,
-         labels: &mut std::collections::HashMap<String, nsh_core::NodeId>,
-         texts: &mut std::collections::HashSet<String>,
-         styles: &mut std::collections::HashMap<nsh_core::NodeId, nsh_core::ViewStyle>| {
-            if let Some(batch) = core.commit() {
-                for item in batch.items {
-                    match item {
-                        MountItem::ViewProps { id, props } => {
-                            if let Some(label) = props.accessibility.label {
-                                labels.insert(label.to_string(), id);
-                            }
+    let mut labels = HashMap::new();
+    let mut texts = HashSet::new();
+    let mut styles = HashMap::new();
+    let collect = |core: &mut Core<ApproxTextEngine>,
+                   labels: &mut HashMap<String, nsh_core::NodeId>,
+                   texts: &mut HashSet<String>,
+                   styles: &mut HashMap<nsh_core::NodeId, nsh_core::ViewStyle>| {
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            labels.insert(label.to_string(), id);
                         }
-                        MountItem::Text { text, .. } => {
-                            texts.insert(text.text.clone());
-                        }
-                        MountItem::ViewStyle { id, style } => {
-                            styles.insert(id, *style);
-                        }
-                        MountItem::Delete { id } => {
-                            styles.remove(&id);
-                        }
-                        _ => {}
                     }
+                    MountItem::Text { text, .. } => {
+                        texts.insert(text.text.clone());
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    MountItem::Delete { id } => {
+                        styles.remove(&id);
+                    }
+                    _ => {}
                 }
             }
-        };
+        }
+    };
     collect(&mut core, &mut labels, &mut texts, &mut styles);
     assert!(texts.contains("Empty folder"));
     assert!(labels.contains_key("New file"));

@@ -343,7 +343,7 @@ impl Desktop {
         self.quit.set(Quit::Finishing);
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
-            #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if !crate::nsh::chromium::shutdown().await {
                 desktop.report_install_failure(
                     "browser_shutdown",
@@ -469,9 +469,9 @@ impl Desktop {
         self.quit.set(Quit::Finishing);
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
-            #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             let can_quit = crate::nsh::chromium::shutdown().await;
-            #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             let can_quit = true;
             if can_quit {
                 desktop.state.flush_persistence();

@@ -9,7 +9,7 @@ use nsh_core::{
 };
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
-use octarium_ui_browser::surface::BROWSER_KIND;
+use octarium_ui_browser::BROWSER_KIND;
 use octarium_ui_settings::view::panel::SettingsPanel;
 use octarium_ui_workspace::snapshot::Snapshot;
 

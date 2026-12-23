@@ -22,6 +22,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | 指南内的定向验证和[适配结果维度报表](agent-adapters.md#适配结果维度报表) |
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
 | 改 Git、终端、PTY | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | 该文档的验证入口 |
+| 改内置浏览器、Chromium/CEF 接入、工具栏或工作区链接 | [ui/browser/README.md](../ui/browser/README.md) · [工作区与文件](business/workspaces.md#dock-与布局) | `ui/browser`、`apps/octarium-client/src/nsh/chromium.rs`、`packaging/chromium.py` | `cargo nextest run -p octarium-ui-browser --lib` · `python3 -m unittest discover -s packaging -p 'test_*.py'` |
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
 | 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/surface`、功能 crate | 文档中的模块与原生宿主验证 |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/kit`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |

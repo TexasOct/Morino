@@ -55,7 +55,7 @@ fn tool_icon(icon: &str) -> impl IntoElement {
         .accessibility_elements_hidden(true)
 }
 
-/// Shared reactive state connecting a browser pane's header chrome and webview body.
+/// Shared reactive state connecting a browser pane's header chrome and Chromium body.
 #[derive(Clone)]
 pub(crate) struct BrowserChrome {
     host: BrowserApi,
@@ -438,9 +438,7 @@ impl BrowserChrome {
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
-        spawn(async move {
-            available.try_set(Some(web.available().await));
-        });
+        available.set(Some(web.available()));
         let suppress_echo_url: Rc<RefCell<Option<BrowserUrl>>> = Rc::new(RefCell::new(None));
         {
             let remote_key = key.clone();
@@ -511,6 +509,8 @@ impl BrowserChrome {
         let address = self.address;
         let edited = self.edited;
         let source = (*self.initial_source).clone();
+        let popup_host = self.host.clone();
+        let popup_leaf = self.host.leaf_id();
         view()
             .flex_col()
             .flex_1()
@@ -578,6 +578,7 @@ impl BrowserChrome {
                     let host_save = host_save.clone();
                     let key = key.clone();
                     let notify = notify.clone();
+                    let popup_host = popup_host.clone();
                     web.render(
                         source.clone(),
                         covered,
@@ -598,53 +599,12 @@ impl BrowserChrome {
                         },
                         {
                             let current = current_for_event.clone();
-                            let nav_host = host_save.clone();
-                            let nav_key = key.clone();
-                            let nav_suppress = suppress_echo_url.clone();
                             move |n: &WebNavigation| {
                                 if current() {
                                     if n.loading {
                                         stopped.set(false);
                                     }
                                     nav.set(n.clone());
-                                    let parsed_url = BrowserUrl::parse(&n.url);
-                                    let page_title = (!n.title.trim().is_empty())
-                                        .then(|| n.title.trim().to_owned());
-                                    let mut url_changed = false;
-                                    let mut title_changed = false;
-                                    if let Some(url) = &parsed_url
-                                        && nav_host.should_save_url(&nav_key.1)
-                                        && urls.with_untracked(|map| map.get(&nav_key) != Some(url))
-                                    {
-                                        urls.update(|map| {
-                                            map.insert(nav_key.clone(), url.clone());
-                                        });
-                                        url_changed = true;
-                                    }
-                                    if let Some(title) = &page_title
-                                        && titles
-                                            .with_untracked(|map| map.get(&nav_key) != Some(title))
-                                    {
-                                        titles.update(|map| {
-                                            map.insert(nav_key.clone(), title.clone());
-                                        });
-                                        title_changed = true;
-                                    }
-                                    let suppressed = parsed_url
-                                        .as_ref()
-                                        .zip(nav_suppress.borrow().as_ref())
-                                        .is_some_and(|(actual, expected)| actual == expected);
-                                    if suppressed && !n.loading {
-                                        *nav_suppress.borrow_mut() = None;
-                                    }
-                                    if (url_changed || title_changed) && !suppressed {
-                                        nav_host.browser_window().notify_local_nav(
-                                            nav_key.0.clone(),
-                                            nav_key.1.clone(),
-                                            parsed_url,
-                                            page_title,
-                                        );
-                                    }
                                 }
                             }
                         },
@@ -688,13 +648,15 @@ impl BrowserChrome {
                                     *load_suppress.borrow_mut() = None;
                                 }
                                 if (url_changed || title_changed) && !suppressed {
-                                    host_save.browser_window().notify_local_nav(
-                                        key.0.clone(),
-                                        key.1.clone(),
-                                        parsed_url,
-                                        page_title,
-                                    );
+                                    host_save
+                                        .browser_window()
+                                        .notify_local_nav(key.0.clone(), key.1.clone());
                                 }
+                            }
+                        },
+                        move |target| {
+                            if popup_host.is_browser_selected() {
+                                popup_host.open_browser_at(popup_leaf, target);
                             }
                         },
                     )
@@ -702,18 +664,4 @@ impl BrowserChrome {
             ))
             .into_element()
     }
-}
-
-pub fn mount(
-    host: BrowserApi,
-    id: BrowserTabId,
-    copy: TabCopy,
-    interactive: Memo<bool>,
-) -> AnyElement {
-    let feedback = use_context::<BrowserFeedback>();
-    let cb: Rc<dyn Fn(UiText, FeedbackLevel)> = match feedback {
-        Some(feedback) => Rc::new(move |message, level| (feedback.0)(message, level)),
-        None => Rc::new(|_, _| {}),
-    };
-    BrowserChrome::new(host, id, copy, interactive, cb).mount_body()
 }

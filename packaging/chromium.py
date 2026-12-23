@@ -1,4 +1,4 @@
-"""Pinned Chromium payload for the opt-in macOS arm64 preview."""
+"""Pinned Chromium payload for the macOS arm64 client."""
 
 from contextlib import contextmanager
 import hashlib
@@ -7,6 +7,7 @@ import plistlib
 import shutil
 import tarfile
 import tempfile
+import urllib.request
 
 CEF_VERSION = "158.0.6"
 CHROMIUM_VERSION = "158.0.8127.89"
@@ -25,9 +26,32 @@ HELPERS = {
 }
 
 
+def _sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def download(cache_root):
+    """Fetch the pinned archive once per digest into `cache_root`."""
+    target = Path(cache_root) / "downloads" / ARCHIVE_SHA256 / ARCHIVE_NAME
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() and _sha256(target) == ARCHIVE_SHA256:
+        return target
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        candidate = Path(directory) / ARCHIVE_NAME
+        urllib.request.urlretrieve(ARCHIVE_URL, candidate)
+        actual = _sha256(candidate)
+        if actual != ARCHIVE_SHA256:
+            raise RuntimeError(
+                f"Integrity mismatch: {ARCHIVE_URL}: expected {ARCHIVE_SHA256}, got {actual}"
+            )
+        candidate.replace(target)
+    return target
+
+
 @contextmanager
 def verified_payload(archive):
-    with archive.open("rb") as stream:
+    with Path(archive).open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA256:
             raise RuntimeError(f"CEF archive does not match the pinned SHA-256: {archive}")
         stream.seek(0)

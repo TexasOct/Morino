@@ -14,6 +14,13 @@ and credential files it owns. No secrets, publishing, or CI configuration are ad
 here. Credentials and signing identity availability are checked before output
 staging or Cargo build, including an authenticated notary history request.
 
+macOS packaging requires the pinned Chromium payload: it downloads the archive
+automatically into the output's `downloads/` cache after SHA-256 verification, or
+uses `--cef-archive` when supplied. The app must carry the exact CEF framework,
+sandbox library and five helper bundles; nested signing covers the framework and
+helpers, with JIT entitlements on the GPU and Renderer helpers. CEF version,
+Chromium version and archive digest are recorded in build provenance.
+
 Outputs remain fixed at `target/distribution/morino-only/darwin-arm64` and an
 existing directory fails rather than being deleted or reused. Archive that exact
 generated directory before a new build. macOS uses the executable reported by the

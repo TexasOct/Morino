@@ -18,7 +18,6 @@ import tempfile
 import time
 import tomllib
 import urllib.request
-from contextlib import nullcontext
 from pathlib import Path
 
 import apple_icons
@@ -329,10 +328,17 @@ def write_updater_config(app, bundle_id, updater_version):
     return target
 
 
+def resolve_cef(args):
+    archive = args.cef_archive or chromium.download(OUT)
+    return chromium.verified_payload(archive)
+
+
 def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
           client_only_from=None, cef_payload=None, cef_helper=None, identity=None):
     if host not in CLIENT_HOSTS:
         raise RuntimeError(f"Unsupported macOS packaging client host: {host}")
+    if cef_payload is None or cef_helper is None:
+        raise RuntimeError("macOS packaging requires the pinned Chromium payload and helper")
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Morino.app":
@@ -361,8 +367,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
     nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
     nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
-    if cef_payload is not None:
-        nsh_env["CEF_PATH"] = str(cef_payload)
+    nsh_env["CEF_PATH"] = str(cef_payload)
     run(
         find_nsh(),
         "package",
@@ -401,9 +406,8 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
             executable.chmod(0o755)
     write_updater_config(app, bundle_id, updater_version)
 
-    if cef_payload is not None:
-        chromium.install(app, cef_payload, cef_helper)
-    verify_layout(app, allow_cef=cef_payload is not None)
+    chromium.install(app, cef_payload, cef_helper)
+    verify_layout(app, allow_cef=True)
 
     signing_identity = (
         release["MORINO_SIGN_IDENTITY"]
@@ -430,14 +434,11 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
 
     if signing_identity:
         retained_paths = {c / "MacOS" / name for name in retained or ()}
-        if cef_payload is not None:
-            framework, helpers = chromium.validate(c / "Frameworks")
-            framework_binary = (framework / "Chromium Embedded Framework").resolve()
-            retained_paths.update(bundle / "Contents/MacOS" / bundle.stem for bundle in helpers)
-        else:
-            framework_binary = None
+        framework, helpers = chromium.validate(c / "Frameworks")
+        framework_binary = (framework / "Chromium Embedded Framework").resolve()
+        retained_paths.update(bundle / "Contents/MacOS" / bundle.stem for bundle in helpers)
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
-            if p in retained_paths or (framework_binary is not None and p.resolve() == framework_binary):
+            if p in retained_paths or p.resolve() == framework_binary:
                 continue
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
                 run(
@@ -448,8 +449,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
                     signing_identity,
                     p,
                 )
-        if cef_payload is not None:
-            chromium.sign(framework, helpers, signing_identity, run, keychain=keychain)
+        chromium.sign(framework, helpers, signing_identity, run, keychain=keychain)
         outer_args = ["codesign", "--force", *sign_args]
         if entitlements_path is not None and entitlements_path.is_file():
             outer_args.extend(["--entitlements", entitlements_path])
@@ -470,8 +470,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     if retained is not None and service_payload(app, release) != retained:
         raise RuntimeError("Client-only signing changed the installed service payload")
 
-    variant = "-chromium-preview" if cef_payload is not None else ""
-    ota_archive = stage / f"Morino-{VERSION}-macos-aarch64{variant}.tar.gz"
+    ota_archive = stage / f"Morino-{VERSION}-macos-aarch64.tar.gz"
     tar_env = dict(os.environ, COPYFILE_DISABLE="1")
     if release:
         with tempfile.TemporaryDirectory(prefix="app-notary-", dir=stage) as work:
@@ -487,7 +486,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
             packaged_app = extracted / app.name
             if list(extracted.iterdir()) != [packaged_app] or packaged_app.is_symlink():
                 raise RuntimeError("Final tar.gz must contain one Morino.app bundle")
-            verify_layout(packaged_app, allow_cef=cef_payload is not None)
+            verify_layout(packaged_app, allow_cef=True)
             verify_publisher(packaged_app, release, release["MORINO_BUNDLE_ID"])
             run("xcrun", "stapler", "validate", packaged_app)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
@@ -501,7 +500,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     image.mkdir()
     run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
-    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}.dmg"
+    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}.dmg"
     create_dmg(image, dmg)
     profile = os.environ.get("MORINO_NOTARY_PROFILE")
     if fingerprint:
@@ -513,7 +512,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
         try:
             contained_app = mount / app.name
-            verify_layout(contained_app, allow_cef=cef_payload is not None)
+            verify_layout(contained_app, allow_cef=True)
             for signed in (contained_app, *(contained_app / "Contents/MacOS" / name for name in BINARIES)):
                 run("codesign", "--verify", "--strict", "-R", requirement, signed)
         finally:
@@ -538,7 +537,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
         try:
             contained_app = mount / app.name
-            verify_layout(contained_app, allow_cef=cef_payload is not None)
+            verify_layout(contained_app, allow_cef=True)
             verify_publisher(contained_app, release, release["MORINO_BUNDLE_ID"])
             if retained is not None and service_payload(contained_app, release) != retained:
                 raise RuntimeError("Final DMG changed the retained service payload")
@@ -713,19 +712,14 @@ def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False, cef_payload=N
     env = os.environ.copy()
     is_darwin = platform.system() == "Darwin"
     if is_darwin:
+        if cef_payload is None:
+            raise RuntimeError("The macOS client requires the pinned Chromium payload")
         packages = [] if client_only else ["octarium-daemon", "octarium-supervisor"]
         names = [] if client_only else list(SERVICE_BINARIES)
-        if cef_payload is not None:
-            packages.append("octarium-client")
-            names.append(chromium.HELPER_BINARY)
-            env["CEF_PATH"] = str(cef_payload)
-        if not packages:
-            return ()
-        extra_flags = (
-            ["--no-default-features", "--features", f"octarium-client/{host},octarium-client/cef-browser"]
-            if cef_payload is not None
-            else []
-        )
+        packages.append("octarium-client")
+        names.append(chromium.HELPER_BINARY)
+        env["CEF_PATH"] = str(cef_payload)
+        extra_flags = ["--no-default-features", "--features", f"octarium-client/{host}"]
     else:
         packages = ["octarium-client", "octarium-daemon", "octarium-supervisor"]
         names = ["morino", "morino-daemon", "morino-supervisor"]
@@ -787,7 +781,7 @@ def main():
     )
     parser.add_argument(
         "--cef-archive", type=Path, metavar="CEF_ARCHIVE",
-        help="Include the pinned macOS arm64 CEF archive in the app bundle",
+        help="Use this pinned macOS arm64 CEF archive instead of downloading it",
     )
     parser.add_argument(
         "--formal-release",
@@ -813,7 +807,7 @@ def main():
         parser.error("--cef-archive requires a native macOS arm64 build")
     release = release_config() if args.formal_release else None
     if args.verify:
-        verify_layout(args.verify)
+        verify_layout(args.verify, allow_cef=True)
         return
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
@@ -822,9 +816,11 @@ def main():
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
-    payload = chromium.verified_payload(args.cef_archive) if args.cef_archive else nullcontext()
-    with payload as cef_payload:
-        package(args, release, native, host, stage, cef_payload)
+    if native == "darwin-arm64":
+        with resolve_cef(args) as cef_payload:
+            package(args, release, native, host, stage, cef_payload)
+    else:
+        package(args, release, native, host, stage, None)
 
 
 def package(args, release, native, host, stage, cef_payload):
@@ -868,7 +864,7 @@ def package(args, release, native, host, stage, cef_payload):
         provenance["nightly_build"] = int(nightly)
     if cef_payload is not None:
         provenance.update({
-            "payload": "Morino client with Chromium preview, daemon and local supervisor",
+            "payload": "Morino client with Chromium, daemon and local supervisor",
             "cef_version": chromium.CEF_VERSION,
             "chromium_version": chromium.CHROMIUM_VERSION,
             "cef_archive_sha256": chromium.ARCHIVE_SHA256,
@@ -891,7 +887,7 @@ def package(args, release, native, host, stage, cef_payload):
     )
     verify_layout(
         stage / ("Morino.app" if native == "darwin-arm64" else "Morino.AppDir"),
-        allow_cef=cef_payload is not None,
+        allow_cef=native == "darwin-arm64",
     )
     (stage / "SHA256SUMS").write_text(
         "".join(f"{sha(p)}  {p.name}\n" for p in artifacts)

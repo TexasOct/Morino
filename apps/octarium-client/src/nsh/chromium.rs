@@ -1,231 +1,31 @@
-//! The opt-in Chromium browser lives on the macOS application thread.
-use std::{
-    cell::{Cell, RefCell},
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    ptr::NonNull,
-    rc::{Rc, Weak},
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
-mod application;
-mod client;
+//! Connect the browser component to the desktop host's native view interface.
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::NSView;
+use octarium_ui_browser::chromium::{self, Component};
+pub(super) use octarium_ui_browser::chromium::{CHROMIUM_COMPONENT, shutdown};
+use serde_json::Value;
 
-use block2::RcBlock;
-use cef::{ImplBrowser, ImplBrowserHost, library_loader::LibraryLoader};
-pub(super) use client::{CHROMIUM_COMPONENT, native_host};
-use objc2::{MainThreadMarker, msg_send, rc::Retained, runtime::AnyClass};
-use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
-use tokio::sync::oneshot;
-
-// The NSH engine builds Dock elements on its own thread.
-static AVAILABLE: AtomicBool = AtomicBool::new(false);
-static STARTED: AtomicBool = AtomicBool::new(false);
-
-thread_local! {
-    static RUNTIME: RefCell<Option<Runtime>> = const { RefCell::new(None) };
-    static BROWSERS: RefCell<BTreeMap<i32, cef::Browser>> = const { RefCell::new(BTreeMap::new()) };
-    static MOUNTS: RefCell<Vec<Weak<client::Mount>>> = const { RefCell::new(Vec::new()) };
-    static PUMPING: Cell<bool> = const { Cell::new(false) };
-}
-
-struct Runtime {
-    _loader: LibraryLoader,
-    _cache: tempfile::TempDir,
-    timer: Retained<NSTimer>,
-    shutdown: Option<Shutdown>,
-}
-
-struct Shutdown {
-    deadline: Instant,
-    result: oneshot::Sender<bool>,
-}
-
-fn bundle_executable() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let frameworks = exe.parent()?.parent()?.join("Frameworks");
-    let framework = frameworks.join("Chromium Embedded Framework.framework");
-    let helper = frameworks.join("morino Helper.app/Contents/MacOS/morino Helper");
-    (framework.join("Chromium Embedded Framework").is_file()
-        && framework.join("Libraries/libcef_sandbox.dylib").is_file()
-        && helper.is_file())
-    .then_some(exe)
-}
+use super::native::NativeView;
+use crate::persistence::preferences::client_directory;
 
 pub(super) fn prepare(mtm: MainThreadMarker, gpui: bool) -> Result<(), &'static str> {
-    let Some(executable) = bundle_executable() else {
-        return Ok(());
-    };
-    application::install(mtm, gpui)?;
-    let _app: Retained<NSApplication> = if gpui {
-        let class =
-            AnyClass::get(c"GPUIApplication").ok_or("GPUI application class is unavailable")?;
-        // SAFETY: this is the same main-thread singleton GPUI creates in its runner.
-        unsafe { msg_send![class, sharedApplication] }
-    } else {
-        NSApplication::sharedApplication(mtm)
-    };
-    // CEF installs CFRunLoop observers before either host enters AppKit's
-    // loop. Initializing during a later mount can trap in those observers.
-    initialize(&executable)
+    chromium::prepare(mtm, gpui, &client_directory())
 }
 
-pub(super) fn available() -> bool {
-    AVAILABLE.load(Ordering::Acquire)
+pub(super) fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<dyn NativeView> {
+    Box::new(chromium::native_host(emit))
 }
 
-fn initialize(executable: &Path) -> Result<(), &'static str> {
-    let loader = LibraryLoader::new(executable, false);
-    if !loader.load()
-        || cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0).is_null()
-        || !application::conform()
-    {
-        return Err("CEF framework failed to load or has an incompatible API");
+impl NativeView for Component {
+    fn view(&self) -> Retained<NSView> {
+        Component::view(self)
     }
-    let cache = tempfile::Builder::new()
-        .prefix("octarium-chromium-")
-        .tempdir()
-        .map_err(|_| "could not create Chromium runtime directory")?;
-    let args = cef::args::Args::new();
-    let settings = cef::Settings {
-        command_line_args_disabled: 1,
-        external_message_pump: 1,
-        remote_debugging_port: 0,
-        root_cache_path: cef::CefString::from(cache.path().to_string_lossy().as_ref()),
-        // An empty cache_path keeps the browser profile in memory.
-        ..Default::default()
-    };
-    if cef::initialize(
-        Some(args.as_main_args()),
-        Some(&settings),
-        None::<&mut cef::App>,
-        std::ptr::null_mut(),
-    ) != 1
-    {
-        return Err("CEF initialization failed");
-    }
-    let block = RcBlock::new(|_: NonNull<NSTimer>| tick());
-    // SAFETY: the timer and the CEF API both run on the main thread. Common modes
-    // keep Chromium responsive while AppKit tracks a menu or live resize.
-    let timer = unsafe {
-        let timer = NSTimer::timerWithTimeInterval_repeats_block(0.01, true, &block);
-        NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
-        timer
-    };
-    RUNTIME.with_borrow_mut(|runtime| {
-        *runtime = Some(Runtime {
-            _loader: loader,
-            _cache: cache,
-            timer,
-            shutdown: None,
-        });
-    });
-    STARTED.store(true, Ordering::Release);
-    AVAILABLE.store(true, Ordering::Release);
-    Ok(())
-}
 
-fn tick() {
-    if PUMPING.replace(true) {
-        return;
+    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
+        Component::set_prop(self, name, value);
     }
-    cef::do_message_loop_work();
-    if available() {
-        let mounts = MOUNTS.with_borrow_mut(|mounts| {
-            mounts.retain(|mount| mount.strong_count() > 0);
-            mounts.clone()
-        });
-        for mount in mounts.into_iter().filter_map(|mount| mount.upgrade()) {
-            mount.tick();
-        }
+
+    fn command(&mut self, name: &str, args: &Value) {
+        Component::command(self, name, args);
     }
-    PUMPING.set(false);
-    finish_shutdown();
-}
-
-fn watch(mount: &Rc<client::Mount>) {
-    MOUNTS.with_borrow_mut(|mounts| mounts.push(Rc::downgrade(mount)));
-}
-
-fn created(browser: &cef::Browser) {
-    BROWSERS.with_borrow_mut(|browsers| browsers.insert(browser.identifier(), browser.clone()));
-}
-
-fn closed(browser: &cef::Browser) {
-    let removed = BROWSERS.with_borrow_mut(|browsers| browsers.remove(&browser.identifier()));
-    drop(removed);
-}
-
-fn browser(id: i32) -> Option<cef::Browser> {
-    BROWSERS.with_borrow(|browsers| browsers.get(&id).cloned())
-}
-
-fn close(id: i32) {
-    if let Some(host) = browser(id).and_then(|browser| browser.host()) {
-        host.close_dev_tools();
-        host.close_browser(1);
-    }
-}
-
-/// Called before handing termination to AppKit. The host event loop remains
-/// active until Chromium delivers every OnBeforeClose callback.
-pub(super) async fn shutdown() -> bool {
-    if !STARTED.load(Ordering::Acquire) {
-        return true;
-    }
-    let (result, closed) = oneshot::channel();
-    if nsh_core::prelude::run_on_main_thread(move || request_shutdown(result))
-        .await
-        .is_err()
-    {
-        return false;
-    }
-    closed.await.unwrap_or(false)
-}
-
-fn request_shutdown(result: oneshot::Sender<bool>) {
-    if !STARTED.load(Ordering::Acquire) {
-        let _ = result.send(true);
-        return;
-    }
-    AVAILABLE.store(false, Ordering::Release);
-    RUNTIME.with_borrow_mut(|runtime| {
-        runtime.as_mut().expect("CEF runtime").shutdown = Some(Shutdown {
-            deadline: Instant::now() + Duration::from_secs(5),
-            result,
-        });
-    });
-    let ids = BROWSERS.with_borrow(|browsers| browsers.keys().copied().collect::<Vec<_>>());
-    for id in ids {
-        close(id);
-    }
-    // The next pump checks OnBeforeClose after returning from CEF, even if
-    // close_browser invoked one of the callbacks synchronously.
-}
-
-fn finish_shutdown() {
-    let browsers_closed = BROWSERS.with_borrow(BTreeMap::is_empty);
-    let shutdown = RUNTIME.with_borrow_mut(|runtime| {
-        let runtime = runtime.as_mut()?;
-        if !browsers_closed
-            && !runtime
-                .shutdown
-                .as_ref()
-                .is_some_and(|quit| Instant::now() >= quit.deadline)
-        {
-            return None;
-        }
-        runtime.shutdown.take()
-    });
-    let Some(shutdown) = shutdown else { return };
-    if browsers_closed {
-        let runtime = RUNTIME.with_borrow_mut(Option::take).expect("CEF runtime");
-        runtime.timer.invalidate();
-        MOUNTS.with_borrow_mut(Vec::clear);
-        cef::shutdown();
-        drop(runtime);
-        STARTED.store(false, Ordering::Release);
-    }
-    let _ = shutdown.result.send(browsers_closed);
 }

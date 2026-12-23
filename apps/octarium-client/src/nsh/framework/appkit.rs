@@ -32,7 +32,7 @@ pub(crate) fn init_for_runner() -> Option<ExitCode> {
                 return;
             }
         }
-        #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+        #[cfg(target_arch = "aarch64")]
         if let Some(main) = objc2::MainThreadMarker::new()
             && let Err(error) = crate::nsh::chromium::prepare(main, false)
         {
@@ -73,7 +73,7 @@ pub(crate) fn run() -> ExitCode {
 }
 
 pub(crate) fn register_components(components: &Components) {
-    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    #[cfg(target_arch = "aarch64")]
     components.register(
         crate::nsh::chromium::CHROMIUM_COMPONENT,
         Rc::new(|context| {

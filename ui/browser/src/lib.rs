@@ -1,7 +1,15 @@
-//! Client-owned web browser tab plugin, window URL state, and dock views.
+//! Client-owned Chromium browser tab plugin, window URL state, and dock views.
 
+mod component;
 pub mod ipc;
-pub mod surface;
-pub mod tab;
-pub mod view;
-pub mod window;
+mod surface;
+pub mod sync;
+mod tab;
+mod view;
+mod window;
+
+pub use surface::{BROWSER_KIND, BrowserPlugin};
+pub use tab::{resource, tab_id};
+
+#[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
+pub mod chromium;

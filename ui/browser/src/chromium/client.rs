@@ -9,10 +9,9 @@ use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::NSRect;
 use octarium_domain::workspace::BrowserUrl;
-pub(in crate::nsh) use octarium_ui_browser::view::CHROMIUM_COMPONENT;
 use serde_json::{Value, json};
 
-use crate::nsh::native::NativeView;
+use crate::component;
 
 type Events = Arc<Mutex<Vec<(&'static str, Value)>>>;
 type Emit = Box<dyn Fn(&str, Value)>;
@@ -26,7 +25,7 @@ pub(super) struct Mount {
     reported_focus: Cell<bool>,
 }
 
-pub(in crate::nsh) fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<dyn NativeView> {
+pub fn native_host(emit: impl Fn(&str, Value) + 'static) -> Component {
     let mtm = MainThreadMarker::new().expect("CEF mount must be on the main thread");
     let mount = Rc::new(Mount {
         view: NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO),
@@ -36,18 +35,18 @@ pub(in crate::nsh) fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<d
         id: Cell::default(),
         reported_focus: Cell::new(false),
     });
-    Box::new(Component(mount))
+    Component(mount)
 }
 
-struct Component(Rc<Mount>);
+pub struct Component(Rc<Mount>);
 
-impl NativeView for Component {
-    fn view(&self) -> Retained<NSView> {
+impl Component {
+    pub fn view(&self) -> Retained<NSView> {
         self.0.view.clone()
     }
 
-    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
-        if name != "initialUrl"
+    pub fn set_prop(&mut self, name: &str, value: Option<&Value>) {
+        if name != component::INITIAL_URL
             || self.0.id.get().is_some()
             || self.0.initial_url.borrow().is_some()
         {
@@ -58,13 +57,13 @@ impl NativeView for Component {
             self.0.initial_url.replace(Some(url.to_owned()));
             super::watch(&self.0);
         } else {
-            (self.0.emit)("unavailable", Value::Null);
+            (self.0.emit)(component::UNAVAILABLE, Value::Null);
         }
     }
 
-    fn command(&mut self, name: &str, args: &Value) {
+    pub fn command(&mut self, name: &str, args: &Value) {
         let Some(browser) = self.0.id.get().and_then(super::browser) else {
-            if name == "load"
+            if name == component::LOAD
                 && let Some(url) = args.as_str().and_then(BrowserUrl::parse)
             {
                 let _ = self
@@ -76,7 +75,7 @@ impl NativeView for Component {
             return;
         };
         match name {
-            "load" => {
+            component::LOAD => {
                 if let (Some(url), Some(frame)) = (
                     args.as_str().and_then(BrowserUrl::parse),
                     browser.main_frame(),
@@ -84,11 +83,11 @@ impl NativeView for Component {
                     frame.load_url(Some(&CefString::from(url.as_str())));
                 }
             }
-            "back" => browser.go_back(),
-            "forward" => browser.go_forward(),
-            "reload" => browser.reload(),
-            "stop" => browser.stop_load(),
-            "devTools" => {
+            component::BACK => browser.go_back(),
+            component::FORWARD => browser.go_forward(),
+            component::RELOAD => browser.reload(),
+            component::STOP => browser.stop_load(),
+            component::DEV_TOOLS => {
                 if let Some(host) = browser.host() {
                     let mut tools = ChromiumClient::new(Events::default());
                     host.show_dev_tools(None, Some(&mut tools), None, None);
@@ -164,7 +163,7 @@ impl Mount {
             None,
         );
         let Some(browser) = browser else {
-            (self.emit)("unavailable", Value::Null);
+            (self.emit)(component::UNAVAILABLE, Value::Null);
             return;
         };
         self.id.set(Some(browser.identifier()));
@@ -186,16 +185,19 @@ wrap_client! {
     struct ChromiumClient { events: Events }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(Lifespan::new())
+            Some(Lifespan::new(self.events.clone()))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(Navigation::new(self.events.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(Display::new(self.events.clone()))
         }
     }
 }
 
 wrap_life_span_handler! {
-    struct Lifespan;
+    struct Lifespan { events: Events }
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
@@ -209,13 +211,44 @@ wrap_life_span_handler! {
         }
         fn on_before_popup(
             &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
-            _url: Option<&CefString>, _target: Option<&CefString>, _disposition: WindowOpenDisposition,
+            url: Option<&CefString>, _target: Option<&CefString>, _disposition: WindowOpenDisposition,
             _gesture: i32, _features: Option<&PopupFeatures>, _info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
             _extra: Option<&mut Option<DictionaryValue>>, _javascript: Option<&mut i32>,
         ) -> i32 {
             // Browser windows must have a Dock owner. DevTools has its own hook.
+            let url = url.map(|url| CefStringUtf8::from(url).to_string()).unwrap_or_default();
+            self.events.lock().expect("CEF mount events").push((component::POPUP, json!(url)));
             1
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct Display { events: Events }
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(title) = title {
+                let title = CefStringUtf8::from(title).to_string();
+                if !title.is_empty() {
+                    self.events.lock().expect("CEF mount events").push((component::TITLE, json!(title)));
+                }
+            }
+        }
+        fn on_address_change(
+            &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
+        ) {
+            // Full navigations commit on successful load. Same-document changes
+            // (e.g. pushState) can arrive without a load-end event.
+            if browser.is_some_and(|browser| browser.is_loading() == 0)
+                && frame.is_some_and(|frame| frame.is_main() != 0)
+                && let Some(url) = url
+            {
+                let url = CefStringUtf8::from(url).to_string();
+                if !url.is_empty() {
+                    self.events.lock().expect("CEF mount events").push((component::ADDRESS, json!(url)));
+                }
+            }
         }
     }
 }
@@ -226,16 +259,16 @@ wrap_load_handler! {
         fn on_loading_state_change(
             &self, _browser: Option<&mut Browser>, loading: i32, back: i32, forward: i32,
         ) {
-            self.events.lock().expect("CEF mount events").push(("navigation", json!({
+            self.events.lock().expect("CEF mount events").push((component::NAVIGATION, json!({
                 "loading": loading != 0, "canGoBack": back != 0, "canGoForward": forward != 0,
             })));
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, status: i32) {
             if let Some(frame) = frame.filter(|frame| frame.is_main() != 0) {
                 if (200..400).contains(&status) {
-                    self.events.lock().expect("CEF mount events").push(("loaded", json!(CefString::from(&frame.url()).to_string())));
+                    self.events.lock().expect("CEF mount events").push((component::LOADED, json!(CefString::from(&frame.url()).to_string())));
                 } else if status >= 400 {
-                    self.events.lock().expect("CEF mount events").push(("error", Value::Null));
+                    self.events.lock().expect("CEF mount events").push((component::ERROR, Value::Null));
                 }
             }
         }
@@ -244,7 +277,7 @@ wrap_load_handler! {
             _error: Option<&CefString>, _url: Option<&CefString>,
         ) {
             if code != Errorcode::ABORTED && frame.is_some_and(|frame| frame.is_main() != 0) {
-                self.events.lock().expect("CEF mount events").push(("error", Value::Null));
+                self.events.lock().expect("CEF mount events").push((component::ERROR, Value::Null));
             }
         }
     }

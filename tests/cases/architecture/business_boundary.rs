@@ -218,3 +218,26 @@ fn shell_and_sidebar_stay_feature_crate_agnostic() {
         "nsh/shell/overlays.rs must query PanelDescriptor::occludes_native via FrameState::main_page_occludes_native"
     );
 }
+
+#[test]
+fn browser_runtime_and_navigation_stay_in_the_plugin() {
+    let root = client_root().join("src");
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    assert!(!files.is_empty());
+    for path in files.into_iter().filter(|path| !is_test(path)) {
+        let code = code_only(&source(&path));
+        for name in ["cef::", "BrowserWindowState", "pending_browser_timers"] {
+            assert!(!code.contains(name), "{} uses {name}", path.display());
+        }
+    }
+    let sync = source(&root.join("nsh/shell/surface_sync.rs"));
+    let production = code_only(sync.split("#[cfg(test)]").next().unwrap());
+    for name in [
+        "SyncedTabKey::Browser",
+        "SyncedTabPayload::Browser",
+        "BrowserTabId",
+    ] {
+        assert!(!production.contains(name), "shell sync uses {name}");
+    }
+}

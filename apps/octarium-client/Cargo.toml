@@ -10,7 +10,6 @@ version.workspace = true
 # `--no-default-features --features gpui`.
 [features]
 appkit      = ["dep:nsh-platform-macos"]
-cef-browser = ["dep:cef"]
 default     = ["appkit"]
 gpui        = ["dep:nsh-platform-gpui"]
 gpui-probes = ["gpui", "dep:gpui_platform"]
@@ -24,10 +23,6 @@ path = "src/main.rs"
 [[bin]]
 name = "morino-cef-helper"
 path = "src/bin/cef_helper.rs"
-required-features = ["cef-browser"]
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-cef = { version = "=158.0.0", default-features = false, features = ["sandbox"], optional = true }
 
 [dependencies]
 base64.workspace                  = true
@@ -54,7 +49,7 @@ octarium-paths.workspace        = true
 octarium-protocol.workspace     = true
 octarium-sync.workspace         = true
 octarium-transport.workspace    = true
-octarium-ui-browser.workspace   = true
+octarium-ui-browser = { workspace = true, features = ["chromium"] }
 octarium-ui-core.workspace      = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true

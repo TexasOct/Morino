@@ -1544,8 +1544,14 @@ mod tests {
 
         // Once the rebound settles at ScrollEnd, the still-following reading
         // requests the tail again instead of staying short of the end.
-        let command = controller.scroll_end(&env);
-        assert!(matches!(command, Some(ScrollCommand::ToEnd)));
+        let controller = std::cell::RefCell::new(controller);
+        let applied = std::cell::Cell::new(false);
+        super::super::finish_scroll(&controller, &env, &|commands| {
+            let _guard = controller.borrow().enter_programmatic();
+            assert!(matches!(commands, [ScrollCommand::ToEnd]));
+            applied.set(true);
+        });
+        assert!(applied.get());
     }
 
     #[test]

@@ -48,6 +48,18 @@ fn transcript_column() -> View {
 
 type CommandSink = Rc<dyn Fn(&[ScrollCommand])>;
 
+fn finish_scroll(
+    controller: &RefCell<ScrollController>,
+    env: &ScrollEnv,
+    apply: &dyn Fn(&[ScrollCommand]),
+) {
+    // Applying a command reborrows the controller to guard programmatic scrolling.
+    let command = controller.borrow_mut().scroll_end(env);
+    if let Some(command) = command {
+        apply(&[command]);
+    }
+}
+
 /// Exact reading identity: session, history generation and row scope.
 pub type ReadingSource = (SessionKey, Option<u64>, Option<u64>);
 
@@ -1839,9 +1851,7 @@ fn transcript_inner<Feedback: IntoElement>(
         })
         .on_scroll_end(move |_: &Point<Points>| {
             let env = scroll_end_env(Instant::now());
-            if let Some(command) = scroll_end_controller.borrow_mut().scroll_end(&env) {
-                scroll_end_commands(&[command]);
-            }
+            finish_scroll(&scroll_end_controller, &env, scroll_end_commands.as_ref());
         });
     let stream = {
         let stream = stream;

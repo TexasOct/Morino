@@ -12,7 +12,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `shell.rs`、`shell/` | 应用壳状态 `ShellState`、标题栏（`titlebar.rs`）、视口布局（`layout.rs`）、命令队列（`commands.rs`）、浮层与仲裁（`overlays.rs`）、窗口关闭确认（`closing.rs`）、快捷键（`shortcuts.rs`）、macOS 托盘与退出生命周期（`desktop.rs`）与材质策略（`material.rs`） |
 | `sidebar.rs`、`sidebar/` | 工作区侧栏：数据投影（`model.rs`）、树状行（`rows.rs`）、拖拽排序（`reorder.rs`）、上下文菜单（`menu.rs`）、更新横幅（`updates.rs`）、底栏（`footer.rs`）与宽度调整（`resize.rs`） |
 | `updates.rs` | `Updates` 设置面板桥接、定时检查与活跃生命周期刷新 |
-| `hosts.rs`、`hosts/` | 主机管理：`HostManager`（`manager.rs`）、选择器（`selector.rs`）、主机列表/详情/编辑器（`list.rs`、`details.rs`、`editor.rs`）与本地安全监听开关（`secure_listener.rs`） |
+| `hosts.rs`、`hosts/` | 主机管理：`HostManager`（`manager.rs`）、选择器（`selector.rs`）、主机列表/详情/编辑器/配对与样式配方（`list.rs`、`details.rs`、`editor.rs`、`pairing.rs`、`style.rs`） |
 | `projects.rs`、`projects/` | 项目与工作区管理：项目注册（`registration.rs`）、打开/移除（`actions.rs`）、重命名（`naming.rs`）与归档恢复（`archive.rs`） |
 | `framework.rs` | 平台框架边界：宿主选择、`Host` 与统一运行入口；AppKit/GPUI 只在 `framework/` 内出现 |
 | `framework/startup.rs` | 两个桌面宿主共用的启动/收尾：参数、单实例锁、日志、profile 与偏好存储 |

@@ -114,6 +114,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "triangle-alert" => "outline/alert-triangle.svg",
     "undo-2" => "outline/arrow-back-up.svg",
     "unfold" => "outline/unfold.svg",
+    "unlink" => "outline/unlink.svg",
     "user" => "outline/user.svg",
     "window-close" => "outline/x.svg",
     "window-maximize" => "outline/square.svg",
@@ -210,7 +211,7 @@ mod tests {
 
     #[test]
     fn host_and_project_action_icons_are_registered() {
-        for name in ["arrow-left", "archive", "undo-2", "trash"] {
+        for name in ["arrow-left", "archive", "undo-2", "trash", "unlink"] {
             assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
         }
     }

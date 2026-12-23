@@ -122,15 +122,24 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
         .tempdir_in("/tmp")
         .unwrap();
     let storage = dir.path().join("client");
+    let store = ProfileStore::new(storage.clone()).unwrap();
+    store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: ProfileId::parse("editable-node").unwrap(),
+                configuration: ProfileDraft::from_url("New node", "tcp://127.0.0.1:32123").unwrap(),
+            },
+        )
+        .unwrap();
     let connection = Rc::new(
-        Connection::start_isolated(dir.path().join("offline.sock"), storage.clone()).unwrap(),
+        Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap(),
     );
     TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
     let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
     let baseline_inputs = app.inputs.len();
-    let store = ProfileStore::new(storage).unwrap();
 
     app.press("Show hosts");
     assert!(
@@ -140,47 +149,48 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
     assert!(app.has_test_id("host-manager-local"));
-    wait_for(&clock, &mut app, |app| app.labels.contains_key("Add host"));
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-profile-details")
+    });
+    assert!(!app.labels.contains_key("Add host"));
     assert!(!app.labels.contains_key("Remove host"));
-
-    let local_details = app.ids["host-local-details"];
-    assert!(app.core.component_event(
-        local_details,
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    ));
-    app.settle();
-    assert!(app.labels.contains_key("Secure listener"));
+    // Master–Detail opens with Local details already visible, without TLS toggle or copy.
+    assert!(!app.labels.contains_key("Secure listener"));
+    assert!(app.has_test_id("host-nav-projects"));
     assert_eq!(
         app.inputs.len(),
         baseline_inputs,
         "opening local details asks for no TLS configuration"
     );
-    app.press("Back");
 
-    app.press("Add host");
-    app.change_text("Display name", "New node");
-    app.change_text("Address", "tcp://127.0.0.1:32123");
-    app.press("Save");
-    wait_for(&clock, &mut app, |app| {
-        app.inputs.len() == baseline_inputs && app.labels.contains_key("Edit host")
-    });
-    assert_eq!(
-        store.load().unwrap().profiles[0].configuration.label,
-        "New node"
-    );
+    let details_node = app.ids["host-profile-details"];
+    assert!(app.core.component_event(
+        details_node,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    wait_for(&clock, &mut app, |app| app.labels.contains_key("Edit host"));
 
     app.press("Edit host");
     app.change_text("Display name", "Renamed node");
     app.press("Save");
     wait_for(&clock, &mut app, |app| {
-        app.inputs.len() == baseline_inputs && app.labels.contains_key("Remove host")
+        app.inputs.len() == baseline_inputs && app.has_test_id("host-detail-more")
     });
     assert_eq!(
         store.load().unwrap().profiles[0].configuration.label,
         "Renamed node"
     );
 
+    // Open the detail overflow menu (`⋯`) and remove the host.
+    let more_id = app.ids["host-detail-more"];
+    assert!(app.core.component_event(
+        more_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
     app.press("Remove host");
     assert!(app.has_test_id("host-form-confirm"));
     let confirm_id = app.ids["host-form-confirm"];
@@ -191,7 +201,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     ));
     app.settle();
     wait_for(&clock, &mut app, |app| {
-        !app.labels.contains_key("Remove host") && store.load().unwrap().profiles.is_empty()
+        !app.has_test_id("host-detail-more") && store.load().unwrap().profiles.is_empty()
     });
     assert!(app.has_test_id("host-manager-local"));
     app.escape();
@@ -236,7 +246,23 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
         !app.texts.values().any(|t| t.contains("Disconnect ")),
         "host dropdown menu must not show a Disconnect action"
     );
+    assert!(
+        !app.texts
+            .values()
+            .any(|t| t.contains("Retry ") || t.contains("Connect to ")),
+        "host dropdown menu must not show inline Retry/Connect actions"
+    );
     app.press("Manage hosts");
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-profile-details")
+    });
+    let details_node = app.ids["host-profile-details"];
+    assert!(app.core.component_event(
+        details_node,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
     wait_for(&clock, &mut app, |app| app.labels.contains_key("Edit host"));
     app.press("Edit host");
     assert!(app.disabled[&app.labels["Address"]]);
@@ -287,17 +313,48 @@ fn pair_host_and_client_pages_keep_modal_open() {
     );
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
-    wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-manager-pair")
+            && app.disabled.get(&app.ids["host-manager-pair"]).copied() == Some(false)
+    });
     // Offline hosts must not advertise pairing as available.
     assert!(!app.has_test_id("host-pair-device-button"));
 
     app.press("Pair with host");
     assert!(app.has_test_id("host-manager"));
-    assert!(app.has_test_id("pair-link-input"));
-    assert!(app.has_test_id("pair-remote-address-input"));
     assert!(app.has_test_id("pair-refresh-nearby"));
-    app.press("Back");
-    wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
+    assert!(!app.has_test_id("pair-code-input"));
+    assert!(app.has_test_id("pair-tab-link"));
+    let link_tab = app.ids["pair-tab-link"];
+    assert_eq!(
+        app.disabled.get(&link_tab).copied(),
+        Some(false),
+        "pair-tab-link disabled"
+    );
+    assert!(app.core.component_event(
+        link_tab,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    assert!(
+        app.has_test_id("pair-link-input"),
+        "expected pair-link-input after pressing pair-tab-link; ids: {:?}",
+        app.ids.keys().collect::<Vec<_>>()
+    );
+    assert!(app.has_test_id("pair-remote-address-input"));
+    assert!(app.has_test_id("pair-submit-link"));
+    assert!(
+        !app.texts.values().any(|t| t.contains("Connect with link")),
+        "link submit button should use concise Pair label"
+    );
+    // First Escape closes only the layered sub-dialog, keeping host-manager open.
+    app.escape();
+    assert!(app.has_test_id("host-manager"));
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-manager-pair")
+            && app.disabled.get(&app.ids["host-manager-pair"]).copied() == Some(false)
+    });
 
     app.escape();
     assert!(!app.has_test_id("host-manager"));
@@ -401,17 +458,16 @@ fn paired_remote_host_exposes_pairing_controls() {
         !app.texts.values().any(|t| t.contains("Disconnect ")),
         "host dropdown menu must not show a Disconnect action"
     );
+    assert!(
+        !app.texts
+            .values()
+            .any(|t| t.contains("Retry ") || t.contains("Connect to ")),
+        "host dropdown menu must not show inline Retry/Connect actions"
+    );
     app.press("Manage hosts");
     wait_for(&clock, &mut app, |app| {
-        app.has_test_id("host-pair-device-button")
+        app.has_test_id("host-profile-details")
     });
-    app.press("Pair new device");
-    assert!(app.texts.values().any(|t| t.contains("fedora-texas")));
-    assert!(app.labels.contains_key("Back"));
-    app.press("Back");
-    assert!(app.has_test_id("host-manager"));
-
-    // Unified Add project dialog hides Browse button when targeting remote host.
     let details_node = app.ids["host-profile-details"];
     assert!(app.core.component_event(
         details_node,
@@ -419,11 +475,41 @@ fn paired_remote_host_exposes_pairing_controls() {
         &nsh_core::EventPayload::None,
     ));
     app.settle();
-    assert!(app.has_test_id("host-pair-device-button"));
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-pair-device-button")
+    });
     assert!(
         !app.texts.values().any(|t| t.contains("Disconnect ")),
         "paired host details must not show a temporary Disconnect button"
     );
+    app.press("Pair new device");
+    assert!(app.texts.values().any(|t| t.contains("fedora-texas")));
+    // First Escape dismisses the PairHost sub-dialog back to host details.
+    app.escape();
+    assert!(app.has_test_id("host-manager"));
+    assert!(app.has_test_id("host-pair-device-button"));
+    // Verify secondary sub-pages: paired devices and projects.
+    assert!(app.has_test_id("host-nav-devices"));
+    assert!(app.has_test_id("host-nav-projects"));
+    let devices_nav = app.ids["host-nav-devices"];
+    assert!(app.core.component_event(
+        devices_nav,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    assert!(app.has_test_id("host-pair-device-button"));
+    app.escape();
+    assert!(app.has_test_id("host-manager"));
+    assert!(app.has_test_id("host-nav-projects"));
+    let projects_nav = app.ids["host-nav-projects"];
+    assert!(app.core.component_event(
+        projects_nav,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    assert!(app.has_test_id("host-add-project-button"));
     app.press("Add a project folder");
     assert!(app.has_test_id("add-project-dialog"));
     assert!(app.has_test_id("add-project-tab-existing"));

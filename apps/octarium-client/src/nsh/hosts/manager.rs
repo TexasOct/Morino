@@ -20,7 +20,6 @@ use octarium_ui_workspace::runtime::HostReply;
 use super::{
     details::{HostScope, HostTarget},
     pairing::{ClientPairing, HostPairing},
-    secure_listener,
 };
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
@@ -31,22 +30,29 @@ use crate::{
 pub(super) type Reply = Receiver<Result<ProfileCatalog, String>>;
 pub(super) type HostPageReply = (HostReply, Option<Page>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PairReturn {
+    List,
+    Details,
+    Devices,
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) enum Page {
     List,
     Details(HostTarget),
-    Project(HostTarget, ProjectId),
+    Devices(HostTarget),
+    Projects(HostTarget),
     Name {
         target: HostTarget,
         scope: HostScope,
         project: Option<ProjectId>,
     },
-    Add,
     Edit(ProfileRecord),
     Remove(ProfileRecord),
     PairHost {
         target: HostTarget,
-        return_to_details: bool,
+        return_to: PairReturn,
     },
     PairClient,
 }
@@ -55,6 +61,7 @@ pub(super) enum Page {
 pub(in crate::nsh) struct HostManager {
     pub(super) open: Signal<bool>,
     pub(super) page: Signal<Page>,
+    pub(super) selected: Signal<HostTarget>,
     pub(super) catalog: Signal<Option<ProfileCatalog>>,
     pub(super) name: Signal<String>,
     pub(super) address: Signal<String>,
@@ -63,7 +70,6 @@ pub(in crate::nsh) struct HostManager {
     notifications: WindowNotifications,
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
     host_reply: Stored<RefCell<Option<HostPageReply>>>,
-    pub(super) secure_listener: secure_listener::Setting,
     pub(super) host_pairing: HostPairing,
     pub(super) client_pairing: ClientPairing,
     pub(super) show_archived: Signal<bool>,
@@ -76,6 +82,7 @@ impl HostManager {
         Self {
             open: signal(false),
             page: signal(Page::List),
+            selected: signal(HostTarget::Local),
             catalog: signal(None),
             name: signal(String::new()),
             address: signal(String::new()),
@@ -84,7 +91,6 @@ impl HostManager {
             notifications,
             reply: stored(RefCell::new(None)),
             host_reply: stored(RefCell::new(None)),
-            secure_listener: secure_listener::Setting::new(),
             host_pairing: HostPairing::new(),
             client_pairing: ClientPairing::new(),
             show_archived: signal(false),
@@ -97,8 +103,57 @@ impl HostManager {
         self.guards.with(|slot| *slot.borrow_mut() = Some(guards));
     }
 
+    pub(super) fn is_subdialog(page: &Page) -> bool {
+        matches!(
+            page,
+            Page::PairHost { .. }
+                | Page::PairClient
+                | Page::Edit(_)
+                | Page::Remove(_)
+                | Page::Name { .. }
+        )
+    }
+
+    pub(super) fn dismiss_subdialog(self, state: &ShellState) {
+        let current = self.page.get_untracked();
+        let desktop = !octarium_ui_kit::style::is_mobile_layout();
+        match current {
+            Page::PairHost { target, return_to } => {
+                self.host_pairing.cancel(state);
+                match return_to {
+                    PairReturn::Devices => self.show(Page::Devices(target)),
+                    PairReturn::Details => self.inspect(target),
+                    PairReturn::List if desktop => self.show(Page::Details(self.selected.get_untracked())),
+                    PairReturn::List => self.show(Page::List),
+                }
+            }
+            Page::Name {
+                target,
+                project: Some(_),
+                ..
+            } => self.show(Page::Projects(target)),
+            Page::Name { target, .. } => self.show(Page::Details(target)),
+            Page::Edit(_) | Page::Remove(_) | Page::PairClient => {
+                if desktop {
+                    self.show(Page::Details(self.selected.get_untracked()));
+                } else {
+                    self.show(Page::List);
+                }
+            }
+            Page::List | Page::Details(_) | Page::Devices(_) | Page::Projects(_) => {}
+        }
+    }
+
     pub(in crate::nsh) fn open(self) {
-        self.open_page(Page::List);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let initial = Page::List;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let initial = if octarium_ui_kit::style::is_mobile_layout() {
+            Page::List
+        } else {
+            Page::Details(self.selected.get_untracked())
+        };
+        self.open_page(initial);
     }
 
     pub(in crate::nsh) fn open_pair_client(self) {
@@ -153,6 +208,11 @@ impl HostManager {
 
     pub(super) fn show(self, page: Page) {
         self.clear_error();
+        if let Page::Details(ref target) | Page::Devices(ref target) | Page::Projects(ref target) =
+            page
+        {
+            self.selected.set(target.clone());
+        }
         if let Page::Edit(record) = &page {
             self.name.set(record.configuration.label.clone());
             self.address
@@ -165,6 +225,7 @@ impl HostManager {
     }
 
     pub(super) fn inspect(self, target: HostTarget) {
+        self.selected.set(target.clone());
         self.show_archived.set(false);
         self.show(Page::Details(target));
     }
@@ -226,13 +287,11 @@ impl HostManager {
         let change = match page {
             Page::List
             | Page::Details(_)
-            | Page::Project(..)
+            | Page::Devices(_)
+            | Page::Projects(_)
             | Page::Name { .. }
             | Page::PairHost { .. }
             | Page::PairClient => return,
-            Page::Add => {
-                ProfileDraft::from_url(name.trim(), address.trim()).map(ProfileChange::Add)
-            }
             Page::Edit(record) => {
                 let endpoint = &record.configuration.endpoint;
                 if address_locked(record) || address.trim() == endpoint_text(endpoint) {
@@ -272,8 +331,42 @@ impl HostManager {
             self.busy.set(false);
             match result.unwrap_or_else(|_| Err(disconnected())) {
                 Ok(catalog) => {
+                    let prev_ids: Vec<_> = self
+                        .catalog
+                        .with_untracked(|prev| {
+                            prev.as_ref()
+                                .map(|c| c.profiles.iter().map(|p| p.id.clone()).collect())
+                                .unwrap_or_default()
+                        });
                     if return_to_list {
-                        self.show(Page::List);
+                        let added = catalog
+                            .profiles
+                            .iter()
+                            .find(|p| !prev_ids.contains(&p.id))
+                            .map(|p| p.id.clone());
+                        if let Some(new_id) = added {
+                            self.selected.set(HostTarget::Remote(new_id));
+                        } else if let HostTarget::Remote(sel_id) = self.selected.get_untracked()
+                            && catalog.get(&sel_id).is_none()
+                        {
+                            self.selected.set(HostTarget::Local);
+                        }
+                        if octarium_ui_kit::style::is_mobile_layout() {
+                            self.show(Page::List);
+                        } else {
+                            self.show(Page::Details(self.selected.get_untracked()));
+                        }
+                    } else if let HostTarget::Remote(sel_id) = self.selected.get_untracked()
+                        && catalog.get(&sel_id).is_none()
+                    {
+                        let fallback = HostTarget::Local;
+                        self.selected.set(fallback.clone());
+                        if matches!(
+                            self.page.get_untracked(),
+                            Page::Details(_) | Page::Devices(_) | Page::Projects(_)
+                        ) {
+                            self.show(Page::Details(fallback));
+                        }
                     }
                     self.catalog.set(Some(catalog));
                 }

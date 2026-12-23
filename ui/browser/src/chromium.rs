@@ -17,7 +17,7 @@ use cef::{ImplBrowser, ImplBrowserHost, library_loader::LibraryLoader};
 pub use client::{Component, native_host};
 use objc2::{MainThreadMarker, msg_send, rc::Retained, runtime::AnyClass};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSDefaultRunLoopMode, NSRunLoop, NSTimer};
 use tokio::sync::oneshot;
 
 // The NSH engine builds Dock elements on its own thread.
@@ -111,11 +111,13 @@ fn initialize(executable: &Path, client_dir: &Path) -> Result<(), &'static str> 
         return Err("CEF initialization failed");
     }
     let block = RcBlock::new(|_: NonNull<NSTimer>| tick());
-    // SAFETY: the timer and the CEF API both run on the main thread. Common modes
-    // keep Chromium responsive while AppKit tracks a menu or live resize.
+    // SAFETY: the timer and the CEF API both run on the main thread.
+    // AppKit owns drag and mouse-up events during native window tracking.
+    // Pumping CEF in common modes can consume them before AppKit finishes
+    // resizing the window or handling the green button.
     let timer = unsafe {
         let timer = NSTimer::timerWithTimeInterval_repeats_block(0.01, true, &block);
-        NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSDefaultRunLoopMode);
         timer
     };
     RUNTIME.with_borrow_mut(|runtime| {

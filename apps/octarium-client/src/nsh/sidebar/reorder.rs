@@ -2,13 +2,13 @@
 //! A release is a local presentation order edit, never a registry mutation.
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_core::store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
@@ -18,7 +18,7 @@ use octarium_ui_surface::plugin::{FailureDisposition, LinkPhase, RequestKind};
 use octarium_ui_workspace::{
     controller::{
         ProjectScope,
-        order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
+        order::{GlobalProjectListView, Grouping, MoveGlobalProject, MoveWithinProject, OrderView},
     },
     hosts::HostConnectionPhase,
 };
@@ -28,36 +28,60 @@ use crate::nsh::shell::ShellState;
 
 type RowElementKey = (ServiceId, u64, NavigatorTarget, usize);
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum DragItemKey {
+    Project(ProjectKey),
+    Workspace(WorkspaceKey),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Group {
     Projects,
-    Workspaces(ProjectId),
+    Workspaces {
+        service: ServiceId,
+        project: ProjectId,
+    },
 }
 
 impl Group {
-    fn key(&self, row: &Row) -> Option<NavigatorTarget> {
+    fn key(&self, row: &Row) -> Option<DragItemKey> {
+        if row.diagnostic.is_some() {
+            return None;
+        }
         match self {
-            Self::Projects => row_project(row).map(|id| NavigatorTarget::Project(id.clone())),
-            Self::Workspaces(project) => match &row.target {
-                NavigatorTarget::Workspace(id, _) if id == project && row.diagnostic.is_none() => {
-                    Some(row.target.clone())
+            Self::Projects => {
+                let service = row.service.as_ref()?;
+                row_project(row).map(|id| {
+                    DragItemKey::Project(ProjectKey {
+                        backend: service.backend.clone(),
+                        project: id.clone(),
+                    })
+                })
+            }
+            Self::Workspaces { service, project } => {
+                if row.service.as_ref() != Some(service) {
+                    return None;
                 }
-                _ => None,
-            },
+                match &row.target {
+                    NavigatorTarget::Workspace(id, ws_key) if id == project => {
+                        Some(DragItemKey::Workspace(ws_key.clone()))
+                    }
+                    _ => None,
+                }
+            }
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct DragScope {
-    service: ServiceId,
     request: u64,
     group: Group,
 }
 
 impl DragScope {
-    fn key(&self, row: &Row) -> Option<NavigatorTarget> {
-        (row.service.as_ref() == Some(&self.service) && row.request == self.request)
+    fn key(&self, row: &Row) -> Option<DragItemKey> {
+        (row.request == self.request)
             .then(|| self.group.key(row))
             .flatten()
     }
@@ -66,17 +90,17 @@ impl DragScope {
 #[derive(Clone, Debug, PartialEq)]
 struct Displacement {
     scope: DragScope,
-    moved: NavigatorTarget,
+    moved: DragItemKey,
     from_index: usize,
     target_index: usize,
     moved_stride: f32,
-    indices: Rc<HashMap<NavigatorTarget, usize>>,
+    indices: Rc<HashMap<DragItemKey, usize>>,
 }
 
 #[derive(Clone, PartialEq)]
 struct Settle {
     scope: DragScope,
-    moved: NavigatorTarget,
+    moved: DragItemKey,
     offset_y: f32,
     animating: bool,
     settle_siblings: bool,
@@ -87,7 +111,7 @@ struct Geometry {
     bottoms: Vec<f32>,
     strides: Vec<f32>,
     midpoints: Vec<f32>,
-    indices: Rc<HashMap<NavigatorTarget, usize>>,
+    indices: Rc<HashMap<DragItemKey, usize>>,
     horizontal: Option<(f32, f32)>,
 }
 
@@ -95,7 +119,7 @@ struct Geometry {
 enum Order {
     Projects {
         visible: Vec<ProjectKey>,
-        registry: Option<RegistryVersion>,
+        registries: BTreeMap<BackendId, RegistryVersion>,
         revision: Revision,
     },
     Workspaces(WorkspaceOrder),
@@ -105,7 +129,8 @@ struct DragFlight {
     nonce: u64,
     scope: DragScope,
     order: Order,
-    visible: Vec<NavigatorTarget>,
+    moved_key: DragItemKey,
+    visible: Vec<DragItemKey>,
     from_index: usize,
     start_page_y: f32,
     last: Point<Points>,
@@ -278,33 +303,47 @@ impl WorkspaceOrder {
                 },
             })
             .map_err(|e| e.to_string())?;
-        crate::nsh::shell::surface_sync::publish_sidebar_order_for_workspace(
-            state,
-            &self.service.backend,
-        );
         Ok(true)
     }
 }
 
-fn visible_projects_for_row(row: &Row, rows: &[Row]) -> Option<(ServiceId, Vec<ProjectKey>)> {
-    let service = row.service.clone()?;
-    let visible = rows
-        .iter()
-        .filter_map(|r| match &r.target {
-            NavigatorTarget::Project(project)
-                if r.service.as_ref() == Some(&service)
-                    && r.request == row.request
-                    && r.diagnostic.is_none() =>
-            {
-                Some(ProjectKey {
-                    backend: service.backend.clone(),
-                    project: project.clone(),
-                })
+fn visible_global_projects(
+    state: &ShellState,
+    request: u64,
+    rows: &[Row],
+) -> Option<(Vec<ProjectKey>, BTreeMap<BackendId, RegistryVersion>)> {
+    let mut visible = Vec::new();
+    let mut seen = HashSet::new();
+    let mut services = BTreeMap::new();
+    for r in rows {
+        let NavigatorTarget::Project(project) = &r.target else {
+            continue;
+        };
+        if r.request != request || r.diagnostic.is_some() {
+            continue;
+        }
+        let service = r.service.as_ref()?;
+        let key = ProjectKey {
+            backend: service.backend.clone(),
+            project: project.clone(),
+        };
+        if seen.insert(key.clone()) {
+            visible.push(key);
+            services
+                .entry(service.backend.clone())
+                .or_insert_with(|| service.clone());
+        }
+    }
+    let registries = state.link.model.with_untracked(|m| {
+        let mut versions = BTreeMap::new();
+        for (backend, service) in services {
+            if let Some(version) = m.registry_version_for_row(request, &service)? {
+                versions.insert(backend, version);
             }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    Some((service, visible))
+        }
+        Some(versions)
+    })?;
+    Some((visible, registries))
 }
 
 fn row_project(row: &Row) -> Option<&ProjectId> {
@@ -354,7 +393,7 @@ fn new_slot_top(from_index: usize, target_index: usize, tops: &[f32], strides: &
 }
 
 fn compute_geometry(
-    visible: &[NavigatorTarget],
+    visible: &[DragItemKey],
     tops: Vec<f32>,
     bottoms: Vec<f32>,
     horizontal: Option<(f32, f32)>,
@@ -413,31 +452,42 @@ impl DragFlight {
             return None;
         }
         let service = row.service.clone()?;
-        let (group, order, visible) = match &row.target {
-            NavigatorTarget::Project(_) => Self::project_order(state, row, rows)?,
-            NavigatorTarget::Workspace(project, _) => {
+        let (group, order, visible, moved_key) = match &row.target {
+            NavigatorTarget::Project(project_id) => {
+                let (group, order, visible) = Self::project_order(state, row, rows)?;
+                let moved_key = DragItemKey::Project(ProjectKey {
+                    backend: service.backend.clone(),
+                    project: project_id.clone(),
+                });
+                (group, order, visible, moved_key)
+            }
+            NavigatorTarget::Workspace(project, ws_key) => {
                 let order = WorkspaceOrder::begin(state, row, mode, rows)?;
                 let visible = order
                     .visible
                     .iter()
-                    .map(|key| NavigatorTarget::Workspace(project.clone(), key.clone()))
+                    .map(|key| DragItemKey::Workspace(key.clone()))
                     .collect::<Vec<_>>();
                 (
-                    Group::Workspaces(project.clone()),
+                    Group::Workspaces {
+                        service,
+                        project: project.clone(),
+                    },
                     Order::Workspaces(order),
                     visible,
+                    DragItemKey::Workspace(ws_key.clone()),
                 )
             }
         };
-        let from_index = visible.iter().position(|key| key == &row.target)?;
+        let from_index = visible.iter().position(|key| key == &moved_key)?;
         Some(Self {
             nonce,
             scope: DragScope {
-                service,
                 request: row.request,
                 group,
             },
             order,
+            moved_key,
             visible,
             from_index,
             start_page_y: at.y.0,
@@ -453,48 +503,44 @@ impl DragFlight {
         state: &ShellState,
         row: &Row,
         rows: &[Row],
-    ) -> Option<(Group, Order, Vec<NavigatorTarget>)> {
-        let (service, visible) = visible_projects_for_row(row, rows)?;
+    ) -> Option<(Group, Order, Vec<DragItemKey>)> {
+        let (visible, registries) = visible_global_projects(state, row.request, rows)?;
         if visible.len() < 2 {
             return None;
         }
-        let registry = state
-            .link
-            .model
-            .with_untracked(|m| m.registry_version_for_row(row.request, &service))?;
         let saved = state
             .presentation()?
-            .read(&Selector::project_order(service.backend.clone()));
-        let mut projected = visible.clone();
-        let rank: HashMap<_, _> = saved
-            .value
-            .projects
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (id, i))
-            .collect();
-        projected.sort_by_key(|key| rank.get(&key.project).copied().unwrap_or(usize::MAX));
-        if projected != visible {
-            return None;
+            .read(&Selector::global_project_order());
+        if !saved.value.projects.is_empty() {
+            let mut projected = visible.clone();
+            let rank: HashMap<_, _> = saved
+                .value
+                .projects
+                .iter()
+                .enumerate()
+                .map(|(i, key)| (key, i))
+                .collect();
+            projected.sort_by_key(|key| rank.get(key).copied().unwrap_or(usize::MAX));
+            if projected != visible {
+                return None;
+            }
         }
-        let targets = visible
-            .iter()
-            .map(|key| NavigatorTarget::Project(key.project.clone()))
-            .collect();
+        let keys = visible.iter().cloned().map(DragItemKey::Project).collect();
         Some((
             Group::Projects,
             Order::Projects {
                 visible,
-                registry,
+                registries,
                 revision: saved.revision,
             },
-            targets,
+            keys,
         ))
     }
 
     fn current_row<'a>(&self, rows: &'a [Row]) -> Option<&'a Row> {
         rows.iter().find(|row| {
             row.target == self.row.target
+                && row.service == self.row.service
                 && row.occurrence == self.row.occurrence
                 && self.scope.key(row).is_some()
         })
@@ -503,6 +549,7 @@ impl DragFlight {
     fn matches(&self, current: &Self) -> bool {
         self.scope == current.scope
             && self.order == current.order
+            && self.moved_key == current.moved_key
             && self.visible == current.visible
             && self.from_index == current.from_index
     }
@@ -549,21 +596,14 @@ impl DragFlight {
         revision: Revision,
         before_index: usize,
     ) -> Result<bool, String> {
-        let service = &self.scope.service;
         let before = visible.get(before_index).cloned();
         let store = state.presentation().ok_or("Order store unavailable")?;
-        let visible_ids = visible
-            .iter()
-            .map(|k| k.project.clone())
-            .collect::<Vec<_>>();
-        let view = ProjectListView {
+        let view = GlobalProjectListView {
             grouping: Grouping::ByProject,
-            registry_backend: &service.backend,
-            visible: &visible_ids,
+            visible,
             revision: revision.0,
         };
-        let plan = MoveProject {
-            backend: service.backend.clone(),
+        let plan = MoveGlobalProject {
             moved: visible[self.from_index].clone(),
             before,
             expected_order_revision: revision.0,
@@ -571,8 +611,7 @@ impl DragFlight {
         plan.validate(&view)
             .map_err(|e| format!("Project order: {e:?}"))?;
         store
-            .submit(Patch::ProjectOrder {
-                backend: service.backend.clone(),
+            .submit(Patch::GlobalProjectOrder {
                 expected: revision,
                 intent: ProjectListOrderIntent::Move {
                     moved: plan.moved,
@@ -581,10 +620,6 @@ impl DragFlight {
                 },
             })
             .map_err(|e| e.to_string())?;
-        crate::nsh::shell::surface_sync::publish_sidebar_order_for_workspace(
-            state,
-            &service.backend,
-        );
         Ok(true)
     }
 }
@@ -662,7 +697,15 @@ impl Targets {
         let current = row.get();
         self.drag.displacement.with(|d| {
             d.as_ref().is_some_and(|d| {
-                current.target == d.moved && d.scope.key(&current).as_ref() == Some(&d.moved)
+                let is_header = match d.moved {
+                    DragItemKey::Project(_) => {
+                        matches!(current.target, NavigatorTarget::Project(_))
+                    }
+                    DragItemKey::Workspace(_) => {
+                        matches!(current.target, NavigatorTarget::Workspace(_, _))
+                    }
+                };
+                is_header && d.scope.key(&current).as_ref() == Some(&d.moved)
             })
         })
     }
@@ -708,7 +751,7 @@ impl Targets {
         if let Some(task) = self.drag.task.borrow_mut().take() {
             task.cancel();
         }
-        self.schedule_return_settle(flight.scope, flight.row.target, true);
+        self.schedule_return_settle(flight.scope, flight.moved_key, true);
     }
 
     fn clear_settle_tasks(&self) {
@@ -722,12 +765,7 @@ impl Targets {
         }
     }
 
-    fn schedule_return_settle(
-        &self,
-        scope: DragScope,
-        moved: NavigatorTarget,
-        settle_siblings: bool,
-    ) {
+    fn schedule_return_settle(&self, scope: DragScope, moved: DragItemKey, settle_siblings: bool) {
         self.clear_settle_tasks();
         if reduce_motion() {
             batch(|| {
@@ -761,7 +799,7 @@ impl Targets {
     fn schedule_drop_settle(
         &self,
         scope: DragScope,
-        moved: NavigatorTarget,
+        moved: DragItemKey,
         start_offset: f32,
         changed: Signal<u64>,
     ) {
@@ -832,13 +870,9 @@ impl Targets {
             for key in &flight.visible {
                 let matches = |r: &&Row| flight.scope.key(r).as_ref() == Some(key);
                 let locate = |r: &Row| {
+                    let service = r.service.as_ref()?;
                     elements
-                        .get(&(
-                            flight.scope.service.clone(),
-                            flight.scope.request,
-                            r.target.clone(),
-                            r.occurrence,
-                        ))
+                        .get(&(service.clone(), r.request, r.target.clone(), r.occurrence))
                         .copied()
                 };
                 let first = rows.iter().find(matches).and_then(locate);
@@ -850,7 +884,7 @@ impl Targets {
             }
             pairs
         };
-        let workspace = matches!(flight.scope.group, Group::Workspaces(_));
+        let workspace = matches!(flight.scope.group, Group::Workspaces { .. });
         *self.drag.flight.borrow_mut() = Some(flight);
         let targets = self.clone();
         let cx = cx.clone();
@@ -975,7 +1009,7 @@ impl Targets {
             compute_target_index(flight.from_index, flight.last.y.0, &geom.midpoints);
         let next = Displacement {
             scope: flight.scope.clone(),
-            moved: flight.row.target.clone(),
+            moved: flight.moved_key.clone(),
             from_index: flight.from_index,
             target_index,
             moved_stride: geom.strides[flight.from_index],
@@ -1017,7 +1051,7 @@ impl Targets {
                 && flight.last.y.0 <= geom.bottoms[geom.bottoms.len() - 1] + DROP_SLOP
         });
         if !inside || target_index == flight.from_index || !cx.visible.get_untracked() {
-            self.schedule_return_settle(flight.scope, flight.row.target, true);
+            self.schedule_return_settle(flight.scope, flight.moved_key, true);
             return;
         }
         match flight.apply_move(
@@ -1036,7 +1070,7 @@ impl Targets {
                 let target_top =
                     new_slot_top(flight.from_index, target_index, &geom.tops, &geom.strides);
                 let offset = geom.tops[flight.from_index] + delta - target_top;
-                self.schedule_drop_settle(flight.scope, flight.row.target, offset, cx.changed);
+                self.schedule_drop_settle(flight.scope, flight.moved_key, offset, cx.changed);
             }
             result => {
                 if let Err(error) = result {
@@ -1076,7 +1110,7 @@ impl Targets {
                         }
                     }
                 }
-                self.schedule_return_settle(flight.scope, flight.row.target, true);
+                self.schedule_return_settle(flight.scope, flight.moved_key, true);
             }
         }
     }
@@ -1183,8 +1217,11 @@ mod tests {
 
     use super::*;
 
-    fn target(path: &str) -> NavigatorTarget {
-        NavigatorTarget::Project(ProjectId::from_persisted_path(Path::new(path)).unwrap())
+    fn item_key(backend: &str, path: &str) -> DragItemKey {
+        DragItemKey::Project(ProjectKey {
+            backend: BackendId::parse(backend).unwrap(),
+            project: ProjectId::from_persisted_path(Path::new(path)).unwrap(),
+        })
     }
 
     #[test]
@@ -1210,7 +1247,11 @@ mod tests {
 
     #[test]
     fn geometry_clamps_deltas_and_computes_slot_tops() {
-        let visible = vec![target("/tmp/a"), target("/tmp/b"), target("/tmp/c")];
+        let visible = vec![
+            item_key("local", "/tmp/a"),
+            item_key("remote", "/tmp/b"),
+            item_key("local", "/tmp/c"),
+        ];
         let geom = compute_geometry(
             &visible,
             vec![0.0, 40.0, 90.0],

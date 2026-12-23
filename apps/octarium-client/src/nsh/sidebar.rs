@@ -826,6 +826,11 @@ pub(in crate::nsh) fn navigation(
                                             || hovered.get()
                                             || action_open.get())
                                 });
+                                let show_add_ws = computed(move || {
+                                    is_project
+                                        && !is_dragged.get()
+                                        && (compact.get() || hovered.get() || action_open.get())
+                                });
 
                                 let row_button = button()
                                     .element_ref(&trigger)
@@ -1113,14 +1118,13 @@ pub(in crate::nsh) fn navigation(
                                             .w_full()
                                             .flex_row()
                                             .items_center()
+                                            .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                                            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                             .style_when(
                                                 move || compact.get(),
                                                 |s| s.gap(px(space::MOBILE_ACTION_GAP)),
                                             )
-                                            .child(view().relative().flex_1().min_w(px(0.0)).on_mouse_enter(
-                                                move |_: &MouseEvent| hovered.set(true),
-                                            )
-                                            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                                            .child(view().relative().flex_1().min_w(px(0.0))
                                             .child(row_button)
                                             .child(
                                                 view()
@@ -1152,7 +1156,29 @@ pub(in crate::nsh) fn navigation(
                                                     .focus_within(|s| s.opacity(1.0))
                                                     .child(action_menu),
                                             ))
-                                            .children(add_ws)
+                                            .children(add_ws.map(|btn| {
+                                                view()
+                                                    .flex_none()
+                                                    .style_when(
+                                                        move || {
+                                                            !reduce_motion() && !is_dragged.get()
+                                                        },
+                                                        |s| {
+                                                            s.transition()
+                                                                .duration(motion::FEEDBACK_MS)
+                                                                .ease_out()
+                                                        },
+                                                    )
+                                                    .style_when(
+                                                        move || !show_add_ws.get(),
+                                                        |s| {
+                                                            s.opacity(0.0)
+                                                                .pointer_events(PointerEvents::None)
+                                                        },
+                                                    )
+                                                    .focus_within(|s| s.opacity(1.0))
+                                                    .child(btn)
+                                            }))
                                             .child(when(
                                                 move || can_reorder.get(),
                                                 {

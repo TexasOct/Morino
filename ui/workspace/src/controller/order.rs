@@ -91,3 +91,33 @@ impl MoveProject {
         Ok(())
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MoveGlobalProject {
+    pub moved: ProjectKey,
+    pub before: Option<ProjectKey>,
+    pub expected_order_revision: u64,
+}
+
+/// Borrowed Store/registry inputs across all connected daemons. `visible` is
+/// the currently visible project list in stable presentation order.
+pub struct GlobalProjectListView<'a> {
+    pub grouping: Grouping,
+    pub visible: &'a [ProjectKey],
+    pub revision: u64,
+}
+
+impl MoveGlobalProject {
+    /// Validate at the point of drop. Only the Store computes and commits the resulting order.
+    pub fn validate(&self, view: &GlobalProjectListView<'_>) -> Result<(), Refusal> {
+        if view.grouping != Grouping::ByProject || self.expected_order_revision != view.revision {
+            return Err(Refusal::Stale);
+        }
+        for key in std::iter::once(&self.moved).chain(self.before.as_ref()) {
+            if !view.visible.contains(key) {
+                return Err(Refusal::Stale);
+            }
+        }
+        Ok(())
+    }
+}

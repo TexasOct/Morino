@@ -224,6 +224,7 @@ impl SurfaceService {
                     title,
                     payload,
                     focus,
+                    form_factor,
                 } => {
                     let workspace = workspace.to_api()?;
                     self.validate_workspace(&workspace)?;
@@ -235,19 +236,42 @@ impl SurfaceService {
                             "session and terminal tabs must use their authoritative domain commands",
                         ));
                     }
-                    let ws_state = runtime
-                        .doc
-                        .workspaces
-                        .entry(workspace.workspace)
-                        .or_default();
-                    changed = ws_state
-                        .open_tab(key, title, payload, focus)
-                        .map_err(WireBackendError::invalid)?;
-                    let focus = ws_state.focus.clone();
+                    let reply_focus = if let Some(ff) = form_factor {
+                        let ws_state = runtime
+                            .doc
+                            .workspaces
+                            .entry(workspace.workspace.clone())
+                            .or_default();
+                        changed = ws_state
+                            .open_tab(key.clone(), title, payload, false)
+                            .map_err(WireBackendError::invalid)?;
+                        changed |= runtime.doc.ensure_bucket_focus_on_open(
+                            ff,
+                            &workspace.workspace,
+                            key,
+                            focus,
+                        );
+                        runtime
+                            .doc
+                            .bucket(ff)
+                            .workspace_focus
+                            .get(&workspace.workspace)
+                            .cloned()
+                    } else {
+                        let ws_state = runtime
+                            .doc
+                            .workspaces
+                            .entry(workspace.workspace)
+                            .or_default();
+                        changed = ws_state
+                            .open_tab(key, title, payload, focus)
+                            .map_err(WireBackendError::invalid)?;
+                        Some(ws_state.focus.clone())
+                    };
                     if changed {
                         self.commit(&mut runtime);
                     }
-                    Ok((runtime.doc.revision, Some(focus)))
+                    Ok((runtime.doc.revision, reply_focus))
                 }
                 WireSurfaceMutation::CloseTab { workspace, key } => {
                     let workspace = workspace.to_api()?;
@@ -264,7 +288,13 @@ impl SurfaceService {
                         runtime.doc.workspaces.get_mut(&workspace.workspace)
                     {
                         changed = ws_state.close_tab(&key);
-                        Some(ws_state.focus.clone())
+                        let focus = Some(ws_state.focus.clone());
+                        if changed {
+                            runtime
+                                .doc
+                                .reconcile_bucket_focus_after_close(&workspace.workspace, &key);
+                        }
+                        focus
                     } else {
                         None
                     };
@@ -296,11 +326,39 @@ impl SurfaceService {
                 }
                 WireSurfaceMutation::SetFocus {
                     workspace,
+                    form_factor,
                     active_tab,
                 } => {
                     let workspace = workspace.to_api()?;
                     self.validate_workspace(&workspace)?;
-                    let focus = if let Some(ws_state) =
+                    let focus = if let Some(ff) = form_factor {
+                        if active_tab.is_some()
+                            && !runtime.doc.workspaces.contains_key(&workspace.workspace)
+                        {
+                            return Err(WireBackendError::new(
+                                WireErrorCode::NotFound,
+                                "cannot focus a tab in an unknown workspace",
+                            ));
+                        }
+                        if active_tab.is_none()
+                            && !runtime.doc.workspaces.contains_key(&workspace.workspace)
+                        {
+                            None
+                        } else {
+                            changed = runtime
+                                .doc
+                                .set_bucket_focus(ff, &workspace.workspace, active_tab)
+                                .map_err(|msg| {
+                                    WireBackendError::new(WireErrorCode::NotFound, msg)
+                                })?;
+                            runtime
+                                .doc
+                                .bucket(ff)
+                                .workspace_focus
+                                .get(&workspace.workspace)
+                                .cloned()
+                        }
+                    } else if let Some(ws_state) =
                         runtime.doc.workspaces.get_mut(&workspace.workspace)
                     {
                         if active_tab.is_some() {
@@ -369,9 +427,10 @@ impl SurfaceService {
                     }
                     let focus = runtime
                         .doc
-                        .workspaces
+                        .bucket(form_factor)
+                        .workspace_focus
                         .get(&workspace.workspace)
-                        .map(|ws| ws.focus.clone());
+                        .cloned();
                     Ok((runtime.doc.revision, focus))
                 }
                 WireSurfaceMutation::SaveSidebarOrder {
@@ -468,10 +527,14 @@ impl SurfaceService {
             let Some(ws_state) = runtime.doc.workspaces.get_mut(&key.workspace.workspace) else {
                 return;
             };
-            let ok = ws_state.close_tab(&SyncedTabKey::Session {
+            let tab_key = SyncedTabKey::Session {
                 session: key.session.clone(),
-            });
+            };
+            let ok = ws_state.close_tab(&tab_key);
             if ok {
+                runtime
+                    .doc
+                    .reconcile_bucket_focus_after_close(&key.workspace.workspace, &tab_key);
                 self.commit(&mut runtime);
             }
             ok
@@ -547,10 +610,14 @@ impl SurfaceService {
             let Some(ws_state) = runtime.doc.workspaces.get_mut(&workspace.workspace) else {
                 return;
             };
-            let ok = ws_state.close_tab(&SyncedTabKey::Terminal {
+            let tab_key = SyncedTabKey::Terminal {
                 terminal: id.clone(),
-            });
+            };
+            let ok = ws_state.close_tab(&tab_key);
             if ok {
+                runtime
+                    .doc
+                    .reconcile_bucket_focus_after_close(&workspace.workspace, &tab_key);
                 self.commit(&mut runtime);
             }
             ok
@@ -683,6 +750,7 @@ impl SurfaceService {
             ws_state.revision = ws_state.revision.saturating_add(1);
             ws_state.enforce_invariants();
             let doc = &mut runtime.doc;
+            doc.replace_bucket_focus_tab_key(&workspace.workspace, &old_key, &new_key);
             for bucket in [&mut doc.desktop, &mut doc.mobile] {
                 if let Some(layout) = bucket.workspace_layouts.get_mut(&workspace.workspace) {
                     layout.replace_tab_key(&old_key, &new_key);
@@ -792,6 +860,7 @@ mod tests {
             title: "Bypass".into(),
             payload: SyncedTabPayload::Session,
             focus: true,
+            form_factor: Some(ClientFormFactor::Desktop),
         }));
         assert!(matches!(bypass, Outcome::Failed { .. }));
 
@@ -803,6 +872,7 @@ mod tests {
                 title: "Git".into(),
                 payload: SyncedTabPayload::Git,
                 focus: true,
+                form_factor: Some(ClientFormFactor::Desktop),
             })),
             Outcome::Completed { .. }
         ));
@@ -821,6 +891,7 @@ mod tests {
                     deleted: false,
                 },
                 focus: false,
+                form_factor: Some(ClientFormFactor::Desktop),
             })),
             Outcome::Completed { .. }
         ));
@@ -898,5 +969,137 @@ mod tests {
                 .is_empty()
         );
         reloaded.shutdown();
+    }
+
+    #[test]
+    fn set_focus_and_open_tab_isolate_desktop_and_mobile_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = surface_state_path(dir.path());
+        let backend_id = BackendId::parse("focus-iso").unwrap();
+        let workspace = WorkspaceKey {
+            backend: backend_id.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let service = SurfaceService::open(path, backend_id, None);
+        let file_key = SyncedTabKey::File {
+            file: WorkspaceFileId::new("a.rs").unwrap(),
+        };
+
+        // Desktop opens Git focused; mobile focus stays unset.
+        assert!(matches!(
+            service.answer_mutate(&req(WireSurfaceMutation::OpenTab {
+                workspace: WireWorkspaceKey::from(&workspace),
+                key: SyncedTabKey::Git,
+                title: "Git".into(),
+                payload: SyncedTabPayload::Git,
+                focus: true,
+                form_factor: Some(ClientFormFactor::Desktop),
+            })),
+            Outcome::Completed { .. }
+        ));
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Desktop)
+                .bucket
+                .workspace_focus
+                .get(&workspace.workspace)
+                .and_then(|f| f.active_tab.as_ref()),
+            Some(&SyncedTabKey::Git)
+        );
+        assert!(
+            service
+                .snapshot(ClientFormFactor::Mobile)
+                .bucket
+                .workspace_focus
+                .is_empty()
+        );
+
+        // Mobile opens a.rs focused; desktop stays on Git.
+        assert!(matches!(
+            service.answer_mutate(&req(WireSurfaceMutation::OpenTab {
+                workspace: WireWorkspaceKey::from(&workspace),
+                key: file_key.clone(),
+                title: "a.rs".into(),
+                payload: SyncedTabPayload::File {
+                    relative_path: "a.rs".into(),
+                    display_name: "a.rs".into(),
+                    deleted: false,
+                },
+                focus: true,
+                form_factor: Some(ClientFormFactor::Mobile),
+            })),
+            Outcome::Completed { .. }
+        ));
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Desktop)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab,
+            Some(SyncedTabKey::Git)
+        );
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Mobile)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab,
+            Some(file_key.clone())
+        );
+
+        // Mobile explicitly focuses Git -> desktop unaffected; desktop sets focus -> mobile unaffected.
+        assert!(matches!(
+            service.answer_mutate(&req(WireSurfaceMutation::SetFocus {
+                workspace: WireWorkspaceKey::from(&workspace),
+                form_factor: Some(ClientFormFactor::Desktop),
+                active_tab: Some(file_key.clone()),
+            })),
+            Outcome::Completed { .. }
+        ));
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Desktop)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab,
+            Some(file_key.clone())
+        );
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Mobile)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab,
+            Some(file_key)
+        );
+        assert!(matches!(
+            service.answer_mutate(&req(WireSurfaceMutation::SetFocus {
+                workspace: WireWorkspaceKey::from(&workspace),
+                form_factor: Some(ClientFormFactor::Mobile),
+                active_tab: Some(SyncedTabKey::Git),
+            })),
+            Outcome::Completed { .. }
+        ));
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Desktop)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab
+                .as_ref(),
+            Some(&SyncedTabKey::File {
+                file: WorkspaceFileId::new("a.rs").unwrap(),
+            })
+        );
+        assert_eq!(
+            service
+                .snapshot(ClientFormFactor::Mobile)
+                .bucket
+                .workspace_focus[&workspace.workspace]
+                .active_tab,
+            Some(SyncedTabKey::Git)
+        );
+
+        service.shutdown();
     }
 }

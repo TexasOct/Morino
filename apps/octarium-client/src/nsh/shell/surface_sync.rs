@@ -3,21 +3,18 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     rc::Rc,
     time::Duration,
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
+use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{
     BrowserTabId, ClientFormFactor, DesktopLayoutSnapshot, DesktopPaneSnapshot, DesktopSplitAxis,
     DesktopStageSnapshot, DesktopTilingNode, DrawerLayoutSnapshot, FormFactorWorkspaceLayout,
-    MobileLayoutSnapshot, ProjectId, SidebarOrderState, SyncedTabKey, SyncedTabPayload,
-    SyncedTabRecord, WorkspaceId, WorkspaceTabsState,
-};
-use octarium_ui_core::store::{
-    ClientStore, Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Selector,
+    MobileLayoutSnapshot, SyncedTabKey, SyncedTabPayload, SyncedTabRecord, WorkspaceFocusState,
+    WorkspaceTabsState,
 };
 use octarium_ui_surface::{
     frame::{
@@ -26,7 +23,6 @@ use octarium_ui_surface::{
     },
     plugin::{PlacementHint, ResourceKey, SurfaceSlot},
 };
-use octarium_ui_workspace::snapshot::Snapshot;
 use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
 
 use super::ShellState;
@@ -48,23 +44,29 @@ pub(super) struct FocusDecision {
     pub(super) target: Option<SyncedTabKey>,
 }
 
-/// Conditional focus alignment policy: align to daemon's authoritative active
-/// tab only on cold start, workspace switch, reconnect/wake, or when the
-/// client's currently focused tab was closed by a peer.
+/// Conditional focus alignment policy: align to the same form factor's
+/// authoritative active tab only on cold start, workspace switch,
+/// reconnect/wake, or when the client's currently focused tab was closed by a
+/// peer.
 pub(super) fn decide_focus_alignment(
     needs_focus_sync: bool,
     local_active: Option<&SyncedTabKey>,
     ws_tabs: &WorkspaceTabsState,
+    bucket_focus: Option<&WorkspaceFocusState>,
 ) -> FocusDecision {
     let was_active_closed = local_active.is_some_and(|key| !ws_tabs.contains(key));
     let should_align = needs_focus_sync || was_active_closed;
     let target = if should_align {
-        ws_tabs
-            .focus
-            .active_tab
-            .clone()
+        bucket_focus
+            .and_then(|focus| focus.active_tab.clone())
             .filter(|key| ws_tabs.contains(key))
-            .or_else(|| mru_tab_key(ws_tabs))
+            .or_else(|| {
+                if !was_active_closed && local_active.is_some() {
+                    local_active.cloned()
+                } else {
+                    mru_tab_key(ws_tabs)
+                }
+            })
     } else {
         local_active.cloned()
     };
@@ -649,150 +651,6 @@ fn close_tab_mutation(workspace: &WorkspaceKey, key: &SyncedTabKey) -> Option<Wi
     }
 }
 
-fn normalize_sidebar_for_compare(sidebar: &SidebarOrderState) -> SidebarOrderState {
-    let mut normalized = sidebar.clone();
-    normalized.revision = 0;
-    normalized
-}
-
-fn apply_sidebar_order_to_store(
-    store: &ClientStore,
-    model: &Snapshot,
-    backend: &BackendId,
-    sidebar: &SidebarOrderState,
-) {
-    let project_members: Vec<ProjectKey> = sidebar
-        .project_order
-        .iter()
-        .map(|project| ProjectKey {
-            backend: backend.clone(),
-            project: project.clone(),
-        })
-        .collect();
-    if !project_members.is_empty() {
-        let sel = Selector::project_order(backend.clone());
-        let expected = store.read(&sel).revision;
-        let patch = Patch::ProjectOrder {
-            backend: backend.clone(),
-            expected,
-            intent: ProjectListOrderIntent::Replace {
-                members: project_members.clone(),
-            },
-        };
-        if let Err(err) = store.submit(patch)
-            && err.code == ErrorCode::Conflict
-        {
-            let retry_expected = store.read(&sel).revision;
-            let _ = store.submit(Patch::ProjectOrder {
-                backend: backend.clone(),
-                expected: retry_expected,
-                intent: ProjectListOrderIntent::Replace {
-                    members: project_members,
-                },
-            });
-        }
-    }
-    let known_ws_projects: HashMap<&WorkspaceId, &ProjectId> = model
-        .workspaces_for_backend(backend)
-        .iter()
-        .map(|row| (&row.key.workspace, &row.project_id))
-        .collect();
-    for (project_id, ws_ids) in &sidebar.workspace_order {
-        let members: Vec<WorkspaceKey> = ws_ids
-            .iter()
-            .filter(|ws_id| {
-                known_ws_projects
-                    .get(ws_id)
-                    .is_none_or(|p| *p == project_id)
-            })
-            .map(|workspace| WorkspaceKey {
-                backend: backend.clone(),
-                workspace: workspace.clone(),
-            })
-            .collect();
-        if members.is_empty() {
-            continue;
-        }
-        let project_key = ProjectKey {
-            backend: backend.clone(),
-            project: project_id.clone(),
-        };
-        let sel = Selector::order(project_key.clone());
-        let expected = store.read(&sel).revision;
-        let patch = Patch::Order {
-            project: project_key.clone(),
-            expected,
-            intent: ProjectOrderIntent::Replace {
-                members: members.clone(),
-            },
-        };
-        if let Err(err) = store.submit(patch)
-            && err.code == ErrorCode::Conflict
-        {
-            let retry_expected = store.read(&sel).revision;
-            let _ = store.submit(Patch::Order {
-                project: project_key,
-                expected: retry_expected,
-                intent: ProjectOrderIntent::Replace { members },
-            });
-        }
-    }
-}
-
-/// Publish the local form-factor sidebar project and workspace order after a
-/// user reorder drag succeeds.
-pub(in crate::nsh) fn publish_sidebar_order_for_workspace(state: &ShellState, backend: &BackendId) {
-    let Some(connection) = &state.link.connection else {
-        return;
-    };
-    let Some(store) = state.presentation() else {
-        return;
-    };
-    let (supported, project_ids) = state.link.model.with_untracked(|model| {
-        let supported = model.surface_sync_backends.contains(backend);
-        let ids: Vec<ProjectId> = model
-            .projects_for_backend(backend)
-            .iter()
-            .map(|row| row.id.clone())
-            .collect();
-        (supported, ids)
-    });
-    if !supported {
-        return;
-    }
-    let project_order = store
-        .read(&Selector::project_order(backend.clone()))
-        .value
-        .projects;
-    let mut all_projects: BTreeSet<ProjectId> = project_ids.into_iter().collect();
-    all_projects.extend(project_order.iter().cloned());
-    let mut workspace_order = BTreeMap::new();
-    for project in all_projects {
-        let workspaces = store
-            .read(&Selector::order(ProjectKey {
-                backend: backend.clone(),
-                project: project.clone(),
-            }))
-            .value
-            .workspaces;
-        if !workspaces.is_empty() {
-            workspace_order.insert(project, workspaces);
-        }
-    }
-    let sidebar = SidebarOrderState {
-        project_order,
-        workspace_order,
-        revision: 0,
-    };
-    let _ = connection.send_surface_mutation(
-        backend,
-        WireSurfaceMutation::SaveSidebarOrder {
-            form_factor: client_form_factor(),
-            sidebar,
-        },
-    );
-}
-
 #[derive(Default)]
 struct SurfaceSyncState {
     needs_focus_sync: bool,
@@ -807,8 +665,6 @@ struct SurfaceSyncState {
     last_local_focus: Option<SyncedTabKey>,
     last_synced_layout: HashMap<WorkspaceKey, FormFactorWorkspaceLayout>,
     last_applied_layout_rev: HashMap<WorkspaceKey, u64>,
-    last_synced_sidebar: HashMap<BackendId, SidebarOrderState>,
-    last_applied_sidebar_rev: HashMap<BackendId, u64>,
     pending_layout_timer: Option<Spawned<()>>,
     pending_browser_timers: HashMap<(WorkspaceKey, BrowserTabId), Spawned<()>>,
 }
@@ -901,7 +757,8 @@ pub(super) fn install_surface_sync(
         );
     }
 
-    // Inbound effect: apply sidebar order, terminal/browser metadata, and frame reconcile.
+    // Inbound effect: apply terminal/browser metadata and frame reconcile.
+    // Sidebar project and workspace order is strictly local-only.
     let inbound_shell = shell.clone();
     let inbound_state = state.clone();
     let inbound_services = services.clone();
@@ -910,35 +767,7 @@ pub(super) fn install_surface_sync(
         let model = inbound_shell.link.model.get();
         let raw_scope = scope.get();
 
-        // 1. Sidebar order sync across every connected surface-sync backend.
-        if let Some(store) = inbound_shell.presentation() {
-            for (backend, snap) in model.surface_snapshots.iter() {
-                let rev = snap.bucket.sidebar.revision;
-                if rev == 0 {
-                    continue;
-                }
-                let normalized = normalize_sidebar_for_compare(&snap.bucket.sidebar);
-                let should_apply = {
-                    let guard = inbound_state.borrow();
-                    let prev_rev = guard
-                        .last_applied_sidebar_rev
-                        .get(backend)
-                        .copied()
-                        .unwrap_or(0);
-                    rev > prev_rev && guard.last_synced_sidebar.get(backend) != Some(&normalized)
-                };
-                if should_apply {
-                    apply_sidebar_order_to_store(store, &model, backend, &snap.bucket.sidebar);
-                    let mut guard = inbound_state.borrow_mut();
-                    guard.last_applied_sidebar_rev.insert(backend.clone(), rev);
-                    guard
-                        .last_synced_sidebar
-                        .insert(backend.clone(), normalized);
-                }
-            }
-        }
-
-        // 2. Active workspace reconcile.
+        // Active workspace reconcile.
         if inbound_shell.active_layout_scope.borrow().as_deref() != raw_scope.as_deref() {
             return;
         }
@@ -1034,7 +863,13 @@ pub(super) fn install_surface_sync(
         });
 
         let local_active = current_synced_focus(&ws, &inbound_shell);
-        let decision = decide_focus_alignment(needs_focus_sync, local_active.as_ref(), ws_tabs);
+        let bucket_focus = snap.bucket.workspace_focus.get(&ws.workspace);
+        let decision = decide_focus_alignment(
+            needs_focus_sync,
+            local_active.as_ref(),
+            ws_tabs,
+            bucket_focus,
+        );
         let live_set: BTreeSet<SyncedTabKey> =
             ws_tabs.tabs.iter().map(|entry| entry.key.clone()).collect();
         let existing_labels = collect_existing_labels(&local_doc);
@@ -1184,7 +1019,9 @@ pub(super) fn install_surface_sync(
         let curr_focus = current_synced_focus(&ws, &outbound_shell);
         for added in curr_tabs.difference(&prev_tabs) {
             let focus = curr_focus.as_ref() == Some(added);
-            if let Some(mutation) = open_tab_mutation(&ws, added, &outbound_services, focus) {
+            if let Some(mutation) =
+                open_tab_mutation(&ws, added, &outbound_services, focus, client_form_factor())
+            {
                 let _ = outbound_conn.send_surface_mutation(&ws.backend, mutation);
             }
         }
@@ -1198,6 +1035,7 @@ pub(super) fn install_surface_sync(
                 &ws.backend,
                 WireSurfaceMutation::SetFocus {
                     workspace: WireWorkspaceKey::from(&ws),
+                    form_factor: Some(client_form_factor()),
                     active_tab: curr_focus.clone(),
                 },
             );
@@ -1239,8 +1077,7 @@ mod tests {
     use octarium_domain::{
         SessionId,
         workspace::{
-            SyncedTabRecord, SyncedTerminalStatus, WorkspaceFileId, WorkspaceFocusState,
-            WorkspaceTerminalId,
+            SyncedTabRecord, SyncedTerminalStatus, WorkspaceFileId, WorkspaceId, WorkspaceTerminalId,
         },
     };
 
@@ -1439,9 +1276,13 @@ mod tests {
             next_seq: 20,
             revision: 2,
         };
-        // Cold start / switch / reconnect: aligns to daemon active_tab.
+        let bucket_focus = WorkspaceFocusState {
+            active_tab: Some(b.clone()),
+            focus_seq: 2,
+        };
+        // Cold start / switch / reconnect: aligns to same form factor's active_tab.
         assert_eq!(
-            decide_focus_alignment(true, Some(&a), &ws_tabs),
+            decide_focus_alignment(true, Some(&a), &ws_tabs, Some(&bucket_focus)),
             FocusDecision {
                 should_align: true,
                 target: Some(b.clone()),
@@ -1449,24 +1290,44 @@ mod tests {
         );
         // Active dual-client: does NOT steal foreground focus when local active tab is still open.
         assert_eq!(
-            decide_focus_alignment(false, Some(&a), &ws_tabs),
+            decide_focus_alignment(false, Some(&a), &ws_tabs, Some(&bucket_focus)),
             FocusDecision {
                 should_align: false,
                 target: Some(a.clone()),
             }
         );
-        // Peer closed client's focused tab: aligns to daemon active_tab.
+        // Peer closed client's focused tab: aligns to same form factor's active_tab.
         assert_eq!(
-            decide_focus_alignment(false, Some(&c), &ws_tabs),
+            decide_focus_alignment(false, Some(&c), &ws_tabs, Some(&bucket_focus)),
             FocusDecision {
                 should_align: true,
-                target: Some(b),
+                target: Some(b.clone()),
+            }
+        );
+        // When no same-form-factor focus exists yet, keep local active tab instead of jumping to other form factor's MRU.
+        assert_eq!(
+            decide_focus_alignment(true, Some(&a), &ws_tabs, None),
+            FocusDecision {
+                should_align: true,
+                target: Some(a.clone()),
+            }
+        );
+        // When bucket focus differs from shared ws_tabs.focus, bucket focus wins.
+        let other_focus = WorkspaceFocusState {
+            active_tab: Some(a.clone()),
+            focus_seq: 5,
+        };
+        assert_eq!(
+            decide_focus_alignment(true, Some(&b), &ws_tabs, Some(&other_focus)),
+            FocusDecision {
+                should_align: true,
+                target: Some(a.clone()),
             }
         );
         // Empty workspace: defocuses cleanly to None.
         let empty = WorkspaceTabsState::default();
         assert_eq!(
-            decide_focus_alignment(false, Some(&a), &empty),
+            decide_focus_alignment(false, Some(&a), &empty, Some(&bucket_focus)),
             FocusDecision {
                 should_align: true,
                 target: None,

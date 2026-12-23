@@ -556,6 +556,7 @@ mod disk {
         let nav = Selector::navigation(WindowId(id(8)));
         let projects = Selector::order(project("/p"));
         let project_list = Selector::project_order(BackendId::parse("local").unwrap());
+        let global_projects = Selector::global_project_order();
         let (settings, mut watch) = store.watch(Selector::settings());
         assert_eq!(settings, Versioned::default());
         store
@@ -586,6 +587,24 @@ mod disk {
                 },
             })
             .unwrap();
+        let remote_proj = ProjectKey {
+            backend: BackendId::parse("remote").unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/r")).unwrap(),
+        };
+        store
+            .submit(Patch::GlobalProjectOrder {
+                expected: Revision(0),
+                intent: ProjectListOrderIntent::Move {
+                    moved: remote_proj.clone(),
+                    before: Some(project("/a")),
+                    visible: vec![project("/a"), project("/b"), remote_proj.clone()],
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            store.read(&global_projects).value.projects,
+            vec![remote_proj, project("/a"), project("/b")]
+        );
         store
             .submit(Patch::Navigate {
                 window: WindowId(id(8)),
@@ -613,6 +632,7 @@ mod disk {
             store.read(&nav),
             store.read(&projects),
             store.read(&project_list),
+            store.read(&global_projects),
         );
         drop(store);
         assert_eq!(
@@ -626,6 +646,7 @@ mod disk {
                 restored.read(&nav),
                 restored.read(&projects),
                 restored.read(&project_list),
+                restored.read(&global_projects),
             ),
             wanted
         );

@@ -5,8 +5,8 @@ use std::{collections::HashMap, rc::Rc};
 
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
-    BrowserTabId, BrowserUrl, SyncedTabKey, SyncedTabPayload, TerminalAgentKind, WorkspaceFileId,
-    WorkspaceTabsState, WorkspaceTerminalId,
+    BrowserTabId, BrowserUrl, ClientFormFactor, SyncedTabKey, SyncedTabPayload, TerminalAgentKind,
+    WorkspaceFileId, WorkspaceTabsState, WorkspaceTerminalId,
 };
 use octarium_ui_browser::{surface::BROWSER_KIND, window::BrowserWindowState};
 use octarium_ui_files::{plugin::identity::tab_key, surface::FILE_KIND};
@@ -125,6 +125,7 @@ pub(crate) fn open_tab_mutation(
     key: &SyncedTabKey,
     services: &ServiceContainer,
     focus: bool,
+    form_factor: ClientFormFactor,
 ) -> Option<WireSurfaceMutation> {
     let wire_ws = WireWorkspaceKey::from(workspace);
     match key {
@@ -145,6 +146,7 @@ pub(crate) fn open_tab_mutation(
                     deleted: false,
                 },
                 focus,
+                form_factor: Some(form_factor),
             })
         }
         SyncedTabKey::Git => Some(WireSurfaceMutation::OpenTab {
@@ -153,6 +155,7 @@ pub(crate) fn open_tab_mutation(
             title: "Git".to_owned(),
             payload: SyncedTabPayload::Git,
             focus,
+            form_factor: Some(form_factor),
         }),
         SyncedTabKey::Browser { browser } => {
             let (url, page_title) = browser_tab_snapshot(services, workspace, browser);
@@ -169,6 +172,7 @@ pub(crate) fn open_tab_mutation(
                 title,
                 payload: SyncedTabPayload::Browser { url, page_title },
                 focus,
+                form_factor: Some(form_factor),
             })
         }
         // Sessions and terminals are exclusively opened by daemon authority hooks.

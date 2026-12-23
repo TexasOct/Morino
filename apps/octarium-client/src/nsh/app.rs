@@ -2534,16 +2534,41 @@ mod tests {
             .0;
         let beta_btn = app.labels["Project Beta"];
         touch_drag_node(&mut app, beta_btn, alpha_y + 2.0, None);
+        let pk_alpha = ProjectKey {
+            backend: primary.clone(),
+            project: p_alpha.clone(),
+        };
+        let pk_beta = ProjectKey {
+            backend: primary.clone(),
+            project: p_beta.clone(),
+        };
+        let pk_sec = ProjectKey {
+            backend: secondary.clone(),
+            project: p_sec.clone(),
+        };
         assert_eq!(
-            store
-                .read(&Selector::project_order(primary.clone()))
-                .value
-                .projects,
-            vec![p_beta.clone(), p_alpha.clone()]
+            store.read(&Selector::global_project_order()).value.projects,
+            vec![pk_beta.clone(), pk_alpha.clone(), pk_sec.clone()]
         );
         assert!(sidebar_text_y(&app, "Project Beta") < sidebar_text_y(&app, "Project Alpha"));
 
-        // 2. Reorder primary daemon workspaces: drag WS A2 above WS A1.
+        // 2. Reorder projects across daemons: drag Sec Project above Project Beta.
+        let beta_top = app
+            .core
+            .measure(app.labels["Project Beta"])
+            .unwrap()
+            .page
+            .y
+            .0;
+        let sec_btn = app.labels["Sec Project"];
+        touch_drag_node(&mut app, sec_btn, beta_top + 2.0, None);
+        assert_eq!(
+            store.read(&Selector::global_project_order()).value.projects,
+            vec![pk_sec.clone(), pk_beta, pk_alpha]
+        );
+        assert!(sidebar_text_y(&app, "Sec Project") < sidebar_text_y(&app, "Project Beta"));
+
+        // 3. Reorder primary daemon workspaces: drag WS A2 above WS A1.
         let a1_btn = label_starting_with(&app, "WS A1 ·");
         let a2_btn = label_starting_with(&app, "WS A2 ·");
         let a1_y = app.core.measure(a1_btn).unwrap().page.y.0;
@@ -2560,7 +2585,7 @@ mod tests {
         );
         assert!(sidebar_text_y(&app, "WS A2") < sidebar_text_y(&app, "WS A1"));
 
-        // 3. Reorder secondary daemon workspaces: drag Sec WS 2 above Sec WS 1.
+        // 4. Reorder secondary daemon workspaces: drag Sec WS 2 above Sec WS 1.
         let s1_btn = label_starting_with(&app, "Sec WS 1 ·");
         let s2_btn = label_starting_with(&app, "Sec WS 2 ·");
         let s1_y = app.core.measure(s1_btn).unwrap().page.y.0;
@@ -2582,7 +2607,7 @@ mod tests {
     fn sidebar_mobile_drag_handle_reorders_without_stealing_row_scroll() {
         let dir = tempfile::tempdir().unwrap();
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
-        let (snap, primary, _, p_alpha, p_beta, _, ws_a1, ws_a2, _, _) =
+        let (snap, primary, secondary, p_alpha, p_beta, p_sec, ws_a1, ws_a2, _, _) =
             multi_daemon_reorder_fixture();
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         TEST_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
@@ -2608,7 +2633,7 @@ mod tests {
         touch_drag_node(&mut app, beta_btn, alpha_y + 2.0, None);
         assert!(
             store
-                .read(&Selector::project_order(primary.clone()))
+                .read(&Selector::global_project_order())
                 .value
                 .projects
                 .is_empty()
@@ -2646,11 +2671,21 @@ mod tests {
         let (handle_node, pan_owner) = find_handle(&app, beta_row_y);
         touch_drag_node(&mut app, handle_node, alpha_y + 2.0, Some(pan_owner));
         assert_eq!(
-            store
-                .read(&Selector::project_order(primary.clone()))
-                .value
-                .projects,
-            vec![p_beta, p_alpha.clone()]
+            store.read(&Selector::global_project_order()).value.projects,
+            vec![
+                ProjectKey {
+                    backend: primary.clone(),
+                    project: p_beta,
+                },
+                ProjectKey {
+                    backend: primary.clone(),
+                    project: p_alpha.clone(),
+                },
+                ProjectKey {
+                    backend: secondary,
+                    project: p_sec,
+                },
+            ]
         );
         assert!(sidebar_text_y(&app, "Project Beta") < sidebar_text_y(&app, "Project Alpha"));
 

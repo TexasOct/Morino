@@ -40,6 +40,8 @@ pub enum WireSurfaceMutation {
         payload: SyncedTabPayload,
         #[serde(default)]
         focus: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        form_factor: Option<ClientFormFactor>,
     },
     CloseTab {
         workspace: WireWorkspaceKey,
@@ -55,6 +57,8 @@ pub enum WireSurfaceMutation {
     },
     SetFocus {
         workspace: WireWorkspaceKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        form_factor: Option<ClientFormFactor>,
         #[serde(default)]
         active_tab: Option<SyncedTabKey>,
     },
@@ -119,14 +123,36 @@ mod tests {
             schema: WIRE_SCHEMA_VERSION,
             mutation: WireSurfaceMutation::SetFocus {
                 workspace: WireWorkspaceKey::from(&WorkspaceKey {
-                    backend: backend_id,
-                    workspace: ws,
+                    backend: backend_id.clone(),
+                    workspace: ws.clone(),
                 }),
+                form_factor: Some(ClientFormFactor::Desktop),
                 active_tab: Some(SyncedTabKey::Git),
             },
         };
         let req_json = serde_json::to_string(&req).unwrap();
         let req_decoded: WireSurfaceMutateRequest = serde_json::from_str(&req_json).unwrap();
         assert_eq!(req_decoded, req);
+
+        // Older clients omitting `form_factor` still deserialize cleanly.
+        let legacy = serde_json::json!({
+            "schema": WIRE_SCHEMA_VERSION,
+            "mutation": {
+                "kind": "set_focus",
+                "workspace": WireWorkspaceKey::from(&WorkspaceKey {
+                    backend: backend_id,
+                    workspace: ws,
+                }),
+                "active_tab": { "kind": "git" }
+            }
+        });
+        let legacy_decoded: WireSurfaceMutateRequest = serde_json::from_value(legacy).unwrap();
+        assert!(matches!(
+            legacy_decoded.mutation,
+            WireSurfaceMutation::SetFocus {
+                form_factor: None,
+                ..
+            }
+        ));
     }
 }

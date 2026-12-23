@@ -69,6 +69,13 @@ pub struct ProjectListOrder {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalProjectListOrder {
+    /// Project keys ordered globally across all daemons (local-only presentation order).
+    pub projects: Vec<ProjectKey>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
@@ -146,6 +153,10 @@ pub enum Patch {
         expected: Revision,
         intent: ProjectListOrderIntent,
     },
+    GlobalProjectOrder {
+        expected: Revision,
+        intent: ProjectListOrderIntent,
+    },
     /// Relative directory changes, not an entire tree captured by a stale observer.
     Disclosure {
         workspace: WorkspaceKey,
@@ -186,6 +197,7 @@ pub(super) enum Key {
     FileViews(WorkspaceKey),
     Order(ProjectKey),
     ProjectOrder(BackendId),
+    GlobalProjectOrder,
     Navigation(WindowId),
 }
 
@@ -201,6 +213,15 @@ impl Selector<Settings> {
         Self {
             key: Key::Settings,
             read: |doc, _| doc.settings.clone(),
+        }
+    }
+}
+
+impl Selector<GlobalProjectListOrder> {
+    pub fn global_project_order() -> Self {
+        Self {
+            key: Key::GlobalProjectOrder,
+            read: |doc, _| doc.global_project_order.clone(),
         }
     }
 }
@@ -251,6 +272,8 @@ pub(super) struct Document {
     workspace_order: HashMap<ProjectKey, Versioned<ProjectOrder>>,
     #[serde(default, with = "entries")]
     project_order: HashMap<BackendId, Versioned<ProjectListOrder>>,
+    #[serde(default)]
+    global_project_order: Versioned<GlobalProjectListOrder>,
 }
 
 impl Default for Document {
@@ -264,6 +287,7 @@ impl Default for Document {
             navigation: HashMap::new(),
             workspace_order: HashMap::new(),
             project_order: HashMap::new(),
+            global_project_order: Versioned::default(),
         }
     }
 }
@@ -312,6 +336,19 @@ impl Document {
             let unique = row.value.projects.iter().collect::<HashSet<_>>();
             if !valid_revision(row.revision) || unique.len() != row.value.projects.len() {
                 return Err(invalid("invalid persisted project list order"));
+            }
+        }
+        {
+            let unique = self
+                .global_project_order
+                .value
+                .projects
+                .iter()
+                .collect::<HashSet<_>>();
+            if self.global_project_order.revision > self.revision
+                || unique.len() != self.global_project_order.value.projects.len()
+            {
+                return Err(invalid("invalid persisted global project list order"));
             }
         }
         for row in self.navigation.values() {
@@ -575,6 +612,78 @@ impl Document {
                     .insert(backend.clone(), Versioned { revision, value });
                 vec![Key::ProjectOrder(backend)]
             }
+            Patch::GlobalProjectOrder { expected, intent } => {
+                check_rev(Some(&self.global_project_order), expected)?;
+                let mut value = self.global_project_order.value.clone();
+                let original = value.clone();
+                match intent {
+                    ProjectListOrderIntent::Reconcile { members } => {
+                        let allowed = self.global_project_list_members(&members)?;
+                        value.projects.retain(|key| allowed.contains(key));
+                        let present: HashSet<_> = value.projects.iter().cloned().collect();
+                        value
+                            .projects
+                            .extend(members.into_iter().filter(|key| !present.contains(key)));
+                    }
+                    ProjectListOrderIntent::Move {
+                        moved,
+                        before,
+                        visible,
+                    } => {
+                        let allowed = self.global_project_list_members(&visible)?;
+                        let present: HashSet<_> = value.projects.iter().cloned().collect();
+                        value.projects.extend(
+                            visible
+                                .iter()
+                                .filter(|key| !present.contains(*key))
+                                .cloned(),
+                        );
+                        let locate = |key: &ProjectKey, list: &[ProjectKey]| {
+                            if !allowed.contains(key) {
+                                return Err(invalid("move target is not a visible project"));
+                            }
+                            list.iter().position(|item| item == key).ok_or_else(|| {
+                                BackendError::new(
+                                    ErrorCode::Conflict,
+                                    "move target is absent from saved global project order",
+                                )
+                            })
+                        };
+                        let index = locate(&moved, &value.projects)?;
+                        if before.as_ref() == Some(&moved) {
+                            return Ok(Vec::new());
+                        }
+                        value.projects.remove(index);
+                        let destination = match before {
+                            Some(ref key) => locate(key, &value.projects)?,
+                            None => value.projects.len(),
+                        };
+                        value.projects.insert(destination, moved);
+                    }
+                    ProjectListOrderIntent::Replace { members } => {
+                        let _allowed = self.global_project_list_members(&members)?;
+                        let mut next: Vec<ProjectKey> =
+                            Vec::with_capacity(members.len().saturating_add(value.projects.len()));
+                        let mut seen = HashSet::new();
+                        for key in members {
+                            if seen.insert(key.clone()) {
+                                next.push(key);
+                            }
+                        }
+                        for key in value.projects.drain(..) {
+                            if seen.insert(key.clone()) {
+                                next.push(key);
+                            }
+                        }
+                        value.projects = next;
+                    }
+                }
+                if original == value {
+                    return Ok(Vec::new());
+                }
+                self.global_project_order = Versioned { revision, value };
+                vec![Key::GlobalProjectOrder]
+            }
             Patch::Disclosure {
                 workspace,
                 epoch,
@@ -692,6 +801,19 @@ impl Document {
         for key in members {
             if &key.backend != backend || !ids.insert(key.project.clone()) {
                 return Err(invalid("invalid members for project list order"));
+            }
+        }
+        Ok(ids)
+    }
+
+    fn global_project_list_members(
+        &self,
+        members: &[ProjectKey],
+    ) -> Result<HashSet<ProjectKey>, BackendError> {
+        let mut ids = HashSet::new();
+        for key in members {
+            if !ids.insert(key.clone()) {
+                return Err(invalid("invalid members for global project list order"));
             }
         }
         Ok(ids)

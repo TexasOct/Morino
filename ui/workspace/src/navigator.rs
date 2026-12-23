@@ -332,6 +332,32 @@ impl WorkspaceNavigator {
             }
         }
 
+        if mode == NavigatorMode::Projects
+            && let Some(store) = store
+        {
+            let global = store.read(&Selector::global_project_order()).value;
+            if !global.projects.is_empty() {
+                let rank: HashMap<ProjectKey, usize> = global
+                    .projects
+                    .iter()
+                    .enumerate()
+                    .map(|(i, key)| (key.clone(), i))
+                    .collect();
+                groups.sort_by_key(|(service, project, _, _)| {
+                    service
+                        .as_ref()
+                        .and_then(|s| {
+                            rank.get(&ProjectKey {
+                                backend: s.backend.clone(),
+                                project: project.id.clone(),
+                            })
+                            .copied()
+                        })
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
+
         if self.last_selected != model.selected
             && let Some(selected) = &model.selected
             && let Some((service, parent, _, _)) = groups
@@ -849,7 +875,38 @@ mod tests {
         assert_eq!(ordered[2].title, "B");
         assert_eq!(ordered[3].title, "A");
         assert_eq!(ordered[4].title, "RemoteProj");
-        let _ = p_second;
+
+        // Global project order interleaves projects across primary and secondary daemons.
+        let global_rev = store.read(&Selector::global_project_order()).revision;
+        let k_first = ProjectKey {
+            backend: primary_backend.clone(),
+            project: model.projects[0].id.clone(),
+        };
+        let k_second = ProjectKey {
+            backend: primary_backend,
+            project: p_second,
+        };
+        let k_remote = ProjectKey {
+            backend: model.daemons[0].service.as_ref().unwrap().backend.clone(),
+            project: model.daemons[0].projects[0].id.clone(),
+        };
+        store
+            .submit(Patch::GlobalProjectOrder {
+                expected: global_rev,
+                intent: ProjectListOrderIntent::Move {
+                    moved: k_remote.clone(),
+                    before: Some(k_first.clone()),
+                    visible: vec![k_second, k_first, k_remote],
+                },
+            })
+            .unwrap();
+        let interleaved = nav.rows(&model, NavigatorMode::Projects, Some(&store), None);
+        assert_eq!(interleaved[0].title, "Second");
+        assert_eq!(interleaved[1].title, "RemoteProj");
+        assert_eq!(interleaved[2].title, "R");
+        assert_eq!(interleaved[3].title, "First");
+        assert_eq!(interleaved[4].title, "B");
+        assert_eq!(interleaved[5].title, "A");
 
         let filtered = nav.rows(&model, NavigatorMode::Projects, Some(&store), Some("sec"));
         assert_eq!(filtered.len(), 2);

@@ -289,6 +289,7 @@ fn open_file_mutation(ws: &WorkspaceKey, path: &str, focus: bool) -> WireSurface
             deleted: false,
         },
         focus,
+        form_factor: Some(ClientFormFactor::Desktop),
     }
 }
 
@@ -310,6 +311,7 @@ fn open_browser_mutation(
             page_title: page_title.map(str::to_owned),
         },
         focus,
+        form_factor: Some(ClientFormFactor::Desktop),
     }
 }
 
@@ -367,6 +369,7 @@ fn closed_tabs_across_all_five_kinds_never_resurrect_and_persist_across_restart(
             title: "Git".into(),
             payload: SyncedTabPayload::Git,
             focus: false,
+            form_factor: Some(ClientFormFactor::Desktop),
         })
         .unwrap();
     writer_client
@@ -388,6 +391,7 @@ fn closed_tabs_across_all_five_kinds_never_resurrect_and_persist_across_restart(
                 title: "bypass".into(),
                 payload: SyncedTabPayload::Session,
                 focus: true,
+                form_factor: Some(ClientFormFactor::Desktop),
             })
             .is_err()
     );
@@ -503,6 +507,7 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
             title: "Git".into(),
             payload: SyncedTabPayload::Git,
             focus: false,
+            form_factor: Some(ClientFormFactor::Desktop),
         })
         .unwrap();
     client
@@ -520,6 +525,7 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
         client
             .mutate_surface(WireSurfaceMutation::SetFocus {
                 workspace: WireWorkspaceKey::from(&fixture.workspace),
+                form_factor: Some(ClientFormFactor::Desktop),
                 active_tab: Some(target.clone()),
             })
             .unwrap();
@@ -527,9 +533,10 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
 
     let ws_id = fixture.workspace.workspace.clone();
     wait_surface(&mut obs, &mut last_snap, |snap| {
-        snap.workspaces
+        snap.bucket
+            .workspace_focus
             .get(&ws_id)
-            .is_some_and(|ws| ws.focus.active_tab.as_ref() == Some(&file_a))
+            .is_some_and(|focus| focus.active_tab.as_ref() == Some(&file_a))
     });
 
     client
@@ -539,9 +546,10 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
         })
         .unwrap();
     wait_surface(&mut obs, &mut last_snap, |snap| {
-        snap.workspaces
+        snap.bucket
+            .workspace_focus
             .get(&ws_id)
-            .is_some_and(|ws| ws.focus.active_tab.as_ref() == Some(&SyncedTabKey::Git))
+            .is_some_and(|focus| focus.active_tab.as_ref() == Some(&SyncedTabKey::Git))
     });
 
     client
@@ -551,9 +559,10 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
         })
         .unwrap();
     wait_surface(&mut obs, &mut last_snap, |snap| {
-        snap.workspaces
+        snap.bucket
+            .workspace_focus
             .get(&ws_id)
-            .is_some_and(|ws| ws.focus.active_tab.as_ref() == Some(&browser_b))
+            .is_some_and(|focus| focus.active_tab.as_ref() == Some(&browser_b))
     });
 
     client
@@ -565,7 +574,12 @@ fn focus_relocates_deterministically_by_mru_and_defocuses_when_empty() {
     wait_surface(&mut obs, &mut last_snap, |snap| {
         snap.workspaces
             .get(&ws_id)
-            .is_some_and(|ws| ws.tabs.is_empty() && ws.focus.active_tab.is_none())
+            .is_some_and(|ws| ws.tabs.is_empty())
+            && snap
+                .bucket
+                .workspace_focus
+                .get(&ws_id)
+                .is_none_or(|focus| focus.active_tab.is_none())
     });
 }
 
@@ -675,9 +689,10 @@ fn live_title_and_state_sync_for_terminal_osc_exit_browser_and_files() {
         .mutate_surface(open_file_mutation(&fixture.workspace, "alpha.txt", true))
         .unwrap();
     wait_surface(&mut peer_obs, &mut last_snap, |snap| {
-        snap.workspaces
+        snap.bucket
+            .workspace_focus
             .get(&ws_id)
-            .is_some_and(|ws| ws.focus.active_tab.as_ref() == Some(&alpha_key))
+            .is_some_and(|focus| focus.active_tab.as_ref() == Some(&alpha_key))
     });
 
     let rename_reply = file_access(
@@ -689,11 +704,14 @@ fn live_title_and_state_sync_for_terminal_osc_exit_browser_and_files() {
     );
     assert!(rename_reply.outcome.is_ok(), "{rename_reply:?}");
     wait_surface(&mut peer_obs, &mut last_snap, |snap| {
-        snap.workspaces.get(&ws_id).is_some_and(|ws| {
-            !ws.contains(&alpha_key)
-                && ws.contains(&beta_key)
-                && ws.focus.active_tab.as_ref() == Some(&beta_key)
-        })
+        snap.workspaces
+            .get(&ws_id)
+            .is_some_and(|ws| !ws.contains(&alpha_key) && ws.contains(&beta_key))
+            && snap
+                .bucket
+                .workspace_focus
+                .get(&ws_id)
+                .is_some_and(|focus| focus.active_tab.as_ref() == Some(&beta_key))
     });
 
     let delete_reply = file_access(
@@ -722,6 +740,7 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
     let (desktop_a, service_a) = fixture.connect_client("desktop-a");
     let (desktop_b, service_b) = fixture.connect_client("desktop-b");
     let (mobile_c, service_c) = fixture.connect_client("mobile-c");
+    let (mobile_d, service_d) = fixture.connect_client("mobile-d");
     let mut obs_a = desktop_a
         .observe_surface(&service_a, ClientFormFactor::Desktop)
         .unwrap();
@@ -731,7 +750,10 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
     let mut obs_c = mobile_c
         .observe_surface(&service_c, ClientFormFactor::Mobile)
         .unwrap();
-    let (mut last_a, mut last_b, mut last_c) = (None, None, None);
+    let mut obs_d = mobile_d
+        .observe_surface(&service_d, ClientFormFactor::Mobile)
+        .unwrap();
+    let (mut last_a, mut last_b, mut last_c, mut last_d) = (None, None, None, None);
 
     let browser_id = BrowserTabId::new();
     let browser_tab = SyncedTabKey::Browser {
@@ -744,6 +766,7 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
             title: "Git".into(),
             payload: SyncedTabPayload::Git,
             focus: true,
+            form_factor: Some(ClientFormFactor::Desktop),
         })
         .unwrap();
     desktop_a
@@ -761,6 +784,7 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
         (&mut obs_a, &mut last_a),
         (&mut obs_b, &mut last_b),
         (&mut obs_c, &mut last_c),
+        (&mut obs_d, &mut last_d),
     ] {
         wait_surface(obs, last, |snap| {
             snap.workspaces
@@ -768,6 +792,27 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
                 .is_some_and(|ws| ws.contains(&SyncedTabKey::Git) && ws.contains(&browser_tab))
         });
     }
+
+    // Mobile C focuses browser tab; mobile D syncs to browser tab while desktop A & B remain on Git.
+    mobile_c
+        .mutate_surface(WireSurfaceMutation::SetFocus {
+            workspace: WireWorkspaceKey::from(&fixture.workspace),
+            form_factor: Some(ClientFormFactor::Mobile),
+            active_tab: Some(browser_tab.clone()),
+        })
+        .unwrap();
+    wait_surface(&mut obs_d, &mut last_d, |snap| {
+        snap.bucket
+            .workspace_focus
+            .get(&ws_id)
+            .is_some_and(|f| f.active_tab.as_ref() == Some(&browser_tab))
+    });
+    wait_surface(&mut obs_b, &mut last_b, |snap| {
+        snap.bucket
+            .workspace_focus
+            .get(&ws_id)
+            .is_some_and(|f| f.active_tab.as_ref() == Some(&SyncedTabKey::Git))
+    });
 
     let desktop_layout = FormFactorWorkspaceLayout::Desktop(DesktopLayoutSnapshot {
         stages: vec![DesktopStageSnapshot {
@@ -922,6 +967,7 @@ fn older_daemon_without_surface_sync_capability_degrades_safely() {
                 backend: backend_id.as_str().into(),
                 workspace: "ws".into(),
             },
+            form_factor: Some(ClientFormFactor::Desktop),
             active_tab: None,
         },
     ));

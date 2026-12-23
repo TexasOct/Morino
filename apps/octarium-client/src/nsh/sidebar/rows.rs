@@ -204,8 +204,10 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::SM))
+        .pl(px(dimension::SIDEBAR_STATUS_SLOT + 7.0))
         .style_when(style::is_touch_layout, |s| {
             s.gap(px(space::MOBILE_META_GAP))
+                .pl(px(dimension::SIDEBAR_STATUS_SLOT + space::SM))
         })
         .w_full()
         .min_w(px(0.0))

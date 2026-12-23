@@ -428,7 +428,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey, events::SubscriptionQueueStats};
     use octarium_domain::workspace::WorkspaceId;
     use octarium_logging::{LoggingGuard, LoggingOptions};
     use octarium_wire::{
@@ -587,7 +587,7 @@ mod tests {
         log.opened(SubscriptionMode::Full, 10, 2);
         log.snapshot_failed();
         log.update_delivered(11, UpdateKind::SessionUpdated);
-        log.queue_observed(octarium_api::events::SubscriptionQueueStats {
+        log.queue_observed(SubscriptionQueueStats {
             depth: 2,
             capacity: 256,
             high_water: 8,
@@ -725,7 +725,7 @@ mod tests {
         let logger = guard.logger().clone();
         let directory = logger.directory().expect("file logger").to_owned();
         let mut log = SubscriptionLog::new(Some(logger.clone()), &service(), &workspace(), 7, 9);
-        let stats = octarium_api::events::SubscriptionQueueStats {
+        let stats = SubscriptionQueueStats {
             depth: 2,
             capacity: 256,
             high_water: 8,
@@ -738,7 +738,7 @@ mod tests {
         assert!(!log.queue_observation_due_at(started + Duration::from_millis(999)));
         assert!(log.queue_observation_due_at(started + Duration::from_secs(1)));
         log.queue_observed(stats);
-        let lagged = octarium_api::events::SubscriptionQueueStats {
+        let lagged = SubscriptionQueueStats {
             depth: 0,
             high_water: 256,
             overflows: 1,
@@ -782,7 +782,7 @@ mod tests {
         let guard = start(root.path());
         let logger = guard.logger().clone();
         let directory = logger.directory().unwrap().to_owned();
-        let stats = octarium_api::events::SubscriptionQueueStats {
+        let stats = SubscriptionQueueStats {
             depth: 0,
             capacity: 2,
             high_water: 2,

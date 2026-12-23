@@ -9,6 +9,7 @@ use std::{
 };
 
 use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_ui_core::runtime::scope::BackendRequests;
 
 use crate::{
     local_summary::{CompletedSweep, Scan, Sweep, WorkspaceLocation},
@@ -151,7 +152,7 @@ impl Runtime {
         &mut self,
         connected: bool,
         workspaces: impl Iterator<Item = WorkspaceLocation<'a>>,
-        backend_requests: &[octarium_ui_core::runtime::scope::BackendRequests],
+        backend_requests: &[BackendRequests],
         now: Instant,
         replace: impl FnOnce(Option<Scan>),
     ) {
@@ -230,12 +231,14 @@ impl Registration<'_> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
+    use std::sync::Arc;
+
+    use octarium_api::{BackendError, BackendId, ErrorCode};
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_core::ipc::request::RequestError;
 
     use super::*;
-    use crate::setup::SetupStep;
+    use crate::{port::PreparedGit, setup::SetupStep};
 
     #[test]
     fn submit_requires_current_request_service_and_visible_generation() {
@@ -331,11 +334,8 @@ mod tests {
         let mut runtime = Runtime::start().unwrap();
         let mut published = GitView::default();
         let git_service = GitService::new(|_| {
-            crate::port::PreparedGit::new(std::sync::Arc::new(|| {}), || {
-                Err(octarium_api::BackendError::new(
-                    octarium_api::ErrorCode::Cancelled,
-                    "unused",
-                ))
+            PreparedGit::new(Arc::new(|| {}), || {
+                Err(BackendError::new(ErrorCode::Cancelled, "unused"))
             })
         });
         runtime.attach(

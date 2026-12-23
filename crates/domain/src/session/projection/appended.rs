@@ -1,12 +1,13 @@
 //! Committed entry observations share projection, but not history receipt authority.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    fmt::{Error, Write},
     sync::Arc,
 };
 
 use super::{
-    ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage, SessionEntry,
-    SessionEntryKind, TimelineItem, TimelineSource,
+    super::reading::SlotId, ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage,
+    SessionEntry, SessionEntryKind, TimelineItem, TimelineSource,
 };
 
 /// Confirmed and provisional rows share exact source identities. Content-only
@@ -147,7 +148,7 @@ impl ConversationState {
         let Some(id) = entry.meta.id.as_deref().filter(|id| !id.trim().is_empty()) else {
             return false;
         };
-        let super::SessionEntryKind::Message(message) = &entry.kind else {
+        let SessionEntryKind::Message(message) = &entry.kind else {
             return false;
         };
         if message.source_entry_id.as_deref() != Some(id)
@@ -233,14 +234,10 @@ impl ConversationState {
     fn retain_history_update(&mut self, entry: SessionEntry) -> bool {
         const LIMIT: usize = 8 * 1024 * 1024;
         struct Bytes(usize);
-        impl std::fmt::Write for Bytes {
+        impl Write for Bytes {
             fn write_str(&mut self, value: &str) -> std::fmt::Result {
                 self.0 = self.0.saturating_add(value.len());
-                if self.0 > LIMIT {
-                    Err(std::fmt::Error)
-                } else {
-                    Ok(())
-                }
+                if self.0 > LIMIT { Err(Error) } else { Ok(()) }
             }
         }
         let existing = self
@@ -285,10 +282,9 @@ impl ConversationState {
         }
         self.history_entries.push(entry.meta.clone());
         self.pending_appended_entries.push(entry.clone());
-        self.reading_layers.live.upsert_slot(
-            super::super::reading::SlotId::new(format!("entry:{id}")),
-            Some(id.clone()),
-        );
+        self.reading_layers
+            .live
+            .upsert_slot(SlotId::new(format!("entry:{id}")), Some(id.clone()));
         let start = self.timeline.len();
         self.apply_history_entry(entry, effects, true);
         self.stamp_timeline_tail(start);

@@ -1,4 +1,27 @@
 //! Session panels share a scoped store and mailbox.
+use octarium_ui_kit::{
+    brand::AgentMark,
+    design::FeedbackLevel,
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
+};
+use octarium_ui_surface::{
+    frame::close::{CloseJob, CloseKind, ClosePromptItem},
+    plugin::{
+        AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, DemandHandle,
+        DemandKey, FailureDisposition, GuardKind, GuardLease, HostBridge, HostCommand,
+        LifecycleEvent, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
+        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind, ResourceKey,
+        SearchEntry, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        WorkspaceResourceSummary, WorkspaceVcsService,
+    },
+};
+
+use crate::{
+    composer::view::{ComposerFont, ComposerShortcuts},
+    reading::row::SessionRow,
+    store::SessionsStore,
+    window::{identity, tab::SessionTab},
+};
 mod closing;
 mod conversation;
 mod draft;
@@ -7,41 +30,24 @@ mod naming;
 mod sidebar;
 mod worker;
 
-use crate::window::{identity, tab::SessionTab};
-pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
-use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_domain::workspace::SessionTabLabel;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
-    design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
-};
-use octarium_ui_surface::{
-    frame::close::{CloseJob, CloseKind, ClosePromptItem},
-    plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
-        HostBridge, HostCommand, LifecycleEvent, MountMode, OctariumPlugin, PaneHeaderDivider,
-        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey,
-        SearchEntry, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
-        WorkspaceResourceSummary,
-    },
-};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
+
+pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
+use nsh_core::prelude::*;
+use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_domain::workspace::SessionTabLabel;
+use octarium_i18n::message::{MessageId, UiText};
 use worker::{SessionBinding, SharedState, shared_state};
 
 pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
 
 const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
 
-fn session_priority_tier(
-    row: &crate::reading::row::SessionRow,
-    preferred: Option<&SessionKey>,
-) -> u8 {
+fn session_priority_tier(row: &SessionRow, preferred: Option<&SessionKey>) -> u8 {
     use octarium_domain::RuntimeState;
     if preferred == Some(&row.key) {
         0
@@ -64,7 +70,7 @@ fn session_priority_tier(
 }
 
 fn prioritized_workspace_sessions(
-    store: &crate::store::SessionsStore,
+    store: &SessionsStore,
     workspace: &WorkspaceKey,
     preferred: Option<&SessionKey>,
 ) -> Vec<(SessionKey, u8)> {
@@ -95,12 +101,7 @@ fn prioritized_workspace_sessions(
 
 /// Observed agent brand marks for the active workspace, published to the shell sidebar.
 pub struct WorkspaceAgents(
-    pub  nsh_core::prelude::ReadSignal<
-        Option<(
-            octarium_api::WorkspaceKey,
-            Vec<&'static octarium_ui_kit::brand::AgentMark>,
-        )>,
-    >,
+    pub nsh_core::prelude::ReadSignal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
 );
 
 /// Queues an initial empty session to be created as soon as a freshly
@@ -144,13 +145,9 @@ impl OctariumPlugin for SessionsPlugin {
 }
 
 fn provide_composer_preferences(host: &HostBridge) {
-    if let Some(prefs) = host.service::<octarium_ui_surface::plugin::ClientPreferencesService>() {
-        nsh_core::prelude::provide_context(crate::composer::view::ComposerFont(
-            prefs.resolved_ui_font_family,
-        ));
-        nsh_core::prelude::provide_context(crate::composer::view::ComposerShortcuts(
-            prefs.shortcuts,
-        ));
+    if let Some(prefs) = host.service::<ClientPreferencesService>() {
+        nsh_core::prelude::provide_context(ComposerFont(prefs.resolved_ui_font_family));
+        nsh_core::prelude::provide_context(ComposerShortcuts(prefs.shortcuts));
     }
 }
 
@@ -249,22 +246,22 @@ impl PanelProvider for SessionProvider {
             state.awaiting_placement.set(None);
             let phase = host.snapshot.link_phase.get_untracked();
             match octarium_ui_surface::plugin::evaluate_error_text(
-                octarium_ui_surface::plugin::RequestKind::Mutation,
+                RequestKind::Mutation,
                 &error,
                 phase,
             ) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     host.dispatch(HostCommand::RequestReconnect);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                FailureDisposition::WakeAndNotify(message) => {
                     host.dispatch(HostCommand::RequestReconnect);
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
                     });
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                FailureDisposition::Notify(message) => {
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
@@ -576,10 +573,9 @@ impl PanelInstance for SessionInstance {
         provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {
             let copy = self.host.snapshot.locale;
-            return octarium_ui_kit::surface::pane_notice(
-                octarium_ui_kit::style::ColorRole::Warning,
-                move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[])),
-            )
+            return octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+                copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[]))
+            })
             .into_element();
         };
         conversation::conversation(conversation::ConversationContext {
@@ -611,9 +607,7 @@ impl PanelInstance for SessionInstance {
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        let vcs = self
-            .host
-            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let vcs = self.host.service::<WorkspaceVcsService>()?;
         let state = self.state.clone();
         let session_ws = self.key.as_ref().map(|key| key.workspace.clone());
         let facts = computed(move || {

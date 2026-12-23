@@ -6,8 +6,8 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage, HistoryPageError,
-    HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
+    AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
+    HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
 };
 use octarium_domain::{
     SessionId,
@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{CatalogConnection, Projection, corrupt, unavailable, validate_thread};
+use crate::{CodexConfig, protocol::MAX_FRAME};
 
 const NATIVE_LIMIT: usize = 32;
 const MAX_BATCHES: usize = 64;
@@ -50,7 +51,7 @@ pub(super) struct CodexHistoryPages {
 
 impl CodexHistoryPages {
     pub(super) fn open(
-        config: crate::CodexConfig,
+        config: CodexConfig,
         workspace: &Path,
         identity: &NativeSessionIdentity,
         limits: HistoryOpenLimits,
@@ -77,7 +78,7 @@ impl CodexHistoryPages {
             .as_str()
             .map(Path::new)
             .filter(|path| path.is_absolute())
-            .ok_or(octarium_agent_protocol::AgentCatalogError::Unsupported)?
+            .ok_or(AgentCatalogError::Unsupported)?
             .canonicalize()
             .map_err(unavailable)?;
         if !rollout.starts_with(home) {
@@ -238,7 +239,7 @@ impl CodexHistoryPages {
                         || (!entries.is_empty()
                             && (next_bytes > returned_budget
                                 || batch_index == MAX_BATCHES - 1
-                                || scanned > MAX_SCAN_BYTES - crate::protocol::MAX_FRAME))
+                                || scanned > MAX_SCAN_BYTES - MAX_FRAME))
                     {
                         let next = Position {
                             offset,
@@ -252,7 +253,8 @@ impl CodexHistoryPages {
                         self.check_stamp()?;
                         self.head = Some(head_digest);
                         entries.reverse();
-                        let continuity = HistoryPageContinuity::from_mask(&vec![true; entries.len()]);
+                        let continuity =
+                            HistoryPageContinuity::from_mask(&vec![true; entries.len()]);
                         return Ok(HistoryPage::new(
                             entries,
                             Some(continuation),
@@ -277,10 +279,8 @@ impl CodexHistoryPages {
                 self.head = Some(head_digest);
                 entries.reverse();
                 let continuity = HistoryPageContinuity::from_mask(&vec![true; entries.len()]);
-                return Ok(
-                    HistoryPage::new(entries, None, source_bytes, scanned)
-                        .with_continuity(continuity),
-                );
+                return Ok(HistoryPage::new(entries, None, source_bytes, scanned)
+                    .with_continuity(continuity));
             };
             pos = Position {
                 cursor: Some(next),

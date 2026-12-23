@@ -6,14 +6,18 @@
 
 use std::{process::ExitCode, sync::Mutex, time::Instant};
 
+use octarium_logging::LoggingGuard;
+use octarium_paths::private::DeploymentLock;
+
 use super::Host;
+use crate::{logging::LaunchMode, management::LocalProfile, nsh::launch::Launch};
 
 /// What a host owns until its event loop returns.
 pub(crate) struct Session {
-    logging: Option<octarium_logging::LoggingGuard>,
+    logging: Option<LoggingGuard>,
     started: Instant,
     /// Another copy of this bundle must not start while this one runs.
-    _desktop: octarium_paths::private::DeploymentLock,
+    _desktop: DeploymentLock,
 }
 
 static ACTIVE_SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -25,7 +29,7 @@ static ACTIVE_SESSION: Mutex<Option<Session>> = Mutex::new(None);
 pub(crate) fn prepare(host: Host) -> Result<Session, ExitCode> {
     super::install(host);
     let (socket, registered) = match crate::nsh::launch::parse(std::env::args_os().skip(1)) {
-        Ok(crate::nsh::launch::Launch::Help) => {
+        Ok(Launch::Help) => {
             println!(
                 "{}\n{}",
                 crate::nsh::launch::help(),
@@ -33,22 +37,20 @@ pub(crate) fn prepare(host: Host) -> Result<Session, ExitCode> {
             );
             return Err(ExitCode::SUCCESS);
         }
-        Ok(crate::nsh::launch::Launch::Daemons(command)) => {
+        Ok(Launch::Daemons(command)) => {
             return Err(crate::nsh::launch::daemons::run(command));
         }
-        Ok(crate::nsh::launch::Launch::Registered(id)) => {
-            match crate::nsh::launch::registered_profile(&id) {
-                Ok(profile) => {
-                    crate::nsh::process::publish_startup_profile(id);
-                    (None, Some(profile))
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    return Err(ExitCode::FAILURE);
-                }
+        Ok(Launch::Registered(id)) => match crate::nsh::launch::registered_profile(&id) {
+            Ok(profile) => {
+                crate::nsh::process::publish_startup_profile(id);
+                (None, Some(profile))
             }
-        }
-        Ok(crate::nsh::launch::Launch::Normal { socket }) => (socket, None),
+            Err(error) => {
+                eprintln!("{error}");
+                return Err(ExitCode::FAILURE);
+            }
+        },
+        Ok(Launch::Normal { socket }) => (socket, None),
         Err(error) => {
             eprintln!("{error}");
             return Err(ExitCode::FAILURE);
@@ -63,14 +65,14 @@ pub(crate) fn prepare(host: Host) -> Result<Session, ExitCode> {
     };
     let logging = crate::logging::begin(
         if socket.is_some() || registered.is_some() {
-            crate::logging::LaunchMode::Attach
+            LaunchMode::Attach
         } else {
-            crate::logging::LaunchMode::Managed
+            LaunchMode::Managed
         },
         host.logging(),
     );
     let profile = registered.unwrap_or_else(|| match socket {
-        Some(path) => crate::management::LocalProfile::attach(path),
+        Some(path) => LocalProfile::attach(path),
         None => crate::daemon::managed_profile_from_environment(),
     });
     crate::nsh::process::publish_profile(profile);
@@ -96,7 +98,11 @@ pub(crate) fn release_desktop_resources() {
         .unwrap_or_else(|p| p.into_inner())
         .take();
     if let Some(session) = session {
-        let _ = crate::logging::finish(session.logging, session.started.elapsed(), ExitCode::SUCCESS);
+        let _ = crate::logging::finish(
+            session.logging,
+            session.started.elapsed(),
+            ExitCode::SUCCESS,
+        );
     }
 }
 

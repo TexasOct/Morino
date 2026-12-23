@@ -3,16 +3,17 @@
 
 use std::{
     collections::BTreeMap,
+    fs::Permissions,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
-    WorkspaceKey,
+    BackendHandle, BackendId, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
+    ServiceId, WorkspaceKey,
 };
 use octarium_client::{
     LocalDaemon, RemoteClient, RemoteWorkspace,
@@ -70,7 +71,7 @@ impl DaemonFixture {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&codex_launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&codex_launcher, Permissions::from_mode(0o700)).unwrap();
 
         let daemon = Self::spawn_daemon(dir.path(), &socket, &data, &codex_launcher);
         let control = daemon.control();
@@ -894,7 +895,7 @@ fn desktop_and_mobile_layout_and_sidebar_order_buckets_are_strictly_isolated() {
 
 #[test]
 fn older_daemon_without_surface_sync_capability_degrades_safely() {
-    let backend_id = octarium_api::BackendId::parse("legacy-backend").unwrap();
+    let backend_id = BackendId::parse("legacy-backend").unwrap();
     let (_socket_dir, socket, _server) = scripted_registry_daemon(
         WireServiceId {
             backend: WireBackendId {
@@ -908,7 +909,7 @@ fn older_daemon_without_surface_sync_capability_degrades_safely() {
     let conn = Connection::start_in(
         LocalProfile::attach(socket),
         client_dir.path().to_path_buf(),
-        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(true)),
     )
     .unwrap();
     let snap = wait_connection_snapshot(&conn, |s| s.connected);

@@ -2,6 +2,7 @@
 use std::{
     any::Any,
     collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -19,8 +20,11 @@ use octarium_agent_protocol::{
     intent::ExtensionAnswer,
     observation::{ObservationOrigin, ObservationProducer},
 };
-use octarium_domain::SessionId;
+use octarium_domain::{SessionId, session::permission::PermissionConsumer};
+use octarium_logging::LogContext;
 use octarium_sync::PoisonExt;
+use serde_json::Value;
+use tokio::task::JoinHandle;
 
 use crate::{CodexConfig, MAX_PROMPT_BYTES};
 
@@ -29,7 +33,7 @@ mod worker;
 
 pub(crate) fn model_catalog(
     mut config: CodexConfig,
-    workspace: &std::path::Path,
+    workspace: &Path,
 ) -> Result<ModelCatalog, String> {
     let workspace_write = config.workspace_write;
     config.catalog_only = true;
@@ -95,19 +99,15 @@ pub(crate) fn model_catalog(
             })
         })
         .collect();
-    let default = models.iter().find(|model| {
-        model
-            .metadata
-            .get("isDefault")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-    });
+    let default = models
+        .iter()
+        .find(|model| model.metadata.get("isDefault").and_then(Value::as_bool) == Some(true));
     Ok(ModelCatalog {
         default: ModelDefaults {
             model: default.map(AvailableModel::identity),
             thinking: default
                 .and_then(|model| model.metadata.get("defaultReasoningEffort"))
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .map(Into::into),
         },
         models,
@@ -120,13 +120,13 @@ pub(crate) fn model_catalog(
 pub(crate) struct CatalogConnection {
     host: CodexHost,
     session: SessionId,
-    pub(crate) home: std::path::PathBuf,
+    pub(crate) home: PathBuf,
 }
 impl CatalogConnection {
     pub(crate) fn open(
         mut config: CodexConfig,
-        workspace: &std::path::Path,
-        home: Option<&std::path::Path>,
+        workspace: &Path,
+        home: Option<&Path>,
     ) -> Result<Self, String> {
         config.catalog_only = true;
         config.native_home = home.map(Into::into);
@@ -143,11 +143,7 @@ impl CatalogConnection {
             home: actual,
         })
     }
-    pub(crate) fn request(
-        &mut self,
-        method: &'static str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    pub(crate) fn request(&mut self, method: &'static str, params: Value) -> Result<Value, String> {
         if !matches!(
             method,
             "thread/list" | "thread/read" | "thread/turns/list" | "thread/items/list"
@@ -406,8 +402,8 @@ impl Emitter {
 }
 struct CatalogRequest {
     method: &'static str,
-    params: serde_json::Value,
-    reply: mpsc::SyncSender<Result<serde_json::Value, String>>,
+    params: Value,
+    reply: mpsc::SyncSender<Result<Value, String>>,
 }
 struct Command {
     completion: Completion,
@@ -485,7 +481,7 @@ pub(super) fn standalone_runtime() -> &'static tokio::runtime::Handle {
 }
 
 pub(super) struct AsyncTaskHandle {
-    pub(super) handle: tokio::task::JoinHandle<()>,
+    pub(super) handle: JoinHandle<()>,
     pub(super) done: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -566,14 +562,14 @@ impl Handle {
 
 /// Native Codex host. Construction/identity reads perform no subprocess work.
 pub struct CodexHost {
-    permission_consumer: Option<octarium_domain::session::permission::PermissionConsumer>,
+    permission_consumer: Option<PermissionConsumer>,
     config: CodexConfig,
     runtime: Option<tokio::runtime::Handle>,
     handles: HashMap<SessionId, Handle>,
     generations: HashMap<SessionId, Generation>,
     started_sessions: HashSet<SessionId>,
     sink: Arc<Sink>,
-    identities: HashMap<SessionId, octarium_logging::LogContext>,
+    identities: HashMap<SessionId, LogContext>,
     receipt: u64,
 }
 impl CodexHost {
@@ -634,7 +630,7 @@ impl CodexHost {
     }
 
     #[cfg(unix)]
-    fn start_catalog(&mut self, request: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
+    fn start_catalog(&mut self, request: AgentLaunchRequest) -> Result<PathBuf, String> {
         let session = request.session.clone();
         let emitter = Emitter::live(self.sink.clone(), session.clone(), 1, Default::default());
         let (handle, startup) = worker::spawn(
@@ -658,7 +654,7 @@ impl CodexHost {
         }
     }
     #[cfg(not(unix))]
-    fn start_catalog(&mut self, _: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
+    fn start_catalog(&mut self, _: AgentLaunchRequest) -> Result<PathBuf, String> {
         Err("Codex catalog requires Unix".into())
     }
     fn reap(&mut self, session: &SessionId) {
@@ -674,17 +670,10 @@ impl CodexHost {
     }
 }
 impl AgentRuntimeHost for CodexHost {
-    fn set_permission_consumer(
-        &mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
+    fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
         self.permission_consumer = Some(consumer);
     }
-    fn bind_session_identity(
-        &mut self,
-        session: &SessionId,
-        context: octarium_logging::LogContext,
-    ) {
+    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
         self.identities.insert(session.clone(), context);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {

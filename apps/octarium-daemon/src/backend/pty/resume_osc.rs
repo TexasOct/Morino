@@ -1,11 +1,21 @@
 //! OSC 7577 authentication and the managed Pi resume record.
 
-use std::{fmt::Write as _, path::Path};
+use std::{
+    collections::HashSet,
+    fmt::Write as _,
+    fs::OpenOptions,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD},
 };
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const CLOCK_WINDOW: u64 = 60;
@@ -13,12 +23,12 @@ const RECORD_BYTES: u64 = 8192;
 
 /// The only durable datum is an already-validated, adapter-owned locator.
 #[derive(Clone)]
-pub(super) struct Record(std::path::PathBuf);
+pub(super) struct Record(PathBuf);
 
 impl Record {
     pub(super) fn for_terminal(
         base: &Path,
-        workspace: &octarium_api::WorkspaceKey,
+        workspace: &WorkspaceKey,
         terminal: &str,
     ) -> Option<Self> {
         let enabled = std::env::var("MORINO_OSC7577_WORKSPACES").ok()?;
@@ -29,7 +39,7 @@ impl Record {
         {
             return None;
         }
-        let terminal = octarium_domain::workspace::WorkspaceTerminalId::parse(terminal).ok()?;
+        let terminal = WorkspaceTerminalId::parse(terminal).ok()?;
         let mut scope = Sha256::new();
         scope.update(workspace.backend.as_str());
         scope.update([0]);
@@ -52,13 +62,13 @@ impl Record {
             io::Read,
             os::unix::fs::{MetadataExt, OpenOptionsExt},
         };
-        let file = match std::fs::OpenOptions::new()
+        let file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&self.0)
         {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         let metadata = file.metadata()?;
@@ -86,7 +96,7 @@ impl Record {
         &self,
         update: &Update,
         locator: Option<&str>,
-        kind: octarium_domain::workspace::TerminalAgentKind,
+        kind: TerminalAgentKind,
         root: &Path,
     ) -> anyhow::Result<bool> {
         let selection = update.selection.as_ref().and_then(|selection| {
@@ -95,7 +105,7 @@ impl Record {
                     octarium_terminal_agents::verify_pi_resume_selection(locator, root, session)
                 })
             });
-            if kind == octarium_domain::workspace::TerminalAgentKind::Pi {
+            if kind == TerminalAgentKind::Pi {
                 // Pi restores through its adapter so the managed observer and
                 // exact session checks stay in force.
                 return locator.map(|locator| Selection::Locator(locator.to_owned()));
@@ -129,15 +139,15 @@ impl Record {
 
     pub(super) fn remove(&self) -> anyhow::Result<()> {
         match std::fs::remove_file(&self.0) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             result => Ok(result?),
         }
     }
 }
 
 pub(super) fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
 }
 
@@ -211,13 +221,10 @@ impl Update {
 
 /// Durable, already-validated resume intent. Locators belong to an adapter;
 /// commands are executed directly and never through a shell string.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) enum Selection {
     Locator(String),
-    Command {
-        argv: Vec<String>,
-        cwd: std::path::PathBuf,
-    },
+    Command { argv: Vec<String>, cwd: PathBuf },
 }
 
 /// A program's reported resume command, before policy accepts it.
@@ -246,7 +253,7 @@ impl Reported {
 }
 
 fn reported(fields: &str) -> Option<Reported> {
-    let mut keys = std::collections::HashSet::new();
+    let mut keys = HashSet::new();
     let mut arguments = None;
     let mut cwd = None;
     for pair in fields.split(':') {

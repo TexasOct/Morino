@@ -6,13 +6,15 @@ use std::{
     },
 };
 
-use octarium_api::ServiceId;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use octarium_ui_core::runtime::scope::WorkspaceAccess;
 
 use super::{Binding, Registry, SavedTerminal, retained::LiveTerminals};
-use crate::{controller::TerminalScope, daemon::PtyOpener};
+use crate::{
+    controller::TerminalScope,
+    daemon::{PtyLane, PtyOpener},
+};
 
 /// Facts and PTY authority from the binding's acquired workspace owner.
 pub trait BindingOwner {
@@ -21,19 +23,19 @@ pub trait BindingOwner {
     fn pty_opener(&self) -> PtyOpener;
 }
 
-impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> BindingOwner for W {
+impl<W: WorkspaceAccess> BindingOwner for W {
     fn observation_service(&self) -> ServiceId {
         self.service_id().clone()
     }
 
     fn is_live(&self) -> bool {
-        octarium_ui_core::runtime::scope::WorkspaceAccess::is_live(self)
+        WorkspaceAccess::is_live(self)
     }
 
     fn pty_opener(&self) -> PtyOpener {
         let lane = octarium_ui_core::runtime::scope::shared_client_resource(
             self,
-            |requests, connector| crate::daemon::PtyLane::new(requests.clone(), connector),
+            |requests, connector| PtyLane::new(requests.clone(), connector),
         );
         PtyOpener::new(
             lane,
@@ -242,30 +244,37 @@ const ACQUISITION_CHANGED: &str =
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, atomic::AtomicBool};
+    use std::{
+        path::PathBuf,
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
 
     use octarium_api::{BackendId, ServiceId, WorkspaceKey};
     use octarium_domain::workspace::WorkspaceId;
     use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use octarium_transport::{Transport, TransportError};
     use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
 
     use super::*;
     use crate::{
-        binding::DaemonPtyOpener,
         controller::{TerminalController, TerminalState},
+        daemon::{LeaseScope, PtyLane, PtyOpener},
+        pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+        runtime::TerminalSize,
     };
 
     struct DummyTransport;
-    impl octarium_transport::Transport for DummyTransport {
-        fn send(&mut self, _: &[u8]) -> Result<(), octarium_transport::TransportError> {
+    impl Transport for DummyTransport {
+        fn send(&mut self, _: &[u8]) -> Result<(), TransportError> {
             Ok(())
         }
-        fn receive(&mut self) -> Result<Vec<u8>, octarium_transport::TransportError> {
-            Err(octarium_transport::TransportError::Closed)
+        fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Closed)
         }
     }
 
-    fn dummy_opener(workspace: &WorkspaceKey, service: &ServiceId) -> DaemonPtyOpener {
+    fn dummy_opener(workspace: &WorkspaceKey, service: &ServiceId) -> PtyOpener {
         let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
         let outbound = Arc::new(Outbound::new(
             Box::new(DummyTransport),
@@ -280,12 +289,12 @@ mod tests {
                 hostname: None,
             },
         ));
-        let pty_lane = crate::daemon::PtyLane::new(requests, None);
-        DaemonPtyOpener::new(
+        let pty_lane = PtyLane::new(requests, None);
+        PtyOpener::new(
             pty_lane,
             workspace.clone(),
             service.clone(),
-            Arc::new(crate::daemon::OutputScope::default()),
+            Arc::new(LeaseScope::default()),
         )
     }
 
@@ -301,7 +310,7 @@ mod tests {
             epoch: 1,
         };
         let new_service = ServiceId { backend, epoch: 2 };
-        let root = std::path::PathBuf::from("/workspace");
+        let root = PathBuf::from("/workspace");
         let old_live = Arc::new(AtomicBool::new(false));
         let new_live = Arc::new(AtomicBool::new(true));
 
@@ -317,18 +326,18 @@ mod tests {
         .unwrap();
         let active_incarnation = active.incarnation;
         struct CloseablePty;
-        impl crate::pty::Pty for CloseablePty {
+        impl Pty for CloseablePty {
             fn id(&self) -> u64 {
                 1
             }
             fn mapped_cursor(&self) -> u64 {
                 0
             }
-            fn read(&self, _: u64) -> Result<crate::pty::PtyRead, String> {
-                Ok(crate::pty::PtyRead {
+            fn read(&self, _: u64) -> Result<PtyRead, String> {
+                Ok(PtyRead {
                     bytes: Vec::new(),
                     next: 0,
-                    status: crate::pty::PtyStatus::Running,
+                    status: PtyStatus::Running,
                     gap: false,
                     replay_prelude: Vec::new(),
                     program_status: None,
@@ -338,7 +347,7 @@ mod tests {
             fn write(&self, _: &[u8]) -> Result<(), String> {
                 Ok(())
             }
-            fn resize(&self, _: crate::runtime::TerminalSize) -> Result<(), String> {
+            fn resize(&self, _: TerminalSize) -> Result<(), String> {
                 Ok(())
             }
             fn close(&self) -> Result<(), String> {
@@ -346,15 +355,15 @@ mod tests {
             }
         }
         struct CloseableOpener;
-        impl crate::pty::PtyOpen for CloseableOpener {
+        impl PtyOpen for CloseableOpener {
             fn open_terminal(
                 &self,
-                _: crate::runtime::TerminalSize,
+                _: TerminalSize,
                 _: &WorkspaceTerminalId,
-            ) -> Result<Box<dyn crate::pty::Pty>, String> {
+            ) -> Result<Box<dyn Pty>, String> {
                 Ok(Box::new(CloseablePty))
             }
-            fn attach(&self, _: u64) -> Result<Box<dyn crate::pty::Pty>, String> {
+            fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
                 Ok(Box::new(CloseablePty))
             }
         }
@@ -364,13 +373,13 @@ mod tests {
         closed_ctrl
             .launch(102, closed_scope.clone(), Arc::new(CloseableOpener))
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while !closed_ctrl
             .latest()
             .is_some_and(|view| view.state == TerminalState::Running)
         {
             assert!(std::time::Instant::now() < deadline, "mock launch stalled");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         closed_ctrl.close(1, closed_ctrl.generation()).unwrap();
         while !closed_ctrl
@@ -381,7 +390,7 @@ mod tests {
                 std::time::Instant::now() < deadline,
                 "mock close did not settle to Closed"
             );
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         let closed = Binding {
             request: 102,

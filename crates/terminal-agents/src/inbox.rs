@@ -100,7 +100,7 @@ impl Inbox {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, os::unix::net::UnixStream};
+    use std::{io::Write, net::Shutdown, os::unix::net::UnixStream};
 
     use super::*;
 
@@ -116,7 +116,7 @@ mod tests {
         let expiry = inbox.pending[0].expires;
         let mut fast = UnixStream::connect(&socket).unwrap();
         fast.write_all(b"{}").unwrap();
-        fast.shutdown(std::net::Shutdown::Write).unwrap();
+        fast.shutdown(Shutdown::Write).unwrap();
         let result = inbox.drain(16);
         assert_eq!(result.len(), 1);
         assert_eq!(result.into_iter().next().unwrap().unwrap().1, b"{}");

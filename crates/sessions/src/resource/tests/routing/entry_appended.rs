@@ -1,18 +1,17 @@
+use octarium_domain::{ConversationPhase, TimelineItem};
+use octarium_pi::process::RuntimeEvent;
+use serde_json::Value;
+
 use super::{
     DecodedRecord, EventRejection, PiEvent, RoutedEvent, RuntimeEventKind, RuntimeState, event,
     json, pi_event, resource,
 };
-use crate::domain::{ConversationPhase, TimelineItem};
 
-fn append(
-    session: &str,
-    generation: u64,
-    entry: serde_json::Value,
-) -> crate::pi::process::RuntimeEvent {
+fn append(session: &str, generation: u64, entry: Value) -> RuntimeEvent {
     event(
         session,
         generation,
-        RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
             json!({"type":"entry_appended","entry":entry}),
         )),
     )
@@ -23,7 +22,7 @@ fn committed_entries_update_title_and_sources_without_settling_stream_or_setting
     let mut r = resource("appended");
     r.attach_runtime(1).unwrap();
     r.route_runtime_event((pi_event("appended", 1, PiEvent::AgentStart)).into());
-    let DecodedRecord::Event(start) = crate::pi::protocol::decode_record(
+    let DecodedRecord::Event(start) = octarium_pi::protocol::decode_record(
         json!({"type":"message_start","message":{"role":"assistant","content":"ongoing"}}),
     ) else {
         panic!()

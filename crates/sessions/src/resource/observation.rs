@@ -1,16 +1,21 @@
 //! Presentation adoption after a client validates its Backend cursor and scope.
+use std::time::Instant;
+
 use octarium_agent_protocol::{
-    AvailableModel, ModelIdentity, SessionSelection as SelectionSnapshot, ThinkingLevel,
+    AvailableModel, ModelIdentity, RecordedSelection, SessionSelection, SessionSettingsFacts,
+    ThinkingLevel,
 };
 use octarium_api::{
-    BackendError, ErrorCode,
+    self as api, BackendError, ErrorCode,
+    commands::ModelChoice,
     snapshots::{Selection, SessionSnapshot, SettingsSnapshot},
 };
+use octarium_domain::session::queue::QueueState;
 
-use super::{RuntimeSlot, SessionResource};
+use super::{HistorySource, RuntimeSlot, SessionResource};
 
 impl SessionResource {
-    pub fn queue_state(&self) -> Option<octarium_domain::session::queue::QueueState> {
+    pub fn queue_state(&self) -> Option<QueueState> {
         self.runtime_generation().and(self.queue_state)
     }
 
@@ -46,7 +51,7 @@ impl SessionResource {
         // still rotates only for an actual file change.
         self.revoke_viewport_custody();
         if snapshot.summary.session_file != self.summary.session_file {
-            self.history_source = super::HistorySource::allocate();
+            self.history_source = HistorySource::allocate();
         }
         self.summary = snapshot.summary;
         if self.user_title.is_some() {
@@ -84,7 +89,7 @@ impl SessionResource {
     }
 }
 
-fn model_identity(choice: octarium_api::commands::ModelChoice) -> ModelIdentity {
+fn model_identity(choice: ModelChoice) -> ModelIdentity {
     ModelIdentity {
         provider: choice.provider,
         id: choice.id,
@@ -115,7 +120,7 @@ fn observed_selection(
     id: &str,
     selection: Selection,
     models: &[AvailableModel],
-) -> SelectionSnapshot {
+) -> SessionSelection {
     let model = selection
         .selected_model
         .map(|model| {
@@ -145,7 +150,7 @@ fn observed_selection(
                     })
             })
         });
-    SelectionSnapshot {
+    SessionSelection {
         settings: None,
         session_id: id.into(),
         model,
@@ -179,7 +184,7 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
     let observe_selection = |selection| {
         let mut selection = observed_selection(id, selection, &models);
         selection.settings = snapshot.session_settings.as_ref().map(|facts| {
-            let mut observed = octarium_agent_protocol::SessionSettingsFacts::discovered(
+            let mut observed = SessionSettingsFacts::discovered(
                 facts.revision,
                 models.clone(),
                 facts.model_available,
@@ -206,15 +211,13 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
         runtime_confirmed: snapshot.confirmed_lease.is_some(),
         local,
         local_explicit: snapshot.local_explicit,
-        recorded: snapshot
-            .recorded
-            .map(|selection| octarium_agent_protocol::RecordedSelection {
-                model: selection.model.map(model_identity),
-                thinking: selection
-                    .thinking
-                    .map(|choice| ThinkingLevel::from(choice.0)),
-                ..Default::default()
-            }),
+        recorded: snapshot.recorded.map(|selection| RecordedSelection {
+            model: selection.model.map(model_identity),
+            thinking: selection
+                .thinking
+                .map(|choice| ThinkingLevel::from(choice.0)),
+            ..Default::default()
+        }),
         models,
         levels: snapshot
             .levels
@@ -225,14 +228,12 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
         operation: snapshot.operation.map(|operation| SettingsOperation {
             setter: None,
             stage: match operation.stage {
-                octarium_api::snapshots::SettingsStage::Loading => SettingsStage::Loading,
-                octarium_api::snapshots::SettingsStage::Setting => SettingsStage::Setting,
-                octarium_api::snapshots::SettingsStage::Synchronizing => {
-                    SettingsStage::Synchronizing
-                }
+                api::snapshots::SettingsStage::Loading => SettingsStage::Loading,
+                api::snapshots::SettingsStage::Setting => SettingsStage::Setting,
+                api::snapshots::SettingsStage::Synchronizing => SettingsStage::Synchronizing,
             },
             // Backend owns the deadline. Presentation never expires this value.
-            deadline: std::time::Instant::now(),
+            deadline: Instant::now(),
             state_done: operation.state_done,
             levels_done: operation.levels_done,
             history_done: operation.history_done,

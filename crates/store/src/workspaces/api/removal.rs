@@ -1,6 +1,11 @@
 //! Capture, removal handoff and release authority over a published registry.
 
-use octarium_api::error::{BackendError, ErrorCode};
+use std::{collections::HashSet, sync::TryLockError, time::Instant};
+
+use octarium_api::{
+    commands::CapturedRegistryAuthority,
+    error::{BackendError, ErrorCode},
+};
 #[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
 
@@ -8,19 +13,17 @@ use super::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,
     WorkspaceRegistryAdapter, backend_state_error,
 };
-use crate::persistence::BackendState;
+use crate::persistence::{BackendState, SPLIT_STORE_WRITE_LOCK};
 
 impl WorkspaceRegistryAdapter {
     /// Nonblocking UI capture of the current registry identity. Final durable
     /// removal revalidates this complete authority on the background worker.
-    pub fn capture_current_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, BackendError> {
+    pub fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, BackendError> {
         let guard = self
             .state
             .try_lock()
             .map_err(|_| BackendError::new(ErrorCode::Busy, "registry capture unavailable"))?;
-        Ok(octarium_api::commands::CapturedRegistryAuthority {
+        Ok(CapturedRegistryAuthority {
             backend_id: guard.state.backend_id.clone(),
             generation: guard.generation.clone(),
             revision: guard.state.revision,
@@ -40,11 +43,9 @@ impl WorkspaceRegistryAdapter {
             BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
         })?;
         let result = write();
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         let current = self.read_current(&guard.generation)?;
         self.adopt_committed(&mut guard.state, current);
         Ok(result)
@@ -60,10 +61,10 @@ impl WorkspaceRegistryAdapter {
         publish: impl FnOnce() -> T,
     ) -> Result<T, BackendError> {
         let guard = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
+            TryLockError::WouldBlock => {
                 BackendError::new(ErrorCode::Busy, "registry publication is contended")
             }
-            std::sync::TryLockError::Poisoned(_) => {
+            TryLockError::Poisoned(_) => {
                 BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
             }
         })?;
@@ -105,32 +106,30 @@ impl WorkspaceRegistryAdapter {
                 "original registry removal deadline exceeded",
             )
         };
-        if std::time::Instant::now() >= removal.deadline {
+        if Instant::now() >= removal.deadline {
             return Err(reject(expired()));
         }
         let mut guard = self.state.try_lock().map_err(|error| {
             reject(match error {
-                std::sync::TryLockError::WouldBlock => {
+                TryLockError::WouldBlock => {
                     BackendError::new(ErrorCode::Busy, "registry ownership is contended")
                 }
-                std::sync::TryLockError::Poisoned(_) => {
+                TryLockError::Poisoned(_) => {
                     BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
                 }
             })
         })?;
-        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .try_write()
-            .map_err(|error| {
-                reject(match error {
-                    std::sync::TryLockError::WouldBlock => {
-                        BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")
-                    }
-                    std::sync::TryLockError::Poisoned(_) => BackendError::new(
-                        ErrorCode::WorkerFailed,
-                        "split-state write ownership is poisoned",
-                    ),
-                })
-            })?;
+        let _write = SPLIT_STORE_WRITE_LOCK.try_write().map_err(|error| {
+            reject(match error {
+                TryLockError::WouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")
+                }
+                TryLockError::Poisoned(_) => BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "split-state write ownership is poisoned",
+                ),
+            })
+        })?;
         let mut current = self.read_current(&guard.generation).map_err(reject)?;
         let expected = &removal.authority;
         if expected.backend_id != current.backend_id
@@ -144,7 +143,7 @@ impl WorkspaceRegistryAdapter {
                 "original registry authority changed",
             )));
         }
-        let ids: std::collections::HashSet<_> = removal.workspaces.iter().cloned().collect();
+        let ids: HashSet<_> = removal.workspaces.iter().cloned().collect();
         if ids.len() != removal.workspaces.len()
             || ids.iter().any(|id| !current.workspaces.contains_key(id))
         {
@@ -166,7 +165,7 @@ impl WorkspaceRegistryAdapter {
             })
             .transpose()?;
         if let Some(project) = &project {
-            let members: std::collections::HashSet<_> = current
+            let members: HashSet<_> = current
                 .workspaces
                 .values()
                 .filter(|row| row.project_id == project.id)
@@ -201,7 +200,7 @@ impl WorkspaceRegistryAdapter {
                 Ok(())
             })
             .map_err(|error| reject(backend_state_error(error)))?;
-        if std::time::Instant::now() >= removal.deadline {
+        if Instant::now() >= removal.deadline {
             return Err(reject(expired()));
         }
         self.write_committed(&guard.generation, &current)
@@ -225,11 +224,9 @@ impl WorkspaceRegistryAdapter {
     }
 
     /// Backend/background-only durable observation. Never call from GPUI.
-    pub fn capture_release_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, BackendError> {
+    pub fn capture_release_authority(&self) -> Result<CapturedRegistryAuthority, BackendError> {
         self.with_release_registry(None, |current| {
-            Ok(octarium_api::commands::CapturedRegistryAuthority {
+            Ok(CapturedRegistryAuthority {
                 backend_id: current.backend_id.clone(),
                 generation: current.generation.clone(),
                 revision: current.revision,
@@ -244,7 +241,7 @@ impl WorkspaceRegistryAdapter {
     /// Caller must not wait for retirement, physical joins or client writes.
     pub fn with_release_authority<T>(
         &self,
-        expected: &octarium_api::commands::CapturedRegistryAuthority,
+        expected: &CapturedRegistryAuthority,
         admit: impl FnOnce() -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         self.with_release_registry(Some(expected), |_| admit())
@@ -252,24 +249,24 @@ impl WorkspaceRegistryAdapter {
 
     fn with_release_registry<T>(
         &self,
-        expected: Option<&octarium_api::commands::CapturedRegistryAuthority>,
+        expected: Option<&CapturedRegistryAuthority>,
         read: impl FnOnce(&BackendState) -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         let guard = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
+            TryLockError::WouldBlock => {
                 BackendError::new(ErrorCode::Busy, "registry ownership is contended")
             }
-            std::sync::TryLockError::Poisoned(_) => {
+            TryLockError::Poisoned(_) => {
                 BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
             }
         })?;
-        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
+        let _write = SPLIT_STORE_WRITE_LOCK
             .try_read()
             .map_err(|error| match error {
-                std::sync::TryLockError::WouldBlock => {
+                TryLockError::WouldBlock => {
                     BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")
                 }
-                std::sync::TryLockError::Poisoned(_) => BackendError::new(
+                TryLockError::Poisoned(_) => BackendError::new(
                     ErrorCode::WorkerFailed,
                     "split-state write ownership is poisoned",
                 ),

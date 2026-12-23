@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -60,7 +60,7 @@ pub(super) fn prepare_directory_with_sandbox(
 pub(super) fn read(directory: &Path) -> Result<ProfileCatalog, ProfileError> {
     match validate_private_directory(directory) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(ProfileCatalog::default());
         }
         Err(error) => return Err(error.into()),
@@ -71,7 +71,7 @@ pub(super) fn read(directory: &Path) -> Result<ProfileCatalog, ProfileError> {
         .open(directory.join(DOCUMENT))
     {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(ProfileCatalog::default());
         }
         Err(error) => return Err(error.into()),

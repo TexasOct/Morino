@@ -1,19 +1,24 @@
 //! Session launch admission, native bindings and agent overrides.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, num::NonZeroU64, path::PathBuf, sync::TryLockError};
 
+use octarium_agent_protocol::{AgentKey, NativeSessionIdentity};
 use octarium_api::{
     MessageKey, SessionKey, WorkspaceKey,
     commands::CommandResult,
     error::{BackendError, ErrorCode},
+    observe::summary::{Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers},
 };
 use octarium_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };
 
-use super::{RegistryMutation, WorkspaceRegistryAdapter};
-use crate::persistence::{BackendState, BackendStateError, SessionComposerSettings};
+use super::{RegistryAccess, RegistryMutation, WorkspaceRegistryAdapter};
+use crate::persistence::{
+    BackendState, BackendStateError, SPLIT_STORE_WRITE_LOCK, SessionBinding,
+    SessionComposerSettings,
+};
 
 /// One confirmed resident session's durable read scope and cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,10 +49,10 @@ impl WorkspaceRegistryAdapter {
         run: impl FnOnce(Option<u64>) -> T,
     ) -> Result<T, BackendError> {
         let state = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
+            TryLockError::WouldBlock => {
                 BackendError::new(ErrorCode::Busy, "registry ownership is contended")
             }
-            std::sync::TryLockError::Poisoned(_) => {
+            TryLockError::Poisoned(_) => {
                 BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
             }
         })?;
@@ -74,17 +79,13 @@ impl WorkspaceRegistryAdapter {
     pub fn try_member_inventory(
         &self,
         limit: usize,
-    ) -> Result<super::RegistryAccess<octarium_api::observe::summary::Inventory>, BackendError>
-    {
-        use octarium_api::observe::summary::{
-            Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers,
-        };
+    ) -> Result<RegistryAccess<Inventory>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => {
-                return Ok(super::RegistryAccess::WouldBlock);
+            Err(TryLockError::WouldBlock) => {
+                return Ok(RegistryAccess::WouldBlock);
             }
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -118,7 +119,7 @@ impl WorkspaceRegistryAdapter {
                     .session_epochs
                     .get(id)
                     .copied()
-                    .and_then(std::num::NonZeroU64::new)
+                    .and_then(NonZeroU64::new)
                 else {
                     continue;
                 };
@@ -149,7 +150,7 @@ impl WorkspaceRegistryAdapter {
                 members,
             });
         }
-        Ok(super::RegistryAccess::Ready(Inventory { workspaces }))
+        Ok(RegistryAccess::Ready(Inventory { workspaces }))
     }
 
     pub fn project_agent(
@@ -411,7 +412,7 @@ impl WorkspaceRegistryAdapter {
             {
                 return Err(BackendStateError::ConflictingSessionBinding);
             }
-            Ok(super::RegistryMutation::Unchanged((
+            Ok(RegistryMutation::Unchanged((
                 agent.to_owned(),
                 expected_epoch,
             )))
@@ -508,9 +509,9 @@ impl WorkspaceRegistryAdapter {
 
     pub fn find_native_binding(
         &self,
-        agent: &octarium_agent_protocol::AgentKey,
+        agent: &AgentKey,
         native: &SessionId,
-    ) -> Option<crate::persistence::SessionBinding> {
+    ) -> Option<SessionBinding> {
         self.state
             .lock()
             .ok()?
@@ -526,15 +527,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-    ) -> Result<
-        Option<(
-            u64,
-            crate::persistence::SessionBinding,
-            ProjectId,
-            std::path::PathBuf,
-        )>,
-        BackendError,
-    > {
+    ) -> Result<Option<(u64, SessionBinding, ProjectId, PathBuf)>, BackendError> {
         let state = self.committed_state()?;
         // Admitted bindings already enforce membership, owner and workspace
         // consistency. Also require a nonzero epoch to fence remove/re-add.
@@ -557,7 +550,7 @@ impl WorkspaceRegistryAdapter {
         }))
     }
 
-    pub fn session_binding(&self, id: &SessionId) -> Option<crate::persistence::SessionBinding> {
+    pub fn session_binding(&self, id: &SessionId) -> Option<SessionBinding> {
         self.committed_state()
             .ok()?
             .session_bindings
@@ -613,7 +606,7 @@ impl WorkspaceRegistryAdapter {
     /// loop that admits and publishes history pages. Command reads stay exact.
     pub fn try_refresh_session_read_registry(&self) -> Option<SessionReadRegistry> {
         let mut guard = self.state.try_lock().ok()?;
-        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK.try_read().ok()?;
+        let _write = SPLIT_STORE_WRITE_LOCK.try_read().ok()?;
         let current = self.read_current(&guard.generation).ok()?;
         self.adopt_committed(&mut guard.state, current);
         Some(self.project_session_read_registry(&guard.state))
@@ -741,10 +734,7 @@ impl WorkspaceRegistryAdapter {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn confirm_session_binding(
-        &self,
-        binding: crate::persistence::SessionBinding,
-    ) -> Result<(), BackendError> {
+    pub fn confirm_session_binding(&self, binding: SessionBinding) -> Result<(), BackendError> {
         self.mutate(|state| {
             state.bind_native(binding)?;
             Ok(CommandResult::Applied {
@@ -756,7 +746,7 @@ impl WorkspaceRegistryAdapter {
 
     pub fn confirm_session_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
     ) -> Result<(), BackendError> {
         self.confirm_launch(binding, revision, false)
@@ -766,7 +756,7 @@ impl WorkspaceRegistryAdapter {
     /// identical concurrent confirmation is not this launch’s receipt.
     pub fn confirm_fresh_session_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
     ) -> Result<(), BackendError> {
         self.confirm_launch(binding, revision, true)
@@ -774,7 +764,7 @@ impl WorkspaceRegistryAdapter {
 
     fn confirm_launch(
         &self,
-        binding: crate::persistence::SessionBinding,
+        binding: SessionBinding,
         revision: u64,
         fresh: bool,
     ) -> Result<(), BackendError> {
@@ -804,11 +794,7 @@ impl WorkspaceRegistryAdapter {
     pub fn admit_native_sessions(
         &self,
         workspace: &WorkspaceId,
-        candidates: Vec<(
-            SessionId,
-            octarium_agent_protocol::AgentKey,
-            octarium_agent_protocol::NativeSessionIdentity,
-        )>,
+        candidates: Vec<(SessionId, AgentKey, NativeSessionIdentity)>,
     ) -> Result<Vec<SessionId>, BackendError> {
         let mut locals = Vec::with_capacity(candidates.len());
         self.mutate(|state| {
@@ -839,12 +825,7 @@ impl WorkspaceRegistryAdapter {
                             .insert(proposed.clone(), agent.as_str().to_owned());
                         candidate.session_bindings.insert(
                             proposed.clone(),
-                            crate::persistence::SessionBinding::new(
-                                proposed.clone(),
-                                workspace.clone(),
-                                agent,
-                                native,
-                            ),
+                            SessionBinding::new(proposed.clone(), workspace.clone(), agent, native),
                         );
                         locals.push(proposed);
                     }

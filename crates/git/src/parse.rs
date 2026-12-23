@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
 
 use octarium_api::{
     error::{BackendError, ErrorCode},
@@ -328,10 +331,8 @@ pub(super) fn line_path(bytes: &[u8]) -> Result<PathBuf, BackendError> {
 /// `git diff --numstat -z` into per-path line counts. Binary entries (`-`) are
 /// omitted so they stay unmeasured rather than reading as zero. A rename record
 /// (`added\tremoved\t\0old\0new\0`) is keyed on its new path.
-pub(super) fn numstat(
-    bytes: &[u8],
-) -> Result<std::collections::HashMap<Vec<u8>, GitLineStats>, BackendError> {
-    let mut result = std::collections::HashMap::new();
+pub(super) fn numstat(bytes: &[u8]) -> Result<HashMap<Vec<u8>, GitLineStats>, BackendError> {
+    let mut result = HashMap::new();
     let mut records = bytes.split(|byte| *byte == 0).filter(|r| !r.is_empty());
     // A trailing empty record is the terminator; rename paths follow as records.
     let mut pending = Vec::new();

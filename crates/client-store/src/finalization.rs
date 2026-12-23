@@ -1,14 +1,19 @@
 use std::{
     sync::{
         Arc, Condvar, Mutex,
+        atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, TryRecvError},
     },
     thread::JoinHandle,
     time::Instant,
 };
 
-use crate::coordinator::{
-    ClientPreferenceFinalizeOutcome, PersistenceFinalizeOutcome, WriterEvidence,
+use octarium_logging::{IdentityKind, LogContext, Logger};
+use tokio::sync::watch::Sender;
+
+use crate::{
+    coordinator::{ClientPreferenceFinalizeOutcome, PersistenceFinalizeOutcome, WriterEvidence},
+    instrumentation::{WRITER_FAILED, WRITER_FINALIZED},
 };
 
 pub struct AsyncWorkerHandle {
@@ -54,13 +59,13 @@ impl WorkerHandle {
 /// Owns the original writer independently of its shutdown acknowledgement.
 /// Callers retain this state through terminal delivery and late cleanup.
 pub struct WriterRetirement {
-    logger: Option<octarium_logging::Logger>,
+    logger: Option<Logger>,
     log_owner: u64,
-    original_context: Option<octarium_logging::LogContext>,
+    original_context: Option<LogContext>,
     logged: bool,
     started: Instant,
     worker: Option<WorkerHandle>,
-    wake: Option<tokio::sync::watch::Sender<u64>>,
+    wake: Option<Sender<u64>>,
     reply: Option<Receiver<Result<u64, String>>>,
     acknowledged: Option<Result<u64, String>>,
     outcome: Option<PersistenceFinalizeOutcome>,
@@ -96,7 +101,7 @@ impl WriterRetirement {
         deadline: Instant,
         revision: u64,
         name: &'static str,
-        wake: Option<tokio::sync::watch::Sender<u64>>,
+        wake: Option<Sender<u64>>,
     ) -> Self {
         let outcome = acknowledged
             .as_ref()
@@ -104,10 +109,10 @@ impl WriterRetirement {
             .map(|error| PersistenceFinalizeOutcome::Failed {
                 error: error.clone(),
             });
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             logger: None,
-            log_owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            log_owner: NEXT.fetch_add(1, Ordering::Relaxed),
             original_context: None,
             logged: false,
             started: Instant::now(),
@@ -132,7 +137,7 @@ impl WriterRetirement {
         self
     }
     #[cfg(test)]
-    pub(super) fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
+    pub(super) fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
         self.log_terminal();
         self
@@ -144,20 +149,19 @@ impl WriterRetirement {
         self.logged = true;
         if let Some(logger) = &self.logger {
             let outcome = self.outcome.as_ref().expect("terminal");
-            let mut context = octarium_logging::LogContext::new();
+            let mut context = LogContext::new();
             if let Some(reference) = logger.reference(
-                octarium_logging::IdentityKind::Operation,
+                IdentityKind::Operation,
                 None,
                 &format!("writer:{}", self.log_owner),
             ) {
-                context =
-                    context.with_reference(octarium_logging::IdentityKind::Operation, reference);
+                context = context.with_reference(IdentityKind::Operation, reference);
             }
             logger.emit(
                 if matches!(outcome, PersistenceFinalizeOutcome::Persisted { .. }) {
-                    &crate::instrumentation::WRITER_FINALIZED
+                    &WRITER_FINALIZED
                 } else {
-                    &crate::instrumentation::WRITER_FAILED
+                    &WRITER_FAILED
                 },
                 self.original_context.as_ref().unwrap_or(&context),
                 |f| {
@@ -268,10 +272,7 @@ pub struct ClientPreferenceFinalization(pub WriterRetirement);
 
 impl ClientPreferenceFinalization {
     pub fn subscribe_wake(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.0
-            .wake
-            .as_ref()
-            .map(tokio::sync::watch::Sender::subscribe)
+        self.0.wake.as_ref().map(Sender::subscribe)
     }
     pub fn poll(&mut self) -> Option<ClientPreferenceFinalizeOutcome> {
         self.0.poll().map(|outcome| match outcome {
@@ -293,7 +294,11 @@ impl ClientPreferenceFinalization {
 mod tests {
     use std::{sync::mpsc, time::Duration};
 
+    use octarium_logging::LoggingOptions;
+    use serde_json::Value;
+
     use super::*;
+    use crate::coordinator::WriterEvidence;
 
     fn held_writer(
         result: Option<Result<u64, String>>,
@@ -416,7 +421,7 @@ mod tests {
     fn first_finalization_outcome_including_constructor_failure_is_logged_once() {
         let root = tempfile::tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),
@@ -460,7 +465,7 @@ mod tests {
                 if path.extension().unwrap() == "jsonl" {
                     failures.extend(
                         text.lines()
-                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                            .map(|line| serde_json::from_str::<Value>(line).unwrap())
                             .filter(|r| r["event"] == "persistence.writer.failed"),
                     );
                 }
@@ -477,7 +482,7 @@ mod tests {
     fn transferred_writer_identity_remains_original_on_timeout_and_late_join() {
         let logs = tempfile::tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_stderr(false),
@@ -485,7 +490,7 @@ mod tests {
         .unwrap();
         let logger = guard.logger();
         let directory = logger.directory().unwrap().to_path_buf();
-        let mut evidence = crate::coordinator::WriterEvidence::default();
+        let mut evidence = WriterEvidence::default();
         evidence.logger = Some(logger.clone());
         let expected = serde_json::to_value(evidence.context(&logger)).unwrap();
         let (mut writer, release) =
@@ -505,7 +510,7 @@ mod tests {
                     std::fs::read_to_string(path)
                         .unwrap()
                         .lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }

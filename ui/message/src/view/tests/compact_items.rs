@@ -7,7 +7,14 @@ use std::{
     time::Duration,
 };
 
-use octarium_ui_kit::design::FeedbackLevel;
+use octarium_domain::{
+    ActivityState, ConversationPhase, DiagnosticOrigin, TimelineItem,
+    session::{
+        hook::HookState,
+        message::{ContentBlock, ExtensionNotificationLevel, MessageRole, NormalizedMessage},
+    },
+};
+use octarium_ui_kit::{self as ui_kit, design::FeedbackLevel};
 
 use crate::{
     presentation::DisplayRow,
@@ -66,7 +73,7 @@ fn CompactItems(props: CompactItemsProps, _: Scope<NoEvent>) -> impl IntoElement
     nsh_core::element::set_tokens(style::tokens());
     let mut tool = technical(2, ActivityVisual::Tool, ReadingKind::Plain, &raw_output());
     tool.error = true;
-    tool.activity_state = Some(octarium_domain::ActivityState::Failed);
+    tool.activity_state = Some(ActivityState::Failed);
     tool.status = "failure diagnostic".into();
     let mut input = tool.sections[0].clone();
     input.key.2 = 1;
@@ -302,9 +309,9 @@ fn press(core: &mut Core<ApproxTextEngine>, m: &mut Mounted, id: NodeId) {
     m.collect(core);
 }
 fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
-    let p = octarium_ui_kit::design::color(role);
+    let p = ui_kit::design::color(role);
     let v = if dark { p.dark } else { p.light };
-    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)];
+    let alpha = ui_kit::design::opacity(role)[usize::from(dark)];
     nsh_core::Color::rgba(
         (v >> 16) as u8,
         (v >> 8) as u8,
@@ -313,9 +320,9 @@ fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
     )
 }
 fn tint_color(role: ColorRole, factor: f32, dark: bool) -> nsh_core::Color {
-    let p = octarium_ui_kit::design::color(role);
+    let p = ui_kit::design::color(role);
     let v = if dark { p.dark } else { p.light };
-    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)] * factor;
+    let alpha = ui_kit::design::opacity(role)[usize::from(dark)] * factor;
     nsh_core::Color::rgba(
         (v >> 16) as u8,
         (v >> 8) as u8,
@@ -689,7 +696,7 @@ fn auxiliary_style_alone_does_not_compact_standalone_tools_or_ordinary_markdown(
 
 fn typed_display_item(
     kind: crate::presentation::InformationKind,
-    state: Option<octarium_domain::ActivityState>,
+    state: Option<ActivityState>,
     key: u64,
 ) -> DisplayRow {
     use crate::{
@@ -741,7 +748,7 @@ fn typed_display_item(
                 },
             ],
             expandable,
-            error: state == Some(octarium_domain::ActivityState::Failed),
+            error: state == Some(ActivityState::Failed),
             state,
             timing: None,
             execution_duration: Some(Duration::from_millis(2300)),
@@ -749,14 +756,6 @@ fn typed_display_item(
     }
 }
 fn info_kind(variant: u32) -> crate::presentation::InformationKind {
-    use octarium_domain::{
-        DiagnosticOrigin,
-        session::{
-            hook::HookState,
-            message::{ExtensionNotificationLevel, MessageRole},
-        },
-    };
-
     use crate::presentation::InformationKind;
     match variant {
         0 => InformationKind::Notice(ExtensionNotificationLevel::Info),
@@ -782,8 +781,6 @@ struct TypedItemProps {
 }
 #[component]
 fn TypedItem(props: TypedItemProps, _: Scope<NoEvent>) -> impl IntoElement {
-    use octarium_domain::ActivityState;
-
     use crate::presentation::InformationKind;
     nsh_core::element::set_tokens(style::tokens());
     let kind = if props.outcome {
@@ -1074,7 +1071,6 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
 #[test]
 fn typed_tool_and_thinking_terminal_icons_replace_only_redundant_state_and_keep_duration_and_details()
  {
-    use octarium_domain::ActivityState;
     for variant in [0, 1] {
         for failed in [false, true] {
             for child in [false, true] {
@@ -1196,10 +1192,6 @@ struct CanonicalNoticeProps {
 }
 #[component]
 fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoElement {
-    use octarium_domain::{
-        ConversationPhase, TimelineItem, session::message::ExtensionNotificationLevel,
-    };
-
     use crate::{
         input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
@@ -1326,11 +1318,6 @@ fn ordinary_role_source(custom: bool) -> String {
 /// Exercise exactly the canonical projection path, including neighboring real
 /// activities. Ordinary messages must split, not inflate or join, those chains.
 fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
-    use octarium_domain::{
-        ConversationPhase, TimelineItem,
-        session::message::{ContentBlock, NormalizedMessage},
-    };
-
     use crate::{
         input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,

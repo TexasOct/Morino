@@ -7,12 +7,14 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::OutputGrant;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::output::{OutputStreamConnector, PendingOutputStream};
+use octarium_ui_core::ipc::{
+    output::{OutputStreamConnector, PendingOutputStream},
+    request::{RequestError, Requests},
+};
 use octarium_wire::{pty::WirePtyOutputAttach, schema_is_supported};
 
 use super::{Decoder, OutputEvent};
-use crate::daemon::exchange as pty;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+use crate::daemon::exchange;
 
 pub struct Attachments {
     requests: Arc<Requests>,
@@ -56,7 +58,7 @@ impl Attachments {
                 ))
             })?;
             request.attach_seq = *sequence;
-            pty::attach_output(&self.requests, request).map_err(AttachError::Request)?
+            exchange::attach_output(&self.requests, request).map_err(AttachError::Request)?
         };
         if !schema_is_supported(grant.schema) {
             return Err(AttachError::Output(BackendError::new(

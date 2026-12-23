@@ -1,20 +1,18 @@
-use octarium_api::BackendId;
-use octarium_api::ServiceId;
-use octarium_api::WorkspaceKey;
-use octarium_api::terminal_agents::TerminalAgentCoverage;
-use octarium_api::terminal_agents::TerminalAgentLifecycle;
-use octarium_api::terminal_agents::TerminalAgentRunId;
-use octarium_api::terminal_agents::TerminalAgentTurn;
-use octarium_api::terminal_agents::TerminalAgentWork;
-use octarium_domain::workspace::TerminalAgentKind as Kind;
+use octarium_api::{
+    BackendId, ServiceId, WorkspaceKey,
+    terminal_agents::{
+        TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentTurn,
+        TerminalAgentWork,
+    },
+};
 use octarium_domain::{
     settings::locale::SupportedLocale,
-    workspace::{WorkspaceId, WorkspaceTerminalId},
+    workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
 };
 
 use super::*;
 
-fn snapshot(kind: Kind) -> TerminalAgentSnapshot {
+fn snapshot(kind: TerminalAgentKind) -> TerminalAgentSnapshot {
     let backend = BackendId::parse("local").unwrap();
     TerminalAgentSnapshot::starting(
         TerminalAgentRunId::new(
@@ -38,10 +36,10 @@ fn terminal_tab_label_uses_session_name_without_product_prefix() {
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
         for (kind, product) in [
-            (Kind::Pi, "Pi"),
-            (Kind::Codex, "Codex"),
-            (Kind::ClaudeCode, "Claude Code"),
-            (Kind::OpenCode, "OpenCode"),
+            (TerminalAgentKind::Pi, "Pi"),
+            (TerminalAgentKind::Codex, "Codex"),
+            (TerminalAgentKind::ClaudeCode, "Claude Code"),
+            (TerminalAgentKind::OpenCode, "OpenCode"),
         ] {
             let mut agent = snapshot(kind);
             for name in [
@@ -79,14 +77,19 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
     }
 
     let mut copy = I18n::new(SupportedLocale::EnUs);
-    let intended = terminal_tab_label(&mut copy, TerminalTabState::Starting, Some(Kind::Pi), None);
-    assert_eq!(intended.agent, Some(Kind::Pi));
+    let intended = terminal_tab_label(
+        &mut copy,
+        TerminalTabState::Starting,
+        Some(TerminalAgentKind::Pi),
+        None,
+    );
+    assert_eq!(intended.agent, Some(TerminalAgentKind::Pi));
     assert_eq!(
         intended.accessibility,
         format!("Pi · {}", copy.tr(MessageId::TerminalStarting, &[]))
     );
 
-    let mut agent = snapshot(Kind::Codex);
+    let mut agent = snapshot(TerminalAgentKind::Codex);
     agent.lifecycle = TerminalAgentLifecycle::StartFailed;
     agent.coverage = TerminalAgentCoverage::Disconnected;
     agent.work = TerminalAgentWork::Working;
@@ -109,8 +112,9 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
         ),
     ] {
         agent.lifecycle = lifecycle;
-        let observed = terminal_tab_label(&mut copy, state, Some(Kind::Pi), Some(&agent));
-        assert_eq!(observed.agent, Some(Kind::Codex));
+        let observed =
+            terminal_tab_label(&mut copy, state, Some(TerminalAgentKind::Pi), Some(&agent));
+        assert_eq!(observed.agent, Some(TerminalAgentKind::Codex));
         assert_eq!(
             observed.accessibility,
             format!(
@@ -165,7 +169,7 @@ fn a_plain_terminal_tab_uses_its_osc_title_like_iterm2() {
 fn an_agent_or_program_report_takes_over_the_terminal_title() {
     use crate::pty::ProgramState;
     let mut copy = I18n::new(SupportedLocale::EnUs);
-    let mut agent = snapshot(Kind::Codex);
+    let mut agent = snapshot(TerminalAgentKind::Codex);
     agent.session_name = Some("Review changes".into());
 
     let observed = label_with_program_and_title(
@@ -177,7 +181,7 @@ fn an_agent_or_program_report_takes_over_the_terminal_title() {
         "user@host: ~/project",
     );
     assert_eq!(observed.title, "Review changes");
-    assert_eq!(observed.agent, Some(Kind::Codex));
+    assert_eq!(observed.agent, Some(TerminalAgentKind::Codex));
 
     let program = ProgramStatus {
         state: ProgramState::Working,
@@ -193,18 +197,18 @@ fn an_agent_or_program_report_takes_over_the_terminal_title() {
         "user@host: ~/project",
     );
     assert_eq!(reported.title, "Review changes");
-    assert_eq!(reported.agent, Some(Kind::Codex));
+    assert_eq!(reported.agent, Some(TerminalAgentKind::Codex));
 
     let intended = label_with_program_and_title(
         &mut copy,
         TerminalTabState::Starting,
-        Some(Kind::Pi),
+        Some(TerminalAgentKind::Pi),
         None,
         None,
         "user@host: ~/project",
     );
     assert_eq!(intended.title, "Pi");
-    assert_eq!(intended.agent, Some(Kind::Pi));
+    assert_eq!(intended.agent, Some(TerminalAgentKind::Pi));
 }
 
 #[test]
@@ -223,11 +227,11 @@ fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
         None,
         Some(&program),
     );
-    assert_eq!(shell.agent, Some(Kind::ClaudeCode));
+    assert_eq!(shell.agent, Some(TerminalAgentKind::ClaudeCode));
     assert!(shell.accessibility.contains("Working"));
     assert!(shell.accessibility.contains("42%"));
 
-    let mut seen = snapshot(Kind::ClaudeCode);
+    let mut seen = snapshot(TerminalAgentKind::ClaudeCode);
     seen.session_name = Some("Local session".into());
     let observed = label_with_program(
         &mut copy,
@@ -239,7 +243,7 @@ fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
     assert_eq!(observed.title, "Local session");
     assert!(observed.accessibility.contains("Working"));
 
-    let different = snapshot(Kind::Pi);
+    let different = snapshot(TerminalAgentKind::Pi);
     let conflicting = label_with_program(
         &mut copy,
         TerminalTabState::Running,
@@ -247,7 +251,7 @@ fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
         Some(&different),
         Some(&program),
     );
-    assert_eq!(conflicting.agent, Some(Kind::Pi));
+    assert_eq!(conflicting.agent, Some(TerminalAgentKind::Pi));
     let finished = label_with_program(
         &mut copy,
         TerminalTabState::Exited,

@@ -1,15 +1,17 @@
 //! Shell close-queue polling, window-close orchestration, and confirmation modal.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::button::{ButtonSize, ButtonTone};
 use octarium_ui_surface::frame::{
     CloseOutcome, ClosePhase,
     close::{CloseDecision, CloseKind, ClosePrompt},
 };
 
 use super::ShellState;
+use crate::nsh::app::Locale;
 
 /// Which window-level close confirmation copy applies to this exit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +65,7 @@ pub(super) fn install_poller(shell: &ShellState) {
             let current = current.clone();
             spawn(async move {
                 while closing.get_untracked() {
-                    nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
+                    nsh_core::element::timer(Duration::from_millis(50)).await;
                     if !closing.get_untracked() {
                         break;
                     }
@@ -155,7 +157,7 @@ impl ShellState {
         self.settle_window_close();
     }
 
-    pub fn confirmation(&self, copy: crate::nsh::app::Locale) -> AnyElement {
+    pub fn confirmation(&self, copy: Locale) -> AnyElement {
         let current = self.clone();
         let prompt = computed(move || current.read(|s| s.close_queue().summary()));
         let cancel = self.clone();
@@ -174,21 +176,18 @@ impl ShellState {
                 });
                 let discard = confirm.clone();
                 let extra = decide.then(|| {
-                    octarium_ui_kit::button::button(
-                        octarium_ui_kit::button::ButtonTone::Ghost,
-                        octarium_ui_kit::button::ButtonSize::Medium,
-                    )
-                    .accessibility_label(move || {
-                        Some(render(UiText::message(MessageId::FileDiscardAndClose)).into())
-                    })
-                    .child(text(move || {
-                        render(UiText::message(MessageId::FileDiscardAndClose))
-                    }))
-                    .on_press(move || {
-                        discard.mutate(|f| f.state_mut().decide_close(CloseDecision::Discard));
-                        discard.settle_window_close();
-                    })
-                    .into_element()
+                    octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Medium)
+                        .accessibility_label(move || {
+                            Some(render(UiText::message(MessageId::FileDiscardAndClose)).into())
+                        })
+                        .child(text(move || {
+                            render(UiText::message(MessageId::FileDiscardAndClose))
+                        }))
+                        .on_press(move || {
+                            discard.mutate(|f| f.state_mut().decide_close(CloseDecision::Discard));
+                            discard.settle_window_close();
+                        })
+                        .into_element()
                 });
                 octarium_ui_kit::dialog::confirm_dialog(
                     10,

@@ -17,17 +17,18 @@ use octarium_domain::{
 
 #[cfg(unix)]
 use super::atomic_write::unix_file;
-#[cfg(not(unix))]
-use super::atomic_write::{
-    PortableGuard, portable_temporary, run_portable_write, sync_portable_directory,
-};
-#[cfg(not(unix))]
-use super::snapshot::same_directory;
 use super::{
     WorkspaceService,
     atomic_write::{map_file_write_error, map_file_write_open_error},
     read::map_file_read_error,
     snapshot::{fingerprint, missing_fingerprint, same_file, same_snapshot},
+};
+#[cfg(not(unix))]
+use super::{
+    atomic_write::{
+        PortableGuard, portable_temporary, run_portable_write, sync_portable_directory,
+    },
+    snapshot::same_directory,
 };
 
 impl WorkspaceService {

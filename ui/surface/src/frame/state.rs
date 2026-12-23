@@ -3,7 +3,9 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    error::Error,
+    fmt::{Display, Formatter},
     rc::Rc,
 };
 
@@ -11,23 +13,27 @@ use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
 use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    frame::activity::{WorkspaceStatusRollup, combine_status},
-    frame::close::{CloseKind, ClosePrompt, ClosePromptItem},
     frame::{
+        activity::{WorkspaceStatusRollup, combine_status},
         arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked},
+        close::{CloseDecision, CloseKind, ClosePrompt, ClosePromptItem},
         closing::{CloseOutcome, CloseQueue},
-        drag::SplitEdge,
+        drag::{DragCoordinator, SplitEdge},
         drawer::DrawerStage,
+        persistence::MAX_PERSISTED_LABEL_BYTES,
+        projection::{Boundary, Rect},
         stage::{ResourceStagePlacement, StageId, StageState},
     },
-    plugin::ResourceKey,
     plugin::{
-        AddMenuEntry, ContentFocus, DemandLedger, DragPolicy, EventBus, GuardArbitrator,
-        HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent,
-        ModalRequest, OpenPanelSummary, PanelDescriptor, PanelInstance, PlacementHint,
-        PluginRegistry, ServiceContainer, SurfaceSlot, WindowFocusHook,
+        AddMenuEntry, ContentFocus, DaemonBridge, DemandLedger, DragPolicy, EventBus,
+        GuardArbitrator, HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey,
+        LifecycleEvent, ModalRequest, NativeHost, OctariumPlugin, OpenPanelSummary,
+        PaneSizeConstraints, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RegistryError, RequestBus, ResourceKey, SearchEntry, ServiceContainer,
+        SurfaceSlot, WindowFocusHook, WorkerRegistry,
     },
 };
 
@@ -89,11 +95,11 @@ pub struct StageGeometry {
     pub single_pane: SinglePaneReason,
     pub leaf_rects: BTreeMap<LeafId, [f32; 4]>,
     pub split_handles: Vec<SplitHandle>,
-    pub boundaries: Vec<crate::frame::projection::Boundary>,
+    pub boundaries: Vec<Boundary>,
 }
 
 /// Which way a split divides its rectangle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum SplitAxis {
     /// Side by side: width is divided.
     Horizontal,
@@ -392,11 +398,7 @@ impl TilingNode {
         viewport: [f32; 4],
         gap: f32,
         leaf_min: &F,
-    ) -> (
-        BTreeMap<LeafId, [f32; 4]>,
-        Vec<SplitHandle>,
-        Vec<crate::frame::projection::Boundary>,
-    )
+    ) -> (BTreeMap<LeafId, [f32; 4]>, Vec<SplitHandle>, Vec<Boundary>)
     where
         F: Fn(LeafId) -> (f32, f32),
     {
@@ -421,7 +423,7 @@ impl TilingNode {
         leaf_min: &F,
         rects: &mut BTreeMap<LeafId, [f32; 4]>,
         handles: &mut Vec<SplitHandle>,
-        boundaries: &mut Vec<crate::frame::projection::Boundary>,
+        boundaries: &mut Vec<Boundary>,
     ) where
         F: Fn(LeafId) -> (f32, f32),
     {
@@ -450,9 +452,9 @@ impl TilingNode {
                     min_ratio: split.min_ratio,
                     max_ratio: split.max_ratio,
                 });
-                boundaries.push(crate::frame::projection::Boundary {
+                boundaries.push(Boundary {
                     axis: *axis,
-                    rect: crate::frame::projection::Rect::from_array(split.divider_rect),
+                    rect: Rect::from_array(split.divider_rect),
                     first: first_leaf,
                     second: second_leaf,
                 });
@@ -810,11 +812,11 @@ impl DrawerState {
 /// Client-owned collaborators the frame shares with every instance.
 #[derive(Clone, Default)]
 pub struct FrameServices {
-    pub daemon: crate::plugin::DaemonBridge,
-    pub native: crate::plugin::NativeHost,
-    pub workers: Rc<RefCell<crate::plugin::WorkerRegistry>>,
+    pub daemon: DaemonBridge,
+    pub native: NativeHost,
+    pub workers: Rc<RefCell<WorkerRegistry>>,
     pub events: EventBus,
-    pub requests: crate::plugin::RequestBus,
+    pub requests: RequestBus,
     pub guards: GuardArbitrator,
     pub demands: DemandLedger,
     pub command_wake: Option<Rc<dyn Fn()>>,
@@ -837,8 +839,8 @@ pub enum FrameError {
     FixedPanel,
 }
 
-impl std::fmt::Display for FrameError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FrameError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownKind(kind) => write!(formatter, "no provider for kind: {kind}"),
             Self::UnknownDrawer(drawer) => write!(formatter, "no drawer: {drawer}"),
@@ -855,7 +857,7 @@ impl std::fmt::Display for FrameError {
     }
 }
 
-impl std::error::Error for FrameError {}
+impl Error for FrameError {}
 
 #[derive(Clone, Debug)]
 struct QueuedCommand {
@@ -922,7 +924,7 @@ pub struct FrameState {
     modals: Vec<ModalRequest>,
     reconnect_requested: bool,
     pending_workspace: Option<String>,
-    drag: crate::frame::drag::DragCoordinator,
+    drag: DragCoordinator,
     focus_hook: Option<Rc<dyn WindowFocusHook>>,
 }
 
@@ -961,7 +963,7 @@ impl FrameState {
             modals: Vec::new(),
             reconnect_requested: false,
             pending_workspace: None,
-            drag: crate::frame::drag::DragCoordinator::default(),
+            drag: DragCoordinator::default(),
             focus_hook: None,
         };
         let host = frame.host_bridge();
@@ -974,10 +976,7 @@ impl FrameState {
     }
 
     /// Install one plugin after the frame exists; later opens see it.
-    pub fn install(
-        &mut self,
-        plugin: &dyn crate::plugin::OctariumPlugin,
-    ) -> Result<(), crate::plugin::RegistryError> {
+    pub fn install(&mut self, plugin: &dyn OctariumPlugin) -> Result<(), RegistryError> {
         self.registry.install(plugin)
     }
 
@@ -985,8 +984,8 @@ impl FrameState {
     /// provider but not a plugin wrapper.
     pub fn register_provider(
         &mut self,
-        provider: Rc<dyn crate::plugin::PanelProvider>,
-    ) -> Result<(), crate::plugin::RegistryError> {
+        provider: Rc<dyn PanelProvider>,
+    ) -> Result<(), RegistryError> {
         self.registry.register_provider(provider)
     }
 
@@ -1006,7 +1005,7 @@ impl FrameState {
         &self.services.events
     }
 
-    pub fn requests(&self) -> &crate::plugin::RequestBus {
+    pub fn requests(&self) -> &RequestBus {
         &self.services.requests
     }
 
@@ -1179,11 +1178,11 @@ impl FrameState {
         &self.close_errors
     }
 
-    pub fn drag(&self) -> &crate::frame::drag::DragCoordinator {
+    pub fn drag(&self) -> &DragCoordinator {
         &self.drag
     }
 
-    pub fn drag_mut(&mut self) -> &mut crate::frame::drag::DragCoordinator {
+    pub fn drag_mut(&mut self) -> &mut DragCoordinator {
         &mut self.drag
     }
 
@@ -1307,7 +1306,7 @@ impl FrameState {
 
     /// Minimum `(width, height)` requested by the visible content in `leaf`.
     pub fn leaf_min_size(&self, leaf: LeafId) -> (f32, f32) {
-        let fallback = crate::plugin::PaneSizeConstraints::default();
+        let fallback = PaneSizeConstraints::default();
         let resource = self
             .pane(leaf)
             .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()));
@@ -1862,7 +1861,7 @@ impl FrameState {
             .collect()
     }
 
-    pub fn search_entries(&self, query: &str) -> Vec<crate::plugin::SearchEntry> {
+    pub fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
         self.registry
             .providers()
             .flat_map(|provider| provider.search_entries(query))
@@ -2553,7 +2552,7 @@ impl FrameState {
 
     /// Stage one persisted label before incrementally mounting a resource.
     pub fn set_persisted_label(&mut self, resource: ResourceKey, label: String) {
-        if label.len() <= crate::frame::persistence::MAX_PERSISTED_LABEL_BYTES {
+        if label.len() <= MAX_PERSISTED_LABEL_BYTES {
             self.persisted_labels.insert(resource, label);
         }
     }
@@ -3041,13 +3040,8 @@ impl FrameState {
         }
 
         let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
-        let mut attached: std::collections::BTreeSet<&'static str> =
-            std::collections::BTreeSet::new();
-        for kind in pending
-            .iter()
-            .map(|entry| entry.1)
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        let mut attached: BTreeSet<&'static str> = BTreeSet::new();
+        for kind in pending.iter().map(|entry| entry.1).collect::<BTreeSet<_>>() {
             let targets: Vec<&dyn PanelInstance> = pending
                 .iter()
                 .filter(|entry| entry.1 == kind)
@@ -3122,12 +3116,8 @@ impl FrameState {
         }
 
         let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
-        let mut attached: std::collections::BTreeSet<&'static str> = Default::default();
-        for kind in pending
-            .iter()
-            .map(|entry| entry.1)
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        let mut attached: BTreeSet<&'static str> = Default::default();
+        for kind in pending.iter().map(|entry| entry.1).collect::<BTreeSet<_>>() {
             let targets: Vec<&dyn PanelInstance> = pending
                 .iter()
                 .filter(|entry| entry.1 == kind)
@@ -3376,7 +3366,7 @@ impl FrameState {
     }
 
     /// Answer a save/discard/keep prompt.
-    pub fn decide_close(&mut self, decision: crate::frame::close::CloseDecision) {
+    pub fn decide_close(&mut self, decision: CloseDecision) {
         self.close_queue.decide(decision);
         self.poll_close();
     }

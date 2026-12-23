@@ -3,9 +3,10 @@ use std::{sync::Arc, time::Duration};
 use octarium_agent_protocol::{
     AgentCatalogError, AgentKey, AgentRegistration, AgentRegistry, ModelCatalog, NativeSessionRef,
 };
-use octarium_domain::SessionId;
-
 use octarium_agents::AgentDirectory;
+use octarium_domain::SessionId;
+use octarium_pi::agent::catalog::PiCatalog;
+use octarium_store::persistence::SessionBinding;
 
 use crate::test_support::{Fake, Fixture, Trace, fixture};
 
@@ -19,9 +20,7 @@ fn directory(f: &Fixture) -> AgentDirectory {
     registry
         .register(
             AgentRegistration::new(fake.clone(), fake).with_catalog(Arc::new(
-                octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-                    Ok(ModelCatalog::default())
-                })),
+                PiCatalog::with_model_reader(Arc::new(|_| Ok(ModelCatalog::default()))),
             )),
         )
         .unwrap();
@@ -79,7 +78,7 @@ fn legacy_file_adopts_native_header_only_after_current_opening_acceptance() {
                 let another = SessionId::new("another-local");
                 directory.bind(&another).unwrap();
                 f.registry
-                    .confirm_session_binding(octarium_store::persistence::SessionBinding::new(
+                    .confirm_session_binding(SessionBinding::new(
                         another,
                         f.workspace.workspace.clone(),
                         AgentKey::new("first"),

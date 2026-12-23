@@ -110,10 +110,17 @@ mod tests {
         assert_eq!(deadline, t0 + LIVE_COALESCE_WINDOW);
 
         // Before deadline: nothing due.
-        assert!(coalescer.take_due(t0 + Duration::from_millis(49)).is_empty());
+        assert!(
+            coalescer
+                .take_due(t0 + Duration::from_millis(49))
+                .is_empty()
+        );
 
         // At deadline: flushes once.
-        assert_eq!(coalescer.take_due(t0 + LIVE_COALESCE_WINDOW), vec![s.clone()]);
+        assert_eq!(
+            coalescer.take_due(t0 + LIVE_COALESCE_WINDOW),
+            vec![s.clone()]
+        );
         assert_eq!(coalescer.next_flush_deadline(), None);
 
         // Next delta after window publishes immediately again.
@@ -132,7 +139,11 @@ mod tests {
 
         coalescer.mark_published(&s, t0 + Duration::from_millis(12));
         assert_eq!(coalescer.next_flush_deadline(), None);
-        assert!(coalescer.take_due(t0 + Duration::from_millis(100)).is_empty());
+        assert!(
+            coalescer
+                .take_due(t0 + Duration::from_millis(100))
+                .is_empty()
+        );
 
         coalescer.remove(&s);
         assert!(coalescer.record_delta(&s, t0 + Duration::from_millis(15)));

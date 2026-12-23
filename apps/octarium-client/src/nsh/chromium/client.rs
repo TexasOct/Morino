@@ -4,15 +4,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::nsh::native::NativeView;
 use cef::*;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::NSRect;
 use octarium_domain::workspace::BrowserUrl;
+pub(in crate::nsh) use octarium_ui_browser::view::CHROMIUM_COMPONENT;
 use serde_json::{Value, json};
 
-pub(in crate::nsh) use octarium_ui_browser::view::CHROMIUM_COMPONENT as COMPONENT;
+use crate::nsh::native::NativeView;
 
 type Events = Arc<Mutex<Vec<(&'static str, Value)>>>;
 type Emit = Box<dyn Fn(&str, Value)>;

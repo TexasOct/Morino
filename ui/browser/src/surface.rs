@@ -4,25 +4,31 @@
 //! contract around it. Backend calls go through the generic
 //! [`DaemonBridge`](octarium_ui_surface::plugin::DaemonBridge).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::BrowserTabId;
+use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
+use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_core::ipc::request::WorkspaceRequestLane;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::close::{CloseJob, CloseKind},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, HostBridge, HostCommand, MountMode,
-        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PendingRpc, PlacementHint,
+        PluginRegistry, ResourceKey, RpcError, RpcRouter, SurfaceSlot, TabPresentation,
     },
 };
+use serde_json::Value;
 
 use crate::{
     tab::{self, TabCopy},
-    view::{self, BrowserFeedback, links},
+    view::{BrowserFeedback, browser::BrowserChrome, links},
     window::{BrowserApi, BrowserScope, BrowserWindowState},
 };
 
@@ -48,8 +54,8 @@ fn shared_state(slot: &Rc<RefCell<Option<BrowserWindowState>>>) -> BrowserWindow
 
 fn register_links_rpc(host: HostBridge) {
     let (Some(router), Some(lanes)) = (
-        host.service::<octarium_ui_surface::plugin::RpcRouter>(),
-        host.service::<octarium_ui_core::ipc::request::WorkspaceRequestLane>(),
+        host.service::<RpcRouter>(),
+        host.service::<WorkspaceRequestLane>(),
     ) else {
         return;
     };
@@ -57,32 +63,28 @@ fn register_links_rpc(host: HostBridge) {
         let workspace: Option<WorkspaceKey> = params
             .get("workspace")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let action: Option<octarium_api::workspace::BrowserLinksAction> = params
+        let action: Option<BrowserLinksAction> = params
             .get("action")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
         let (Some(workspace), Some(action)) = (workspace, action) else {
-            return octarium_ui_surface::plugin::PendingRpc::failed(
-                octarium_ui_surface::plugin::RpcError::new(
-                    "invalid_params",
-                    "invalid browser.links parameters",
-                ),
-            );
+            return PendingRpc::failed(RpcError::new(
+                "invalid_params",
+                "invalid browser.links parameters",
+            ));
         };
         let Some(requests) = lanes.get(&workspace) else {
-            return octarium_ui_surface::plugin::PendingRpc::failed(
-                octarium_ui_surface::plugin::RpcError::unavailable(),
-            );
+            return PendingRpc::failed(RpcError::unavailable());
         };
         let result = nsh_core::prelude::signal_with(
-            None::<Result<serde_json::Value, octarium_ui_surface::plugin::RpcError>>,
+            None::<Result<Value, RpcError>>,
             nsh_core::prelude::SignalEquals::Never,
         );
-        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let cancelled = Rc::new(Cell::new(false));
         let done = cancelled.clone();
         let reply = result;
         let task = nsh_core::prelude::spawn(async move {
             let joined = octarium_ui_core::ipc::async_runtime::spawn_with_timeout(
-                std::time::Duration::from_secs(8),
+                Duration::from_secs(8),
                 async move { crate::ipc::browser_links(&requests, &workspace, action).await },
             )
             .await;
@@ -90,26 +92,16 @@ fn register_links_rpc(host: HostBridge) {
                 return;
             }
             let mapped = match joined {
-                Err(error) => Err(octarium_ui_surface::plugin::RpcError::new(
-                    "worker",
-                    error.to_string(),
-                )),
-                Ok(Err(elapsed)) => Err(octarium_ui_surface::plugin::RpcError::new(
-                    "timeout",
-                    elapsed.to_string(),
-                )),
-                Ok(Ok(Err(error))) => Err(octarium_ui_surface::plugin::RpcError::new(
-                    "rpc",
-                    error.to_string(),
-                )),
-                Ok(Ok(Ok(links))) => serde_json::to_value(links).map_err(|error| {
-                    octarium_ui_surface::plugin::RpcError::new("encode", error.to_string())
-                }),
+                Err(error) => Err(RpcError::new("worker", error.to_string())),
+                Ok(Err(elapsed)) => Err(RpcError::new("timeout", elapsed.to_string())),
+                Ok(Ok(Err(error))) => Err(RpcError::new("rpc", error.to_string())),
+                Ok(Ok(Ok(links))) => serde_json::to_value(links)
+                    .map_err(|error| RpcError::new("encode", error.to_string())),
             };
             let _ = reply.try_set(Some(mapped));
         });
         let task_slot = Rc::new(RefCell::new(Some(task)));
-        octarium_ui_surface::plugin::PendingRpc::new(
+        PendingRpc::new(
             octarium_ui_surface::plugin::next_rpc_id(),
             result.read_only(),
             Rc::new(move || {
@@ -261,7 +253,7 @@ impl PanelProvider for BrowserProvider {
         if let Some(workspace) = &workspace
             && state.url(workspace, &id).is_none()
             && let Some(saved) = host.saved_label()
-            && let Some(url) = octarium_domain::workspace::BrowserUrl::parse(saved)
+            && let Some(url) = BrowserUrl::parse(saved)
         {
             state.set_url(workspace.clone(), id.clone(), url);
         }
@@ -286,13 +278,7 @@ impl PanelProvider for BrowserProvider {
             }
             tab::title(copy)
         });
-        let chrome = view::browser::BrowserChrome::new(
-            api,
-            id.clone(),
-            copy,
-            host.snapshot.focused,
-            feedback,
-        );
+        let chrome = BrowserChrome::new(api, id.clone(), copy, host.snapshot.focused, feedback);
         Box::new(BrowserInstance {
             id,
             chrome,
@@ -306,7 +292,7 @@ impl PanelProvider for BrowserProvider {
 
 struct BrowserInstance {
     id: BrowserTabId,
-    chrome: view::browser::BrowserChrome,
+    chrome: BrowserChrome,
     workspace: Option<WorkspaceKey>,
     state: BrowserWindowState,
     title: Memo<String>,
@@ -361,7 +347,7 @@ impl PanelInstance for BrowserInstance {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
     use nsh_core::{
         ApproxTextEngine, Core,
@@ -370,18 +356,23 @@ mod tests {
             IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with,
         },
     };
-    use octarium_domain::{settings::locale::SupportedLocale, workspace::BrowserTabId};
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::{
+        settings::locale::SupportedLocale,
+        workspace::{BrowserTabId, WorkspaceId},
+    };
     use octarium_i18n::I18n;
+    use octarium_ui_core::ipc::request::WorkspaceRequestLane;
     use octarium_ui_surface::{
         frame::close::CloseKind,
         plugin::{
-            FontTokens, HostBridge, HostDependencies, HostSnapshot, MountMode, PluginRegistry,
-            SurfaceSlot,
+            FontTokens, HostBridge, HostDependencies, HostSnapshot, LinkPhase, MountMode,
+            PluginRegistry, SurfaceSlot,
         },
     };
 
     use super::{BROWSER_KIND, BrowserPlugin};
-    use crate::tab;
+    use crate::{tab, view::links::Links};
 
     fn snapshot() -> HostSnapshot {
         let locale: ReadSignal<Rc<RefCell<I18n>>> = signal_with(
@@ -394,7 +385,7 @@ mod tests {
             single_pane: computed(|| false),
             keyboard_visible: computed(|| false),
             connected: computed(|| true),
-            link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
+            link_phase: computed(|| LinkPhase::Connected),
             visible: computed(|| true),
             focused: computed(|| true),
             window_foreground: computed(|| true),
@@ -455,9 +446,9 @@ mod tests {
         let mut registry = PluginRegistry::new();
         let plugin = BrowserPlugin::new();
         registry.install(&plugin).unwrap();
-        let ws = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("local").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-1").unwrap(),
+        let ws = WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::parse("ws-1").unwrap(),
         };
         let ws_raw = serde_json::to_string(&ws).unwrap();
         let mut snap = snapshot();
@@ -510,9 +501,9 @@ mod tests {
     fn BrowserHeaderHarness() -> impl IntoElement {
         use nsh_core::element::ParentElement;
 
-        let workspace = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("backend").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::new(),
         };
         let ws_json = serde_json::to_string(&workspace).unwrap();
         let mut snap = snapshot();
@@ -545,7 +536,7 @@ mod tests {
         core.set_environment(env);
         core.set_components(nsh_base::registry());
         core.mount_root(&Root::new::<BrowserHeaderHarness>(|| ()));
-        let mut test_ids = std::collections::HashSet::new();
+        let mut test_ids = HashSet::new();
         while let Some(batch) = core.commit() {
             for item in batch.items {
                 if let nsh_core::MountItem::ViewProps { props, .. } = item
@@ -572,9 +563,9 @@ mod tests {
     #[component]
     fn LinksModalHarness() -> impl IntoElement {
         let mut snap = snapshot();
-        let workspace = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("backend").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::new(),
         };
         let ws_json = serde_json::to_string(&workspace).unwrap();
         let epoch = nsh_core::prelude::signal(4_u64);
@@ -592,7 +583,7 @@ mod tests {
         let modal = provider
             .mount_shell_overlay(host)
             .expect("browser shell overlay");
-        let installed = nsh_core::prelude::use_context::<crate::view::links::Links>();
+        let installed = nsh_core::prelude::use_context::<Links>();
         assert!(installed.is_some());
         modal
     }
@@ -622,9 +613,9 @@ mod tests {
             let router = RpcRouter::new();
             let services = FrameServices::default();
             services.services.register(Rc::new(router.clone()));
-            services.services.register(Rc::new(
-                octarium_ui_core::ipc::request::WorkspaceRequestLane::new(|_| None),
-            ));
+            services
+                .services
+                .register(Rc::new(WorkspaceRequestLane::new(|_| None)));
             let frame = FrameState::new(registry, snapshot(), services, [0.0, 0.0, 900.0, 700.0]);
             assert!(router.has_call("browser.links"));
             assert_eq!(frame.mount_shell_overlays().len(), 1);
@@ -645,9 +636,9 @@ mod tests {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
-        let workspace = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("backend").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::new(),
         };
         let ws_json = serde_json::to_string(&workspace).unwrap();
         let mut snap = snapshot();

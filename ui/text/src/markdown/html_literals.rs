@@ -5,7 +5,10 @@ use std::{
 };
 
 use ::markdown::mdast::Node;
+use nsh_base::text_view::{Block, Inline};
 use nsh_core::element::SharedString;
+
+use super::{Definitions, SourceContext, references::flow::ResolvedReference};
 
 type ReferenceLookup = dyn Fn(&str) -> Option<SharedString> + Send + Sync;
 
@@ -15,7 +18,7 @@ type ReferenceLookup = dyn Fn(&str) -> Option<SharedString> + Send + Sync;
 #[derive(Clone)]
 pub(super) struct ReferenceTargets {
     lookup: Arc<ReferenceLookup>,
-    definitions: Option<super::Definitions>,
+    definitions: Option<Definitions>,
 }
 
 impl ReferenceTargets {
@@ -28,7 +31,7 @@ impl ReferenceTargets {
         }
     }
 
-    pub(super) fn from_definitions(definitions: super::Definitions) -> Self {
+    pub(super) fn from_definitions(definitions: Definitions) -> Self {
         let targets = definitions.clone();
         Self {
             lookup: Arc::new(move |identifier| {
@@ -136,7 +139,7 @@ struct Projection<'a> {
     pieces: Vec<SourcePiece>,
     syntax: Vec<SourcePiece>,
     runs: Vec<Run>,
-    references: Vec<super::references::flow::ResolvedReference>,
+    references: Vec<ResolvedReference>,
 }
 
 impl Projection<'_> {
@@ -314,7 +317,7 @@ fn incomplete_tag(text: &str) -> bool {
 
 pub(super) fn parse(
     node: &Node,
-    cx: &super::SourceContext<'_>,
+    cx: &SourceContext<'_>,
     references: &ReferenceTargets,
 ) -> Option<LiteralBlock> {
     let heading = match node {
@@ -371,30 +374,29 @@ pub(super) fn parse(
 }
 
 impl LiteralBlock {
-    pub(super) fn native_block(&self) -> nsh_base::text_view::Block {
+    pub(super) fn native_block(&self) -> Block {
         let content = self
             .runs
             .iter()
             .map(|run| {
-                let mut inline =
-                    nsh_base::text_view::Inline::text(self.text[run.display.clone()].to_owned());
+                let mut inline = Inline::text(self.text[run.display.clone()].to_owned());
                 if run.marks.code {
-                    inline = nsh_base::text_view::Inline::Code {
+                    inline = Inline::Code {
                         code: self.text[run.display.clone()].to_owned(),
                     };
                 }
                 if run.marks.strong {
-                    inline = nsh_base::text_view::Inline::Strong {
+                    inline = Inline::Strong {
                         content: vec![inline],
                     };
                 }
                 if run.marks.emphasis {
-                    inline = nsh_base::text_view::Inline::Emphasis {
+                    inline = Inline::Emphasis {
                         content: vec![inline],
                     };
                 }
                 if run.marks.strike {
-                    inline = nsh_base::text_view::Inline::Strikethrough {
+                    inline = Inline::Strikethrough {
                         content: vec![inline],
                     };
                 }
@@ -404,7 +406,7 @@ impl LiteralBlock {
                     .as_ref()
                     .and_then(|link| self.references.target(link))
                 {
-                    inline = nsh_base::text_view::Inline::Link {
+                    inline = Inline::Link {
                         url: url.to_string(),
                         title: None,
                         content: vec![inline],
@@ -414,13 +416,13 @@ impl LiteralBlock {
             })
             .collect();
         match self.heading {
-            Some(level) => nsh_base::text_view::Block::Heading {
+            Some(level) => Block::Heading {
                 level,
                 content,
                 anchor: None,
                 align: Default::default(),
             },
-            None => nsh_base::text_view::Block::paragraph(content),
+            None => Block::paragraph(content),
         }
     }
 }
@@ -429,12 +431,13 @@ impl LiteralBlock {
 mod tests {
     //! Toolkit-free semantic assertions retained from the original renderer tests.
 
+    use super::Projection;
     #[test]
     fn inline_code_mapping_uses_maintained_container_value() {
         let source = "> **before** <b>raw</b> `first\r\n> 中文\r\n> second` *tail*";
         let root = ::markdown::to_mdast(source, &::markdown::ParseOptions::gfm()).unwrap();
         let paragraph = &root.children().unwrap()[0].children().unwrap()[0];
-        let mut projection = super::Projection {
+        let mut projection = Projection {
             source,
             origin: paragraph.position().unwrap().start.offset,
             text: String::new(),

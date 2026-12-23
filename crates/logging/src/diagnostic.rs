@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -57,12 +61,12 @@ pub enum DiagnosticError {
     Closed,
 }
 
-impl std::fmt::Display for DiagnosticError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for DiagnosticError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
-impl std::error::Error for DiagnosticError {}
+impl Error for DiagnosticError {}
 
 /// One active, expiring configuration per logger. Reconfiguration preserves expiry.
 #[derive(Clone, Debug)]

@@ -6,11 +6,18 @@ use octarium_api::{ErrorCode, SessionKey, WorkspaceKey};
 use octarium_ui_message::navigation::{Navigation, NavigationIntent};
 
 use crate::{
-    controller::{CreatedSession, creation::FirstSession, mailbox::HistoryRequest},
-    reading::history::HistoryDemand,
-    reading::row::SessionRow,
-    reading::transcript::{HistoryTrigger, ReadingSource},
+    controller::{
+        CreatedSession,
+        creation::{FirstPromptReceipt, FirstSession},
+        mailbox::HistoryRequest,
+    },
+    reading::{
+        history::HistoryDemand,
+        row::SessionRow,
+        transcript::{HistoryTrigger, ReadingSource},
+    },
     runtime::SessionsHandle,
+    window::agent_selection::Selection,
 };
 
 fn navigation_intent(namespace: u64, action: Navigation) -> NavigationIntent {
@@ -89,7 +96,7 @@ pub fn create_session(
     workspace: WorkspaceKey,
     awaiting: Signal<Option<u64>>,
     first: Option<FirstSession>,
-    first_admitted: impl FnOnce(&crate::controller::creation::FirstPromptReceipt, u64),
+    first_admitted: impl FnOnce(&FirstPromptReceipt, u64),
 ) -> Result<(), String> {
     let receipt = first.as_ref().map(|first| first.receipt.clone());
     let submission = sessions.mailbox().try_create(workspace, first)?;
@@ -115,11 +122,11 @@ pub fn reconcile_selection(
 }
 
 pub fn dispatch_created_sessions(
-    selection: Signal<crate::window::agent_selection::Selection>,
+    selection: Signal<Selection>,
     created: &[CreatedSession],
     primary_surface: bool,
     can_navigate_leaf: impl FnOnce() -> bool,
-    destination: impl FnOnce(&mut crate::window::agent_selection::Selection) -> Option<SessionKey>,
+    destination: impl FnOnce(&mut Selection) -> Option<SessionKey>,
     admit: impl FnOnce(&SessionKey),
 ) {
     selection.update(|selection| {
@@ -130,7 +137,7 @@ pub fn dispatch_created_sessions(
         }
     });
     if !can_navigate_leaf() {
-        selection.set(crate::window::agent_selection::Selection::default());
+        selection.set(Selection::default());
         return;
     }
     let mut next = selection.get_untracked();

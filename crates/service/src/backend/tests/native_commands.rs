@@ -1,8 +1,13 @@
-use octarium_api::{CommandResult, identity::RuntimeLease};
+use octarium_agent_protocol::AgentObservation;
+use octarium_api::{CommandResult, RequestHandle, SessionKey, identity::RuntimeLease};
+use octarium_domain::{ActivityState, RuntimeState, TimelineItem};
+use octarium_logging::LoggingOptions;
+use octarium_pi::{process::RuntimeEventKind, protocol::decode_record};
+use serde_json::Value;
 
 use super::*;
 
-fn idle(h: &mut Harness, name: &str) -> (octarium_api::SessionKey, RuntimeLease) {
+fn idle(h: &mut Harness, name: &str) -> (SessionKey, RuntimeLease) {
     let key = open_and_attach(h, name);
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     let receipt = h.issued("prompt");
@@ -19,21 +24,21 @@ fn idle(h: &mut Harness, name: &str) -> (octarium_api::SessionKey, RuntimeLease)
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .set_runtime_state(crate::domain::RuntimeState::Idle);
+        .set_runtime_state(RuntimeState::Idle);
     (key, lease)
 }
 fn compact_reply(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     generation: u64,
     receipt: &str,
     command: &str,
     success: bool,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(), generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
+        kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
     });
     h.drain_runtime();
 }
@@ -82,7 +87,7 @@ fn native_compact_busy_failure_stale_and_deadline_are_terminal() {
                 .sessions
                 .get_mut(&key.session)
                 .unwrap()
-                .set_runtime_state(crate::domain::RuntimeState::Running);
+                .set_runtime_state(RuntimeState::Running);
         }
         if case == "queued" {
             h.worker
@@ -194,8 +199,8 @@ fn native_command_catalog_retains_real_resource_metadata() {
         .unwrap();
     h.worker.run_once();
     let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
     h.drain_runtime();
     assert!(
         matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommandCatalog(commands))) if commands.len() == 2 && commands[1].description.as_deref() == Some("Design API") && commands[1].source == "skill")
@@ -221,12 +226,10 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
             serde_json::json!({"type":"compaction_end","result":{"summary":"done"},"aborted":outcome=="abort","errorMessage":if outcome=="failure" {Some("provider failed")} else {None},"willRetry":false}),
         ] {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::process::RuntimeEventKind::Record(
-                    crate::pi::protocol::decode_record(raw),
-                ),
+                kind: RuntimeEventKind::Record(decode_record(raw)),
             });
             h.drain_runtime();
         }
@@ -234,7 +237,7 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
         compact_reply(&mut h, &key, lease.generation, &receipt, "compact", success);
         assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Ready(_)));
         let resource = &h.worker.state.sessions.sessions[&key.session];
-        assert_eq!(resource.runtime_state(), &crate::domain::RuntimeState::Idle);
+        assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
         assert!(resource.conversation().is_idle());
         assert!(!resource.uses_queue_drafts());
         let rows = resource
@@ -242,7 +245,7 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
             .timeline
             .iter()
             .filter_map(|item| match item {
-                crate::domain::TimelineItem::Compaction(item) => Some(item),
+                TimelineItem::Compaction(item) => Some(item),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -250,11 +253,11 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
         assert_eq!(
             rows[0].state,
             if success {
-                crate::domain::ActivityState::Succeeded
+                ActivityState::Succeeded
             } else if outcome == "abort" {
-                crate::domain::ActivityState::Cancelled
+                ActivityState::Cancelled
             } else {
-                crate::domain::ActivityState::Failed
+                ActivityState::Failed
             }
         );
         if success {
@@ -278,17 +281,12 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
     }
 }
 
-fn manual_event(
-    h: &mut Harness,
-    key: &octarium_api::SessionKey,
-    generation: u64,
-    raw: serde_json::Value,
-) {
+fn manual_event(h: &mut Harness, key: &SessionKey, generation: u64, raw: Value) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -342,7 +340,7 @@ fn native_manual_settlement_fences_automatic_stale_new_work_and_timeout() {
             ));
             assert_eq!(
                 h.worker.state.sessions.sessions[&key.session].runtime_state(),
-                &crate::domain::RuntimeState::Compacting
+                &RuntimeState::Compacting
             );
         }
         manual_event(
@@ -358,14 +356,14 @@ fn native_manual_settlement_fences_automatic_stale_new_work_and_timeout() {
         if case == "stale" {
             assert_eq!(
                 h.worker.state.sessions.sessions[&key.session].runtime_state(),
-                &crate::domain::RuntimeState::Compacting
+                &RuntimeState::Compacting
             );
             continue;
         }
         if case == "timeout" {
             assert_eq!(
                 h.worker.state.sessions.sessions[&key.session].runtime_state(),
-                &crate::domain::RuntimeState::Idle
+                &RuntimeState::Idle
             );
             assert!(
                 !h.worker
@@ -382,12 +380,12 @@ fn native_manual_settlement_fences_automatic_stale_new_work_and_timeout() {
         }
         assert_eq!(
             h.worker.state.sessions.sessions[&key.session].runtime_state(),
-            &crate::domain::RuntimeState::Running
+            &RuntimeState::Running
         );
     }
 }
 
-fn assert_compact_applied(h: &mut Harness, handle: &octarium_api::RequestHandle<CommandResult>) {
+fn assert_compact_applied(h: &mut Harness, handle: &RequestHandle<CommandResult>) {
     assert!(matches!(
         handle.try_poll().unwrap(),
         RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
@@ -530,7 +528,7 @@ fn native_compact_refresh_lifecycle_failure_and_new_work_preserve_success() {
                 .test_runtime()
                 .lock()
                 .unwrap()
-                .send_error = Some(RuntimeCommandError::Backpressure {
+                .send_error = Some(AgentCommandError::Backpressure {
                 session_id: key.session.clone(),
                 capacity: 1,
             });
@@ -613,7 +611,7 @@ fn native_compact_refresh_lifecycle_failure_and_new_work_preserve_success() {
         if case == "new-work" {
             assert_eq!(
                 h.worker.state.sessions.sessions[&key.session].runtime_state(),
-                &crate::domain::RuntimeState::Running
+                &RuntimeState::Running
             );
             assert!(!h.worker.state.services.runtime.settled_idle_candidate(
                 &key.session,
@@ -668,7 +666,7 @@ fn native_compact_timeout_stays_terminal_after_late_success() {
     );
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session].runtime_state(),
-        &crate::domain::RuntimeState::Compacting
+        &RuntimeState::Compacting
     );
     let receipt = h.issued("compact");
     compact_reply(&mut h, &key, lease.generation, &receipt, "compact", true);
@@ -707,7 +705,7 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
         h.settle_attached_settings(&key);
         let logs = tempdir().unwrap();
         let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -762,11 +760,9 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
         assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
         assert_eq!(logger.health().invalid_fields(), 0);
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
+        let context =
+            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+                .unwrap();
         let mut records = Vec::new();
         for entry in fs::read_dir(directory).unwrap().flatten() {
             if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -774,7 +770,7 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
                 assert!(!text.contains("PRIVATE"));
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }

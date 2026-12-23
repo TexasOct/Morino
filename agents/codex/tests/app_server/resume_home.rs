@@ -1,3 +1,9 @@
+use std::{
+    fs::Permissions,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
 use super::*;
 
 const PHASE: &str = "MORINO_CODEX_HOME_PHASE";
@@ -9,19 +15,18 @@ fn resume_uses_captured_home_despite_fresh_process_environment() {
     let workspace = root.path().canonicalize().unwrap();
     let other_home = workspace.join("other-home");
     std::fs::create_dir(&other_home).unwrap();
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
     let launcher = workspace.join("codex fixture");
     // Passive observation only: this wrapper must not choose CODEX_HOME.
     std::fs::write(&launcher, format!(
         "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$MORINO_CODEX_HOME_ROOT/$MORINO_CODEX_HOME_PHASE.env\"\nexec node '{}' normal\n", script.display()
     )).unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     for (phase, ambient) in [
         ("create", workspace.as_path()),
         ("resume", other_home.as_path()),
     ] {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
+        let result = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "resume_home::captured_home_process",
@@ -50,7 +55,7 @@ fn captured_home_process() {
     let Ok(phase) = std::env::var(PHASE) else {
         return;
     };
-    let root = std::path::PathBuf::from(std::env::var_os(ROOT).unwrap());
+    let root = PathBuf::from(std::env::var_os(ROOT).unwrap());
     if phase == "resume" {
         assert_eq!(
             std::env::var_os("CODEX_HOME").unwrap(),

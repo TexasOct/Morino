@@ -2,7 +2,7 @@
 //! interactive input, optional index writes, lazy fetch or hooks.
 use std::{
     ffi::{OsStr, OsString},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -348,14 +348,14 @@ pub(super) fn text(bytes: &[u8]) -> Result<&str, BackendError> {
         .map_err(|_| BackendError::new(ErrorCode::UnsupportedEncoding, "Git metadata is not UTF-8"))
 }
 
-pub(super) fn native_path(bytes: &[u8]) -> Result<std::path::PathBuf, BackendError> {
+pub(super) fn native_path(bytes: &[u8]) -> Result<PathBuf, BackendError> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        Ok(std::path::PathBuf::from(OsStr::from_bytes(bytes)))
+        Ok(PathBuf::from(OsStr::from_bytes(bytes)))
     }
     #[cfg(not(unix))]
     {
-        Ok(std::path::PathBuf::from(text(bytes)?))
+        Ok(PathBuf::from(text(bytes)?))
     }
 }

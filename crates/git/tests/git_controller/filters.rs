@@ -2,7 +2,7 @@ use std::process::Command;
 
 use octarium_api::{
     ErrorCode,
-    git::{GitGraphFilter, GitGraphQuery, GitIdentity},
+    git::{GitGraphCursor, GitGraphFilter, GitGraphQuery, GitIdentity},
 };
 use octarium_git::GitCancellation;
 
@@ -35,10 +35,7 @@ fn git_text(repo: &Repository, args: &[&str]) -> String {
     String::from_utf8_lossy(&out).trim().to_owned()
 }
 
-fn query(
-    filter: GitGraphFilter,
-    cursor: Option<octarium_api::git::GitGraphCursor>,
-) -> GitGraphQuery {
+fn query(filter: GitGraphFilter, cursor: Option<GitGraphCursor>) -> GitGraphQuery {
     GitGraphQuery {
         filter,
         limit: 10,

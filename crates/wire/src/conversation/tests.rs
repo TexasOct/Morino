@@ -1,4 +1,9 @@
-use octarium_domain::session::message as domain_message;
+use std::time::Duration;
+
+use octarium_domain::session::{
+    history::EntryMeta, message, projection::ConversationSnapshot, provenance::StreamEpoch,
+};
+use serde_json::Value;
 
 use super::*;
 
@@ -10,11 +15,11 @@ fn streaming_blocks_keep_schema_19_json_bytes() {
     let escaped = serde_json::to_string(&payload).unwrap();
     let mut stream = octarium_domain::session::projection::StreamingMessage::default();
     stream.blocks.extend([
-        (2, domain_message::ContentBlock::Text(payload.clone())),
-        (5, domain_message::ContentBlock::Thinking(payload.clone())),
+        (2, message::ContentBlock::Text(payload.clone())),
+        (5, message::ContentBlock::Thinking(payload.clone())),
         (
             12,
-            domain_message::ContentBlock::ToolCall {
+            message::ContentBlock::ToolCall {
                 id: "id".into(),
                 name: "tool".into(),
                 arguments: serde_json::json!({"known":true}).into(),
@@ -23,14 +28,14 @@ fn streaming_blocks_keep_schema_19_json_bytes() {
         ),
         (
             18,
-            domain_message::ContentBlock::Image {
+            message::ContentBlock::Image {
                 mime_type: Some("image/png".into()),
                 data: None,
             },
         ),
         (
             25,
-            domain_message::ContentBlock::Unknown(serde_json::json!([false, 17]).into()),
+            message::ContentBlock::Unknown(serde_json::json!([false, 17]).into()),
         ),
     ]);
     let expected = [
@@ -40,7 +45,7 @@ fn streaming_blocks_keep_schema_19_json_bytes() {
         &escaped, r#"}},"18":{"Image":{"mime_type":"image/png","data":null}},"25":{"Unknown":[false,17]}},"tool_presentations":{},"result_presentation":null}"#,
     ].concat();
     assert_eq!(serde_json::to_vec(&stream).unwrap(), expected.as_bytes());
-    let decoded: WireStreamingMessage = serde_json::from_slice(expected.as_bytes()).unwrap();
+    let decoded: StreamingMessage = serde_json::from_slice(expected.as_bytes()).unwrap();
     assert_eq!(decoded, stream);
 }
 
@@ -49,11 +54,11 @@ fn transcript_roundtrips_through_owned_types() {
     let transcript = octarium_domain::session::provenance::TranscriptSnapshot {
         sources: 2,
         stream: 1,
-        active: Some(octarium_domain::session::provenance::StreamEpoch {
+        active: Some(StreamEpoch {
             epoch: 4,
             generation: Some(9),
             producer_message_id: Some("message-4".into()),
-            role: domain_message::MessageRole::Assistant,
+            role: message::MessageRole::Assistant,
             tool_call_id: None,
             tool_name: Some("read".into()),
             is_error: false,
@@ -62,27 +67,27 @@ fn transcript_roundtrips_through_owned_types() {
         completed: Vec::new(),
     };
     let encoded = serde_json::to_value(&transcript).unwrap();
-    let decoded: WireTranscriptSnapshot = serde_json::from_value(encoded).unwrap();
+    let decoded: TranscriptSnapshot = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded.stream, 1);
     assert_eq!(decoded.active.as_ref().unwrap().epoch, 4);
 }
 
 #[test]
 fn timeline_work_duration_preserves_wire_shape_and_bounds() {
-    let item = WireTimelineItem::WorkDuration(std::time::Duration::from_millis(250));
+    let item = TimelineItem::WorkDuration(Duration::from_millis(250));
     let encoded = serde_json::to_value(&item).unwrap();
     assert_eq!(
         encoded,
         serde_json::json!({"WorkDuration": {"elapsed_ms": 250}})
     );
     assert_eq!(
-        serde_json::from_value::<WireTimelineItem>(encoded).unwrap(),
+        serde_json::from_value::<TimelineItem>(encoded).unwrap(),
         item
     );
     let oversized = serde_json::json!({
         "WorkDuration": { "elapsed_ms": crate::clock::MAX_WIRE_ELAPSED_MS + 1 }
     });
-    assert!(serde_json::from_value::<WireTimelineItem>(oversized).is_err());
+    assert!(serde_json::from_value::<TimelineItem>(oversized).is_err());
 }
 
 fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConversationSnapshot {
@@ -110,7 +115,7 @@ fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConvers
         session_liveness: None,
         subagent_status_uncertain: false,
         extension_title: None,
-        phase: WireConversationPhase::Settled,
+        phase: ConversationPhase::Settled,
         last_entry_id: None,
         leaf_id: None,
         current_provider: None,
@@ -131,7 +136,7 @@ fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConvers
 
 #[test]
 fn canonical_entry_kind_survives_full_snapshot_roundtrip() {
-    let mut meta = octarium_domain::session::history::EntryMeta::new(
+    let mut meta = EntryMeta::new(
         Some("entry".into()),
         None,
         None,
@@ -143,10 +148,9 @@ fn canonical_entry_kind_survives_full_snapshot_roundtrip() {
     let decoded: WireConversationSnapshot = serde_json::from_str(&json).unwrap();
     assert_eq!(
         decoded.history_entries[0].canonical_kind,
-        WireCanonicalEntryKind::Message
+        CanonicalEntryKind::Message
     );
-    let domain: octarium_domain::session::projection::ConversationSnapshot =
-        decoded.try_into().unwrap();
+    let domain: ConversationSnapshot = decoded.try_into().unwrap();
     assert_eq!(
         domain.history_entries[0].canonical_kind,
         octarium_domain::session::history::CanonicalEntryKind::Message
@@ -161,8 +165,7 @@ fn hidden_history_keeps_raw_json_through_snapshot() {
     let frame = snapshot.to_string().replace("\"RAW\"", source);
 
     let decoded: WireConversationSnapshot = serde_json::from_str(&frame).unwrap();
-    let domain: octarium_domain::session::projection::ConversationSnapshot =
-        decoded.try_into().unwrap();
+    let domain: ConversationSnapshot = decoded.try_into().unwrap();
     let encoded = WireConversationSnapshot::try_from(&domain).unwrap();
     assert!(serde_json::to_string(&encoded).unwrap().contains(source));
 }
@@ -176,8 +179,8 @@ fn legacy_entry_metadata_defaults_to_unknown_classification() {
         "raw": null
     }))
     .unwrap();
-    assert_eq!(legacy.canonical_kind, WireCanonicalEntryKind::Unknown);
-    let domain: octarium_domain::session::history::EntryMeta = legacy.into();
+    assert_eq!(legacy.canonical_kind, CanonicalEntryKind::Unknown);
+    let domain: EntryMeta = legacy.into();
     assert_eq!(
         domain.canonical_kind,
         octarium_domain::session::history::CanonicalEntryKind::Unknown
@@ -186,8 +189,8 @@ fn legacy_entry_metadata_defaults_to_unknown_classification() {
         id: Some("other".into()),
         parent_id: None,
         timestamp: None,
-        raw: serde_json::Value::Null.into(),
-        canonical_kind: WireCanonicalEntryKind::Other,
+        raw: Value::Null.into(),
+        canonical_kind: CanonicalEntryKind::Other,
     };
     assert_eq!(
         serde_json::to_value(other).unwrap()["canonical_kind"],
@@ -223,28 +226,26 @@ fn oversized_clock_values_fail_to_decode() {
 #[test]
 fn message_blocks_preserve_opaque_wire_json() {
     let source = r#"[{"ToolCall":{"id":"id","name":"tool","arguments":{"n": -0.0, "text": "\u4f60"},"argument_buffer":""}},{"Unknown":[18446744073709551615, null]}]"#;
-    let blocks: Vec<domain_message::ContentBlock> = serde_json::from_str(source).unwrap();
+    let blocks: Vec<message::ContentBlock> = serde_json::from_str(source).unwrap();
     assert_eq!(serde_json::to_string(&blocks).unwrap(), source);
-    let model: serde_json::Value = serde_json::from_str(source).unwrap();
+    let model: Value = serde_json::from_str(source).unwrap();
     assert_eq!(
-        serde_json::from_value::<Vec<domain_message::ContentBlock>>(model).unwrap(),
+        serde_json::from_value::<Vec<message::ContentBlock>>(model).unwrap(),
         blocks
     );
 }
 
 #[test]
 fn message_roundtrips_with_deep_content() {
-    let mut message = domain_message::NormalizedMessage::new(
-        domain_message::MessageRole::Assistant,
-        vec![domain_message::ContentBlock::Text("hello".into())],
+    let mut message = message::NormalizedMessage::new(
+        message::MessageRole::Assistant,
+        vec![message::ContentBlock::Text("hello".into())],
         serde_json::json!({"raw": true}),
     );
-    message.reported_duration = Some(domain_message::MessageDuration::Response(
-        std::time::Duration::from_millis(1_250),
-    ));
-    message.reported_at = Some(domain_message::MessageTimestamp::from_millis(
-        1_794_644_039_383,
-    ));
+    message.reported_duration = Some(message::MessageDuration::Response(Duration::from_millis(
+        1_250,
+    )));
+    message.reported_at = Some(message::MessageTimestamp::from_millis(1_794_644_039_383));
     message
         .execution_ranges
         .insert(0, std::iter::once(0..2).collect());
@@ -253,13 +254,13 @@ fn message_roundtrips_with_deep_content() {
     assert_eq!(json["reported_duration"]["elapsed_ms"], 1_250);
     assert_eq!(json["execution_ranges"]["0"][0]["end"], 2);
     assert_eq!(json["reported_at_ms"], 1_794_644_039_383_u64);
-    let restored: domain_message::NormalizedMessage = serde_json::from_value(json).unwrap();
+    let restored: message::NormalizedMessage = serde_json::from_value(json).unwrap();
     assert_eq!(
         restored
             .reported_at
-            .map(domain_message::MessageTimestamp::as_millis),
+            .map(message::MessageTimestamp::as_millis),
         Some(1_794_644_039_383)
     );
-    assert_eq!(restored.role, domain_message::MessageRole::Assistant);
+    assert_eq!(restored.role, message::MessageRole::Assistant);
     assert_eq!(restored.blocks.len(), 1);
 }

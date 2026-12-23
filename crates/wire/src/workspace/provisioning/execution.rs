@@ -215,10 +215,10 @@ pub enum WireWorkspaceExecutionState {
         dispatch_revision: u64,
     },
     Unknown {
-        error: crate::error::WireBackendError,
+        error: WireBackendError,
     },
     Refused {
-        error: crate::error::WireBackendError,
+        error: WireBackendError,
     },
 }
 

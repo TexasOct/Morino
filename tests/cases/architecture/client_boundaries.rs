@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
-use super::rust_layout::mask_test_items;
-use super::scanner::{
-    client_root, code_only, is_test_module_file, masked_source, rust_files, source, tokens,
+use super::{
+    rust_layout::mask_test_items,
+    scanner::{
+        client_root, code_only, is_test_module_file, masked_source, rust_files, source, tokens,
+    },
 };
 
 fn production_files(relative: &str) -> Vec<PathBuf> {

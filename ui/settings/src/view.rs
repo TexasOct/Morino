@@ -2,6 +2,9 @@
 //! appearance category; each other category is its own page section over the
 //! same panel and selection.
 
+use std::{cell::RefCell, rc::Rc};
+
+use octarium_ui_kit::design::FeedbackLevel;
 mod fonts;
 mod locale;
 mod material;
@@ -16,17 +19,14 @@ pub mod updates;
 
 /// Window-owned toast delivery; settings never reserve layout for feedback.
 #[derive(Clone)]
-pub struct SettingsFeedback(
-    pub std::rc::Rc<dyn Fn(String, octarium_ui_kit::design::FeedbackLevel)>,
-);
+pub struct SettingsFeedback(pub Rc<dyn Fn(String, FeedbackLevel)>);
 
 fn observe_feedback<K: PartialEq + 'static>(
-    read: impl Fn() -> (K, Vec<(String, octarium_ui_kit::design::FeedbackLevel)>) + 'static,
+    read: impl Fn() -> (K, Vec<(String, FeedbackLevel)>) + 'static,
 ) {
     use nsh_core::prelude::*;
     let notify = use_context::<SettingsFeedback>();
-    let last =
-        std::cell::RefCell::new(None::<(K, Vec<(String, octarium_ui_kit::design::FeedbackLevel)>)>);
+    let last = RefCell::new(None::<(K, Vec<(String, FeedbackLevel)>)>);
     effect(move || {
         let next = read();
         if last

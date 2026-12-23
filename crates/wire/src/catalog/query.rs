@@ -2,12 +2,24 @@
 
 use std::sync::Arc;
 
-use octarium_api as api;
-use octarium_api::queries::{Query, QueryResult};
-use octarium_domain::workspace::{ProjectId, WorkspaceFileId};
+use octarium_api::{
+    commands::ReleasePreparation,
+    files::{EditableText, MAX_WORKSPACE_FILE_SEARCH_LIMIT, MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES},
+    queries::{Query, QueryResult},
+    snapshots::SessionSnapshot,
+};
+use octarium_domain::{
+    session::history::HistoryBatch,
+    workspace::{ProjectId, WorkspaceFileId},
+};
+use serde::{Deserialize, Serialize};
 
 use super::{WireAgentOption, WireRegistrySnapshot, WireSessionCommand, WireSessionRecord};
 use crate::{
+    conversation::{
+        BorrowedHistoryBatch, BorrowedSessionHistoryPage, WireHistoryBatch, WireSessionHistoryPage,
+        WireSessionHistoryPreview,
+    },
     error::WireBackendError,
     files::{
         WireDirectoryEntry, WireFileLoaded, WireFileStat, WirePreview, WireWorkspaceFileMatch,
@@ -17,10 +29,10 @@ use crate::{
         WireTerminalAgentSnapshot, WireWorkspaceFileId, WireWorkspaceKey,
     },
     lifecycle::{WireProjectAgentSettings, WireRetainedOutcome, WireSettingsSnapshot},
-    session::{WireMessageKey, WireReleasePreparation, WireSessionSnapshot},
+    session::{WireMessageKey, WireReleasePreparation, WireReleaseProgress, WireSessionSnapshot},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireQuery {
     Registry,
@@ -137,10 +149,10 @@ impl TryFrom<WireQuery> for Query {
                 query,
                 limit,
             } => {
-                if query.len() > api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                if query.len() > MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
                     return Err(WireBackendError::invalid("search query exceeds byte limit"));
                 }
-                if limit == 0 || limit > api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                if limit == 0 || limit > MAX_WORKSPACE_FILE_SEARCH_LIMIT {
                     return Err(WireBackendError::invalid("search limit out of bounds"));
                 }
                 Query::SearchWorkspaceFiles {
@@ -240,10 +252,10 @@ impl TryFrom<&Query> for WireQuery {
                 query,
                 limit,
             } => {
-                if query.len() > api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                if query.len() > MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
                     return Err(WireBackendError::invalid("search query exceeds byte limit"));
                 }
-                if *limit == 0 || *limit > api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                if *limit == 0 || *limit > MAX_WORKSPACE_FILE_SEARCH_LIMIT {
                     return Err(WireBackendError::invalid("search limit out of bounds"));
                 }
                 Self::SearchWorkspaceFiles {
@@ -327,7 +339,7 @@ fn wire_project_path(project: &ProjectId) -> Result<WirePath, WireBackendError> 
     )
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum WireQueryResult {
     Registry(WireRegistrySnapshot),
@@ -344,33 +356,33 @@ pub enum WireQueryResult {
     TerminalAgents(Vec<WireTerminalAgentSnapshot>),
     ProjectAgentSettings(WireProjectAgentSettings),
     Session(Box<WireSessionSnapshot>),
-    History(crate::conversation::WireHistoryBatch),
-    SessionHistoryPreview(crate::conversation::WireSessionHistoryPreview),
-    SessionHistoryPage(crate::conversation::WireSessionHistoryPage),
+    History(WireHistoryBatch),
+    SessionHistoryPreview(WireSessionHistoryPreview),
+    SessionHistoryPage(WireSessionHistoryPage),
     Settings(WireSettingsSnapshot),
     ReleaseValidated(WireReleasePreparation),
-    ReleaseProgress(crate::session::WireReleaseProgress),
+    ReleaseProgress(WireReleaseProgress),
     RequestOutcome(WireRetainedOutcome),
 }
 
 /// Serialize-only view for large history replies, avoiding full DTO clones.
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 #[serde(transparent)]
 pub struct BorrowedQueryResult<'a>(BorrowedQueryResultKind<'a>);
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 enum BorrowedQueryResultKind<'a> {
-    History(crate::conversation::BorrowedHistoryBatch<'a>),
-    SessionHistoryPage(crate::conversation::BorrowedSessionHistoryPage<'a>),
+    History(BorrowedHistoryBatch<'a>),
+    SessionHistoryPage(BorrowedSessionHistoryPage<'a>),
 }
 
 impl<'a> BorrowedQueryResult<'a> {
-    pub fn history(batch: &'a octarium_domain::session::history::HistoryBatch) -> Self {
+    pub fn history(batch: &'a HistoryBatch) -> Self {
         Self(BorrowedQueryResultKind::History(batch.into()))
     }
 
-    pub fn session_history_page(page: &'a api::SessionHistoryPage) -> Self {
+    pub fn session_history_page(page: &'a octarium_api::SessionHistoryPage) -> Self {
         Self(BorrowedQueryResultKind::SessionHistoryPage(page.into()))
     }
 }
@@ -434,7 +446,7 @@ impl TryFrom<&QueryResult> for WireQueryResult {
                 Self::ReleaseValidated(WireReleasePreparation::try_from(preparation)?)
             }
             QueryResult::ReleaseProgress(progress) => {
-                Self::ReleaseProgress(crate::session::WireReleaseProgress::try_from(progress)?)
+                Self::ReleaseProgress(WireReleaseProgress::try_from(progress)?)
             }
             QueryResult::RequestOutcome(outcome) => {
                 Self::RequestOutcome(WireRetainedOutcome::try_from(outcome)?)
@@ -478,7 +490,7 @@ impl TryFrom<WireQueryResult> for QueryResult {
             WireQueryResult::Preview(preview) => QueryResult::Preview((&preview).into()),
             WireQueryResult::FileLoaded(loaded) => QueryResult::FileLoaded {
                 generation: loaded.generation,
-                text: api::files::EditableText {
+                text: EditableText {
                     file: loaded.file.to_api()?,
                     text: loaded.text,
                     fingerprint: (&loaded.fingerprint).into(),
@@ -500,9 +512,9 @@ impl TryFrom<WireQueryResult> for QueryResult {
             WireQueryResult::ProjectAgentSettings(settings) => {
                 QueryResult::ProjectAgentSettings(Box::new(settings.to_api()?))
             }
-            WireQueryResult::Session(snapshot) => QueryResult::Session(Box::new(
-                api::snapshots::SessionSnapshot::try_from(*snapshot)?,
-            )),
+            WireQueryResult::Session(snapshot) => {
+                QueryResult::Session(Box::new(SessionSnapshot::try_from(*snapshot)?))
+            }
             WireQueryResult::History(batch) => QueryResult::History(batch.into()),
             WireQueryResult::SessionHistoryPage(page) => {
                 QueryResult::SessionHistoryPage(Arc::new(page.try_into()?))
@@ -513,12 +525,12 @@ impl TryFrom<WireQueryResult> for QueryResult {
             WireQueryResult::Settings(settings) => {
                 QueryResult::Settings(Box::new(settings.to_api()?))
             }
-            WireQueryResult::ReleaseValidated(preparation) => QueryResult::ReleaseValidated(
-                api::commands::ReleasePreparation::try_from(preparation)?,
-            ),
-            WireQueryResult::ReleaseProgress(progress) => {
-                QueryResult::ReleaseProgress(api::snapshots::ReleaseProgress::try_from(progress)?)
+            WireQueryResult::ReleaseValidated(preparation) => {
+                QueryResult::ReleaseValidated(ReleasePreparation::try_from(preparation)?)
             }
+            WireQueryResult::ReleaseProgress(progress) => QueryResult::ReleaseProgress(
+                octarium_api::snapshots::ReleaseProgress::try_from(progress)?,
+            ),
             WireQueryResult::RequestOutcome(outcome) => {
                 QueryResult::RequestOutcome(outcome.to_api()?)
             }

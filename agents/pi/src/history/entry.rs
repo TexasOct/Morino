@@ -1,11 +1,14 @@
-use octarium_domain::session::history::{
-    EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind,
+use std::collections::HashSet;
+
+use octarium_domain::session::{
+    history::{EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind},
+    message::HistoryReconciliation,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::wire::{EntryFieldsWire, HistoryBatchWire, KnownHistoryEntryWire};
-use crate::pi::protocol::normalize_message;
+use crate::protocol::normalize_message;
 
 /// Child identity must survive the compatibility decoder unchanged. Validate
 /// original native records before optional-string coercion can erase a corrupt
@@ -17,7 +20,7 @@ pub(crate) fn validate_child_history_records(
     if leaf_id.is_some_and(|id| id.encode_utf16().count() > 256) {
         return Err("string exceeds protocol bound".into());
     }
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = HashSet::new();
     for entry in entries {
         if let Some(identity) = saved_record_identity(entry)?
             && !ids.insert(identity.id)
@@ -109,45 +112,47 @@ pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
         .as_ref()
         .and_then(|_| KnownHistoryEntryWire::deserialize(&raw).ok());
 
-    use KnownHistoryEntryWire as Known;
     let mut kind = match known {
-        Some(Known::Message { message }) => SessionEntryKind::Message(normalize_message(message)),
-        Some(Known::ModelChange { provider, model_id }) => {
+        Some(KnownHistoryEntryWire::Message { message }) => {
+            SessionEntryKind::Message(normalize_message(message))
+        }
+        Some(KnownHistoryEntryWire::ModelChange { provider, model_id }) => {
             SessionEntryKind::ModelChange { provider, model_id }
         }
-        Some(Known::ThinkingLevelChange { level }) => {
+        Some(KnownHistoryEntryWire::ThinkingLevelChange { level }) => {
             SessionEntryKind::ThinkingLevelChange { level }
         }
-        Some(Known::Usage) => SessionEntryKind::Usage,
-        Some(Known::ContextEdit {
+        Some(KnownHistoryEntryWire::Usage) => SessionEntryKind::Usage,
+        Some(KnownHistoryEntryWire::ContextEdit {
             target_id,
             replacement,
         }) if !target_id.trim().is_empty() && replacement.is_null() => {
             // Pi context edits affect future model input, never the raw transcript.
             SessionEntryKind::ContextMetadata
         }
-        Some(Known::Custom { custom_type }) => SessionEntryKind::CustomState { custom_type },
-        Some(Known::CustomMessage) => {
+        Some(KnownHistoryEntryWire::Custom { custom_type }) => {
+            SessionEntryKind::CustomState { custom_type }
+        }
+        Some(KnownHistoryEntryWire::CustomMessage) => {
             SessionEntryKind::CustomMessage(normalize_message(with_role(raw.clone(), "custom")))
         }
-        Some(Known::Label) => SessionEntryKind::Label,
-        Some(Known::SessionInfo { name }) if name.is_null() || name.is_string() => {
+        Some(KnownHistoryEntryWire::Label) => SessionEntryKind::Label,
+        Some(KnownHistoryEntryWire::SessionInfo { name }) if name.is_null() || name.is_string() => {
             SessionEntryKind::SessionInfo {
                 name: name.as_str().map(str::to_owned),
             }
         }
-        Some(Known::SessionInfo { .. }) => SessionEntryKind::CustomState {
+        Some(KnownHistoryEntryWire::SessionInfo { .. }) => SessionEntryKind::CustomState {
             custom_type: Some("session_info".into()),
         },
-        Some(Known::BranchSummary) => SessionEntryKind::BranchSummary(normalize_message(
-            with_role(raw.clone(), "branchSummary"),
+        Some(KnownHistoryEntryWire::BranchSummary) => SessionEntryKind::BranchSummary(
+            normalize_message(with_role(raw.clone(), "branchSummary")),
+        ),
+        Some(KnownHistoryEntryWire::Compaction) => SessionEntryKind::Compaction(normalize_message(
+            with_role(raw.clone(), "compactionSummary"),
         )),
-        Some(Known::Compaction) => SessionEntryKind::Compaction(normalize_message(with_role(
-            raw.clone(),
-            "compactionSummary",
-        ))),
-        Some(Known::Session) => SessionEntryKind::SessionHeader,
-        Some(Known::ContextEdit { .. }) | None => SessionEntryKind::Unknown {
+        Some(KnownHistoryEntryWire::Session) => SessionEntryKind::SessionHeader,
+        Some(KnownHistoryEntryWire::ContextEdit { .. }) | None => SessionEntryKind::Unknown {
             entry_type: fields.entry_type,
         },
     };
@@ -165,8 +170,7 @@ pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
     | SessionEntryKind::BranchSummary(message)
     | SessionEntryKind::Compaction(message) = &mut kind
     {
-        message.history_reconciliation =
-            crate::domain::session::message::HistoryReconciliation::NormalizedContent;
+        message.history_reconciliation = HistoryReconciliation::NormalizedContent;
     }
 
     // Assign stable correspondence before sharing this immutable message into
@@ -190,6 +194,8 @@ fn with_role(mut value: Value, role: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use octarium_domain::session::message::{MessageRole, MessageVisibility};
     use serde_json::json;
 
@@ -197,8 +203,6 @@ mod tests {
 
     #[test]
     fn large_opaque_custom_entry_remains_exact_and_shares_its_compact_body() {
-        use std::borrow::Cow;
-
         use octarium_domain::{
             ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode,
         };
@@ -418,8 +422,6 @@ mod tests {
 
     #[test]
     fn medium_message_entry_compacts_entry_meta_raw_without_losing_fields() {
-        use std::borrow::Cow;
-
         let raw = json!({
             "type": "message",
             "id": "msg-compact",

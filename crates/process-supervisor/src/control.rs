@@ -1,6 +1,7 @@
 //! Synchronous Unix-socket control client for `<state_dir>/control.sock`.
 use std::{
     io::{self, Read, Write},
+    net::Shutdown,
     os::unix::net::UnixStream,
     path::Path,
     time::Duration,
@@ -43,7 +44,7 @@ pub fn stop(state_dir: &Path) -> io::Result<()> {
     let mut stream = UnixStream::connect(state_dir.join(CONTROL_SOCKET_NAME))?;
     stream.set_write_timeout(Some(DEFAULT_TIMEOUT))?;
     stream.write_all(b"v1 stop")?;
-    stream.shutdown(std::net::Shutdown::Write)
+    stream.shutdown(Shutdown::Write)
 }
 
 /// Reads the last persisted `status.json` snapshot without connecting.
@@ -80,7 +81,7 @@ fn request(
     stream.set_read_timeout(Some(read_timeout))?;
     stream.set_write_timeout(Some(DEFAULT_TIMEOUT))?;
     stream.write_all(format!("v1 {verb}").as_bytes())?;
-    stream.shutdown(std::net::Shutdown::Write)?;
+    stream.shutdown(Shutdown::Write)?;
     let mut bytes = Vec::new();
     stream.take(MAX_REPLY_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_REPLY_BYTES {

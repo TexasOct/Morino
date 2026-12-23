@@ -1,4 +1,14 @@
 //! The original discovery intent owns startup and its one catalog read.
+use std::time::{Duration, Instant};
+
+use octarium_agent_protocol::AgentResponse;
+use octarium_api::{
+    RequestHandle,
+    commands::SessionOpenSource,
+    requests::{RequestPhase, RetainedOutcome},
+};
+use octarium_pi::protocol::DecodedRecord;
+
 use super::*;
 
 fn dormant(h: &mut Harness, id: &str) -> SessionKey {
@@ -7,7 +17,7 @@ fn dormant(h: &mut Harness, id: &str) -> SessionKey {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: octarium_api::commands::SessionOpenSource::Pathless,
+            source: SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -28,7 +38,7 @@ fn dormant(h: &mut Harness, id: &str) -> SessionKey {
     key
 }
 
-fn discover(h: &mut Harness, key: &SessionKey) -> octarium_api::RequestHandle<CommandResult> {
+fn discover(h: &mut Harness, key: &SessionKey) -> RequestHandle<CommandResult> {
     let handle = h
         .backend
         .command(Command::DiscoverSessionCommands {
@@ -39,16 +49,16 @@ fn discover(h: &mut Harness, key: &SessionKey) -> octarium_api::RequestHandle<Co
     handle
 }
 
-fn response() -> octarium_agent_protocol::AgentResponse {
-    let crate::pi::protocol::DecodedRecord::Response(response) =
-        crate::pi::protocol::decode_record(serde_json::json!({
+fn response() -> AgentResponse {
+    let DecodedRecord::Response(response) =
+        octarium_pi::protocol::decode_record(serde_json::json!({
             "type": "response", "command": "get_commands", "success": true,
             "data": {"commands": [{"name": "skill:actual", "source": "prompt"}]}
         }))
     else {
         panic!("catalog response fixture")
     };
-    octarium_agent_protocol::AgentResponse::from(response)
+    AgentResponse::from(response)
 }
 
 #[test]
@@ -65,9 +75,7 @@ fn discovery_intent_starts_once_and_retains_its_original_observer_through_the_ca
         assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
         assert!(matches!(
             prompt_outcome(&mut h, handle.id()),
-            octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
-            )
+            RetainedOutcome::Pending(RequestPhase::Executing)
         ));
     }
     let receipts: Vec<_> = h
@@ -115,7 +123,7 @@ fn discovery_intent_starts_once_and_retains_its_original_observer_through_the_ca
         assert_eq!(commands[0].name, "skill:actual");
         assert!(matches!(
             prompt_outcome(&mut h, handle.id()),
-            octarium_api::requests::RetainedOutcome::Command(Ok(result))
+            RetainedOutcome::Command(Ok(result))
                 if matches!(&*result, CommandResult::SessionCommandsDiscovered { lease: actual, .. } if actual == &lease)
         ));
     }
@@ -135,9 +143,8 @@ fn discovery_intent_does_not_replay_after_expiry_or_retirement() {
         if retire {
             h.worker.begin_retirement();
         } else {
-            h.worker.advance_command_discoveries(
-                std::time::Instant::now() + std::time::Duration::from_secs(3600),
-            );
+            h.worker
+                .advance_command_discoveries(Instant::now() + Duration::from_secs(3600));
         }
         let expected = if retire {
             ErrorCode::Closed
@@ -156,7 +163,7 @@ fn discovery_intent_does_not_replay_after_expiry_or_retirement() {
         );
         assert!(matches!(
             prompt_outcome(&mut h, handle.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(error)) if error == original
+            RetainedOutcome::Command(Err(error)) if error == original
         ));
         assert_eq!(h.command_count("get_commands"), 1);
         assert_eq!(h.trace.lock().unwrap().start_calls, 1);

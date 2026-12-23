@@ -1,5 +1,8 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-use octarium_domain::files::{DraftAdapterError, FileDraft, FileFingerprint, LineEnding};
+use octarium_domain::{
+    files::{DraftAdapterError, FileDraft, FileFingerprint, LineEnding},
+    session::identity::SessionId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{FileKey, WorkspaceKey};
@@ -24,7 +27,7 @@ pub trait FilesClientPersistence: Send + Sync {
     }
 
     /// Owning session identity when drafts are bound to `(backend, workspace, session, file)`.
-    fn draft_session(&self) -> Option<octarium_domain::session::identity::SessionId> {
+    fn draft_session(&self) -> Option<SessionId> {
         None
     }
 

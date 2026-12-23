@@ -1,20 +1,24 @@
 //! Native Claude Code product identity and launch selection.
 use std::sync::Arc;
 
-use super::follow_up;
-
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, SessionRecoverySupport, SettingsDiscovery,
+    AgentRuntimeHost, AgentVersion, SessionRecoverySupport, SettingsDiscovery, ToolDisplayProfile,
     WorkspaceReservationInputPolicy,
 };
-use octarium_claude::{ClaudeCatalog, ClaudeConfig, ClaudeHost};
+use octarium_claude::{ClaudeCatalog, ClaudeConfig, ClaudeHost, KEY, MAX_PROMPT_BYTES};
+use octarium_domain::session::subagents::{
+    SubagentInspectionRequest, SubagentInspectionTarget,
+    observation::{ObservationSteerRequest, ObservationTarget},
+};
+
+use super::follow_up;
 
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new(octarium_claude::KEY),
+            key: AgentKey::new(KEY),
             display_name: "Claude Code".into(),
             version: AgentVersion::default(),
         }
@@ -39,20 +43,17 @@ impl AgentProfile for Profile {
     }
     fn workspace_reservation_input_policy(&self) -> Option<WorkspaceReservationInputPolicy> {
         Some(WorkspaceReservationInputPolicy {
-            max_text_bytes: Some(octarium_claude::MAX_PROMPT_BYTES),
+            max_text_bytes: Some(MAX_PROMPT_BYTES),
         })
     }
-    fn tool_profile(&self) -> octarium_agent_protocol::ToolDisplayProfile {
+    fn tool_profile(&self) -> ToolDisplayProfile {
         octarium_claude::tool_profile()
     }
     fn new_subagent_inspection(
         &self,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         limit: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, String> {
-        use octarium_domain::session::subagents::{
-            SubagentInspectionRequest, SubagentInspectionTarget,
-        };
+    ) -> Result<SubagentInspectionRequest, String> {
         match target {
             SubagentInspectionTarget::Observation(target) => {
                 octarium_claude::new_subagent_inspection(target, limit)
@@ -62,10 +63,9 @@ impl AgentProfile for Profile {
     }
     fn new_subagent_steering(
         &self,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String>
-    {
+    ) -> Result<ObservationSteerRequest, String> {
         octarium_claude::new_subagent_steering(target, text)
     }
 }

@@ -2,7 +2,7 @@
 //! A release is a local presentation order edit, never a registry mutation.
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
@@ -14,15 +14,19 @@ use octarium_ui_core::store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
 };
 use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_workspace::controller::{
-    ProjectScope,
-    order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
+use octarium_ui_surface::plugin::{FailureDisposition, LinkPhase, RequestKind};
+use octarium_ui_workspace::{
+    controller::{
+        ProjectScope,
+        order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
+    },
+    hosts::HostConnectionPhase,
 };
 
-use super::model::{Mode, Row, Target};
-use crate::nsh::shell::ShellState as Workspace;
+use super::model::{NavigatorMode, NavigatorTarget, Row};
+use crate::nsh::shell::ShellState;
 
-type RowElementKey = (ServiceId, u64, Target, usize);
+type RowElementKey = (ServiceId, u64, NavigatorTarget, usize);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Group {
@@ -31,11 +35,11 @@ enum Group {
 }
 
 impl Group {
-    fn key(&self, row: &Row) -> Option<Target> {
+    fn key(&self, row: &Row) -> Option<NavigatorTarget> {
         match self {
-            Self::Projects => row_project(row).map(|id| Target::Project(id.clone())),
+            Self::Projects => row_project(row).map(|id| NavigatorTarget::Project(id.clone())),
             Self::Workspaces(project) => match &row.target {
-                Target::Workspace(id, _) if id == project && row.diagnostic.is_none() => {
+                NavigatorTarget::Workspace(id, _) if id == project && row.diagnostic.is_none() => {
                     Some(row.target.clone())
                 }
                 _ => None,
@@ -52,7 +56,7 @@ struct DragScope {
 }
 
 impl DragScope {
-    fn key(&self, row: &Row) -> Option<Target> {
+    fn key(&self, row: &Row) -> Option<NavigatorTarget> {
         (row.service.as_ref() == Some(&self.service) && row.request == self.request)
             .then(|| self.group.key(row))
             .flatten()
@@ -62,17 +66,17 @@ impl DragScope {
 #[derive(Clone, Debug, PartialEq)]
 struct Displacement {
     scope: DragScope,
-    moved: Target,
+    moved: NavigatorTarget,
     from_index: usize,
     target_index: usize,
     moved_stride: f32,
-    indices: Rc<HashMap<Target, usize>>,
+    indices: Rc<HashMap<NavigatorTarget, usize>>,
 }
 
 #[derive(Clone, PartialEq)]
 struct Settle {
     scope: DragScope,
-    moved: Target,
+    moved: NavigatorTarget,
     offset_y: f32,
     animating: bool,
     settle_siblings: bool,
@@ -83,7 +87,7 @@ struct Geometry {
     bottoms: Vec<f32>,
     strides: Vec<f32>,
     midpoints: Vec<f32>,
-    indices: Rc<HashMap<Target, usize>>,
+    indices: Rc<HashMap<NavigatorTarget, usize>>,
     horizontal: Option<(f32, f32)>,
 }
 
@@ -101,7 +105,7 @@ struct DragFlight {
     nonce: u64,
     scope: DragScope,
     order: Order,
-    visible: Vec<Target>,
+    visible: Vec<NavigatorTarget>,
     from_index: usize,
     start_page_y: f32,
     last: Point<Points>,
@@ -157,11 +161,11 @@ struct WorkspaceOrder {
 }
 
 impl WorkspaceOrder {
-    fn begin(state: &Workspace, row: &Row, mode: Mode, rows: &[Row]) -> Option<Self> {
-        if mode != Mode::Projects || state.blocked() || row.diagnostic.is_some() {
+    fn begin(state: &ShellState, row: &Row, mode: NavigatorMode, rows: &[Row]) -> Option<Self> {
+        if mode != NavigatorMode::Projects || state.blocked() || row.diagnostic.is_some() {
             return None;
         }
-        let Target::Workspace(project, moved) = &row.target else {
+        let NavigatorTarget::Workspace(project, moved) = &row.target else {
             return None;
         };
         let service = row.service.clone()?;
@@ -176,7 +180,7 @@ impl WorkspaceOrder {
         let visible = rows
             .iter()
             .filter_map(|r| match &r.target {
-                Target::Workspace(p, k)
+                NavigatorTarget::Workspace(p, k)
                     if p == &project.project
                         && r.service.as_ref() == Some(&service)
                         && r.request == row.request
@@ -219,9 +223,9 @@ impl WorkspaceOrder {
 
     fn apply(
         &self,
-        state: &Workspace,
+        state: &ShellState,
         row: &Row,
-        mode: Mode,
+        mode: NavigatorMode,
         rows: &[Row],
         hit: &WorkspaceKey,
         after: bool,
@@ -242,7 +246,7 @@ impl WorkspaceOrder {
             project: self.project.project.clone(),
         };
         let members = state.link.model.with_untracked(|m| {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             m.all_connected_workspaces()
                 .filter(|r| r.key.backend == scope.backend && seen.insert(r.key.clone()))
                 .map(|r| (r.key.workspace.clone(), r.project_id.clone()))
@@ -287,7 +291,7 @@ fn visible_projects_for_row(row: &Row, rows: &[Row]) -> Option<(ServiceId, Vec<P
     let visible = rows
         .iter()
         .filter_map(|r| match &r.target {
-            Target::Project(project)
+            NavigatorTarget::Project(project)
                 if r.service.as_ref() == Some(&service)
                     && r.request == row.request
                     && r.diagnostic.is_none() =>
@@ -308,7 +312,7 @@ fn row_project(row: &Row) -> Option<&ProjectId> {
         return None;
     }
     match &row.target {
-        Target::Project(project) | Target::Workspace(project, _) => Some(project),
+        NavigatorTarget::Project(project) | NavigatorTarget::Workspace(project, _) => Some(project),
     }
 }
 
@@ -350,7 +354,7 @@ fn new_slot_top(from_index: usize, target_index: usize, tops: &[f32], strides: &
 }
 
 fn compute_geometry(
-    visible: &[Target],
+    visible: &[NavigatorTarget],
     tops: Vec<f32>,
     bottoms: Vec<f32>,
     horizontal: Option<(f32, f32)>,
@@ -399,24 +403,24 @@ fn compute_geometry(
 impl DragFlight {
     fn begin(
         nonce: u64,
-        state: &Workspace,
+        state: &ShellState,
         row: &Row,
-        mode: Mode,
+        mode: NavigatorMode,
         rows: &[Row],
         at: Point<Points>,
     ) -> Option<Self> {
-        if mode != Mode::Projects || state.blocked() || row.diagnostic.is_some() {
+        if mode != NavigatorMode::Projects || state.blocked() || row.diagnostic.is_some() {
             return None;
         }
         let service = row.service.clone()?;
         let (group, order, visible) = match &row.target {
-            Target::Project(_) => Self::project_order(state, row, rows)?,
-            Target::Workspace(project, _) => {
+            NavigatorTarget::Project(_) => Self::project_order(state, row, rows)?,
+            NavigatorTarget::Workspace(project, _) => {
                 let order = WorkspaceOrder::begin(state, row, mode, rows)?;
                 let visible = order
                     .visible
                     .iter()
-                    .map(|key| Target::Workspace(project.clone(), key.clone()))
+                    .map(|key| NavigatorTarget::Workspace(project.clone(), key.clone()))
                     .collect::<Vec<_>>();
                 (
                     Group::Workspaces(project.clone()),
@@ -446,10 +450,10 @@ impl DragFlight {
     }
 
     fn project_order(
-        state: &Workspace,
+        state: &ShellState,
         row: &Row,
         rows: &[Row],
-    ) -> Option<(Group, Order, Vec<Target>)> {
+    ) -> Option<(Group, Order, Vec<NavigatorTarget>)> {
         let (service, visible) = visible_projects_for_row(row, rows)?;
         if visible.len() < 2 {
             return None;
@@ -475,7 +479,7 @@ impl DragFlight {
         }
         let targets = visible
             .iter()
-            .map(|key| Target::Project(key.project.clone()))
+            .map(|key| NavigatorTarget::Project(key.project.clone()))
             .collect();
         Some((
             Group::Projects,
@@ -505,8 +509,8 @@ impl DragFlight {
 
     fn apply_move(
         &self,
-        state: &Workspace,
-        mode: Mode,
+        state: &ShellState,
+        mode: NavigatorMode,
         rows: &[Row],
         target_index: usize,
     ) -> Result<bool, String> {
@@ -540,7 +544,7 @@ impl DragFlight {
 
     fn apply_project_move(
         &self,
-        state: &Workspace,
+        state: &ShellState,
         visible: &[ProjectKey],
         revision: Revision,
         before_index: usize,
@@ -665,8 +669,8 @@ impl Targets {
 
     pub(super) fn reconcile_active_drag(
         &self,
-        state: &Workspace,
-        mode: Mode,
+        state: &ShellState,
+        mode: NavigatorMode,
         rows: &[Row],
         blocked: bool,
     ) {
@@ -718,7 +722,12 @@ impl Targets {
         }
     }
 
-    fn schedule_return_settle(&self, scope: DragScope, moved: Target, settle_siblings: bool) {
+    fn schedule_return_settle(
+        &self,
+        scope: DragScope,
+        moved: NavigatorTarget,
+        settle_siblings: bool,
+    ) {
         self.clear_settle_tasks();
         if reduce_motion() {
             batch(|| {
@@ -752,7 +761,7 @@ impl Targets {
     fn schedule_drop_settle(
         &self,
         scope: DragScope,
-        moved: Target,
+        moved: NavigatorTarget,
         start_offset: f32,
         changed: Signal<u64>,
     ) {
@@ -1033,36 +1042,26 @@ impl Targets {
                 if let Err(error) = result {
                     let phase = cx.state.link.model.with_untracked(|m| {
                         match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                                octarium_ui_surface::plugin::LinkPhase::Connected
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                                octarium_ui_surface::plugin::LinkPhase::Syncing
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Connecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                                octarium_ui_surface::plugin::LinkPhase::Disconnected
-                            }
+                            HostConnectionPhase::Connected => LinkPhase::Connected,
+                            HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                            HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                            HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                            HostConnectionPhase::Disconnected
+                            | HostConnectionPhase::Unsupported => LinkPhase::Disconnected,
                         }
                     });
                     match octarium_ui_surface::plugin::evaluate_error_text(
-                        octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                        RequestKind::BackgroundRead,
                         &error,
                         phase,
                     ) {
-                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                        FailureDisposition::Silent => {}
+                        FailureDisposition::WakeSilently => {
                             if let Some(connection) = &cx.state.link.connection {
                                 connection.probe_offline_daemons();
                             }
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                        FailureDisposition::WakeAndNotify(text) => {
                             if let Some(connection) = &cx.state.link.connection {
                                 connection.probe_offline_daemons();
                             }
@@ -1070,7 +1069,7 @@ impl Targets {
                                 .notifications
                                 .try_publish_at(text, FeedbackLevel::Error);
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                        FailureDisposition::Notify(text) => {
                             cx.state
                                 .notifications
                                 .try_publish_at(text, FeedbackLevel::Error);
@@ -1158,7 +1157,12 @@ impl Targets {
     }
 }
 
-pub(super) fn can_reorder(state: &Workspace, row: &Row, mode: Mode, rows: &[Row]) -> bool {
+pub(super) fn can_reorder(
+    state: &ShellState,
+    row: &Row,
+    mode: NavigatorMode,
+    rows: &[Row],
+) -> bool {
     DragFlight::begin(0, state, row, mode, rows, Point::default()).is_some()
 }
 
@@ -1166,19 +1170,21 @@ pub(super) fn can_reorder(state: &Workspace, row: &Row, mode: Mode, rows: &[Row]
 pub(super) struct TriggerContext {
     pub(super) visible: Memo<bool>,
     pub(super) compact: Memo<bool>,
-    pub(super) state: Workspace,
+    pub(super) state: ShellState,
     pub(super) row: ReadSignal<Row>,
-    pub(super) mode: Signal<Mode>,
+    pub(super) mode: Signal<NavigatorMode>,
     pub(super) rows: Memo<Vec<Row>>,
     pub(super) changed: Signal<u64>,
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
-    fn target(path: &str) -> Target {
-        Target::Project(ProjectId::from_persisted_path(std::path::Path::new(path)).unwrap())
+    fn target(path: &str) -> NavigatorTarget {
+        NavigatorTarget::Project(ProjectId::from_persisted_path(Path::new(path)).unwrap())
     }
 
     #[test]

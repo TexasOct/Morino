@@ -3,28 +3,40 @@
 //! One projector per observed session keeps the presentation and grouping
 //! owners across snapshots; a changed service or opening incarnation gets a
 //! fresh namespace, so its rows never inherit the old source's disclosures.
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use octarium_domain::{
+    ConversationState, TimelineItem,
+    session::{
+        conversation::{HistoryApplyMode, TimelineSource},
+        history::{EntryMeta, HistoryBatch, SessionEntry},
+        provenance::CompletionHandoff,
+    },
+    settings::locale::SupportedLocale,
+};
+
+use crate::{
+    groups::ActivityGroups,
+    input::{StoredRevision, TranscriptRead, TranscriptRevision},
+    locale::SessionLocale,
+    navigation::{PublishedProjection, ViewportAnchor, ViewportSample},
+    presentation::Presentation,
+    rows::{self, TranscriptRow},
+};
 mod history;
 mod viewport;
-use std::{collections::HashMap, sync::Arc};
 
 pub use history::HistoryJoin;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
 pub use viewport::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker};
 
-use crate::{
-    domain::settings::locale::SupportedLocale,
-    groups::ActivityGroups,
-    input::{StoredRevision, TranscriptRead, TranscriptRevision},
-    locale::SessionLocale,
-    navigation::{PublishedProjection, ViewportSample},
-    presentation::Presentation,
-    rows::{self, TranscriptRow},
-};
-
 struct CommittedCache {
-    entries: Vec<octarium_domain::session::history::SessionEntry>,
-    conversation: octarium_domain::ConversationState,
-    committed_ids: std::collections::HashSet<String>,
+    entries: Vec<SessionEntry>,
+    conversation: ConversationState,
+    committed_ids: HashSet<String>,
 }
 
 struct Projector {
@@ -217,7 +229,7 @@ impl Transcripts {
         &mut self,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
-        entries: &[octarium_domain::session::history::SessionEntry],
+        entries: &[SessionEntry],
         pages: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
         self.project_paged_window(service, snapshot, entries, pages, 0)
@@ -232,7 +244,7 @@ impl Transcripts {
         &mut self,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
-        entries: &[octarium_domain::session::history::SessionEntry],
+        entries: &[SessionEntry],
         pages: u64,
         reader: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
@@ -268,7 +280,7 @@ impl Transcripts {
         &mut self,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
-        entries: &[octarium_domain::session::history::SessionEntry],
+        entries: &[SessionEntry],
         revisions: (u64, u64),
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
@@ -282,7 +294,7 @@ impl Transcripts {
         &mut self,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
-        committed: &[octarium_domain::session::history::SessionEntry],
+        committed: &[SessionEntry],
         revisions: (u64, u64),
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
@@ -299,18 +311,18 @@ impl Transcripts {
             .as_ref()
             .is_some_and(|cache| cache.entries.as_slice() == committed);
         if !cache_hit {
-            let mut conversation = octarium_domain::ConversationState::default();
+            let mut conversation = ConversationState::default();
             let _ = conversation.apply_history_batch(
-                octarium_domain::session::history::HistoryBatch {
+                HistoryBatch {
                     entries: committed.to_vec(),
                     leaf_id: committed.last().and_then(|entry| entry.meta.id.clone()),
                     usage: None,
                     hooks: Vec::new(),
                     hook_retention: None,
                 },
-                octarium_domain::session::conversation::HistoryApplyMode::Full,
+                HistoryApplyMode::Full,
             );
-            let committed_ids: std::collections::HashSet<String> = committed
+            let committed_ids: HashSet<String> = committed
                 .iter()
                 .filter_map(|entry| entry.meta.id.clone())
                 .collect();
@@ -397,7 +409,7 @@ impl Transcripts {
         &mut self,
         key: &SessionKey,
         detail: &SessionSnapshot,
-        entry: &octarium_domain::session::history::EntryMeta,
+        entry: &EntryMeta,
         reader: u64,
     ) {
         let Some(projector) = self.projectors.get_mut(key) else {
@@ -410,7 +422,7 @@ impl Transcripts {
     pub fn newest_verified_in(
         &self,
         key: &SessionKey,
-        entries: &[octarium_domain::session::history::SessionEntry],
+        entries: &[SessionEntry],
     ) -> Option<(String, Option<String>)> {
         self.projectors.get(key)?.trail.newest_verified_in(entries)
     }
@@ -454,7 +466,7 @@ impl Transcripts {
         let Some(projector) = self.projectors.get(key) else {
             return Vec::new();
         };
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         visible
             .iter()
             .filter_map(|id| projector.entry_ids.get(id))
@@ -494,7 +506,7 @@ impl Transcripts {
         &self,
         key: &SessionKey,
         capture: &CapturedViewport,
-    ) -> Option<crate::navigation::ViewportAnchor> {
+    ) -> Option<ViewportAnchor> {
         self.projectors.get(key)?.prose.resolve(capture)
     }
 
@@ -574,11 +586,10 @@ fn project_projector_read(
                     .timeline_index
                     .and_then(|index| read.timeline.get(index))
                     .and_then(|item| match item {
-                        octarium_domain::TimelineItem::Message(message)
-                        | octarium_domain::TimelineItem::HistoryMessage(message) => {
+                        TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
                             message.source_entry_id.as_deref()
                         }
-                        octarium_domain::TimelineItem::Compaction(item) => item.producer_id(),
+                        TimelineItem::Compaction(item) => item.producer_id(),
                         _ => None,
                     });
                 if let Some(id) = id {
@@ -659,8 +670,7 @@ enum CommittedItemKey<'a> {
     Unknown(&'a str),
 }
 
-fn committed_item_key(item: &octarium_domain::TimelineItem) -> Option<CommittedItemKey<'_>> {
-    use octarium_domain::{TimelineItem, session::conversation::TimelineSource};
+fn committed_item_key(item: &TimelineItem) -> Option<CommittedItemKey<'_>> {
     match item {
         TimelineItem::HistoryMessage(message) => message
             .source_entry_id
@@ -687,15 +697,11 @@ fn committed_item_key(item: &octarium_domain::TimelineItem) -> Option<CommittedI
 /// timeline, keeping interleaved work boundaries, non-message records,
 /// observation sequences, and stream-handoff indices at their true positions.
 fn merge_committed_timeline(
-    committed: &[octarium_domain::TimelineItem],
-    snapshot: &[octarium_domain::TimelineItem],
+    committed: &[TimelineItem],
+    snapshot: &[TimelineItem],
     snapshot_sequences: &[Option<u64>],
-    snapshot_completed: &[octarium_domain::session::provenance::CompletionHandoff],
-) -> (
-    Vec<octarium_domain::TimelineItem>,
-    Vec<Option<u64>>,
-    Vec<octarium_domain::session::provenance::CompletionHandoff>,
-) {
+    snapshot_completed: &[CompletionHandoff],
+) -> (Vec<TimelineItem>, Vec<Option<u64>>, Vec<CompletionHandoff>) {
     let mut committed_positions = HashMap::new();
     for (index, item) in committed.iter().enumerate() {
         if let Some(key) = committed_item_key(item) {
@@ -743,8 +749,8 @@ fn merge_committed_timeline(
                 }
                 let mut merged_item = committed[c_idx].clone();
                 if let (
-                    octarium_domain::TimelineItem::HistoryMessage(committed_msg),
-                    octarium_domain::TimelineItem::HistoryMessage(snap_msg),
+                    TimelineItem::HistoryMessage(committed_msg),
+                    TimelineItem::HistoryMessage(snap_msg),
                 ) = (&merged_item, snap_item)
                 {
                     let need_obs = committed_msg.observation_sequence.is_none()
@@ -753,8 +759,7 @@ fn merge_committed_timeline(
                         && !snap_msg.block_sequences.is_empty()
                         && committed_msg.blocks.len() == snap_msg.blocks.len();
                     if (need_obs || need_blocks)
-                        && let octarium_domain::TimelineItem::HistoryMessage(committed_mut) =
-                            &mut merged_item
+                        && let TimelineItem::HistoryMessage(committed_mut) = &mut merged_item
                     {
                         if need_obs {
                             committed_mut.observation_sequence = snap_msg.observation_sequence;

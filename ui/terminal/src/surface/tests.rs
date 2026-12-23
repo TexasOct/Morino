@@ -1,28 +1,48 @@
 //! Contract tests for the surface-shaped Terminal plugin.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use nsh_core::{
     ApproxTextEngine, Core, Size,
     element::{Root, reactive::Runtime},
     prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
 };
-use octarium_api::WorkspaceKey;
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_api::{
+    BackendId, ServiceId, WorkspaceKey,
+    terminal_agents::{
+        TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentSnapshot,
+        TerminalAgentTurn, TerminalAgentWork,
+    },
+};
+use octarium_domain::{
+    settings::locale::SupportedLocale,
+    workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
+};
 use octarium_i18n::I18n;
+use octarium_ui_core::runtime::scope::ScopeStamp;
 use octarium_ui_surface::{
     frame::{
         FramePhase, Task, TaskCx, TaskPoll,
         close::{CloseJob, CloseKind, CloseProgress},
     },
     plugin::{
-        FontTokens, GuardKind, HostBridge, HostDependencies, HostSnapshot, MountMode,
-        PaneHeaderDivider, PluginRegistry, ResourceKey, SurfaceSlot,
+        FontTokens, GuardKind, HostBridge, HostCommand, HostDependencies, HostSnapshot, LinkPhase,
+        MountMode, PaneHeaderDivider, PluginRegistry, ResourceKey, SurfaceSlot,
     },
 };
 
-use super::{TERMINAL_KIND, TerminalPlugin};
+use super::{
+    TERMINAL_KIND, TerminalPlugin,
+    worker::{TerminalBackend, TerminalBinding},
+};
 use crate::{
+    binding::SavedTerminal,
     controller::TerminalState,
     view::{TabProjection, TerminalActions, TerminalTabState},
 };
@@ -38,7 +58,7 @@ fn snapshot() -> HostSnapshot {
         single_pane: computed(|| false),
         keyboard_visible: computed(|| false),
         connected: computed(|| true),
-        link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
+        link_phase: computed(|| LinkPhase::Connected),
         visible: computed(|| true),
         focused: computed(|| true),
         window_foreground: computed(|| true),
@@ -57,7 +77,7 @@ fn snapshot() -> HostSnapshot {
         workspace_id: computed(|| {
             Some(
                 serde_json::to_string(&WorkspaceKey {
-                    backend: octarium_api::BackendId::parse("backend").unwrap(),
+                    backend: BackendId::parse("backend").unwrap(),
                     workspace: WorkspaceId::new(),
                 })
                 .unwrap(),
@@ -96,10 +116,10 @@ struct MockBackend {
     running: bool,
 }
 
-impl super::worker::TerminalBackend for MockBackend {
+impl TerminalBackend for MockBackend {
     fn create(
         &self,
-        _agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+        _agent: Option<TerminalAgentKind>,
     ) -> Result<crate::binding::BindingView, String> {
         Err("unused".into())
     }
@@ -108,7 +128,7 @@ impl super::worker::TerminalBackend for MockBackend {
         Ok(())
     }
 
-    fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+    fn saved(&self, _request: u64) -> Option<SavedTerminal> {
         None
     }
 
@@ -117,8 +137,8 @@ impl super::worker::TerminalBackend for MockBackend {
         _binding_request: u64,
         _authority_request: u64,
         _workspace: &WorkspaceKey,
-        _observation_service: &octarium_api::ServiceId,
-        _saved: crate::binding::SavedTerminal,
+        _observation_service: &ServiceId,
+        _saved: SavedTerminal,
     ) -> Result<Option<crate::binding::BindingView>, String> {
         Err("unused".into())
     }
@@ -181,7 +201,7 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
     let decisions = Rc::new(RefCell::new(Vec::new()));
     let prompts = Rc::new(RefCell::new(Vec::new()));
     let progress = Rc::new(RefCell::new(CloseProgress::Pending));
-    let binding = super::worker::TerminalBinding::new(Some(Rc::new(MockBackend {
+    let binding = TerminalBinding::new(Some(Rc::new(MockBackend {
         decisions: decisions.clone(),
         prompts: prompts.clone(),
         progress: progress.clone(),
@@ -224,7 +244,7 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
     pin.publish(TabProjection {
         request: 7,
         workspace: WorkspaceKey {
-            backend: octarium_api::BackendId::parse("backend").unwrap(),
+            backend: BackendId::parse("backend").unwrap(),
             workspace: WorkspaceId::new(),
         },
         actions: TerminalActions {
@@ -242,7 +262,7 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
             close: Rc::new(|| {}),
         },
         state: computed(|| TerminalTabState::Running),
-        agent_kind: Some(octarium_domain::workspace::TerminalAgentKind::Codex),
+        agent_kind: Some(TerminalAgentKind::Codex),
         agent: computed(|| None),
         title: computed(|| "user@host: ~/project".to_owned()),
         program_status: None,
@@ -297,7 +317,6 @@ fn a_close_job_is_polled_once_per_frame_as_a_task() {
 #[test]
 fn terminal_file_links_delegate_through_file_open_service() {
     use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
-    use octarium_ui_surface::plugin::HostCommand;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -344,14 +363,6 @@ fn terminal_file_links_delegate_through_file_open_service() {
 #[test]
 fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollup() {
     use nsh_core::prelude::signal;
-    use octarium_api::{
-        BackendId, ServiceId, WorkspaceKey,
-        terminal_agents::{
-            TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId,
-            TerminalAgentSnapshot, TerminalAgentTurn, TerminalAgentWork,
-        },
-    };
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
     use octarium_ui_kit::style::StatusLight;
 
     use crate::pty::{ProgramState, ProgramStatus};
@@ -371,8 +382,8 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         }
     }
 
-    struct ScopedBackend(std::collections::HashMap<u64, crate::binding::BindingView>);
-    impl super::worker::TerminalBackend for ScopedBackend {
+    struct ScopedBackend(HashMap<u64, crate::binding::BindingView>);
+    impl TerminalBackend for ScopedBackend {
         fn create(
             &self,
             _agent: Option<TerminalAgentKind>,
@@ -382,7 +393,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         fn launch_if_idle(&self, _request: u64) -> Result<(), String> {
             Ok(())
         }
-        fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+        fn saved(&self, _request: u64) -> Option<SavedTerminal> {
             None
         }
         fn restore(
@@ -390,8 +401,8 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
             _binding_request: u64,
             _authority_request: u64,
             _workspace: &WorkspaceKey,
-            _observation_service: &octarium_api::ServiceId,
-            _saved: crate::binding::SavedTerminal,
+            _observation_service: &ServiceId,
+            _saved: SavedTerminal,
         ) -> Result<Option<crate::binding::BindingView>, String> {
             Err("unused".into())
         }
@@ -430,7 +441,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     };
 
     let ctrl_1 = crate::controller::TerminalController::start().unwrap();
-    let mut map = std::collections::HashMap::new();
+    let mut map = HashMap::new();
     map.insert(
         10,
         crate::binding::BindingView {
@@ -441,15 +452,15 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
             scope: crate::controller::TerminalScope::new(
                 ws_a.clone(),
                 std::path::PathBuf::from("/tmp/a"),
-                octarium_domain::workspace::WorkspaceTerminalId::new(),
+                WorkspaceTerminalId::new(),
             ),
-            opener: std::sync::Arc::new(UnusedOpener),
+            opener: Arc::new(UnusedOpener),
             agent_intent: None,
         },
     );
 
     let plugin = TerminalPlugin::new();
-    let binding = super::worker::TerminalBinding::new(Some(Rc::new(ScopedBackend(map))));
+    let binding = TerminalBinding::new(Some(Rc::new(ScopedBackend(map))));
     assert!(plugin.state.set(binding.clone()).is_ok());
 
     let mut registry = PluginRegistry::new();
@@ -474,10 +485,8 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         Some(&ws_a_json),
         None
     ));
-    let saved = octarium_domain::workspace::WorkspaceTerminalId::new();
-    let label =
-        super::encode_saved_terminal(&ws_a, crate::binding::SavedTerminal::Shell(saved.clone()))
-            .unwrap();
+    let saved = WorkspaceTerminalId::new();
+    let label = super::encode_saved_terminal(&ws_a, SavedTerminal::Shell(saved.clone())).unwrap();
     assert!(provider.accepts_persisted(
         &ResourceKey::new(TERMINAL_KIND, "999"),
         Some(&ws_a_json),
@@ -510,7 +519,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     let light_10 = inst_10.tab_status().expect("terminal tab status");
     assert_eq!(light_10.get(), StatusLight::Normal);
 
-    let agent_sig = signal(None::<std::sync::Arc<TerminalAgentSnapshot>>);
+    let agent_sig = signal(None::<Arc<TerminalAgentSnapshot>>);
     let program_sig = signal(None::<ProgramStatus>);
     let mount_10 = binding.mounts.mount(10);
     mount_10.publish(TabProjection {
@@ -553,7 +562,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     working.work = TerminalAgentWork::Working;
     working.coverage = TerminalAgentCoverage::Healthy;
     working.last_turn = TerminalAgentTurn::InProgress;
-    agent_sig.set(Some(std::sync::Arc::new(working)));
+    agent_sig.set(Some(Arc::new(working)));
     assert_eq!(light_10.get(), StatusLight::Running);
     assert_eq!(
         provider.workspace_statuses().get(&ws_a),
@@ -565,7 +574,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     ended.work = TerminalAgentWork::Ready;
     ended.coverage = TerminalAgentCoverage::Healthy;
     ended.last_turn = TerminalAgentTurn::Ended;
-    agent_sig.set(Some(std::sync::Arc::new(ended)));
+    agent_sig.set(Some(Arc::new(ended)));
     assert_eq!(light_10.get(), StatusLight::Done);
 
     focused_sig.set(true);
@@ -638,7 +647,7 @@ impl crate::pty::PtyOpen for NoopOpener {
     fn open_terminal(
         &self,
         _size: crate::runtime::TerminalSize,
-        _terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        _terminal: &WorkspaceTerminalId,
     ) -> Result<Box<dyn crate::pty::Pty>, String> {
         Err("unused".into())
     }
@@ -648,10 +657,10 @@ impl crate::pty::PtyOpen for NoopOpener {
     }
 }
 
-impl super::worker::TerminalBackend for RestoreBackend {
+impl TerminalBackend for RestoreBackend {
     fn create(
         &self,
-        _agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+        _agent: Option<TerminalAgentKind>,
     ) -> Result<crate::binding::BindingView, String> {
         Err("unused".into())
     }
@@ -660,7 +669,7 @@ impl super::worker::TerminalBackend for RestoreBackend {
         Ok(())
     }
 
-    fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+    fn saved(&self, _request: u64) -> Option<SavedTerminal> {
         None
     }
 
@@ -669,8 +678,8 @@ impl super::worker::TerminalBackend for RestoreBackend {
         binding_request: u64,
         authority_request: u64,
         workspace: &WorkspaceKey,
-        _observation_service: &octarium_api::ServiceId,
-        _saved: crate::binding::SavedTerminal,
+        _observation_service: &ServiceId,
+        _saved: SavedTerminal,
     ) -> Result<Option<crate::binding::BindingView>, String> {
         self.calls
             .borrow_mut()
@@ -684,9 +693,9 @@ impl super::worker::TerminalBackend for RestoreBackend {
             scope: crate::controller::TerminalScope::new(
                 workspace.clone(),
                 std::path::PathBuf::from("/tmp/restore"),
-                octarium_domain::workspace::WorkspaceTerminalId::new(),
+                WorkspaceTerminalId::new(),
             ),
-            opener: std::sync::Arc::new(NoopOpener),
+            opener: Arc::new(NoopOpener),
             agent_intent: None,
         }))
     }
@@ -718,7 +727,7 @@ impl super::worker::TerminalBackend for RestoreBackend {
 
 type RestoreCase = (
     WorkspaceKey,
-    octarium_api::ServiceId,
+    ServiceId,
     Rc<RefCell<Vec<(u64, u64, WorkspaceKey)>>>,
 );
 
@@ -728,21 +737,14 @@ thread_local! {
 
 #[component]
 fn RestoreHarness() -> impl IntoElement {
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-
     let (workspace, service, calls) = RESTORE_CASE
         .with(|slot| slot.borrow_mut().take())
         .expect("restore case");
     let label =
-        super::encode_saved_terminal(
-            &workspace,
-            crate::binding::SavedTerminal::Shell(
-                octarium_domain::workspace::WorkspaceTerminalId::new(),
-            ),
-        )
-        .unwrap();
+        super::encode_saved_terminal(&workspace, SavedTerminal::Shell(WorkspaceTerminalId::new()))
+            .unwrap();
     let plugin = TerminalPlugin::new();
-    let binding = super::worker::TerminalBinding::new(Some(Rc::new(RestoreBackend {
+    let binding = TerminalBinding::new(Some(Rc::new(RestoreBackend {
         calls: calls.clone(),
     })));
     binding.scope.set(ScopeStamp {
@@ -767,8 +769,6 @@ fn RestoreHarness() -> impl IntoElement {
 
 #[test]
 fn a_restored_terminal_tab_requests_its_saved_binding_at_the_persisted_request() {
-    use octarium_api::{BackendId, ServiceId};
-
     let backend = BackendId::parse("backend").unwrap();
     let workspace = WorkspaceKey {
         backend: backend.clone(),
@@ -792,14 +792,7 @@ fn a_restored_terminal_tab_requests_its_saved_binding_at_the_persisted_request()
 
 #[test]
 fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
-    use std::collections::{HashMap, VecDeque};
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
-
-    use nsh_core::MountItem;
-    use nsh_core::prelude::*;
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+    use nsh_core::{MountItem, prelude::*};
 
     use crate::{
         binding::BindingView,
@@ -891,7 +884,7 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
     struct LiveBackend {
         binding: BindingView,
     }
-    impl super::worker::TerminalBackend for LiveBackend {
+    impl TerminalBackend for LiveBackend {
         fn create(&self, _: Option<TerminalAgentKind>) -> Result<BindingView, String> {
             Ok(self.binding.clone())
         }
@@ -908,12 +901,12 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
             _: u64,
             _: u64,
             _: &WorkspaceKey,
-            _: &octarium_api::ServiceId,
-            _: crate::binding::SavedTerminal,
+            _: &ServiceId,
+            _: SavedTerminal,
         ) -> Result<Option<BindingView>, String> {
             Ok(None)
         }
-        fn saved(&self, _: u64) -> Option<crate::binding::SavedTerminal> {
+        fn saved(&self, _: u64) -> Option<SavedTerminal> {
             None
         }
         fn binding(&self, request: u64) -> Option<BindingView> {
@@ -943,7 +936,7 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
             .with(|slot| slot.borrow_mut().take())
             .expect("live binding");
         let plugin = TerminalPlugin::new();
-        let binding = super::worker::TerminalBinding::new(Some(Rc::new(LiveBackend {
+        let binding = TerminalBinding::new(Some(Rc::new(LiveBackend {
             binding: binding_view,
         })));
         assert!(plugin.state.set(binding).is_ok());
@@ -1023,11 +1016,6 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
 
 #[test]
 fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
-    use octarium_ui_surface::frame::close::CloseJob;
-    use octarium_ui_surface::plugin::{HostBridge, HostDependencies, PluginRegistry, ResourceKey};
-
     struct UnusedOpener;
     impl crate::pty::PtyOpen for UnusedOpener {
         fn open_terminal(
@@ -1043,7 +1031,7 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
     }
 
     struct LabelBackend(crate::binding::BindingView);
-    impl super::worker::TerminalBackend for LabelBackend {
+    impl TerminalBackend for LabelBackend {
         fn create(
             &self,
             _: Option<TerminalAgentKind>,
@@ -1053,17 +1041,17 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
         fn launch_if_idle(&self, _: u64) -> Result<(), String> {
             Ok(())
         }
-        fn saved(&self, request: u64) -> Option<crate::binding::SavedTerminal> {
+        fn saved(&self, request: u64) -> Option<SavedTerminal> {
             (request == self.0.request)
-                .then(|| crate::binding::SavedTerminal::Shell(self.0.scope.terminal().clone()))
+                .then(|| SavedTerminal::Shell(self.0.scope.terminal().clone()))
         }
         fn restore(
             &self,
             _: u64,
             _: u64,
             _: &WorkspaceKey,
-            _: &octarium_api::ServiceId,
-            _: crate::binding::SavedTerminal,
+            _: &ServiceId,
+            _: SavedTerminal,
         ) -> Result<Option<crate::binding::BindingView>, String> {
             Err("unused".into())
         }
@@ -1084,7 +1072,7 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
         }
     }
 
-    let runtime = nsh_core::element::reactive::Runtime::default();
+    let runtime = Runtime::default();
     let _entered = runtime.enter();
     let backend = BackendId::parse("backend").unwrap();
     let ws_a = WorkspaceKey {
@@ -1107,11 +1095,11 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
             std::path::PathBuf::from("/tmp/binding"),
             terminal_id.clone(),
         ),
-        opener: std::sync::Arc::new(UnusedOpener),
+        opener: Arc::new(UnusedOpener),
         agent_intent: None,
     };
     let plugin = TerminalPlugin::new();
-    let binding = super::worker::TerminalBinding::new(Some(Rc::new(LabelBackend(view))));
+    let binding = TerminalBinding::new(Some(Rc::new(LabelBackend(view))));
     assert!(plugin.state.set(binding).is_ok());
     let mut registry = PluginRegistry::new();
     registry.install(&plugin).unwrap();
@@ -1131,11 +1119,6 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
 #[test]
 fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_list() {
     use std::collections::HashSet;
-
-    use octarium_api::{BackendId, ServiceId};
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
-    use octarium_ui_core::runtime::scope::ScopeStamp;
-    use octarium_ui_surface::plugin::HostCommand;
 
     struct UnusedOpener;
     impl crate::pty::PtyOpen for UnusedOpener {
@@ -1157,7 +1140,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
         retired: RefCell<Vec<u64>>,
     }
 
-    impl super::worker::TerminalBackend for ListBackend {
+    impl TerminalBackend for ListBackend {
         fn create(
             &self,
             _: Option<TerminalAgentKind>,
@@ -1167,7 +1150,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
         fn launch_if_idle(&self, _: u64) -> Result<(), String> {
             Ok(())
         }
-        fn saved(&self, _: u64) -> Option<crate::binding::SavedTerminal> {
+        fn saved(&self, _: u64) -> Option<SavedTerminal> {
             None
         }
         fn restore(
@@ -1176,7 +1159,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
             _: u64,
             _: &WorkspaceKey,
             _: &ServiceId,
-            _: crate::binding::SavedTerminal,
+            _: SavedTerminal,
         ) -> Result<Option<crate::binding::BindingView>, String> {
             Ok(None)
         }
@@ -1213,7 +1196,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
         }
     }
 
-    let runtime = nsh_core::element::reactive::Runtime::default();
+    let runtime = Runtime::default();
     let _entered = runtime.enter();
     let backend_id = BackendId::parse("backend").unwrap();
     let workspace = WorkspaceKey {
@@ -1238,7 +1221,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
             std::path::PathBuf::from("/tmp/term"),
             live_id.clone(),
         ),
-        opener: std::sync::Arc::new(UnusedOpener),
+        opener: Arc::new(UnusedOpener),
         agent_intent: None,
     };
     let list_backend = Rc::new(ListBackend {
@@ -1247,7 +1230,7 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
         retired: RefCell::new(Vec::new()),
     });
     let plugin = TerminalPlugin::new();
-    let binding = super::worker::TerminalBinding::new(Some(list_backend.clone()));
+    let binding = TerminalBinding::new(Some(list_backend.clone()));
     binding.scope.set(ScopeStamp {
         request: 1,
         service: Some(service),
@@ -1261,12 +1244,9 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
 
     let ws_json = serde_json::to_string(&workspace).unwrap();
     let resource = ResourceKey::new(TERMINAL_KIND, live_id.as_str());
-    let label =
-        super::encode_saved_terminal(&workspace, crate::binding::SavedTerminal::Shell(live_id))
-            .unwrap();
+    let label = super::encode_saved_terminal(&workspace, SavedTerminal::Shell(live_id)).unwrap();
     let mismatched_label =
-        super::encode_saved_terminal(&workspace, crate::binding::SavedTerminal::Shell(other_id))
-            .unwrap();
+        super::encode_saved_terminal(&workspace, SavedTerminal::Shell(other_id)).unwrap();
     assert!(provider.accepts_persisted(&resource, Some(&ws_json), Some(&label)));
     assert!(!provider.accepts_persisted(
         &ResourceKey::new(TERMINAL_KIND, WorkspaceTerminalId::new().as_str()),

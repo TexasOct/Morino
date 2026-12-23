@@ -8,12 +8,13 @@ use std::{
 
 use nsh_core::prelude::*;
 use nsh_platform_gpui::{
-    App as NshApp, AppOptions, AppView, Components, NativeComponent, Root,
-    gpui::{self as g, AppContext as _, IntoElement as _},
+    App, AppOptions, AppView, Components, NativeComponent, Root,
+    gpui::{self, AppContext as _, IntoElement as _},
 };
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{NSEvent, NSResponder, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use serde_json::Value;
 
 use super::nsh_probe::{appkit_click_at_window_point, appkit_key};
 
@@ -54,23 +55,27 @@ define_class!(
     }
 );
 
-fn attach(input: &InputView, window: &mut g::Window, cx: &mut g::App) -> g::NativeView {
+fn attach(input: &InputView, window: &mut gpui::Window, cx: &mut gpui::App) -> gpui::NativeView {
     // SAFETY: the live, main-thread NSView is unparented until GPUI attaches it.
-    unsafe { g::NativeView::new(NonNull::from(input).cast(), window, cx) }.unwrap()
+    unsafe { gpui::NativeView::new(NonNull::from(input).cast(), window, cx) }.unwrap()
 }
 
-struct Bare(g::NativeView);
-impl g::Render for Bare {
-    fn render(&mut self, _: &mut g::Window, _: &mut g::Context<Self>) -> impl g::IntoElement {
-        use g::{ParentElement as _, Styled as _};
-        g::div().size_full().child(
-            g::div()
+struct Bare(gpui::NativeView);
+impl gpui::Render for Bare {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        gpui::div().size_full().child(
+            gpui::div()
                 .absolute()
-                .left(g::px(24.))
-                .top(g::px(24.))
-                .w(g::px(280.))
-                .h(g::px(160.))
-                .rounded(g::px(24.))
+                .left(gpui::px(24.))
+                .top(gpui::px(24.))
+                .w(gpui::px(280.))
+                .h(gpui::px(160.))
+                .rounded(gpui::px(24.))
                 .overflow_hidden()
                 .child(self.0.clone()),
         )
@@ -110,28 +115,25 @@ impl Component for NshFixture {
     }
 }
 
-struct Embedded(Retained<InputView>, Option<g::NativeView>);
+struct Embedded(Retained<InputView>, Option<gpui::NativeView>);
 impl NativeComponent for Embedded {
-    fn render(&mut self, window: &mut g::Window, cx: &mut g::App) -> Option<g::AnyElement> {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> Option<gpui::AnyElement> {
         let native = self.1.get_or_insert_with(|| attach(&self.0, window, cx));
         Some(native.clone().into_any_element())
     }
 
-    fn set_prop(
-        &mut self,
-        _: &str,
-        _: Option<&serde_json::Value>,
-        _: &mut g::Window,
-        _: &mut g::App,
-    ) {
-    }
+    fn set_prop(&mut self, _: &str, _: Option<&Value>, _: &mut gpui::Window, _: &mut gpui::App) {}
 }
 
-fn open(input: &Retained<InputView>, embedded: bool, cx: &mut g::App) -> g::AnyWindowHandle {
-    let options = g::WindowOptions {
-        window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(
-            g::point(g::px(40.), g::px(40.)),
-            g::size(g::px(360.), g::px(240.)),
+fn open(input: &Retained<InputView>, embedded: bool, cx: &mut gpui::App) -> gpui::AnyWindowHandle {
+    let options = gpui::WindowOptions {
+        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+            gpui::point(gpui::px(40.), gpui::px(40.)),
+            gpui::size(gpui::px(360.), gpui::px(240.)),
         ))),
         ..Default::default()
     };
@@ -169,7 +171,7 @@ fn open(input: &Retained<InputView>, embedded: bool, cx: &mut g::App) -> g::AnyW
                 window,
                 cx,
             );
-            view.load(NshApp::Rust(Root::new::<NshFixture>(|| ())));
+            view.load(App::Rust(Root::new::<NshFixture>(|| ())));
             view
         })
     });
@@ -228,7 +230,7 @@ fn check(input: &InputView, embedded: bool) -> bool {
 
 pub(super) fn run(embedded: bool) {
     gpui_platform::application().run(move |cx| {
-        cx.set_activation_policy(g::ActivationPolicy::Regular);
+        cx.set_activation_policy(gpui::ActivationPolicy::Regular);
         cx.activate(true);
         let view = InputView::alloc(MainThreadMarker::new().unwrap()).set_ivars(Events::default());
         // SAFETY: initializes the allocated NSView subclass on the main thread.

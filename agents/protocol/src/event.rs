@@ -4,9 +4,21 @@
 //! plus correlated typed results. Decoding stays below this type; malformed
 //! source text is retained only for the existing transcript diagnostic surface.
 
-use octarium_domain::{SessionId, session::event::SessionEvent};
+use std::fmt::{Display, Formatter};
 
-use crate::{Generation, observation::AgentObservation};
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent, history::SessionEntry, permission::PermissionRequest,
+        queue::QueueState,
+    },
+};
+use serde_json::Value;
+
+use crate::{
+    AgentResponse, Generation, Receipt, SessionSelection, observation::AgentObservation,
+    response::CommandInventory,
+};
 
 /// One thing that happened, in product vocabulary.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,30 +28,30 @@ pub enum AgentEvent {
     Session(SessionEvent),
     /// Keep the large correlated result out of every streamed event's inline
     /// storage. The box transfers unchanged through Backend response routing.
-    Response(Box<crate::AgentResponse>),
+    Response(Box<AgentResponse>),
     /// Complete session-discovered selection observation. This is not a command
     /// acknowledgement and cannot resolve a pending or uncertain mutation.
-    SelectionChanged(Box<crate::SessionSelection>),
+    SelectionChanged(Box<SessionSelection>),
     /// Full command replacement with an adapter-local revision. Not settings
     /// authority, a transcript entry, or proof that a command can execute.
-    CommandsChanged(crate::response::CommandInventory),
+    CommandsChanged(CommandInventory),
     /// A source-owned replacement of an already retained visible message.
     /// Exact entry/message identity and parent are unchanged; no cursor advance
     /// or permission to create an entry. Delivered before terminal exit evidence.
-    HistoryEntryUpdated(Box<octarium_domain::session::history::SessionEntry>),
+    HistoryEntryUpdated(Box<SessionEntry>),
     /// A continuation of a message imported by this attachment, observed before
     /// its first accepted history snapshot or input. Only the producer's load
     /// continuation path may emit this; an ordinary edit is never bootstrap
     /// authority. Exact replacement identity/parent constraints still apply.
-    HistoryBootstrapEntryUpdated(Box<octarium_domain::session::history::SessionEntry>),
+    HistoryBootstrapEntryUpdated(Box<SessionEntry>),
     /// An accepted, known-unsent prompt crossed its actual dispatch boundary.
     /// The original adapter receipt identifies one occurrence, not its caption.
     PromptDispatched {
-        receipt: crate::Receipt,
+        receipt: Receipt,
     },
     /// Complete generation-local automatic-dispatch state; no transcript entry.
-    QueueStateChanged(octarium_domain::session::queue::QueueState),
-    PermissionRequested(octarium_domain::session::permission::PermissionRequest),
+    QueueStateChanged(QueueState),
+    PermissionRequested(PermissionRequest),
     /// Exact terminal permission evidence. Expiry is distinct from an explicit
     /// rejection/cancel so clients can give localized timeout feedback.
     PermissionSettled {
@@ -56,7 +68,7 @@ pub enum AgentEvent {
     /// future projection work; never silently reinterpreted.
     Unknown {
         origin: String,
-        raw: serde_json::Value,
+        raw: Value,
     },
     /// The transport degraded without ending the session.
     Diagnostic(AgentDiagnostic),
@@ -151,9 +163,9 @@ pub enum AgentDiagnostic {
     Advisory { code: String, detail: String },
 }
 
-impl std::fmt::Display for AgentDiagnostic {
+impl Display for AgentDiagnostic {
     /// User-visible diagnostic text, never the Rust enum debug shape.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MalformedFrame { detail } => write!(f, "Malformed agent frame: {detail}"),
             Self::TruncatedTail => f.write_str("Agent output ended mid-frame"),

@@ -1,10 +1,6 @@
 use alacritty_terminal::term::TermMode;
-use octarium_api::BackendId;
-use octarium_api::ServiceId;
-use octarium_api::WorkspaceKey;
-use octarium_api::terminal_agents::TerminalAgentRunId;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
 
 use super::{
     input::{Operations, apply, merge_wheel},

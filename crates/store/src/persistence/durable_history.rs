@@ -14,14 +14,15 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use octarium_agent_protocol::NativeSessionRef;
+use octarium_agent_protocol::{HistoryPageLimits, NativeSessionRef};
 use octarium_api::{BackendError, ErrorCode};
 use octarium_domain::{
-    SessionId,
+    HistoryCursor, SessionId,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryRaw},
         reading::{HistoryPageBudgetMode, HistoryPageDirection},
@@ -29,6 +30,8 @@ use octarium_domain::{
 };
 use redb::{ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use serde::{Deserialize, Serialize};
+
+use super::SplitStorePaths;
 
 pub const DURABLE_HISTORY_DIR_NAME: &str = "runtime-history-store";
 pub const DURABLE_HISTORY_SCHEMA_VERSION: u32 = 1;
@@ -185,7 +188,7 @@ impl DurableHistoryStore {
         }
     }
 
-    pub fn for_split_store(paths: &super::SplitStorePaths) -> Self {
+    pub fn for_split_store(paths: &SplitStorePaths) -> Self {
         Self::new(paths.root().join(DURABLE_HISTORY_DIR_NAME))
     }
 
@@ -217,7 +220,7 @@ impl DurableHistoryStore {
         let path = self.entry_path(session_id, locator)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(BackendError::new(ErrorCode::WriteFailed, error.to_string())),
         }
     }
@@ -725,7 +728,7 @@ impl DurableHistoryStore {
         session_id: &SessionId,
         locator: &NativeSessionRef,
         entry_id: &str,
-    ) -> Result<Option<octarium_domain::HistoryCursor>, BackendError> {
+    ) -> Result<Option<HistoryCursor>, BackendError> {
         let path = self.entry_path(session_id, locator)?;
         let Ok(Some(db)) = super::base::kv::open_existing(&path) else {
             return Ok(None);
@@ -742,10 +745,7 @@ impl DurableHistoryStore {
         let Ok(Some(seq)) = id_table.get(entry_id) else {
             return Ok(None);
         };
-        Ok(Some(octarium_domain::HistoryCursor::new(
-            meta.epoch,
-            seq.value(),
-        )))
+        Ok(Some(HistoryCursor::new(meta.epoch, seq.value())))
     }
 
     /// Return the native entry ID immediately preceding `before_seq` in O(log N).
@@ -857,10 +857,8 @@ fn read_page_from_table(
                 let mut extra = Vec::new();
                 let mut extra_source = 0usize;
                 let mut extra_scanned = 0usize;
-                let walkback_limit = MAX_WHOLE_TURN_EXTRA_ENTRIES.min(
-                    octarium_agent_protocol::HistoryPageLimits::MAX_ENTRIES
-                        .saturating_sub(collected.len()),
-                );
+                let walkback_limit = MAX_WHOLE_TURN_EXTRA_ENTRIES
+                    .min(HistoryPageLimits::MAX_ENTRIES.saturating_sub(collected.len()));
                 if walkback_limit > 0
                     && let Ok(range) = entries_table.range(..walkback_seq)
                 {
@@ -1046,9 +1044,10 @@ fn prune_oldest(root: &Path, max_files: usize, keep: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    use super::*;
 
     fn sample_meta(id: &str, parent: Option<&str>, text: &str) -> EntryMeta {
         let mut meta = EntryMeta::new(

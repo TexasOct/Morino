@@ -3,6 +3,15 @@
 //! background worker, never in GPUI render/update. A controller is bound to one
 //! canonical workspace directory and serializes operations with Busy admission
 //! (no unbounded internal queue). It does not register workspaces.
+use octarium_api::{
+    error::{BackendError, ErrorCode},
+    git::{
+        GitBranch, GitChange, GitIdentity, GitInitRequest, GitLineStats, GitMutation,
+        GitMutationReceipt, GitObservation, GitPath, GitProbe, GitRemote, GitRepository,
+        GitRepositoryState, GitSnapshot, GitStatus, GitTool, GitUnusable, GitWorktree,
+    },
+    identity::{ResourceKey, ServiceId, WorkspaceKey, allocate_service_id},
+};
 mod diff;
 mod graph;
 mod mutation;
@@ -16,15 +25,6 @@ use std::{
     time::SystemTime,
 };
 
-use octarium_api::{
-    error::{BackendError, ErrorCode},
-    git::{
-        GitBranch, GitIdentity, GitInitRequest, GitMutation, GitMutationReceipt, GitObservation,
-        GitProbe, GitRemote, GitRepository, GitRepositoryState, GitSnapshot, GitStatus, GitTool,
-        GitUnusable, GitWorktree,
-    },
-    identity::{ResourceKey, ServiceId, WorkspaceKey, allocate_service_id},
-};
 use process::Operation;
 pub use process::{GitCancellation, GitOptions};
 
@@ -492,7 +492,7 @@ fn read_status(op: &Operation<'_>, repository: &GitRepository) -> Result<GitStat
         .map_err(|_| process::invalid("invalid Git scope"))?;
     if !scope.as_os_str().is_empty() {
         status.paths.retain(|entry| {
-            let inside = |path: &octarium_api::git::GitPath| {
+            let inside = |path: &GitPath| {
                 process::native_path(path.as_bytes()).is_ok_and(|path| path.starts_with(scope))
             };
             inside(&entry.path) || entry.original_path.as_ref().is_some_and(inside)
@@ -527,7 +527,7 @@ fn attach_lines(
         let key = entry.path.as_bytes();
         entry.index_lines = index.get(key).copied();
         entry.worktree_lines = worktree.get(key).copied();
-        if entry.worktree == octarium_api::git::GitChange::Untracked {
+        if entry.worktree == GitChange::Untracked {
             entry.worktree_lines = untracked_lines(&repository.worktree_root, key);
         }
     }
@@ -536,7 +536,7 @@ fn attach_lines(
 
 /// Every line of a new text file is an addition. Large or binary files stay
 /// unmeasured.
-fn untracked_lines(root: &Path, name: &[u8]) -> Option<octarium_api::git::GitLineStats> {
+fn untracked_lines(root: &Path, name: &[u8]) -> Option<GitLineStats> {
     const LIMIT: u64 = 1024 * 1024;
     let path = root.join(process::native_path(name).ok()?);
     let meta = std::fs::symlink_metadata(&path).ok()?;
@@ -549,7 +549,7 @@ fn untracked_lines(root: &Path, name: &[u8]) -> Option<octarium_api::git::GitLin
     }
     let newlines = bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
     let tail = u64::from(bytes.last().is_some_and(|byte| *byte != b'\n'));
-    Some(octarium_api::git::GitLineStats {
+    Some(GitLineStats {
         added: newlines + tail,
         removed: 0,
     })

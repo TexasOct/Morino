@@ -6,6 +6,7 @@ use nsh_base::{
     text_view::{Block, CodeBlock, Document},
 };
 use nsh_core::prelude::*;
+use octarium_ui_kit::file_links::FileOpenHost;
 
 use crate::{TextDocument, markdown};
 
@@ -24,7 +25,7 @@ pub fn reading(
     key: impl Into<String>,
     request: impl Fn() -> TextDocument + 'static,
     kind: impl Fn() -> ReadingKind + 'static,
-    host: Option<octarium_ui_kit::file_links::FileOpenHost>,
+    host: Option<FileOpenHost>,
 ) -> AnyElement {
     let key = key.into();
     let request = computed(request);

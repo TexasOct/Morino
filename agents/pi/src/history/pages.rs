@@ -4,17 +4,23 @@
 //! The open reader owns its source and opaque cursors. Any source modification
 //! (including append) requires a new reader/tail; no stale pages are combined.
 use std::{
-    fs::{File, Metadata},
+    collections::HashSet,
+    fmt::{Display, Formatter},
+    fs::{File, Metadata, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
 };
 
 use octarium_agent_protocol::HistoryPageLimits;
-use octarium_domain::session::history::{HistoryPageContinuity, SessionEntry, SessionEntryKind};
+use octarium_domain::{
+    SessionId,
+    session::history::{HistoryPageContinuity, SessionEntry, SessionEntryKind},
+};
 use serde_json::Value;
 
 use super::{SessionHeaderWire, entry::decode_session_entry};
-use crate::domain::SessionId;
 
 mod indexed;
 pub use indexed::{IndexedColdWindow, IndexedOpeningMetadata, SavedHistoryIndex};
@@ -31,7 +37,7 @@ pub struct PageLimits {
 impl Default for PageLimits {
     fn default() -> Self {
         Self {
-            max_entries: octarium_agent_protocol::HistoryPageLimits::MAX_ENTRIES,
+            max_entries: HistoryPageLimits::MAX_ENTRIES,
         }
     }
 }
@@ -54,8 +60,8 @@ pub enum PageError {
     OversizedEntry,
     AnchorNotFound,
 }
-impl std::fmt::Display for PageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for PageError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Io(_) => "Pi history page I/O failed",
             Self::InvalidLimits => "Pi history page limits are invalid",
@@ -88,7 +94,7 @@ impl From<std::io::Error> for PageError {
 /// callers cannot choose arbitrary file offsets or reuse it with another reader.
 #[derive(Clone, Debug)]
 pub struct OlderCursor {
-    owner: std::sync::Arc<()>,
+    owner: Arc<()>,
     before: u64,
 }
 
@@ -108,7 +114,7 @@ pub struct HistoryPage {
 #[derive(PartialEq, Eq)]
 struct Stamp {
     len: u64,
-    modified: Option<std::time::SystemTime>,
+    modified: Option<SystemTime>,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
 }
@@ -130,7 +136,7 @@ pub struct SavedHistoryPages {
     path: PathBuf,
     stamp: Stamp,
     start: u64,
-    owner: std::sync::Arc<()>,
+    owner: Arc<()>,
 }
 impl SavedHistoryPages {
     /// Caller supplies its admitted native path and exact expected workspace;
@@ -158,7 +164,7 @@ impl SavedHistoryPages {
             return Err(PageError::InvalidLimits);
         }
         let path = path.canonicalize()?;
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = OpenOptions::new();
         options.read(true);
         // Reject special files without blocking if a path is replaced with a FIFO
         // between admission and open. This flag has no effect on regular files.
@@ -207,7 +213,7 @@ impl SavedHistoryPages {
             path,
             stamp,
             start: header.len() as u64,
-            owner: std::sync::Arc::new(()),
+            owner: Arc::new(()),
         };
         reader.check_source()?;
         Ok((reader, read_ahead))
@@ -239,7 +245,7 @@ impl SavedHistoryPages {
         anchor: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, PageError> {
-        if before.is_some_and(|cursor| !std::sync::Arc::ptr_eq(&cursor.owner, &self.owner)) {
+        if before.is_some_and(|cursor| !Arc::ptr_eq(&cursor.owner, &self.owner)) {
             return Err(PageError::ForeignCursor);
         }
         self.check_source()?;
@@ -334,11 +340,11 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         &mut self,
         max_entries: usize,
         max_bytes: usize,
-        owner: &std::sync::Arc<()>,
+        owner: &Arc<()>,
     ) -> Result<HistoryPage, PageError> {
         let mut entries = Vec::new();
         let mut certified = Vec::new();
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = HashSet::new();
         let mut bytes = 0usize;
         while self.position > self.start && entries.len() < max_entries {
             let boundary = self.position;
@@ -455,7 +461,7 @@ fn decode_certified_entry(line: &[u8]) -> Result<(SessionEntry, bool), PageError
 }
 
 mod port;
-pub(crate) use port::{open as open_port, open_index as open_index_port};
+pub(crate) use port::{open_index_port, open_port};
 
 #[cfg(test)]
 mod tests;

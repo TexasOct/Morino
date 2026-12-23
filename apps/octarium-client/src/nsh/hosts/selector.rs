@@ -4,19 +4,19 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::mpsc::{Receiver, TryRecvError},
+    time::Duration,
 };
 
+use nsh_base::{MenuEvent, MenuItemElement};
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
     badge::{connection_dot, host_dot},
     button::{ButtonSize, ButtonTone, button},
-    menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
-    row::section_heading,
-};
-use octarium_ui_kit::{
     design::FeedbackLevel,
+    menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
     occlusion::menu,
+    row::section_heading,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
 use octarium_ui_surface::plugin::{
@@ -24,7 +24,7 @@ use octarium_ui_surface::plugin::{
     format_user_error_text, is_major_unrecoverable_failure,
 };
 use octarium_ui_workspace::hosts::{
-    HostConnectionPhase, HostMenuAction as HostAction, host_menu_entries, profile_action,
+    HostConnectionPhase, HostMenuAction, host_menu_entries, profile_action,
 };
 
 use super::{editor::localize, manager::HostManager};
@@ -40,7 +40,7 @@ fn host_menu_row(
     subtitle: impl Into<SharedString>,
     count: usize,
     selected: impl Fn() -> bool + 'static,
-) -> nsh_base::MenuItemElement {
+) -> MenuItemElement {
     let title = title.into();
     let subtitle = subtitle.into();
     let selected = Rc::new(selected);
@@ -118,7 +118,7 @@ pub(in crate::nsh) fn host_menu_pill(
         Vec::<(ProfileId, Receiver<Result<(), String>>)>::new(),
     ));
     if connection.is_some() {
-        set_interval(std::time::Duration::from_millis(100), move || {
+        set_interval(Duration::from_millis(100), move || {
             replies.with(|replies| {
                 replies
                     .borrow_mut()
@@ -244,8 +244,8 @@ pub(in crate::nsh) fn host_menu_pill(
     let host_menu_height = signal(None::<f32>);
     let host_menu = menu()
         .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 open.set(*next && !blocked.get_untracked());
             }
         })
@@ -349,8 +349,12 @@ pub(in crate::nsh) fn host_menu_pill(
                         if let (Some(action), Some(connection)) = (entry.action, connection.clone())
                         {
                             let (icon, label) = match action {
-                                HostAction::Connect => ("link", MessageId::NavigatorHostConnect),
-                                HostAction::Retry => ("refresh-cw", MessageId::NavigatorHostRetry),
+                                HostMenuAction::Connect => {
+                                    ("link", MessageId::NavigatorHostConnect)
+                                }
+                                HostMenuAction::Retry => {
+                                    ("refresh-cw", MessageId::NavigatorHostRetry)
+                                }
                             };
                             let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
                             group = group.child(

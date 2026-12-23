@@ -6,8 +6,13 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
 use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+
+use crate::{editor::EditorView, view::editor::FileTabLabel};
 
 /// Why a candidate file name is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,9 +24,7 @@ pub enum RenameError {
     Unavailable,
 }
 
-use crate::view::editor::FileTabLabel;
-
-pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+pub type FileCopy = ReadSignal<Rc<RefCell<I18n>>>;
 /// One retained file tab. `label` is the active editor's presentation, absent
 /// for files that are not the active document.
 pub struct FileTab<'a> {
@@ -30,7 +33,7 @@ pub struct FileTab<'a> {
     /// The workspace lane is connected: closing asks for a save decision.
     pub connected: bool,
     /// Localized copy, absent when the host only asks for close policy.
-    pub copy: Option<Copy>,
+    pub copy: Option<FileCopy>,
 }
 
 impl FileTab<'_> {
@@ -178,7 +181,7 @@ pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
 
 /// How many retained documents of one editor snapshot have unsaved edits.
 /// Window prompts count this instead of testing documents themselves.
-pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
+pub fn unsaved_documents(view: &EditorView) -> usize {
     view.documents
         .iter()
         .filter(|document| document.dirty)

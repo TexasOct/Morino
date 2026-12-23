@@ -1,18 +1,25 @@
 //! Captured deletion: admission fence, committed release proof, physical drain,
 //! then the original registry compare-and-write. Never replays a mutation.
 use std::{
+    collections::HashSet,
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, WorkspaceKey,
+    BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
+    RequestPoll, WorkspaceKey, commands::ReleasePreparation,
 };
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 use octarium_host::OwnerShutdownPoll;
 use octarium_store::workspaces::CapturedRegistryRemoval;
 use octarium_sync::PoisonExt;
 use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::{WireProjectMetadata, WireWorkspaceDefinition},
     error::{WireBackendError, WireErrorCode},
+    ids::WireBackendId,
     registry::{WireRegistryRemoval, WireRegistryRemovalReceipt, WireRemoveProject},
 };
 
@@ -25,14 +32,11 @@ impl DaemonState {
         &self,
         workspace: &WorkspaceKey,
         command: &Command,
-        admit: impl FnOnce() -> Result<T, octarium_api::BackendError>,
-    ) -> Result<(T, u64), octarium_api::BackendError> {
+        admit: impl FnOnce() -> Result<T, BackendError>,
+    ) -> Result<(T, u64), BackendError> {
         let mut slots = self.workspaces.lock_or_recover();
         let slot = slots.get_mut(workspace).ok_or_else(|| {
-            octarium_api::BackendError::new(
-                octarium_api::ErrorCode::NotOpen,
-                "workspace is no longer retained",
-            )
+            BackendError::new(ErrorCode::NotOpen, "workspace is no longer retained")
         })?;
         if (slot.active_file_creates != 0
             || self
@@ -47,16 +51,13 @@ impl DaemonState {
                     | Command::CommitWorkspaceRelease { .. }
             )
         {
-            return Err(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::Busy,
+            return Err(BackendError::new(
+                ErrorCode::Busy,
                 "workspace mutation has not settled",
             ));
         }
         let revision = slot.release_revision.checked_add(1).ok_or_else(|| {
-            octarium_api::BackendError::new(
-                octarium_api::ErrorCode::QueueFull,
-                "workspace command revision exhausted",
-            )
+            BackendError::new(ErrorCode::QueueFull, "workspace command revision exhausted")
         })?;
         // command() only performs bounded memory admission. Keep that ordering
         // atomic with proof invalidation, but never wait for its receipt here.
@@ -119,8 +120,6 @@ impl DaemonState {
         origin: u64,
         request: WireRemoveProject,
     ) -> Result<(), WireBackendError> {
-        use octarium_domain::workspace::ProjectId;
-
         if !octarium_wire::schema_is_supported(request.schema) {
             return Err(WireBackendError::invalid(
                 "unsupported project removal schema",
@@ -224,19 +223,14 @@ impl DaemonState {
         let ids: Vec<_> = request
             .workspaces
             .iter()
-            .map(|id| {
-                octarium_domain::workspace::WorkspaceId::parse(id)
-                    .map_err(|e| WireBackendError::invalid(e.to_string()))
-            })
+            .map(|id| WorkspaceId::parse(id).map_err(|e| WireBackendError::invalid(e.to_string())))
             .collect::<Result<_, _>>()?;
         let project = request
             .project
             .as_ref()
             .map(|path| {
-                octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
-                    path,
-                ))
-                .map_err(|e| WireBackendError::invalid(e.to_string()))
+                ProjectId::from_persisted_path(Path::new(path))
+                    .map_err(|e| WireBackendError::invalid(e.to_string()))
             })
             .transpose()?;
         if ids.iter().any(|id| !authority.workspaces.contains_key(id))
@@ -253,13 +247,13 @@ impl DaemonState {
             ));
         }
         if ids.len() != request.releases.len()
-            || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
         {
             return Err(WireBackendError::invalid(
                 "removal requires one distinct committed release per workspace",
             ));
         }
-        let proofs: Vec<octarium_api::commands::ReleasePreparation> = request
+        let proofs: Vec<ReleasePreparation> = request
             .releases
             .into_iter()
             .map(TryInto::try_into)
@@ -341,10 +335,7 @@ impl DaemonState {
                     token: proof.token.clone(),
                 }) {
                     Ok(pending) => break pending,
-                    Err(error)
-                        if error.code == octarium_api::ErrorCode::Busy
-                            && Instant::now() < deadline =>
-                    {
+                    Err(error) if error.code == ErrorCode::Busy && Instant::now() < deadline => {
                         thread::sleep(Duration::from_millis(2))
                     }
                     Err(error) => return Err(WireBackendError::from(&error)),
@@ -406,20 +397,17 @@ impl DaemonState {
             self.surface.on_workspace_removed(&removed.id);
         }
         Ok(WireRegistryRemovalReceipt {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId::from_api(&receipt.backend_id),
+            schema: WIRE_SCHEMA_VERSION,
+            backend: WireBackendId::from_api(&receipt.backend_id),
             generation: receipt.generation,
             original_revision: receipt.original_revision,
             revision: receipt.revision,
             removed: receipt
                 .removed
                 .iter()
-                .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
+                .map(WireWorkspaceDefinition::from)
                 .collect(),
-            project: receipt
-                .project
-                .as_ref()
-                .map(octarium_wire::catalog::WireProjectMetadata::from),
+            project: receipt.project.as_ref().map(WireProjectMetadata::from),
         })
     }
 }
@@ -439,7 +427,7 @@ pub(super) fn wait<T: Clone>(
                 return result.map_err(|e| WireBackendError::from(&e));
             }
             Ok(RequestPoll::Pending) => {}
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+            Err(error) if error.code == ErrorCode::Busy => {}
             Err(error) => return Err(WireBackendError::from(&error)),
         }
         if Instant::now() >= deadline {

@@ -1,14 +1,16 @@
 //! Permanently keyed native surfaces sharing the canonical actor's buffers.
-use std::{rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use nsh_base::editor::EditorApi;
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::I18n;
 use octarium_ui_syntax::service::SyntaxService;
 
 use super::{
-    CompositionPin, DocumentView, Editor, EditorAction, EditorIntent, EditorView, Surface,
-    follow_syntax, retained_document_surface,
+    CompositionPin, DocumentView, Editor, EditorAction, EditorIntent, EditorView, FileDock,
+    Presentation, Surface, follow_syntax, retained_document_surface,
 };
 use crate::browser::FilesScope;
 
@@ -138,7 +140,7 @@ pub fn document_hosts(
     editors: RetainedEditors,
     syntax: Option<SyntaxService>,
     composing: Signal<bool>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     window_scope: DocumentScope,
     line_jump: Signal<Option<DocumentLineJump>>,
     wrap: impl Fn(DocumentHost) -> AnyElement + 'static,
@@ -148,7 +150,7 @@ pub fn document_hosts(
     // Parent-owned values, never handles to signals disposed with a child.
     let pins = signal(Vec::<(HostKey, bool, bool)>::new());
     let registry = editors.clone();
-    let last_versions = std::rc::Rc::new(std::cell::RefCell::new(None::<Vec<(Editor, u64)>>));
+    let last_versions = Rc::new(RefCell::new(None::<Vec<(Editor, u64)>>));
     let refresh = move || {
         let Some(editors) = registry() else { return };
         let current_versions: Vec<(Editor, u64)> = editors
@@ -187,7 +189,7 @@ pub fn document_hosts(
             pins.iter()
                 .filter(|(_, marked, pending)| {
                     use octarium_ui_surface::frame::RetainedContent;
-                    !super::FileDock::can_reclaim((*marked, *pending))
+                    !FileDock::can_reclaim((*marked, *pending))
                 })
                 .map(|(key, _, _)| key.clone())
                 .collect::<Vec<_>>()
@@ -297,7 +299,7 @@ pub fn document_hosts(
                 CompositionPin::new(pin),
                 catalog,
                 copy,
-                super::Presentation {
+                Presentation {
                     surface: Surface::Independent(binding, pending),
                     focus: Some((editor_ref, focused)),
                     line_jump: Some(line_jump),
@@ -315,7 +317,7 @@ pub fn document_hosts(
                 activation,
                 restore_focus: Rc::new(move || {
                     if can_restore() == Some(true)
-                        && let Some(api) = editor_ref.api::<nsh_base::editor::EditorApi>()
+                        && let Some(api) = editor_ref.api::<EditorApi>()
                     {
                         api.focus();
                     }
@@ -337,12 +339,16 @@ mod tests {
         time::SystemTime,
     };
 
+    use nsh_base::editor::EditorApi;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root,
         time::Clock,
     };
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_i18n::I18n;
 
     use super::*;
+    use crate::editor::{CloseStatus, EditorAction, EditorIntent};
 
     #[derive(Clone)]
     struct Fixture {
@@ -380,9 +386,7 @@ mod tests {
         let line_jump = signal(None);
         let source_location = fixture.source_location;
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         )
         .read_only();
@@ -422,8 +426,7 @@ mod tests {
                                 nsh_base::button()
                                     .accessibility_label(|| Some("Read source location".into()))
                                     .on_press(move || {
-                                        let api =
-                                            source.api::<nsh_base::editor::EditorApi>().unwrap();
+                                        let api = source.api::<EditorApi>().unwrap();
                                         let visible = api.visible_range();
                                         location.set(Some((
                                             api.selections()[0].head.line,
@@ -608,11 +611,11 @@ mod tests {
             .find(|document| document.file.as_path() == Path::new("second.rs"))
             .unwrap();
         let ticket = editor
-            .activate_observed(crate::editor::EditorIntent {
+            .activate_observed(EditorIntent {
                 scope,
                 file: document.file,
                 incarnation: document.incarnation,
-                action: crate::editor::EditorAction::Activate,
+                action: EditorAction::Activate,
             })
             .unwrap();
         crate::editor::tests::wait(editor, |_| ticket.result().is_some());
@@ -686,11 +689,11 @@ mod tests {
             .unwrap();
         let ticket = fixture
             .editor
-            .activate_observed(crate::editor::EditorIntent {
+            .activate_observed(EditorIntent {
                 scope,
                 file: document.file,
                 incarnation: document.incarnation,
-                action: crate::editor::EditorAction::Activate,
+                action: EditorAction::Activate,
             })
             .unwrap();
         crate::editor::tests::wait(&fixture.editor, |_| ticket.result().is_some());
@@ -803,9 +806,7 @@ mod tests {
             .editor
             .close_retained(file.clone(), original)
             .unwrap();
-        crate::editor::tests::wait(&fixture.editor, |_| {
-            close.status() == crate::editor::CloseStatus::Closed
-        });
+        crate::editor::tests::wait(&fixture.editor, |_| close.status() == CloseStatus::Closed);
         fixture.editor.open(scope.clone(), file.clone()).unwrap();
         crate::editor::tests::wait(&fixture.editor, |view| {
             view.active.as_ref() == Some(&file)

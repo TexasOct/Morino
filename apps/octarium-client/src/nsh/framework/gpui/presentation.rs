@@ -6,6 +6,9 @@ use octarium_ui_kit::{
     native::{ClipScope, Presentation},
     occlusion::{CoverageObserver, FocusObserver, KeyboardRelease, KeyboardYield},
 };
+use octarium_ui_terminal::perf::Counter;
+
+use super::native::FocusGate;
 
 #[derive(Clone, Default)]
 pub(super) struct Clips(pub(super) Vec<Memo<Option<[f32; 5]>>>);
@@ -48,7 +51,7 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
     spawn(async move {
         let mut quiet = 0u32;
         loop {
-            octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::MeasureTick);
+            octarium_ui_terminal::perf::count(Counter::MeasureTick);
             let next = element.measure().await.map(|m| {
                 [
                     m.page.x.0,
@@ -58,9 +61,7 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
                 ]
             });
             if next.is_some() {
-                octarium_ui_terminal::perf::count(
-                    octarium_ui_terminal::perf::Counter::MeasureResolved,
-                );
+                octarium_ui_terminal::perf::count(Counter::MeasureResolved);
             }
             if bounds.get() != next {
                 bounds.set(next);
@@ -75,7 +76,7 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
 }
 
 // Passed from the Rust launcher, never decoded from UI/JS props.
-impl nsh_core::element::Props for super::native::FocusGate {
+impl nsh_core::element::Props for FocusGate {
     fn spec(_: &mut nsh_core::element::TsTypes) -> Vec<nsh_core::element::PropSpec> {
         Vec::new()
     }
@@ -101,7 +102,7 @@ impl nsh_core::element::Props for super::native::FocusGate {
     }
 }
 
-pub(super) fn install(focus_gate: super::native::FocusGate) {
+pub(super) fn install(focus_gate: FocusGate) {
     super::native::install_edit_menu();
     provide_context(FocusObserver(Rc::new(move |blocked| {
         focus_gate.set_blocked(blocked);
@@ -154,7 +155,7 @@ pub(super) fn install(focus_gate: super::native::FocusGate) {
                     .h(px(0.))
                     .prop("gpuiLayout", move || {
                         octarium_ui_terminal::perf::count(
-                            octarium_ui_terminal::perf::Counter::LayoutProp,
+                            Counter::LayoutProp,
                         );
                         let bounds = bounds.get();
                         let holes = bounds

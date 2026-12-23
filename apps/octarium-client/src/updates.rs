@@ -1,4 +1,6 @@
 //! App self-update service powered by `nsh-updater`.
+#[cfg(target_os = "ios")]
+use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::{
     fs::{self, File},
@@ -9,8 +11,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-#[cfg(target_os = "ios")]
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use semver::Version;
@@ -97,7 +97,14 @@ type TransportFetch = dyn Fn(&str, usize) -> Result<Vec<u8>, CheckError> + Send 
 #[cfg(target_os = "macos")]
 type ProgressSink<'a> = &'a (dyn Fn(DownloadProgress) + Sync);
 #[cfg(target_os = "macos")]
-type ArchiveDownload = dyn Fn(&str, &Path, &str, Option<u64>, &AtomicBool, ProgressSink<'_>) -> Result<(), transport::DownloadError>
+type ArchiveDownload = dyn Fn(
+        &str,
+        &Path,
+        &str,
+        Option<u64>,
+        &AtomicBool,
+        ProgressSink<'_>,
+    ) -> Result<(), transport::DownloadError>
     + Send
     + Sync;
 #[cfg(target_os = "macos")]
@@ -116,7 +123,8 @@ struct RuntimeConfig {
     fetch: Box<TransportFetch>,
     download_file: Box<ArchiveDownload>,
     fetch_patch: Box<PatchFetch>,
-    installation: Box<dyn Fn(&str, &[u8]) -> Option<nsh_updater::install::Installation> + Send + Sync>,
+    installation:
+        Box<dyn Fn(&str, &[u8]) -> Option<nsh_updater::install::Installation> + Send + Sync>,
     now: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
 }
 
@@ -338,9 +346,9 @@ impl Updates {
                 downloaded: 0,
                 total: candidate.available.size.filter(|&n| n > 0),
             };
-            self.0
-                .snapshot
-                .send_modify(|s| s.status = Status::Downloading(candidate.clone(), initial_progress));
+            self.0.snapshot.send_modify(|s| {
+                s.status = Status::Downloading(candidate.clone(), initial_progress)
+            });
             drop(admission);
 
             let service = self.clone();
@@ -592,7 +600,8 @@ impl Updates {
                     (runtime.fetch_patch)(&delta.url, &delta.sha256, delta.size, cancel, &report)
             {
                 let tar_path = downloads_dir.join(format!("{}.tar", hex_id(&candidate.id)));
-                if let Ok(()) = apply_delta_to_file(&base_tar, &patch_bytes, &tar_path, &delta.result)
+                if let Ok(()) =
+                    apply_delta_to_file(&base_tar, &patch_bytes, &tar_path, &delta.result)
                 {
                     return Ok(tar_path);
                 }
@@ -674,9 +683,15 @@ fn apply_delta_to_file(
 ) -> Result<(), transport::DownloadError> {
     let parent = dest.parent().ok_or(transport::DownloadError::Failed)?;
     fs::create_dir_all(parent).map_err(|_| transport::DownloadError::Failed)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| transport::DownloadError::Failed)?;
-    nsh_updater::delta::apply(base_tar, std::io::Cursor::new(patch_bytes), &mut temp, expected_result)
-        .map_err(|_| transport::DownloadError::Failed)?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| transport::DownloadError::Failed)?;
+    nsh_updater::delta::apply(
+        base_tar,
+        std::io::Cursor::new(patch_bytes),
+        &mut temp,
+        expected_result,
+    )
+    .map_err(|_| transport::DownloadError::Failed)?;
     temp.as_file()
         .sync_all()
         .map_err(|_| transport::DownloadError::Failed)?;
@@ -699,7 +714,9 @@ fn verify_with_keys(
 ) -> Result<Option<nsh_updater::Available>, CheckError> {
     match cfg.check(manifest, signature, platform) {
         Ok(avail) => Ok(avail),
-        Err(nsh_updater::Error::Manifest(msg)) if msg.contains("publicKey") || msg.contains("signature") => {
+        Err(nsh_updater::Error::Manifest(msg))
+            if msg.contains("publicKey") || msg.contains("signature") =>
+        {
             for key in extra_keys {
                 let mut alt = cfg.clone();
                 alt.public_key = Some(key.clone());
@@ -722,7 +739,9 @@ fn verify_with_keys(
 #[cfg(target_os = "macos")]
 fn map_updater_error(error: &nsh_updater::Error) -> CheckError {
     match error {
-        nsh_updater::Error::Manifest(msg) if msg.contains("publicKey") || msg.contains("signature") => {
+        nsh_updater::Error::Manifest(msg)
+            if msg.contains("publicKey") || msg.contains("signature") =>
+        {
             CheckError::Signature
         }
         nsh_updater::Error::Manifest(_)
@@ -768,7 +787,10 @@ fn release_page_url(archive_url: &str) -> Option<Url> {
         && let Some((tag, _)) = tail.split_once('/')
         && !tag.is_empty()
     {
-        return Url::parse(&format!("https://github.com/{GITHUB_REPO}/releases/tag/{tag}")).ok();
+        return Url::parse(&format!(
+            "https://github.com/{GITHUB_REPO}/releases/tag/{tag}"
+        ))
+        .ok();
     }
     Url::parse(&format!("https://github.com/{GITHUB_REPO}/releases")).ok()
 }
@@ -777,7 +799,12 @@ fn release_page_url(archive_url: &str) -> Option<Url> {
 fn bundled_config_bytes() -> Option<Vec<u8>> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let contents = exe.parent()?.parent()?;
-    fs::read(contents.join("Resources/nsh/assets").join(nsh_updater::CONFIG_ASSET)).ok()
+    fs::read(
+        contents
+            .join("Resources/nsh/assets")
+            .join(nsh_updater::CONFIG_ASSET),
+    )
+    .ok()
 }
 
 #[cfg(target_os = "macos")]

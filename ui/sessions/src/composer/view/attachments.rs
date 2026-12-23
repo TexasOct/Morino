@@ -4,8 +4,9 @@ use std::{cell::RefCell, collections::HashSet, hash::Hash, path::PathBuf};
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_domain::session::DraftMode;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
     design::FeedbackLevel,
     style::{
@@ -147,10 +148,8 @@ pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
                                     &remove,
                                     notify.as_ref(),
                                     copy,
-                                    octarium_i18n::message::UiText::message(
-                                        MessageId::ComposerAttachmentFailed,
-                                    )
-                                    .with_arg("reason", UiValue::Text(error)),
+                                    UiText::message(MessageId::ComposerAttachmentFailed)
+                                        .with_arg("reason", UiValue::Text(error)),
                                 );
                             }
                         },
@@ -221,9 +220,9 @@ fn attachment_tile(
         .w(px(COMPOSER_ATTACHMENT_TILE))
         .h(px(COMPOSER_ATTACHMENT_TILE))
         .test_id("composer-attachment-tile")
-        .tooltip(octarium_ui_kit::menu::tooltip(move || metadata.get()))
+        .tooltip(ui_kit::menu::tooltip(move || metadata.get()))
         .child(
-            octarium_ui_kit::button::tile_button(COMPOSER_ATTACHMENT_TILE)
+            ui_kit::button::tile_button(COMPOSER_ATTACHMENT_TILE)
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
@@ -252,7 +251,7 @@ fn attachment_tile(
                             .justify_center()
                             .child(match attachment.content {
                                 AttachmentContent::Loading => {
-                                    octarium_ui_kit::surface::spinner(dimension::CONTROL_HEIGHT)
+                                    ui_kit::surface::spinner(dimension::CONTROL_HEIGHT)
                                         .into_element()
                                 }
                                 AttachmentContent::Failed(_) => style::icon("triangle-alert")
@@ -359,7 +358,7 @@ fn preview(
             .into_element(),
     };
     let cancel = close.clone();
-    octarium_ui_kit::occlusion::modal();
+    ui_kit::occlusion::modal();
     nsh_base::dialog()
         .close_on_escape(true)
         .label(attachment.name.clone())
@@ -370,14 +369,14 @@ fn preview(
         })
         .child(
             view()
-                .element_ref(&octarium_ui_kit::occlusion::region(|| true))
+                .element_ref(&ui_kit::occlusion::region(|| true))
                 .flex_col()
                 .min_w(px(0.0))
                 .flex_1()
                 .gap(px(space::SM))
                 .child(text(attachment.name).modern_type(typography::BODY))
                 .child(
-                    octarium_ui_kit::button::labeled_button(
+                    ui_kit::button::labeled_button(
                         ButtonTone::Secondary,
                         ButtonSize::Default,
                         "close",
@@ -388,7 +387,7 @@ fn preview(
                     })),
                 )
                 .child(
-                    octarium_ui_kit::style::quiet_scroll()
+                    ui_kit::style::quiet_scroll()
                         .flex_1()
                         .min_h(px(0.0))
                         .child(content),
@@ -402,7 +401,7 @@ pub(super) fn add_button(
     label: MessageId,
     unavailable: Memo<bool>,
 ) -> ButtonElement {
-    octarium_ui_kit::button::with_availability(crate::style::composer_attach_action(), unavailable)
+    ui_kit::button::with_availability(crate::style::composer_attach_action(), unavailable)
         .accessibility_label(move || Some(tr(copy, label, &[]).into()))
 }
 
@@ -456,10 +455,8 @@ pub(super) fn add(state: Composer, copy: Translations) -> impl IntoElement {
                         &state,
                         notify.as_ref(),
                         copy,
-                        octarium_i18n::message::UiText::message(
-                            MessageId::ComposerAttachmentFailed,
-                        )
-                        .with_arg("reason", UiValue::Text(error)),
+                        UiText::message(MessageId::ComposerAttachmentFailed)
+                            .with_arg("reason", UiValue::Text(error)),
                     );
                 }
                 busy.try_set(false);
@@ -471,7 +468,7 @@ fn feedback(
     state: &Composer,
     notify: Option<&ComposerFeedback>,
     copy: Translations,
-    error: octarium_i18n::message::UiText,
+    error: UiText,
 ) {
     if let Some(notify) = notify {
         (notify.0)(error, FeedbackLevel::Error);
@@ -498,7 +495,7 @@ pub(super) fn pasted(
                 .map_err(attachment_error)
         })
     } else {
-        Err(octarium_i18n::message::UiText::message(
+        Err(UiText::message(
             MessageId::ComposerAttachmentSourceUnavailable,
         ))
     };
@@ -508,11 +505,7 @@ pub(super) fn pasted(
 }
 
 /// Interpret a native clipboard snapshot after its owner has verified the editor proposal.
-pub fn attachment_paste_sources(
-    paste: AttachmentPaste,
-) -> Result<Vec<AttachmentSource>, octarium_i18n::message::UiText> {
-    use octarium_i18n::message::UiText;
-
+pub fn attachment_paste_sources(paste: AttachmentPaste) -> Result<Vec<AttachmentSource>, UiText> {
     use crate::composer::protocol::PasteFailure;
 
     if let Some(failure) = paste.failure {
@@ -538,9 +531,8 @@ pub fn attachment_paste_sources(
         .ok_or_else(|| UiText::message(MessageId::ComposerAttachmentClipboardEmpty))
 }
 
-fn attachment_error(reason: String) -> octarium_i18n::message::UiText {
-    octarium_i18n::message::UiText::message(MessageId::ComposerAttachmentFailed)
-        .with_arg("reason", UiValue::Text(reason))
+fn attachment_error(reason: String) -> UiText {
+    UiText::message(MessageId::ComposerAttachmentFailed).with_arg("reason", UiValue::Text(reason))
 }
 
 // Only local absolute file URLs returned by the native clipboard are accepted.

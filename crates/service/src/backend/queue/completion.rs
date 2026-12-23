@@ -2,15 +2,22 @@
 use std::{
     collections::HashMap,
     ops::Deref,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendError, Cancellation, CommandResult,
+    BackendError, Cancellation, CommandResult, PermissionDecisionOwner, QueueRecoveryOwner,
+    SessionCloseOwner,
     identity::RequestId,
     requests::{Completion, RequestPhase},
 };
+use octarium_logging::{LogScope, OperationOrigin};
+
+use crate::OUTCOME_CAPACITY;
 
 type Timings = Mutex<HashMap<RequestId, Instant>>;
 struct Timing {
@@ -18,9 +25,9 @@ struct Timing {
     started: Option<Instant>,
     entries: Weak<Timings>,
     duration: Mutex<Option<Duration>>,
-    no_effect: std::sync::atomic::AtomicBool,
-    execution_started: std::sync::atomic::AtomicBool,
-    observed: std::sync::atomic::AtomicBool,
+    no_effect: AtomicBool,
+    execution_started: AtomicBool,
+    observed: AtomicBool,
 }
 impl Timing {
     fn finish(&self) {
@@ -49,10 +56,10 @@ pub(crate) struct CommandCompletion {
     quiet: bool,
     operation: &'static str,
     restore: bool,
-    close_owner: Option<octarium_api::SessionCloseOwner>,
+    close_owner: Option<SessionCloseOwner>,
     permission_epoch: Option<u64>,
-    permission_owner: Option<octarium_api::PermissionDecisionOwner>,
-    recovery_owner: Option<octarium_api::QueueRecoveryOwner>,
+    permission_owner: Option<PermissionDecisionOwner>,
+    recovery_owner: Option<QueueRecoveryOwner>,
 }
 impl CommandCompletion {
     pub(in crate::backend) fn new(
@@ -62,7 +69,7 @@ impl CommandCompletion {
     ) -> Self {
         let started = Instant::now();
         let admitted = if let Ok(mut map) = entries.try_lock() {
-            if map.len() < crate::OUTCOME_CAPACITY {
+            if map.len() < OUTCOME_CAPACITY {
                 map.insert(inner.id().clone(), started);
                 true
             } else {
@@ -78,54 +85,42 @@ impl CommandCompletion {
             permission_epoch: None,
             permission_owner: None,
             recovery_owner: None,
-            restore: octarium_logging::LogScope::capture()
-                .is_some_and(|scope| scope.origin() == octarium_logging::OperationOrigin::Restore),
+            restore: LogScope::capture()
+                .is_some_and(|scope| scope.origin() == OperationOrigin::Restore),
             timing: Arc::new(Timing {
                 id: inner.id().clone(),
                 started: admitted.then_some(started),
                 entries: Arc::downgrade(entries),
                 duration: Mutex::new(None),
-                no_effect: std::sync::atomic::AtomicBool::new(false),
-                execution_started: std::sync::atomic::AtomicBool::new(false),
-                observed: std::sync::atomic::AtomicBool::new(false),
+                no_effect: AtomicBool::new(false),
+                execution_started: AtomicBool::new(false),
+                observed: AtomicBool::new(false),
             }),
             inner,
         }
     }
     pub(in crate::backend) fn mark_no_effect(&self) {
-        self.timing
-            .no_effect
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.timing.no_effect.store(true, Ordering::Release);
         self.inner.mark_no_effect();
     }
     pub(in crate::backend) fn execution_started(&self) -> bool {
-        self.timing
-            .execution_started
-            .load(std::sync::atomic::Ordering::Acquire)
+        self.timing.execution_started.load(Ordering::Acquire)
     }
     pub(in crate::backend) fn effect_is_none(&self) -> bool {
-        self.timing
-            .no_effect
-            .load(std::sync::atomic::Ordering::Acquire)
+        self.timing.no_effect.load(Ordering::Acquire)
     }
     pub(in crate::backend) fn observe_once(&self) -> bool {
-        !self
-            .timing
-            .observed
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        !self.timing.observed.swap(true, Ordering::AcqRel)
     }
     pub(in crate::backend) fn with_operation(mut self, operation: &'static str) -> Self {
         self.operation = operation;
         self
     }
-    pub(in crate::backend) fn with_close_owner(
-        mut self,
-        owner: Option<octarium_api::SessionCloseOwner>,
-    ) -> Self {
+    pub(in crate::backend) fn with_close_owner(mut self, owner: Option<SessionCloseOwner>) -> Self {
         self.close_owner = owner;
         self
     }
-    pub(in crate::backend) fn close_owner(&self) -> Option<&octarium_api::SessionCloseOwner> {
+    pub(in crate::backend) fn close_owner(&self) -> Option<&SessionCloseOwner> {
         self.close_owner.as_ref()
     }
     pub(in crate::backend) fn with_permission_epoch(mut self, epoch: Option<u64>) -> Self {
@@ -137,24 +132,22 @@ impl CommandCompletion {
     }
     pub(in crate::backend) fn with_permission_owner(
         mut self,
-        owner: Option<octarium_api::PermissionDecisionOwner>,
+        owner: Option<PermissionDecisionOwner>,
     ) -> Self {
         self.permission_owner = owner;
         self
     }
-    pub(in crate::backend) fn permission_owner(
-        &self,
-    ) -> Option<&octarium_api::PermissionDecisionOwner> {
+    pub(in crate::backend) fn permission_owner(&self) -> Option<&PermissionDecisionOwner> {
         self.permission_owner.as_ref()
     }
     pub(in crate::backend) fn with_recovery_owner(
         mut self,
-        owner: Option<octarium_api::QueueRecoveryOwner>,
+        owner: Option<QueueRecoveryOwner>,
     ) -> Self {
         self.recovery_owner = owner;
         self
     }
-    pub(in crate::backend) fn recovery_owner(&self) -> Option<&octarium_api::QueueRecoveryOwner> {
+    pub(in crate::backend) fn recovery_owner(&self) -> Option<&QueueRecoveryOwner> {
         self.recovery_owner.as_ref()
     }
     pub(in crate::backend) fn is_restore(&self) -> bool {
@@ -225,9 +218,7 @@ impl CommandCompletion {
             self.inner.begin_execution()
         };
         if matches!(result, Ok(true)) {
-            self.timing
-                .execution_started
-                .store(true, std::sync::atomic::Ordering::Release);
+            self.timing.execution_started.store(true, Ordering::Release);
         }
         if matches!(result, Ok(false))
             && matches!(self.inner.handle().try_poll(),Ok(octarium_api::RequestPoll::Ready(Err(error)))if error.code==octarium_api::ErrorCode::Cancelled)
@@ -249,17 +240,22 @@ impl Deref for CommandCompletion {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
+    use octarium_api::{
+        identity::{BackendId, ServiceId},
+        requests::RequestQueue,
+    };
+
     use super::*;
     #[test]
     fn last_owner_drop_clears_abandoned_timing_without_evicting_other_live_requests() {
-        let service = octarium_api::identity::ServiceId {
-            backend: octarium_api::identity::BackendId::parse("timing-test").unwrap(),
+        let service = ServiceId {
+            backend: BackendId::parse("timing-test").unwrap(),
             epoch: 1,
         };
-        let (queue, _receiver) = octarium_api::requests::RequestQueue::<(), CommandResult>::bounded(
-            service,
-            std::num::NonZeroUsize::new(2).unwrap(),
-        );
+        let (queue, _receiver) =
+            RequestQueue::<(), CommandResult>::bounded(service, NonZeroUsize::new(2).unwrap());
         let (_, first) = queue.admit(()).unwrap();
         let (_, second) = queue.admit(()).unwrap();
         let entries = Arc::new(Mutex::new(HashMap::new()));

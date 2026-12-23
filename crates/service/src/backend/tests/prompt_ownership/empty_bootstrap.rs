@@ -1,4 +1,6 @@
 //! A correlated empty read of already-empty history is not a source change.
+use octarium_agent_protocol::{AgentObservation, HistoryAnchor, SessionIntent};
+
 use super::*;
 
 mod clearing;
@@ -24,7 +26,7 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     // A retained startup diagnostic is not authoritative history. This order
     // used to invalidate the slot when the following empty read was projected.
     let diagnostic = || RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr("startup around empty history".into()),
@@ -36,17 +38,17 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
         .worker
         .send_history_read(
             &key.session,
-            octarium_agent_protocol::SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
             },
         )
         .unwrap()
         .expect("accepted history read");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({
             "type":"response", "id":request, "success":true,
             "data":{"entries":[],"leafId":null}
         }))),
@@ -72,7 +74,7 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     assert_eq!(h.command_count("prompt"), before + 1);
     if diagnostic_before_history.is_some() {
         assert!(h.worker.state.sessions.sessions[&key.session].conversation().timeline.iter().any(
-            |item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == "startup around empty history")
+            |item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == "startup around empty history")
         ));
     }
     h.worker.inner.pump();

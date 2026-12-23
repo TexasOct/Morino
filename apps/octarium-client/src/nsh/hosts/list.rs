@@ -2,9 +2,12 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::button::with_availability;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
-use octarium_ui_kit::{badge::connection_dot, surface::item_card};
+use octarium_ui_kit::{
+    badge::connection_dot,
+    button::with_availability,
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
+    surface::item_card,
+};
 use octarium_ui_surface::frame::dialog::{self, Action};
 
 use super::{
@@ -13,7 +16,7 @@ use super::{
     manager::{HostManager, Page},
 };
 use crate::{
-    daemon::ProfileCatalog,
+    daemon::{ProfileCatalog, ProfileEndpoint},
     nsh::{app::Locale, shell::ShellState},
 };
 
@@ -243,12 +246,12 @@ pub(super) fn profile_list(
                         let display_profile = record.id.clone();
                         let subtitle_profile = record.id.clone();
                         let endpoint_hint = match &record.configuration.endpoint {
-                            crate::daemon::ProfileEndpoint::PairedTls { host, port, .. }
-                            | crate::daemon::ProfileEndpoint::Remote { host, port, .. } => {
+                            ProfileEndpoint::PairedTls { host, port, .. }
+                            | ProfileEndpoint::Remote { host, port, .. } => {
                                 Some(format!("{host}:{port}"))
                             }
-                            crate::daemon::ProfileEndpoint::Url { url } => Some(url.clone()),
-                            crate::daemon::ProfileEndpoint::Unix { .. } => None,
+                            ProfileEndpoint::Url { url } => Some(url.clone()),
+                            ProfileEndpoint::Unix { .. } => None,
                         };
                         let online = computed(move || {
                             model.with(|m| {

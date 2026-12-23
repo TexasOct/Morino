@@ -1,12 +1,23 @@
 //! Wire command variants, results, and API conversions.
 
-use std::sync::Arc;
+use std::{
+    num::NonZeroU64,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use octarium_api as api;
+use octarium_api::{
+    Command, CommandResult, commands::ReleasePreparation, identity::ExtensionRequestVersion,
+};
 use octarium_domain::workspace::ProjectId;
+use serde::{Deserialize, Serialize};
 
 use super::{WireProjectMetadata, WireSessionCommand, WireWorkspaceDefinition};
 use crate::{
+    conversation::{
+        WirePromptImage,
+        subagents::{WireObservationInspectRequest, WireObservationSteerRequest},
+    },
     error::WireBackendError,
     files::{WireFileFingerprint, WireLineEnding, WireSaveTarget},
     ids::{
@@ -16,13 +27,14 @@ use crate::{
     lifecycle::WireRuntimeLease,
     session::{
         WireDeliveryReceipt, WireExtensionAnswer, WireMessageKey, WirePermissionDecision,
-        WirePromptMode, WireQueueItemAction, WireQueueItemId, WireQueueRecoveryKey,
-        WireReleasePreparation,
+        WirePromptMode, WireQueueControlReceipt, WireQueueItemAction, WireQueueItemId,
+        WireQueueItemReceipt, WireQueuePayload, WireQueueRecoveryKey, WireReleasePreparation,
+        WireSessionInitialState, WireSessionOpenSource, WireSettingsIntent,
     },
-    workspace::naming::WireWorkspaceNaming,
+    workspace::naming::{WireWorkspaceNameProvenance, WireWorkspaceNaming},
 };
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireCommand {
     OpenSession {
@@ -108,18 +120,18 @@ pub enum WireCommand {
     },
     OpenSessionAt {
         session: WireSessionKey,
-        source: crate::session::WireSessionOpenSource,
+        source: WireSessionOpenSource,
         workspace_root: WirePath,
     },
     OpenSessionInitialized {
         session: WireSessionKey,
-        source: crate::session::WireSessionOpenSource,
+        source: WireSessionOpenSource,
         workspace_root: WirePath,
-        initial: crate::session::WireSessionInitialState,
+        initial: WireSessionInitialState,
     },
     CreateSessionInitialized {
         workspace: WireWorkspaceKey,
-        initial: crate::session::WireSessionInitialState,
+        initial: WireSessionInitialState,
     },
     CreateSessionWithProjectAgent {
         workspace: WireWorkspaceKey,
@@ -139,12 +151,12 @@ pub enum WireCommand {
     PromptWithImages {
         session: WireSessionKey,
         text: String,
-        images: Vec<crate::conversation::WirePromptImage>,
+        images: Vec<WirePromptImage>,
         mode: WirePromptMode,
     },
     Settings {
         session: WireSessionKey,
-        intent: crate::session::WireSettingsIntent,
+        intent: WireSettingsIntent,
     },
     CompactSession {
         lease: WireRuntimeLease,
@@ -169,14 +181,14 @@ pub enum WireCommand {
     },
     InspectSubagentObservation {
         lease: WireRuntimeLease,
-        request: crate::conversation::subagents::WireObservationInspectRequest,
+        request: WireObservationInspectRequest,
     },
     RefreshSubagentObservation {
         lease: WireRuntimeLease,
     },
     SteerSubagentObservation {
         lease: WireRuntimeLease,
-        request: crate::conversation::subagents::WireObservationSteerRequest,
+        request: WireObservationSteerRequest,
     },
     CancelSubagentInspection {
         lease: WireRuntimeLease,
@@ -289,15 +301,15 @@ impl WireCommand {
     }
 }
 
-impl TryFrom<WireCommand> for api::Command {
+impl TryFrom<WireCommand> for Command {
     type Error = WireBackendError;
 
     fn try_from(value: WireCommand) -> Result<Self, Self::Error> {
         Ok(match value {
-            WireCommand::OpenSession { session } => api::Command::OpenSession {
+            WireCommand::OpenSession { session } => Command::OpenSession {
                 session: session.to_api()?,
             },
-            WireCommand::CreateSession { workspace } => api::Command::CreateSession {
+            WireCommand::CreateSession { workspace } => Command::CreateSession {
                 workspace: workspace.to_api()?,
             },
             WireCommand::RenameSession {
@@ -305,28 +317,28 @@ impl TryFrom<WireCommand> for api::Command {
                 name,
                 expected_service,
                 expected_opening_incarnation,
-            } => api::Command::RenameSession {
+            } => Command::RenameSession {
                 session: session.to_api()?,
                 name,
                 expected_service: expected_service.to_api()?,
                 expected_opening_incarnation,
             },
-            WireCommand::SetSessionTitle { session, name } => api::Command::SetSessionTitle {
+            WireCommand::SetSessionTitle { session, name } => Command::SetSessionTitle {
                 session: session.to_api()?,
                 name,
             },
-            WireCommand::MarkRead { service, through } => api::Command::MarkRead {
+            WireCommand::MarkRead { service, through } => Command::MarkRead {
                 service: service.to_api()?,
                 through: through.to_api()?,
             },
             WireCommand::ArchiveSession {
                 session,
                 archived_at,
-            } => api::Command::ArchiveSession {
+            } => Command::ArchiveSession {
                 session: session.to_api()?,
                 archived_at,
             },
-            WireCommand::RestoreSession { session } => api::Command::RestoreSession {
+            WireCommand::RestoreSession { session } => Command::RestoreSession {
                 session: session.to_api()?,
             },
             WireCommand::SaveFile {
@@ -335,7 +347,7 @@ impl TryFrom<WireCommand> for api::Command {
                 text,
                 line_ending,
                 target,
-            } => api::Command::SaveFile {
+            } => Command::SaveFile {
                 file: file.to_api()?,
                 generation,
                 text: Arc::new(text),
@@ -346,7 +358,7 @@ impl TryFrom<WireCommand> for api::Command {
                 root,
                 display_name,
                 description,
-            } => api::Command::RegisterProject {
+            } => Command::RegisterProject {
                 root: root.to_path_buf(),
                 display_name,
                 description,
@@ -355,7 +367,7 @@ impl TryFrom<WireCommand> for api::Command {
                 if ProjectId::from_persisted_path(project.id.as_path()).is_err() {
                     return Err(WireBackendError::invalid("project root is not canonical"));
                 }
-                api::Command::UpdateProject {
+                Command::UpdateProject {
                     project: project.to_api()?,
                 }
             }
@@ -365,44 +377,44 @@ impl TryFrom<WireCommand> for api::Command {
                 expected_generation,
                 expected_revision,
                 name,
-            } => api::Command::RenameProject {
+            } => Command::RenameProject {
                 backend: backend.to_api()?,
                 project: super::project_id(&project)?,
                 expected_generation,
                 expected_revision,
                 name,
             },
-            WireCommand::SetProjectAgent { project, agent } => api::Command::SetProjectAgent {
+            WireCommand::SetProjectAgent { project, agent } => Command::SetProjectAgent {
                 project: super::project_id(&project)?,
                 agent,
             },
-            WireCommand::RemoveProject { project } => api::Command::RemoveProject {
+            WireCommand::RemoveProject { project } => Command::RemoveProject {
                 project: super::project_id(&project)?,
             },
-            WireCommand::RegisterWorkspace { definition } => api::Command::RegisterWorkspace {
+            WireCommand::RegisterWorkspace { definition } => Command::RegisterWorkspace {
                 definition: definition.to_api()?,
             },
-            WireCommand::UpdateWorkspace { definition } => api::Command::UpdateWorkspace {
+            WireCommand::UpdateWorkspace { definition } => Command::UpdateWorkspace {
                 definition: definition.to_api()?,
             },
             WireCommand::RenameWorkspace {
                 workspace,
                 expected_revision,
                 name,
-            } => api::Command::RenameWorkspace {
+            } => Command::RenameWorkspace {
                 workspace: workspace.to_api()?,
                 expected_revision,
                 name,
             },
-            WireCommand::RemoveWorkspace { workspace } => api::Command::RemoveWorkspace {
+            WireCommand::RemoveWorkspace { workspace } => Command::RemoveWorkspace {
                 workspace: workspace.to_api()?,
             },
-            WireCommand::FlushPersistence => api::Command::FlushPersistence,
-            WireCommand::ClaimQueueRecovery { key } => api::Command::ClaimQueueRecovery {
+            WireCommand::FlushPersistence => Command::FlushPersistence,
+            WireCommand::ClaimQueueRecovery { key } => Command::ClaimQueueRecovery {
                 key: key.try_into()?,
             },
             WireCommand::AcknowledgeQueueRecovery { key, claim } => {
-                api::Command::AcknowledgeQueueRecovery {
+                Command::AcknowledgeQueueRecovery {
                     key: key.try_into()?,
                     claim: claim.to_api()?,
                 }
@@ -411,7 +423,7 @@ impl TryFrom<WireCommand> for api::Command {
                 session,
                 source,
                 workspace_root,
-            } => api::Command::OpenSessionAt {
+            } => Command::OpenSessionAt {
                 session: session.to_api()?,
                 source: source.try_into()?,
                 workspace_root: workspace_root.as_path().to_path_buf(),
@@ -421,37 +433,35 @@ impl TryFrom<WireCommand> for api::Command {
                 source,
                 workspace_root,
                 initial,
-            } => api::Command::OpenSessionInitialized {
+            } => Command::OpenSessionInitialized {
                 session: session.to_api()?,
                 source: source.try_into()?,
                 workspace_root: workspace_root.as_path().to_path_buf(),
                 initial: initial.into(),
             },
             WireCommand::CreateSessionInitialized { workspace, initial } => {
-                api::Command::CreateSessionInitialized {
+                Command::CreateSessionInitialized {
                     workspace: workspace.to_api()?,
                     initial: initial.into(),
                 }
             }
             WireCommand::CreateSessionWithProjectAgent { workspace, agent } => {
-                api::Command::CreateSessionWithProjectAgent {
+                Command::CreateSessionWithProjectAgent {
                     workspace: workspace.to_api()?,
                     agent,
                 }
             }
-            WireCommand::EnsureSessionRuntime { session } => api::Command::EnsureSessionRuntime {
+            WireCommand::EnsureSessionRuntime { session } => Command::EnsureSessionRuntime {
                 session: session.to_api()?,
             },
-            WireCommand::DiscoverSessionCommands { session } => {
-                api::Command::DiscoverSessionCommands {
-                    session: session.to_api()?,
-                }
-            }
+            WireCommand::DiscoverSessionCommands { session } => Command::DiscoverSessionCommands {
+                session: session.to_api()?,
+            },
             WireCommand::Prompt {
                 session,
                 text,
                 mode,
-            } => api::Command::Prompt {
+            } => Command::Prompt {
                 session: session.to_api()?,
                 text,
                 mode: mode.into(),
@@ -461,20 +471,20 @@ impl TryFrom<WireCommand> for api::Command {
                 text,
                 images,
                 mode,
-            } => api::Command::PromptWithImages {
+            } => Command::PromptWithImages {
                 session: session.to_api()?,
                 text,
                 images: images.into_iter().map(Into::into).collect(),
                 mode: mode.into(),
             },
-            WireCommand::Settings { session, intent } => api::Command::Settings {
+            WireCommand::Settings { session, intent } => Command::Settings {
                 session: session.to_api()?,
                 intent: intent.try_into()?,
             },
             WireCommand::CompactSession {
                 lease,
                 custom_instructions,
-            } => api::Command::CompactSession {
+            } => Command::CompactSession {
                 lease: lease.to_api()?,
                 custom_instructions,
             },
@@ -482,60 +492,60 @@ impl TryFrom<WireCommand> for api::Command {
                 lease,
                 request,
                 decision,
-            } => api::Command::DecidePermission {
+            } => Command::DecidePermission {
                 lease: lease.to_api()?,
                 request,
                 decision: decision.into(),
             },
-            WireCommand::ClearQueue { lease } => api::Command::ClearQueue {
+            WireCommand::ClearQueue { lease } => Command::ClearQueue {
                 lease: lease.to_api()?,
             },
             WireCommand::ChangeQueueItem {
                 lease,
                 item,
                 action,
-            } => api::Command::ChangeQueueItem {
+            } => Command::ChangeQueueItem {
                 lease: lease.to_api()?,
                 item: item.try_into()?,
                 action: action.into(),
             },
-            WireCommand::StopWork { lease } => api::Command::StopWork {
+            WireCommand::StopWork { lease } => Command::StopWork {
                 lease: lease.to_api()?,
             },
             WireCommand::InspectSubagentObservation { lease, request } => {
-                api::Command::InspectSubagentObservation {
+                Command::InspectSubagentObservation {
                     lease: lease.to_api()?,
                     request: request.clone().into(),
                 }
             }
             WireCommand::RefreshSubagentObservation { lease } => {
-                api::Command::RefreshSubagentObservation {
+                Command::RefreshSubagentObservation {
                     lease: lease.to_api()?,
                 }
             }
             WireCommand::SteerSubagentObservation { lease, request } => {
-                api::Command::SteerSubagentObservation {
+                Command::SteerSubagentObservation {
                     lease: lease.to_api()?,
                     request: request.clone().into(),
                 }
             }
             WireCommand::CancelSubagentInspection { lease, request_id } => {
-                api::Command::CancelSubagentInspection {
+                Command::CancelSubagentInspection {
                     lease: lease.to_api()?,
                     request_id,
                 }
             }
-            WireCommand::ReleaseSession { lease } => api::Command::ReleaseSession {
+            WireCommand::ReleaseSession { lease } => Command::ReleaseSession {
                 lease: lease.to_api()?,
             },
-            WireCommand::PrepareSessionClose { session } => api::Command::PrepareSessionClose {
+            WireCommand::PrepareSessionClose { session } => Command::PrepareSessionClose {
                 session: session.to_api()?,
             },
             WireCommand::PrepareSessionCloseAt {
                 session,
                 incarnation,
                 lease,
-            } => api::Command::PrepareSessionCloseAt {
+            } => Command::PrepareSessionCloseAt {
                 session: session.to_api()?,
                 incarnation,
                 lease: lease.map(|lease| lease.to_api()).transpose()?,
@@ -545,16 +555,16 @@ impl TryFrom<WireCommand> for api::Command {
                 incarnation,
                 lease,
                 deadline_after_ms,
-            } => api::Command::PrepareSessionCloseAtBy {
+            } => Command::PrepareSessionCloseAtBy {
                 session: session.to_api()?,
                 incarnation,
                 lease: lease.map(|lease| lease.to_api()).transpose()?,
                 admission_deadline: deadline(deadline_after_ms)?,
             },
-            WireCommand::CancelSessionClose { token } => api::Command::CancelSessionClose {
+            WireCommand::CancelSessionClose { token } => Command::CancelSessionClose {
                 token: token.to_api()?,
             },
-            WireCommand::CommitSessionClose { token } => api::Command::CommitSessionClose {
+            WireCommand::CommitSessionClose { token } => Command::CommitSessionClose {
                 token: token.to_api()?,
             },
             WireCommand::RespondToExtension {
@@ -562,29 +572,29 @@ impl TryFrom<WireCommand> for api::Command {
                 request,
                 version,
                 answer,
-            } => api::Command::RespondToExtension {
+            } => Command::RespondToExtension {
                 lease: lease.to_api()?,
                 request,
-                version: api::identity::ExtensionRequestVersion::new(
-                    std::num::NonZeroU64::new(version)
+                version: ExtensionRequestVersion::new(
+                    NonZeroU64::new(version)
                         .ok_or_else(|| WireBackendError::invalid("extension version is zero"))?,
                 ),
                 answer: answer.into(),
             },
             WireCommand::PrepareWorkspaceRelease { workspace } => {
-                api::Command::PrepareWorkspaceRelease {
+                Command::PrepareWorkspaceRelease {
                     workspace: workspace.to_api()?,
                 }
             }
             WireCommand::PrepareWorkspaceReleaseBy {
                 workspace,
                 deadline_after_ms,
-            } => api::Command::PrepareWorkspaceReleaseBy {
+            } => Command::PrepareWorkspaceReleaseBy {
                 workspace: workspace.to_api()?,
                 admission_deadline: deadline(deadline_after_ms)?,
             },
             WireCommand::ApproveWorkspaceRelease { token, leases } => {
-                api::Command::ApproveWorkspaceRelease {
+                Command::ApproveWorkspaceRelease {
                     token: token.to_api()?,
                     leases: leases
                         .iter()
@@ -592,28 +602,28 @@ impl TryFrom<WireCommand> for api::Command {
                         .collect::<Result<_, _>>()?,
                 }
             }
-            WireCommand::CancelWorkspaceRelease { token } => api::Command::CancelWorkspaceRelease {
+            WireCommand::CancelWorkspaceRelease { token } => Command::CancelWorkspaceRelease {
                 token: token.to_api()?,
             },
-            WireCommand::CommitWorkspaceRelease { token } => api::Command::CommitWorkspaceRelease {
+            WireCommand::CommitWorkspaceRelease { token } => Command::CommitWorkspaceRelease {
                 token: token.to_api()?,
             },
         })
     }
 }
 
-impl TryFrom<&api::Command> for WireCommand {
+impl TryFrom<&Command> for WireCommand {
     type Error = WireBackendError;
 
-    fn try_from(value: &api::Command) -> Result<Self, Self::Error> {
+    fn try_from(value: &Command) -> Result<Self, Self::Error> {
         Ok(match value {
-            api::Command::OpenSession { session } => Self::OpenSession {
+            Command::OpenSession { session } => Self::OpenSession {
                 session: WireSessionKey::from(session),
             },
-            api::Command::CreateSession { workspace } => Self::CreateSession {
+            Command::CreateSession { workspace } => Self::CreateSession {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::Command::RenameSession {
+            Command::RenameSession {
                 session,
                 name,
                 expected_service,
@@ -624,25 +634,25 @@ impl TryFrom<&api::Command> for WireCommand {
                 expected_service: WireServiceId::from(expected_service),
                 expected_opening_incarnation: *expected_opening_incarnation,
             },
-            api::Command::SetSessionTitle { session, name } => Self::SetSessionTitle {
+            Command::SetSessionTitle { session, name } => Self::SetSessionTitle {
                 session: WireSessionKey::from(session),
                 name: name.clone(),
             },
-            api::Command::MarkRead { service, through } => Self::MarkRead {
+            Command::MarkRead { service, through } => Self::MarkRead {
                 service: WireServiceId::from(service),
                 through: WireMessageKey::from(through),
             },
-            api::Command::ArchiveSession {
+            Command::ArchiveSession {
                 session,
                 archived_at,
             } => Self::ArchiveSession {
                 session: WireSessionKey::from(session),
                 archived_at: *archived_at,
             },
-            api::Command::RestoreSession { session } => Self::RestoreSession {
+            Command::RestoreSession { session } => Self::RestoreSession {
                 session: WireSessionKey::from(session),
             },
-            api::Command::SaveFile {
+            Command::SaveFile {
                 file,
                 generation,
                 text,
@@ -655,7 +665,7 @@ impl TryFrom<&api::Command> for WireCommand {
                 line_ending: (*line_ending).into(),
                 target: WireSaveTarget::from(target),
             },
-            api::Command::RegisterProject {
+            Command::RegisterProject {
                 root,
                 display_name,
                 description,
@@ -664,10 +674,10 @@ impl TryFrom<&api::Command> for WireCommand {
                 display_name: display_name.clone(),
                 description: description.clone(),
             },
-            api::Command::UpdateProject { project } => Self::UpdateProject {
+            Command::UpdateProject { project } => Self::UpdateProject {
                 project: WireProjectMetadata::from(project),
             },
-            api::Command::RenameProject {
+            Command::RenameProject {
                 backend,
                 project,
                 expected_generation,
@@ -682,20 +692,20 @@ impl TryFrom<&api::Command> for WireCommand {
                 expected_revision: *expected_revision,
                 name: name.clone(),
             },
-            api::Command::SetProjectAgent { project, agent } => Self::SetProjectAgent {
+            Command::SetProjectAgent { project, agent } => Self::SetProjectAgent {
                 project: WirePath::new(project.as_str()).expect("project ids are non-empty UTF-8"),
                 agent: agent.clone(),
             },
-            api::Command::RemoveProject { project } => Self::RemoveProject {
+            Command::RemoveProject { project } => Self::RemoveProject {
                 project: WirePath::new(project.as_str()).expect("project ids are non-empty UTF-8"),
             },
-            api::Command::RegisterWorkspace { definition } => Self::RegisterWorkspace {
+            Command::RegisterWorkspace { definition } => Self::RegisterWorkspace {
                 definition: WireWorkspaceDefinition::from(definition),
             },
-            api::Command::UpdateWorkspace { definition } => Self::UpdateWorkspace {
+            Command::UpdateWorkspace { definition } => Self::UpdateWorkspace {
                 definition: WireWorkspaceDefinition::from(definition),
             },
-            api::Command::RenameWorkspace {
+            Command::RenameWorkspace {
                 workspace,
                 expected_revision,
                 name,
@@ -704,20 +714,18 @@ impl TryFrom<&api::Command> for WireCommand {
                 expected_revision: *expected_revision,
                 name: name.clone(),
             },
-            api::Command::RemoveWorkspace { workspace } => Self::RemoveWorkspace {
+            Command::RemoveWorkspace { workspace } => Self::RemoveWorkspace {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::Command::FlushPersistence => Self::FlushPersistence,
-            api::Command::ClaimQueueRecovery { key } => Self::ClaimQueueRecovery {
+            Command::FlushPersistence => Self::FlushPersistence,
+            Command::ClaimQueueRecovery { key } => Self::ClaimQueueRecovery {
                 key: WireQueueRecoveryKey::try_from(key)?,
             },
-            api::Command::AcknowledgeQueueRecovery { key, claim } => {
-                Self::AcknowledgeQueueRecovery {
-                    key: WireQueueRecoveryKey::try_from(key)?,
-                    claim: WireRequestId::from(claim),
-                }
-            }
-            api::Command::OpenSessionAt {
+            Command::AcknowledgeQueueRecovery { key, claim } => Self::AcknowledgeQueueRecovery {
+                key: WireQueueRecoveryKey::try_from(key)?,
+                claim: WireRequestId::from(claim),
+            },
+            Command::OpenSessionAt {
                 session,
                 source,
                 workspace_root,
@@ -726,7 +734,7 @@ impl TryFrom<&api::Command> for WireCommand {
                 source: source.try_into()?,
                 workspace_root: WirePath::from_path(workspace_root)?,
             },
-            api::Command::OpenSessionInitialized {
+            Command::OpenSessionInitialized {
                 session,
                 source,
                 workspace_root,
@@ -737,25 +745,25 @@ impl TryFrom<&api::Command> for WireCommand {
                 workspace_root: WirePath::from_path(workspace_root)?,
                 initial: initial.into(),
             },
-            api::Command::CreateSessionInitialized { workspace, initial } => {
+            Command::CreateSessionInitialized { workspace, initial } => {
                 Self::CreateSessionInitialized {
                     workspace: WireWorkspaceKey::from(workspace),
                     initial: initial.into(),
                 }
             }
-            api::Command::CreateSessionWithProjectAgent { workspace, agent } => {
+            Command::CreateSessionWithProjectAgent { workspace, agent } => {
                 Self::CreateSessionWithProjectAgent {
                     workspace: WireWorkspaceKey::from(workspace),
                     agent: agent.clone(),
                 }
             }
-            api::Command::EnsureSessionRuntime { session } => Self::EnsureSessionRuntime {
+            Command::EnsureSessionRuntime { session } => Self::EnsureSessionRuntime {
                 session: WireSessionKey::from(session),
             },
-            api::Command::DiscoverSessionCommands { session } => Self::DiscoverSessionCommands {
+            Command::DiscoverSessionCommands { session } => Self::DiscoverSessionCommands {
                 session: WireSessionKey::from(session),
             },
-            api::Command::Prompt {
+            Command::Prompt {
                 session,
                 text,
                 mode,
@@ -764,7 +772,7 @@ impl TryFrom<&api::Command> for WireCommand {
                 text: text.clone(),
                 mode: (*mode).into(),
             },
-            api::Command::PromptWithImages {
+            Command::PromptWithImages {
                 session,
                 text,
                 images,
@@ -775,18 +783,18 @@ impl TryFrom<&api::Command> for WireCommand {
                 images: images.iter().map(Into::into).collect(),
                 mode: (*mode).into(),
             },
-            api::Command::Settings { session, intent } => Self::Settings {
+            Command::Settings { session, intent } => Self::Settings {
                 session: WireSessionKey::from(session),
                 intent: intent.try_into()?,
             },
-            api::Command::CompactSession {
+            Command::CompactSession {
                 lease,
                 custom_instructions,
             } => Self::CompactSession {
                 lease: WireRuntimeLease::from(lease),
                 custom_instructions: custom_instructions.clone(),
             },
-            api::Command::DecidePermission {
+            Command::DecidePermission {
                 lease,
                 request,
                 decision,
@@ -795,10 +803,10 @@ impl TryFrom<&api::Command> for WireCommand {
                 request: request.clone(),
                 decision: decision.into(),
             },
-            api::Command::ClearQueue { lease } => Self::ClearQueue {
+            Command::ClearQueue { lease } => Self::ClearQueue {
                 lease: WireRuntimeLease::from(lease),
             },
-            api::Command::ChangeQueueItem {
+            Command::ChangeQueueItem {
                 lease,
                 item,
                 action,
@@ -807,39 +815,37 @@ impl TryFrom<&api::Command> for WireCommand {
                 item: WireQueueItemId::try_from(item)?,
                 action: action.clone().into(),
             },
-            api::Command::StopWork { lease } => Self::StopWork {
+            Command::StopWork { lease } => Self::StopWork {
                 lease: WireRuntimeLease::from(lease),
             },
-            api::Command::InspectSubagentObservation { lease, request } => {
+            Command::InspectSubagentObservation { lease, request } => {
                 Self::InspectSubagentObservation {
                     lease: WireRuntimeLease::from(lease),
                     request: request.into(),
                 }
             }
-            api::Command::RefreshSubagentObservation { lease } => {
-                Self::RefreshSubagentObservation {
-                    lease: WireRuntimeLease::from(lease),
-                }
-            }
-            api::Command::SteerSubagentObservation { lease, request } => {
+            Command::RefreshSubagentObservation { lease } => Self::RefreshSubagentObservation {
+                lease: WireRuntimeLease::from(lease),
+            },
+            Command::SteerSubagentObservation { lease, request } => {
                 Self::SteerSubagentObservation {
                     lease: WireRuntimeLease::from(lease),
                     request: request.into(),
                 }
             }
-            api::Command::CancelSubagentInspection { lease, request_id } => {
+            Command::CancelSubagentInspection { lease, request_id } => {
                 Self::CancelSubagentInspection {
                     lease: WireRuntimeLease::from(lease),
                     request_id: request_id.clone(),
                 }
             }
-            api::Command::ReleaseSession { lease } => Self::ReleaseSession {
+            Command::ReleaseSession { lease } => Self::ReleaseSession {
                 lease: WireRuntimeLease::from(lease),
             },
-            api::Command::PrepareSessionClose { session } => Self::PrepareSessionClose {
+            Command::PrepareSessionClose { session } => Self::PrepareSessionClose {
                 session: WireSessionKey::from(session),
             },
-            api::Command::PrepareSessionCloseAt {
+            Command::PrepareSessionCloseAt {
                 session,
                 incarnation,
                 lease,
@@ -848,7 +854,7 @@ impl TryFrom<&api::Command> for WireCommand {
                 incarnation: *incarnation,
                 lease: lease.as_ref().map(WireRuntimeLease::from),
             },
-            api::Command::PrepareSessionCloseAtBy {
+            Command::PrepareSessionCloseAtBy {
                 session,
                 incarnation,
                 lease,
@@ -859,13 +865,13 @@ impl TryFrom<&api::Command> for WireCommand {
                 lease: lease.as_ref().map(WireRuntimeLease::from),
                 deadline_after_ms: deadline_after_ms(*admission_deadline),
             },
-            api::Command::CancelSessionClose { token } => Self::CancelSessionClose {
+            Command::CancelSessionClose { token } => Self::CancelSessionClose {
                 token: WirePreparationToken::from(token),
             },
-            api::Command::CommitSessionClose { token } => Self::CommitSessionClose {
+            Command::CommitSessionClose { token } => Self::CommitSessionClose {
                 token: WirePreparationToken::from(token),
             },
-            api::Command::RespondToExtension {
+            Command::RespondToExtension {
                 lease,
                 request,
                 version,
@@ -876,43 +882,41 @@ impl TryFrom<&api::Command> for WireCommand {
                 version: version.get(),
                 answer: answer.into(),
             },
-            api::Command::PrepareWorkspaceRelease { workspace } => Self::PrepareWorkspaceRelease {
+            Command::PrepareWorkspaceRelease { workspace } => Self::PrepareWorkspaceRelease {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::Command::PrepareWorkspaceReleaseBy {
+            Command::PrepareWorkspaceReleaseBy {
                 workspace,
                 admission_deadline,
             } => Self::PrepareWorkspaceReleaseBy {
                 workspace: WireWorkspaceKey::from(workspace),
                 deadline_after_ms: deadline_after_ms(*admission_deadline),
             },
-            api::Command::ApproveWorkspaceRelease { token, leases } => {
-                Self::ApproveWorkspaceRelease {
-                    token: WirePreparationToken::from(token),
-                    leases: leases.iter().map(WireRuntimeLease::from).collect(),
-                }
-            }
-            api::Command::CancelWorkspaceRelease { token } => Self::CancelWorkspaceRelease {
+            Command::ApproveWorkspaceRelease { token, leases } => Self::ApproveWorkspaceRelease {
+                token: WirePreparationToken::from(token),
+                leases: leases.iter().map(WireRuntimeLease::from).collect(),
+            },
+            Command::CancelWorkspaceRelease { token } => Self::CancelWorkspaceRelease {
                 token: WirePreparationToken::from(token),
             },
-            api::Command::CommitWorkspaceRelease { token } => Self::CommitWorkspaceRelease {
+            Command::CommitWorkspaceRelease { token } => Self::CommitWorkspaceRelease {
                 token: WirePreparationToken::from(token),
             },
         })
     }
 }
 
-fn deadline(deadline_after_ms: u64) -> Result<std::time::Instant, WireBackendError> {
+fn deadline(deadline_after_ms: u64) -> Result<Instant, WireBackendError> {
     if !(1..=60_000).contains(&deadline_after_ms) {
         return Err(WireBackendError::invalid(
             "deadline_after_ms is outside 1..=60000",
         ));
     }
-    Ok(std::time::Instant::now() + std::time::Duration::from_millis(deadline_after_ms))
+    Ok(Instant::now() + Duration::from_millis(deadline_after_ms))
 }
 
-fn deadline_after_ms(deadline: std::time::Instant) -> u64 {
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+fn deadline_after_ms(deadline: Instant) -> u64 {
+    let remaining = deadline.saturating_duration_since(Instant::now());
     u64::try_from(remaining.as_millis())
         .unwrap_or(60_000)
         .clamp(1, 60_000)
@@ -920,7 +924,7 @@ fn deadline_after_ms(deadline: std::time::Instant) -> u64 {
 
 /// Command receipts that are meaningful to a client. `Delivered` answers a
 /// command that is still running, so it is not a receipt here.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireCommandResult {
     Applied {
@@ -973,7 +977,7 @@ pub enum WireCommandResult {
         request: WireRequestId,
         key: WireQueueRecoveryKey,
         claim: WireRequestId,
-        payloads: Vec<crate::session::WireQueuePayload>,
+        payloads: Vec<WireQueuePayload>,
     },
     QueueRecoveryAcknowledged {
         request: WireRequestId,
@@ -989,16 +993,16 @@ pub enum WireCommandResult {
     },
     Delivered(WireDeliveryReceipt),
     QueueControlled {
-        receipt: crate::session::WireQueueControlReceipt,
+        receipt: WireQueueControlReceipt,
     },
-    QueueItemChanged(crate::session::WireQueueItemReceipt),
+    QueueItemChanged(WireQueueItemReceipt),
     ObservationInspectionDispatched {
         lease: WireRuntimeLease,
-        request: crate::conversation::subagents::WireObservationInspectRequest,
+        request: WireObservationInspectRequest,
     },
     ChildSteeringDispatched {
         lease: WireRuntimeLease,
-        request: crate::conversation::subagents::WireObservationSteerRequest,
+        request: WireObservationSteerRequest,
     },
     Released {
         lease: WireRuntimeLease,
@@ -1013,9 +1017,9 @@ pub enum WireCommandResult {
 }
 
 impl WireCommandResult {
-    pub fn to_api(&self) -> Result<api::CommandResult, WireBackendError> {
+    pub fn to_api(&self) -> Result<CommandResult, WireBackendError> {
         Ok(match self {
-            Self::Applied { revision } => api::CommandResult::Applied {
+            Self::Applied { revision } => CommandResult::Applied {
                 revision: *revision,
             },
             Self::ProjectRenamed {
@@ -1034,7 +1038,7 @@ impl WireCommandResult {
                 {
                     return Err(WireBackendError::invalid("invalid project rename receipt"));
                 }
-                api::CommandResult::ProjectRenamed {
+                CommandResult::ProjectRenamed {
                     backend: backend.to_api()?,
                     project: super::project_id(project)?,
                     generation: generation.clone(),
@@ -1048,7 +1052,7 @@ impl WireCommandResult {
                 naming,
                 revision,
             } => {
-                if naming.provenance != crate::workspace::naming::WireWorkspaceNameProvenance::User
+                if naming.provenance != WireWorkspaceNameProvenance::User
                     || !naming.auto_name_settled
                     || naming.revision == 0
                     || naming.revision > *revision
@@ -1061,33 +1065,31 @@ impl WireCommandResult {
                         "invalid workspace rename receipt",
                     ));
                 }
-                api::CommandResult::WorkspaceRenamed {
+                CommandResult::WorkspaceRenamed {
                     workspace: workspace.to_api()?,
                     name: name.clone(),
                     naming: naming.to_api()?,
                     revision: *revision,
                 }
             }
-            Self::SessionOpened { session } => api::CommandResult::SessionOpened(session.to_api()?),
-            Self::SessionCreated { session } => {
-                api::CommandResult::SessionCreated(session.to_api()?)
-            }
+            Self::SessionOpened { session } => CommandResult::SessionOpened(session.to_api()?),
+            Self::SessionCreated { session } => CommandResult::SessionCreated(session.to_api()?),
             Self::FileSaved {
                 file,
                 generation,
                 fingerprint,
-            } => api::CommandResult::FileSaved {
+            } => CommandResult::FileSaved {
                 file: file.to_api()?,
                 generation: *generation,
                 fingerprint: fingerprint.into(),
             },
             Self::ProjectRegistered { project } => {
-                api::CommandResult::ProjectRegistered(project.to_api()?)
+                CommandResult::ProjectRegistered(project.to_api()?)
             }
             Self::WorkspaceRegistered { workspace } => {
-                api::CommandResult::WorkspaceRegistered(workspace.to_api()?)
+                CommandResult::WorkspaceRegistered(workspace.to_api()?)
             }
-            Self::PersistenceFlushed { revision } => api::CommandResult::PersistenceFlushed {
+            Self::PersistenceFlushed { revision } => CommandResult::PersistenceFlushed {
                 revision: *revision,
             },
             Self::StopAfterQueueReconciliation {
@@ -1097,7 +1099,7 @@ impl WireCommandResult {
                 observed,
                 abort,
                 error,
-            } => api::CommandResult::StopAfterQueueReconciliation {
+            } => CommandResult::StopAfterQueueReconciliation {
                 request: request.to_api()?,
                 operation: operation.to_api()?,
                 lease: lease.to_api()?,
@@ -1112,7 +1114,7 @@ impl WireCommandResult {
                 key,
                 claim,
                 payloads,
-            } => api::CommandResult::QueueRecoveryClaimed {
+            } => CommandResult::QueueRecoveryClaimed {
                 request: request.to_api()?,
                 key: key.clone().try_into()?,
                 claim: claim.to_api()?,
@@ -1122,50 +1124,50 @@ impl WireCommandResult {
                 request,
                 key,
                 claim,
-            } => api::CommandResult::QueueRecoveryAcknowledged {
+            } => CommandResult::QueueRecoveryAcknowledged {
                 request: request.to_api()?,
                 key: key.clone().try_into()?,
                 claim: claim.to_api()?,
             },
-            Self::RuntimeAttached { lease } => api::CommandResult::RuntimeAttached {
+            Self::RuntimeAttached { lease } => CommandResult::RuntimeAttached {
                 lease: lease.to_api()?,
             },
             Self::SessionCommandsDiscovered { lease, commands } => {
-                api::CommandResult::SessionCommandsDiscovered {
+                CommandResult::SessionCommandsDiscovered {
                     lease: lease.to_api()?,
                     commands: commands.iter().map(WireSessionCommand::to_api).collect(),
                 }
             }
-            Self::Delivered(receipt) => api::CommandResult::Delivered(receipt.clone().try_into()?),
+            Self::Delivered(receipt) => CommandResult::Delivered(receipt.clone().try_into()?),
             Self::QueueControlled { receipt } => {
-                api::CommandResult::QueueControlled(receipt.clone().try_into()?)
+                CommandResult::QueueControlled(receipt.clone().try_into()?)
             }
             Self::QueueItemChanged(receipt) => {
-                api::CommandResult::QueueItemChanged(receipt.clone().try_into()?)
+                CommandResult::QueueItemChanged(receipt.clone().try_into()?)
             }
             Self::ObservationInspectionDispatched { lease, request } => {
-                api::CommandResult::ObservationInspectionDispatched {
+                CommandResult::ObservationInspectionDispatched {
                     lease: lease.to_api()?,
                     request: request.clone().into(),
                 }
             }
             Self::ChildSteeringDispatched { lease, request } => {
-                api::CommandResult::ChildSteeringDispatched {
+                CommandResult::ChildSteeringDispatched {
                     lease: lease.to_api()?,
                     request: request.clone().into(),
                 }
             }
-            Self::Released { lease } => api::CommandResult::Released {
+            Self::Released { lease } => CommandResult::Released {
                 lease: lease.to_api()?,
             },
-            Self::Prepared(preparation) => api::CommandResult::Prepared(
-                api::commands::ReleasePreparation::try_from(preparation.clone())?,
-            ),
+            Self::Prepared(preparation) => {
+                CommandResult::Prepared(ReleasePreparation::try_from(preparation.clone())?)
+            }
             Self::SessionClosePrepared {
                 token,
                 session,
                 lease,
-            } => api::CommandResult::SessionClosePrepared {
+            } => CommandResult::SessionClosePrepared {
                 token: token.to_api()?,
                 session: session.to_api()?,
                 lease: lease.as_ref().map(|lease| lease.to_api()).transpose()?,
@@ -1174,15 +1176,15 @@ impl WireCommandResult {
     }
 }
 
-impl TryFrom<&api::CommandResult> for WireCommandResult {
+impl TryFrom<&CommandResult> for WireCommandResult {
     type Error = WireBackendError;
 
-    fn try_from(value: &api::CommandResult) -> Result<Self, Self::Error> {
+    fn try_from(value: &CommandResult) -> Result<Self, Self::Error> {
         Ok(match value {
-            api::CommandResult::Applied { revision } => Self::Applied {
+            CommandResult::Applied { revision } => Self::Applied {
                 revision: *revision,
             },
-            api::CommandResult::ProjectRenamed {
+            CommandResult::ProjectRenamed {
                 backend,
                 project,
                 generation,
@@ -1197,7 +1199,7 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                 revision: *revision,
                 name: name.clone(),
             },
-            api::CommandResult::WorkspaceRenamed {
+            CommandResult::WorkspaceRenamed {
                 workspace,
                 name,
                 naming,
@@ -1208,13 +1210,13 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                 naming: WireWorkspaceNaming::from(naming),
                 revision: *revision,
             },
-            api::CommandResult::SessionOpened(session) => Self::SessionOpened {
+            CommandResult::SessionOpened(session) => Self::SessionOpened {
                 session: WireSessionKey::from(session),
             },
-            api::CommandResult::SessionCreated(session) => Self::SessionCreated {
+            CommandResult::SessionCreated(session) => Self::SessionCreated {
                 session: WireSessionKey::from(session),
             },
-            api::CommandResult::FileSaved {
+            CommandResult::FileSaved {
                 file,
                 generation,
                 fingerprint,
@@ -1223,16 +1225,16 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                 generation: *generation,
                 fingerprint: WireFileFingerprint::from(fingerprint),
             },
-            api::CommandResult::ProjectRegistered(project) => Self::ProjectRegistered {
+            CommandResult::ProjectRegistered(project) => Self::ProjectRegistered {
                 project: WireProjectMetadata::from(project),
             },
-            api::CommandResult::WorkspaceRegistered(workspace) => Self::WorkspaceRegistered {
+            CommandResult::WorkspaceRegistered(workspace) => Self::WorkspaceRegistered {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::CommandResult::PersistenceFlushed { revision } => Self::PersistenceFlushed {
+            CommandResult::PersistenceFlushed { revision } => Self::PersistenceFlushed {
                 revision: *revision,
             },
-            api::CommandResult::StopAfterQueueReconciliation {
+            CommandResult::StopAfterQueueReconciliation {
                 request,
                 operation,
                 lease,
@@ -1249,7 +1251,7 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                     .map(|result| result.as_ref().map(|_| ()).map_err(WireBackendError::from)),
                 error: error.as_ref().map(WireBackendError::from),
             },
-            api::CommandResult::QueueRecoveryClaimed {
+            CommandResult::QueueRecoveryClaimed {
                 request,
                 key,
                 claim,
@@ -1260,7 +1262,7 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                 claim: WireRequestId::from(claim),
                 payloads: payloads.iter().map(Into::into).collect(),
             },
-            api::CommandResult::QueueRecoveryAcknowledged {
+            CommandResult::QueueRecoveryAcknowledged {
                 request,
                 key,
                 claim,
@@ -1269,41 +1271,39 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                 key: WireQueueRecoveryKey::try_from(key)?,
                 claim: WireRequestId::from(claim),
             },
-            api::CommandResult::RuntimeAttached { lease } => Self::RuntimeAttached {
+            CommandResult::RuntimeAttached { lease } => Self::RuntimeAttached {
                 lease: WireRuntimeLease::from(lease),
             },
-            api::CommandResult::SessionCommandsDiscovered { lease, commands } => {
+            CommandResult::SessionCommandsDiscovered { lease, commands } => {
                 Self::SessionCommandsDiscovered {
                     lease: WireRuntimeLease::from(lease),
                     commands: commands.iter().map(WireSessionCommand::from).collect(),
                 }
             }
-            api::CommandResult::Delivered(receipt) => Self::Delivered(receipt.into()),
-            api::CommandResult::QueueControlled(receipt) => Self::QueueControlled {
+            CommandResult::Delivered(receipt) => Self::Delivered(receipt.into()),
+            CommandResult::QueueControlled(receipt) => Self::QueueControlled {
                 receipt: receipt.try_into()?,
             },
-            api::CommandResult::QueueItemChanged(receipt) => {
-                Self::QueueItemChanged(receipt.try_into()?)
-            }
-            api::CommandResult::ObservationInspectionDispatched { lease, request } => {
+            CommandResult::QueueItemChanged(receipt) => Self::QueueItemChanged(receipt.try_into()?),
+            CommandResult::ObservationInspectionDispatched { lease, request } => {
                 Self::ObservationInspectionDispatched {
                     lease: WireRuntimeLease::from(lease),
                     request: request.into(),
                 }
             }
-            api::CommandResult::ChildSteeringDispatched { lease, request } => {
+            CommandResult::ChildSteeringDispatched { lease, request } => {
                 Self::ChildSteeringDispatched {
                     lease: WireRuntimeLease::from(lease),
                     request: request.into(),
                 }
             }
-            api::CommandResult::Released { lease } => Self::Released {
+            CommandResult::Released { lease } => Self::Released {
                 lease: WireRuntimeLease::from(lease),
             },
-            api::CommandResult::Prepared(preparation) => {
+            CommandResult::Prepared(preparation) => {
                 Self::Prepared(WireReleasePreparation::try_from(preparation)?)
             }
-            api::CommandResult::SessionClosePrepared {
+            CommandResult::SessionClosePrepared {
                 token,
                 session,
                 lease,

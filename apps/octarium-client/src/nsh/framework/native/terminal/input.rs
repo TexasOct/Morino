@@ -3,6 +3,8 @@
 //! The view only reports what the user did: every command leaves through
 //! `State::emit`, and terminal protocol encoding stays on the engine side.
 
+use std::{path::PathBuf, time::SystemTime};
+
 use alacritty_terminal::term::TermMode;
 use objc2::{AnyThread, DefinedClass, rc::Retained};
 use objc2_app_kit::{
@@ -11,8 +13,10 @@ use objc2_app_kit::{
     NSView,
 };
 use objc2_foundation::{NSData, NSDictionary, NSPoint, NSURL};
-use octarium_ui_terminal::image_paste;
-use octarium_ui_terminal::view::protocol::{self, Button, Command, MouseKind};
+use octarium_ui_terminal::{
+    image_paste,
+    view::protocol::{Button, Command, MAX_PASTE, MouseKind},
+};
 
 use super::Grid;
 
@@ -323,7 +327,7 @@ impl Grid {
     }
 
     fn paste_text(&self, text: String) {
-        if text.len() > protocol::MAX_PASTE {
+        if text.len() > MAX_PASTE {
             // Reject atomically without cancelling already admitted input.
             objc2_app_kit::NSBeep();
             return;
@@ -343,7 +347,7 @@ pub(super) fn file_urls(board: &NSPasteboard) -> Option<Vec<String>> {
 }
 
 /// Every file URL path on the pasteboard, decoded.
-pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<std::path::PathBuf>> {
+pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for item in board.pasteboardItems()?.iter() {
         let Some(url) = item.stringForType(unsafe { NSPasteboardTypeFileURL }) else {
@@ -353,7 +357,7 @@ pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<std::path::PathBuf>
             continue;
         };
         let Some(path) = url.path() else { continue };
-        paths.push(std::path::PathBuf::from(path.to_string()));
+        paths.push(PathBuf::from(path.to_string()));
     }
     Some(paths)
 }
@@ -362,15 +366,15 @@ pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<std::path::PathBuf>
 ///
 /// Image data is written as it arrived; an image *file* is copied, so the pasted
 /// path has no spaces or quotes and does not depend on another app's cache.
-fn image_path(board: &NSPasteboard) -> Option<std::path::PathBuf> {
+fn image_path(board: &NSPasteboard) -> Option<PathBuf> {
     if let Some(source) = file_paths(board)?
         .into_iter()
         .find(|path| image_paste::is_image(path))
     {
-        return image_paste::copy_from(&source, std::time::SystemTime::now());
+        return image_paste::copy_from(&source, SystemTime::now());
     }
     let data = image_data(board)?;
-    image_paste::write(&data.to_vec(), std::time::SystemTime::now())
+    image_paste::write(&data.to_vec(), SystemTime::now())
 }
 
 /// PNG when the pasteboard already has it, otherwise the one conversion from

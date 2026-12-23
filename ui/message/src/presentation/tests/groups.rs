@@ -1,20 +1,20 @@
 use std::collections::BTreeMap;
 
+use octarium_domain::{
+    ActivityState,
+    session::{
+        conversation::{
+            CompactionItem, DiagnosticOrigin, MarkerKind, TimelineMarker, TimelineSource,
+        },
+        message::{ExtensionNotificationLevel, MessageVisibility, PayloadCoverage},
+    },
+};
 use serde_json::json;
 
 use super::*;
 use crate::{
-    domain::{
-        ActivityState,
-        session::{
-            conversation::{
-                CompactionItem, DiagnosticOrigin, MarkerKind, TimelineMarker, TimelineSource,
-            },
-            message::{ExtensionNotificationLevel, MessageVisibility},
-        },
-    },
     groups::ActivityGroups,
-    presentation::{DisplayKey, DisplayRow},
+    presentation::{DisplayKey, DisplayRow, SourceKey},
 };
 
 fn thinking(value: &str) -> TimelineItem {
@@ -60,7 +60,7 @@ fn reordered_sources_and_live_previews_do_not_invent_hidden_boundaries() {
         let mut live = original[0].clone();
         live.key = DisplayKey(100);
         for source in &mut live.sources {
-            source.key = crate::presentation::SourceKey(100);
+            source.key = SourceKey(100);
             source.timeline_index = None;
         }
         let rows = vec![
@@ -194,8 +194,6 @@ fn turn_fatal_errors_split_action_chains_while_diagnostics_join() {
 
 #[test]
 fn failed_empty_messages_keep_residue_metadata_on_the_error_row() {
-    use crate::domain::session::message::PayloadCoverage;
-
     let failed = |text: &str| {
         let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
         message.error_message = Some(text.to_owned());
@@ -300,7 +298,6 @@ fn user_messages_still_separate_action_chains() {
 
 #[test]
 fn all_user_sources_veto_grouping_even_when_payload_is_work_shaped() {
-    use crate::domain::session::message::PayloadCoverage;
     for coverage in [
         PayloadCoverage::source_envelope(),
         PayloadCoverage::normalized(vec![json!({"opaque":"annotation"})]),

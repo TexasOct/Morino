@@ -1,5 +1,6 @@
 //! Reactive form state. Allocate once under the window, not under a popup.
 use nsh_core::prelude::*;
+use tokio::task::JoinHandle;
 
 #[derive(Clone, Copy)]
 pub struct NameFields {
@@ -30,15 +31,19 @@ pub struct MutationFields {
     pub error: Signal<Option<String>>,
 }
 
+use octarium_api::WorkspaceKey;
+use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+
+use super::{
+    FileCreateKind, RenameDraft, RenameStatus, ResourceError, ResourceTarget, create_copy,
+    delete_copy, rename_caret_end,
+};
 use crate::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::FilesScope,
     mutate::{MutationTarget, TreeMutation},
+    view::FileCopy,
 };
-use octarium_api::WorkspaceKey;
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-
-use super::{ResourceError, ResourceTarget};
 
 struct PendingMutation {
     pub token: Rc<()>,
@@ -48,7 +53,7 @@ struct PendingMutation {
 }
 
 type MutationResult = Result<(), FileOperationError>;
-type StartedMutation = Result<tokio::task::JoinHandle<MutationResult>, FileOperationError>;
+type StartedMutation = Result<JoinHandle<MutationResult>, FileOperationError>;
 
 pub struct MutationObservation {
     pub connected: bool,
@@ -116,7 +121,7 @@ impl MutationRegistration {
         observe: impl FnOnce() -> MutationObservation,
         dismiss_creation: impl FnOnce(),
         restore_focus: Rc<dyn Fn()>,
-    ) -> Result<(), octarium_i18n::message::UiText> {
+    ) -> Result<(), UiText> {
         let (target, guard, delete) = match action {
             MutationStart::RenameTree(target) => (target, None, false),
             MutationStart::RenameTab { scope, file, guard } => {
@@ -505,16 +510,13 @@ impl CreateFields {
     }
 }
 
-use super::{
-    FileCreateKind, RenameDraft, RenameStatus, create_copy, delete_copy, rename_caret_end,
-};
-use crate::view::FileCopy;
+use std::rc::Rc;
+
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::style::ColorRole;
 use octarium_ui_surface::frame::{
     InlineNamingOptions, NamingForm, inline_naming, tab_inline_naming,
 };
-use std::rc::Rc;
 
 pub struct FormActions {
     pub current: Rc<dyn Fn() -> bool>,
@@ -662,9 +664,7 @@ pub fn rename_form(form: RenameForm, surface: RenameSurface, copy: FileCopy) -> 
             },
         )
         .into_element(),
-        RenameSurface::Tab => {
-            tab_inline_naming(form, label, Some(select_end)).into_element()
-        }
+        RenameSurface::Tab => tab_inline_naming(form, label, Some(select_end)).into_element(),
     }
 }
 

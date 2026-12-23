@@ -5,20 +5,22 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentCatalog, AgentCatalogError, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
-    RecordedSelection, SavedHistory, SavedOpening, SavedSession, catalog::ExecutionSource,
+    AgentCatalog, AgentCatalogError, AgentLaunchRequest, AvailableModel, CapturedHistory,
+    HistoryOpenLimits, HistoryPageError, HistoryPageSource, ModelCatalog, NativeSessionIdentity,
+    NativeSessionRef, RecordedSelection, SavedHistory, SavedOpening, SavedSession,
+    catalog::ExecutionSource,
 };
 use octarium_domain::{RuntimeState, SessionId, SessionSummary};
 use serde_json::{Value, json};
 
-use crate::{protocol::Projection, runtime::CatalogConnection, storage};
+use crate::{CodexConfig, protocol::Projection, runtime::CatalogConnection, storage};
 
 mod history_pages;
 
 /// Native history and model discovery under one captured launch policy.
-pub struct CodexCatalog(pub(crate) crate::CodexConfig);
+pub struct CodexCatalog(pub(crate) CodexConfig);
 impl CodexCatalog {
-    pub fn new(config: crate::CodexConfig) -> Self {
+    pub fn new(config: CodexConfig) -> Self {
         Self(config)
     }
 }
@@ -121,7 +123,7 @@ fn history(
                 .selection
                 .model
                 .as_ref()
-                .map(octarium_agent_protocol::AvailableModel::identity),
+                .map(AvailableModel::identity),
             thinking: projection.selection.thinking_level.clone(),
             has_messages: !batch.entries.is_empty(),
             ..Default::default()
@@ -143,7 +145,7 @@ impl AgentCatalog for CodexCatalog {
     }
     fn execution_source(
         &self,
-        request: &octarium_agent_protocol::AgentLaunchRequest,
+        request: &AgentLaunchRequest,
     ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         request
             .resume
@@ -251,11 +253,8 @@ impl AgentCatalog for CodexCatalog {
         &self,
         workspace: &Path,
         identity: &NativeSessionIdentity,
-        limits: octarium_agent_protocol::HistoryOpenLimits,
-    ) -> Result<
-        Box<dyn octarium_agent_protocol::HistoryPageSource>,
-        octarium_agent_protocol::HistoryPageError,
-    > {
+        limits: HistoryOpenLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         self.validate_identity(identity)?;
         Ok(Box::new(history_pages::CodexHistoryPages::open(
             self.0.clone(),
@@ -270,7 +269,7 @@ impl AgentCatalog for CodexCatalog {
         _: &SessionId,
         _: &NativeSessionRef,
         _: &[u8],
-    ) -> Result<octarium_agent_protocol::CapturedHistory, AgentCatalogError> {
+    ) -> Result<CapturedHistory, AgentCatalogError> {
         // Opaque native threads have no Morino-owned file to capture.
         Err(AgentCatalogError::Unsupported)
     }

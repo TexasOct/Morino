@@ -4,9 +4,11 @@ use std::cell::RefCell;
 use nsh_core::prelude::*;
 use octarium_api::ServiceId;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::control::switch;
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_kit::style::{self, ModernStyled, space, typography};
+use octarium_ui_kit::{
+    control::switch,
+    design::FeedbackLevel,
+    style::{self, ModernStyled, space, typography},
+};
 use octarium_ui_workspace::{
     runtime::LocalTlsReply,
     snapshot::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},
@@ -14,7 +16,7 @@ use octarium_ui_workspace::{
 
 use super::manager::take_reply;
 use crate::{
-    nsh::{app::Locale, shell::ShellState as Workspace},
+    nsh::{app::Locale, shell::ShellState},
     runtime::WorkspaceHandle,
 };
 
@@ -48,7 +50,7 @@ impl Setting {
         }
     }
 
-    pub(super) fn poll(self, state: &Workspace, visible: bool) {
+    pub(super) fn poll(self, state: &ShellState, visible: bool) {
         let service = visible.then(|| local_service(state)).flatten();
         if self.service.get_untracked() != service {
             // Do not adopt a read or write receipt from a replaced daemon.
@@ -75,7 +77,7 @@ impl Setting {
         }
     }
 
-    fn read(self, state: &Workspace, service: Option<ServiceId>) {
+    fn read(self, state: &ShellState, service: Option<ServiceId>) {
         let reply = service.and_then(|service| {
             state
                 .link
@@ -94,7 +96,7 @@ impl Setting {
             .with(|pending| *pending.borrow_mut() = reply.map(|reply| (reply, false)));
     }
 
-    fn change(self, state: &Workspace, rendered: Option<&ServiceId>, enabled: bool) {
+    fn change(self, state: &ShellState, rendered: Option<&ServiceId>, enabled: bool) {
         let Status::Ready(current) = self.status.get_untracked() else {
             return;
         };
@@ -130,7 +132,7 @@ impl Setting {
 
     pub(super) fn row(
         self,
-        state: &Workspace,
+        state: &ShellState,
         busy: Signal<bool>,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
@@ -196,7 +198,7 @@ impl Setting {
     }
 }
 
-fn local_service(state: &Workspace) -> Option<ServiceId> {
+fn local_service(state: &ShellState) -> Option<ServiceId> {
     state.link.connection.as_ref()?;
     state.link.model.with_untracked(|model| {
         model

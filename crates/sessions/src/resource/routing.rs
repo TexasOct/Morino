@@ -1,13 +1,24 @@
-use super::{
-    ClosePhase, EventRejection, RoutedEvent, RuntimeEvent, RuntimeEventKind,
-    RuntimePreviewAdmissionError, RuntimeState, SessionEvent, SessionId, SessionResource,
-};
-use crate::domain::{
-    ActivityState, ConversationPhase, DiagnosticOrigin,
+use std::time::Instant;
+
+use octarium_agent_protocol::{AgentObservation, ObservationOrigin, ThinkingLevel};
+use octarium_domain::{
+    ActivityState, ConversationPhase, DiagnosticOrigin, HistoryEffect,
     session::{
+        activity::{ActivityTiming, ObservedToolTiming},
+        history::SessionEntryKind,
+        message::MessageRole,
         projection::{PreviewBudget, PreviewUsage},
         provenance::BlockIdentity,
     },
+};
+use octarium_telemetry::{
+    COMPACTION_FINISHED, COMPACTION_STARTED, PARENT_SETTLED, RETRY_RECOVERED, RETRY_SCHEDULED,
+    STATE_CHANGED, WORK_INTERRUPTED,
+};
+
+use super::{
+    AgentEnvelope, AgentEvent, ClosePhase, EventRejection, RoutedEvent,
+    RuntimePreviewAdmissionError, RuntimeState, SessionEvent, SessionId, SessionResource,
 };
 
 impl SessionResource {
@@ -28,7 +39,7 @@ impl SessionResource {
     )]
     pub fn try_route_runtime_event(
         &mut self,
-        event: RuntimeEvent,
+        event: AgentEnvelope,
     ) -> Result<RoutedEvent, RuntimePreviewAdmissionError> {
         let budget = PreviewBudget::default();
         // An admitted growth event keeps total current plus suspended previews
@@ -55,7 +66,7 @@ impl SessionResource {
     /// `Session(MessageUpdate)` is measured against the fixed default
     /// [`PreviewBudget`]; every other event is `Ok(())`. This is a local
     /// borrowed check and never mutates the resource or an envelope.
-    pub fn check_runtime_event_admission(&self, event: &RuntimeEvent) -> Result<(), PreviewUsage> {
+    pub fn check_runtime_event_admission(&self, event: &AgentEnvelope) -> Result<(), PreviewUsage> {
         match self.admitted_preview_event(event) {
             Some(session_event) => self
                 .conversation
@@ -67,20 +78,20 @@ impl SessionResource {
     /// Whether this exact envelope is preview growth that must pass admission
     /// before routing. Uses the same identity, close phase, generation and
     /// foreign native owner facts as [`Self::check_runtime_event_admission`].
-    pub fn requires_preview_admission(&self, event: &RuntimeEvent) -> bool {
+    pub fn requires_preview_admission(&self, event: &AgentEnvelope) -> bool {
         self.admitted_preview_event(event).is_some()
     }
 
     /// The eligible `MessageStart` or `MessageUpdate` behind both preview entry
     /// points; `None` lets ordinary routing own the envelope.
-    fn admitted_preview_event<'a>(&self, event: &'a RuntimeEvent) -> Option<&'a SessionEvent> {
+    fn admitted_preview_event<'a>(&self, event: &'a AgentEnvelope) -> Option<&'a SessionEvent> {
         if self
             .rejection_for(&event.session_id, event.generation)
             .is_some()
         {
             return None;
         }
-        let RuntimeEventKind::Session(session_event) = &event.kind else {
+        let AgentEvent::Session(session_event) = &event.kind else {
             return None;
         };
         if self.foreign_native_owner(session_event) {
@@ -101,7 +112,7 @@ impl SessionResource {
     /// applied to the conversation projection. An RPC response is returned to
     /// the caller untouched: the session controller owns response correlation
     /// and projection, and this resource never decodes one.
-    pub fn route_runtime_event(&mut self, event: RuntimeEvent) -> RoutedEvent {
+    pub fn route_runtime_event(&mut self, event: AgentEnvelope) -> RoutedEvent {
         if let Some(rejection) = self.rejection_for(&event.session_id, event.generation) {
             event.observation.trace(
                 self.logger.as_ref(),
@@ -115,7 +126,7 @@ impl SessionResource {
         }
 
         match event.kind {
-            RuntimeEventKind::Session(session_event) => {
+            AgentEvent::Session(session_event) => {
                 if self.foreign_native_owner(&session_event) {
                     event.observation.trace(
                         self.logger.as_ref(),
@@ -130,23 +141,23 @@ impl SessionResource {
                 self.runtime.task.observe(&session_event);
                 self.apply_observed_session_event_at(
                     session_event,
-                    std::time::Instant::now(),
+                    Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::CommandsChanged(inventory) => {
+            AgentEvent::CommandsChanged(inventory) => {
                 if self.adopt_command_inventory(inventory, true) {
                     RoutedEvent::Applied
                 } else {
                     RoutedEvent::Rejected(EventRejection::StaleGeneration)
                 }
             }
-            RuntimeEventKind::QueueStateChanged(state) => {
+            AgentEvent::QueueStateChanged(state) => {
                 self.queue_state = Some(state);
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::PermissionRequested(request) => {
+            AgentEvent::PermissionRequested(request) => {
                 if self.permissions.len() >= 16
                     || self.permissions.iter().any(|p| p.id == request.id)
                 {
@@ -155,29 +166,25 @@ impl SessionResource {
                 self.permissions.push(request);
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::PermissionSettled { request, timed_out } => {
+            AgentEvent::PermissionSettled { request, timed_out } => {
                 self.permissions.retain(|p| p.id != request);
                 if timed_out {
                     self.permission_timeout = Some((event.generation, request));
                 }
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::PromptDispatched { receipt } => {
-                RoutedEvent::PromptDispatched(receipt)
-            }
-            RuntimeEventKind::Response(response) => RoutedEvent::RpcResponse(response),
-            RuntimeEventKind::SelectionChanged(selection) => {
-                RoutedEvent::SelectionChanged(selection)
-            }
-            RuntimeEventKind::HistoryEntryUpdated(entry)
-            | RuntimeEventKind::HistoryBootstrapEntryUpdated(entry) => {
+            AgentEvent::PromptDispatched { receipt } => RoutedEvent::PromptDispatched(receipt),
+            AgentEvent::Response(response) => RoutedEvent::RpcResponse(response),
+            AgentEvent::SelectionChanged(selection) => RoutedEvent::SelectionChanged(selection),
+            AgentEvent::HistoryEntryUpdated(entry)
+            | AgentEvent::HistoryBootstrapEntryUpdated(entry) => {
                 if self.apply_labeled_history_entry_update(*entry) {
                     RoutedEvent::Applied
                 } else {
                     RoutedEvent::Rejected(EventRejection::ForeignSession)
                 }
             }
-            RuntimeEventKind::ForeignSession => {
+            AgentEvent::ForeignSession => {
                 event.observation.trace(
                     self.logger.as_ref(),
                     &event.session_id.0,
@@ -188,50 +195,50 @@ impl SessionResource {
                 );
                 RoutedEvent::Rejected(EventRejection::ForeignSession)
             }
-            RuntimeEventKind::Unknown { origin, raw } => {
+            AgentEvent::Unknown { origin, raw } => {
                 self.apply_observed_session_event_at(
                     SessionEvent::Unknown {
                         event_type: Some(origin),
                         raw,
                     },
-                    std::time::Instant::now(),
+                    Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::MalformedRecord { line, error } => {
+            AgentEvent::MalformedRecord { line, error } => {
                 self.apply_observed_session_event_at(
                     SessionEvent::Diagnostic {
                         message: format!("Ignored malformed agent record: {error}. Record: {line}"),
                         origin: DiagnosticOrigin::Unspecified,
                     },
-                    std::time::Instant::now(),
+                    Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::Stderr(line) => {
+            AgentEvent::Stderr(line) => {
                 self.apply_observed_session_event_at(
                     SessionEvent::Diagnostic {
                         message: line,
                         origin: DiagnosticOrigin::Unspecified,
                     },
-                    std::time::Instant::now(),
+                    Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::Exited { code } => {
+            AgentEvent::Exited { code } => {
                 self.note_observed_exit(code, &event.observation);
                 RoutedEvent::RuntimeExited { code }
             }
-            RuntimeEventKind::Diagnostic(diagnostic) => {
+            AgentEvent::Diagnostic(diagnostic) => {
                 self.apply_observed_session_event_at(
                     SessionEvent::Diagnostic {
                         message: diagnostic.to_string(),
                         origin: DiagnosticOrigin::Unspecified,
                     },
-                    std::time::Instant::now(),
+                    Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
@@ -260,21 +267,18 @@ impl SessionResource {
     }
 
     /// Apply a local product fact without entering runtime correlation custody.
-    pub fn apply_session_event(
-        &mut self,
-        event: SessionEvent,
-    ) -> octarium_agent_protocol::AgentObservation {
-        self.apply_session_event_at(event, std::time::Instant::now())
+    pub fn apply_session_event(&mut self, event: SessionEvent) -> AgentObservation {
+        self.apply_session_event_at(event, Instant::now())
     }
 
     pub(crate) fn apply_session_event_at(
         &mut self,
         event: SessionEvent,
-        now: std::time::Instant,
-    ) -> octarium_agent_protocol::AgentObservation {
+        now: Instant,
+    ) -> AgentObservation {
         let observation = self
             .observation_producer
-            .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
+            .observe(ObservationOrigin::Synthetic);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -294,8 +298,8 @@ impl SessionResource {
     fn apply_observed_session_event_at(
         &mut self,
         mut pi_event: SessionEvent,
-        now: std::time::Instant,
-        observation: &octarium_agent_protocol::AgentObservation,
+        now: Instant,
+        observation: &AgentObservation,
     ) {
         if self.foreign_native_owner(&pi_event) {
             observation.trace(
@@ -308,7 +312,7 @@ impl SessionResource {
             );
             return;
         }
-        let before = crate::instrumentation::state(&self.summary.runtime_state);
+        let before = octarium_telemetry::state(&self.summary.runtime_state);
         let parent_was_settled = self.runtime.parent_settled;
         if let SessionEvent::SessionInfoChanged { name } = pi_event {
             self.set_observed_name(name);
@@ -323,18 +327,14 @@ impl SessionResource {
             return;
         }
         if let SessionEvent::EntryAppended { mut entry } = pi_event {
-            if let octarium_domain::session::history::SessionEntryKind::Message(message) =
-                &mut entry.kind
-            {
+            if let SessionEntryKind::Message(message) = &mut entry.kind {
                 self.cache_first_message(message);
                 // The persisted row is the final projection of this message.
                 self.label_live_user_message(message);
             }
             for effect in self.conversation.apply_appended_entry(entry) {
                 match effect {
-                    octarium_domain::HistoryEffect::SessionName(name) => {
-                        self.set_observed_name(name)
-                    }
+                    HistoryEffect::SessionName(name) => self.set_observed_name(name),
                 }
             }
             // Committed entries can replace prior live rows. Invalidate source
@@ -402,8 +402,7 @@ impl SessionResource {
                     )
                 }) && let Some(state) = self.settings.confirmed.as_mut()
                 {
-                    state.thinking_level =
-                        Some(octarium_agent_protocol::ThinkingLevel::from(level.clone()));
+                    state.thinking_level = Some(ThinkingLevel::from(level.clone()));
                 }
             }
             SessionEvent::MessageStart { message } => {
@@ -413,10 +412,8 @@ impl SessionResource {
             SessionEvent::MessageUpdate { .. } => {
                 self.transcript_revision.stream += 1;
                 if self.transcript_revision.active.is_none() {
-                    self.transcript_revision.start(
-                        generation,
-                        crate::domain::session::message::MessageRole::Assistant,
-                    );
+                    self.transcript_revision
+                        .start(generation, MessageRole::Assistant);
                 }
             }
             SessionEvent::MessageEnd { .. } => self.transcript_revision.stream += 1,
@@ -487,19 +484,11 @@ impl SessionResource {
             self.summary.runtime_state = next_state.clone();
         }
         let event_schema = match &pi_event {
-            SessionEvent::AgentSettled if !parent_was_settled => {
-                Some(&crate::instrumentation::PARENT_SETTLED)
-            }
-            SessionEvent::RetryStart { .. } => Some(&crate::instrumentation::RETRY_SCHEDULED),
-            SessionEvent::RetryEnd { success: true, .. } => {
-                Some(&crate::instrumentation::RETRY_RECOVERED)
-            }
-            SessionEvent::CompactionStart { .. } => {
-                Some(&crate::instrumentation::COMPACTION_STARTED)
-            }
-            SessionEvent::CompactionEnd { .. } => {
-                Some(&crate::instrumentation::COMPACTION_FINISHED)
-            }
+            SessionEvent::AgentSettled if !parent_was_settled => Some(&PARENT_SETTLED),
+            SessionEvent::RetryStart { .. } => Some(&RETRY_SCHEDULED),
+            SessionEvent::RetryEnd { success: true, .. } => Some(&RETRY_RECOVERED),
+            SessionEvent::CompactionStart { .. } => Some(&COMPACTION_STARTED),
+            SessionEvent::CompactionEnd { .. } => Some(&COMPACTION_FINISHED),
             _ => None,
         };
         let retry_numbers = match &pi_event {
@@ -542,7 +531,7 @@ impl SessionResource {
         if compaction_end && self.conversation.phase != previous_phase {
             self.summary.runtime_state = next_state;
         }
-        let after = crate::instrumentation::state(&self.summary.runtime_state);
+        let after = octarium_telemetry::state(&self.summary.runtime_state);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -552,9 +541,8 @@ impl SessionResource {
             (before, after),
         );
         if let Some(logger) = &self.logger {
-            let schema = event_schema.or_else(|| {
-                (before != after && !retry_event).then_some(&crate::instrumentation::STATE_CHANGED)
-            });
+            let schema = event_schema
+                .or_else(|| (before != after && !retry_event).then_some(&STATE_CHANGED));
             if let Some(schema) = schema {
                 logger.emit(
                     schema,
@@ -605,16 +593,12 @@ impl SessionResource {
     pub fn note_exit(&mut self, code: Option<i32>) {
         let observation = self
             .observation_producer
-            .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
+            .observe(ObservationOrigin::Synthetic);
         self.note_observed_exit(code, &observation);
     }
-    pub fn note_observed_exit(
-        &mut self,
-        code: Option<i32>,
-        observation: &octarium_agent_protocol::AgentObservation,
-    ) {
+    pub fn note_observed_exit(&mut self, code: Option<i32>, observation: &AgentObservation) {
         let was_attached = self.runtime.attached;
-        let before = crate::instrumentation::state(&self.summary.runtime_state);
+        let before = octarium_telemetry::state(&self.summary.runtime_state);
         self.omit_running_tool_timings();
         self.conversation.clear_pending_tool_process_exits();
         if self.conversation.interrupt_compaction() {
@@ -653,9 +637,9 @@ impl SessionResource {
         if was_attached && let Some(logger) = &self.logger {
             logger.emit(
                 if !settled {
-                    &crate::instrumentation::WORK_INTERRUPTED
+                    &WORK_INTERRUPTED
                 } else {
-                    &crate::instrumentation::STATE_CHANGED
+                    &STATE_CHANGED
                 },
                 &observation.context(logger, &self.summary.id.0, self.runtime.generation),
                 |f| {
@@ -665,7 +649,7 @@ impl SessionResource {
                     f.label("before", before);
                     f.label(
                         "after",
-                        crate::instrumentation::state(&self.summary.runtime_state),
+                        octarium_telemetry::state(&self.summary.runtime_state),
                     );
                 },
             );
@@ -678,13 +662,13 @@ impl SessionResource {
             "applied",
             (
                 before,
-                crate::instrumentation::state(&self.summary.runtime_state),
+                octarium_telemetry::state(&self.summary.runtime_state),
             ),
         );
         self.runtime.attached = false;
         self.conversation.retire_previews();
         self.transcript_revision.retire();
-        if self.conversation.finish_work(std::time::Instant::now()) {
+        if self.conversation.finish_work(Instant::now()) {
             self.transcript_revision.sources += 1;
             self.prompt_history_revision += 1;
         }
@@ -693,7 +677,6 @@ impl SessionResource {
     /// Omit unfinished observations at confirmed terminal boundaries. A stop
     /// request alone is not a completion; no fabricated end time is recorded.
     pub(super) fn omit_running_tool_timings(&mut self) {
-        use octarium_domain::session::activity::ActivityTiming;
         self.conversation
             .tool_timings
             .retain(|_, observed| !matches!(observed.timing, ActivityTiming::Running { .. }));
@@ -707,8 +690,7 @@ impl SessionResource {
         }
     }
 
-    fn observe_tool_clock(&mut self, event: &SessionEvent, now: std::time::Instant) {
-        use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    fn observe_tool_clock(&mut self, event: &SessionEvent, now: Instant) {
         let (id, name, start) = match event {
             SessionEvent::ToolStart {
                 tool_call_id,
@@ -723,7 +705,7 @@ impl SessionResource {
             SessionEvent::ToolStateUpdated {
                 tool_call_id,
                 tool_name,
-                state: octarium_domain::ActivityState::Interrupted,
+                state: ActivityState::Interrupted,
             } => {
                 // An interruption supplies no observed execution interval.
                 // Omit only this exact clock.
@@ -792,7 +774,7 @@ impl SessionResource {
         }
     }
 
-    pub(super) fn observe_work_clock(&mut self, now: std::time::Instant) {
+    pub(super) fn observe_work_clock(&mut self, now: Instant) {
         match self.summary.runtime_state {
             RuntimeState::Running | RuntimeState::Retrying | RuntimeState::Compacting => {
                 self.conversation.start_work(now);
@@ -820,9 +802,7 @@ pub(super) fn runtime_state_after(event: &SessionEvent, current: &RuntimeState) 
         // a parent turn. Their transcript streaming phase is not delivery
         // authority: promoting them would bind an idle composer to a queue
         // draft until the next settlement, hiding the visible Prompt.
-        SessionEvent::MessageStart { message }
-            if message.role == octarium_domain::session::message::MessageRole::Assistant =>
-        {
+        SessionEvent::MessageStart { message } if message.role == MessageRole::Assistant => {
             RuntimeState::Running
         }
         SessionEvent::AgentSettled => RuntimeState::Idle,

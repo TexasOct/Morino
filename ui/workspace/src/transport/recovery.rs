@@ -14,11 +14,10 @@ use octarium_ui_core::ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };
-use tokio::sync::mpsc as async_mpsc;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::commands::QueuedCommand;
 mod exchange;
-use exchange as recovery;
 
 enum Registration {
     Pending,
@@ -33,7 +32,7 @@ enum Operation {
 }
 
 pub struct Recoveries {
-    sender: async_mpsc::UnboundedSender<Operation>,
+    sender: UnboundedSender<Operation>,
     workspace: WorkspaceKey,
 }
 
@@ -43,7 +42,7 @@ impl Recoveries {
         workspace: WorkspaceKey,
         request_failed: fn(RequestError) -> BackendError,
     ) -> Self {
-        let (sender, mut receiver) = async_mpsc::unbounded_channel();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let registered_workspace = workspace.clone();
         async_runtime::spawn(async move {
             while let Some(operation) = receiver.recv().await {
@@ -52,7 +51,7 @@ impl Recoveries {
                         if matches!(*registration.lock_or_recover(), Registration::Withdrawn) {
                             continue;
                         }
-                        let result = recovery::acquire(&requests, &registered_workspace)
+                        let result = exchange::acquire(&requests, &registered_workspace)
                             .await
                             .map_err(request_failed);
                         if result.is_err() {
@@ -159,7 +158,7 @@ impl Recoveries {
 }
 
 async fn release_async(requests: &Requests, grant: u64) {
-    if recovery::release(requests, grant).await.is_err() {
+    if exchange::release(requests, grant).await.is_err() {
         requests.disconnect("recovery withdrawal could not be acknowledged");
     }
 }

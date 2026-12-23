@@ -1,11 +1,14 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
-use octarium_api::{RequestId, SessionHistoryPreview, SessionHistoryPreviewSource};
-
-use crate::domain::{
+use octarium_api::{
+    RequestId, SessionHistoryPreview, SessionHistoryPreviewSource, snapshots::SessionSnapshot,
+};
+use octarium_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::{
+        activity::ObservedToolTiming,
+        history::EntryMeta,
         message::NormalizedMessage,
         projection::StreamingMessage,
         provenance::{CompletionHandoff, StreamEpoch},
@@ -181,7 +184,7 @@ impl LiveMessage {
 pub struct TranscriptRead<'a> {
     pub timeline: &'a [TimelineItem],
     /// Authoritative entry metadata, joined only by an exact canonical entry ID.
-    pub history_entries: &'a [octarium_domain::session::history::EntryMeta],
+    pub history_entries: &'a [EntryMeta],
     pub timeline_sequences: &'a [Option<u64>],
     pub suspended_streams: &'a [StreamingMessage],
     pub live_messages: &'a [LiveMessage],
@@ -189,18 +192,17 @@ pub struct TranscriptRead<'a> {
     pub streaming_hidden: bool,
     pub phase: &'a ConversationPhase,
     pub activities: &'a BTreeMap<String, ActivityItem>,
-    pub tool_timings:
-        Option<&'a BTreeMap<String, octarium_domain::session::activity::ObservedToolTiming>>,
+    pub tool_timings: Option<&'a BTreeMap<String, ObservedToolTiming>>,
     pub sources: TranscriptRevision<'a>,
     pub stream: TranscriptRevision<'a>,
     pub active: Option<&'a StreamEpoch>,
     pub retained: Option<&'a StreamEpoch>,
     pub completed: &'a [CompletionHandoff],
-    pub work_started_at: Option<std::time::Instant>,
+    pub work_started_at: Option<Instant>,
 }
 
 impl<'a> TranscriptRead<'a> {
-    pub fn from_snapshot(snapshot: &'a octarium_api::snapshots::SessionSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: &'a SessionSnapshot) -> Self {
         let conversation = &snapshot.conversation;
         let revision = &snapshot.transcript;
         Self {
@@ -268,10 +270,7 @@ impl<'a> TranscriptRead<'a> {
     }
 
     /// Carry canonical entry metadata without assigning time to unrelated live previews.
-    pub fn with_history_entries(
-        mut self,
-        entries: &'a [octarium_domain::session::history::EntryMeta],
-    ) -> Self {
+    pub fn with_history_entries(mut self, entries: &'a [EntryMeta]) -> Self {
         self.history_entries = entries;
         self
     }
@@ -295,7 +294,7 @@ impl<'a> TranscriptRead<'a> {
         active: Option<&'a StreamEpoch>,
         retained: Option<&'a StreamEpoch>,
         completed: &'a [CompletionHandoff],
-        work_started_at: Option<std::time::Instant>,
+        work_started_at: Option<Instant>,
     ) -> Self {
         Self {
             timeline,

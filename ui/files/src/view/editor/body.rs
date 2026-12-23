@@ -14,6 +14,7 @@ use octarium_i18n::{
     message::{MessageId, UiText},
 };
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, motion, space, typography},
 };
@@ -121,7 +122,7 @@ impl FileHeaderState {
         let copy = self.copy;
         let composing = self.composing;
         let header_icon = move |icon: &'static str, label: MessageId| {
-            octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
+            ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
                 .h(px(dimension::DENSE_CONTROL_HEIGHT))
                 .accessibility_label(move || {
                     Some(copy.with(|i18n| i18n.borrow_mut().tr(label, &[])).into())
@@ -261,7 +262,7 @@ impl FileHeaderState {
                                 .flex_row()
                                 .items_center()
                                 .justify_center()
-                                .tooltip(octarium_ui_kit::menu::tooltip(move || {
+                                .tooltip(ui_kit::menu::tooltip(move || {
                                     copy.with(|i18n| {
                                         i18n.borrow_mut().tr(
                                             if saved_flash.get() {
@@ -274,7 +275,7 @@ impl FileHeaderState {
                                     })
                                 }))
                                 .child(glyphs);
-                            octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
+                            ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
                                 .test_id("file-save-button")
                                 .px(px(0.0))
                                 .w(px(dimension::DENSE_CONTROL_HEIGHT))
@@ -535,7 +536,7 @@ pub fn editor_body(
         .child(when(
             move || snapshot.with(|view| view.documents.is_empty()),
             move || {
-                octarium_ui_kit::surface::empty_state(
+                ui_kit::surface::empty_state(
                     "file-text",
                     move || empty_copy.get().0,
                     move || empty_copy.get().1,
@@ -677,7 +678,7 @@ pub fn single_file_body(
         .child(when(
             move || matched.with(Vec::is_empty),
             move || {
-                octarium_ui_kit::surface::empty_state(
+                ui_kit::surface::empty_state(
                     "file-text",
                     move || empty_copy.get().0,
                     move || empty_copy.get().1,
@@ -850,33 +851,29 @@ pub(super) fn mode_bar(
             move || preview_available.get(),
             move || {
                 let toggle = move |icon: &'static str, target: MessageId| {
-                    octarium_ui_kit::button::icon_button(
-                        ButtonTone::Ghost,
-                        ButtonSize::Default,
-                        icon,
-                    )
-                    .accessibility_label(move || {
-                        Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
-                    })
-                    .disabled_style(move |s| {
-                        s.opacity(move || style::availability_opacity(!current(), 1.0))
-                    })
-                    .disabled(move || composing.get() || !current())
-                    .on_press(move || {
-                        if preview_available.get_untracked()
-                            && !composing.get_untracked()
-                            && current()
-                        {
-                            let open = !showing_preview.get_untracked();
-                            if open {
-                                preview_kind.set(preview_for(
-                                    row.get().file.as_path(),
-                                    detected.get().is_some(),
-                                ));
+                    ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
+                        .accessibility_label(move || {
+                            Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
+                        })
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!current(), 1.0))
+                        })
+                        .disabled(move || composing.get() || !current())
+                        .on_press(move || {
+                            if preview_available.get_untracked()
+                                && !composing.get_untracked()
+                                && current()
+                            {
+                                let open = !showing_preview.get_untracked();
+                                if open {
+                                    preview_kind.set(preview_for(
+                                        row.get().file.as_path(),
+                                        detected.get().is_some(),
+                                    ));
+                                }
+                                preview_open.set(open);
                             }
-                            preview_open.set(open);
-                        }
-                    })
+                        })
                 };
                 view()
                     .flex_row()

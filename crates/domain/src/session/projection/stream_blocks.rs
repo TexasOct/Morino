@@ -1,6 +1,6 @@
 //! Sparse live blocks with immutable, shared versions for snapshot readers.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{collections::BTreeMap, fmt, ops::Index, sync::Arc};
 
 use ropey::Rope;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -344,7 +344,7 @@ impl FromIterator<(usize, StreamingBlock)> for StreamingBlocks {
     }
 }
 
-impl std::ops::Index<&usize> for StreamingBlocks {
+impl Index<&usize> for StreamingBlocks {
     type Output = StreamingBlock;
 
     fn index(&self, index: &usize) -> &Self::Output {

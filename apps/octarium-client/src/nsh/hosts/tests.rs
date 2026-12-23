@@ -1,12 +1,19 @@
 use std::{
+    path::Path,
     rc::Rc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use nsh_core::{element::Root, prelude::*};
-use octarium_api::BackendId;
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_workspace::snapshot::Snapshot;
+use octarium_i18n::I18n;
+use octarium_ui_kit::style::tokens;
+use octarium_ui_settings::view::panel::SettingsPanel;
+use octarium_ui_workspace::snapshot::{
+    DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow, Snapshot,
+    WorkspaceRow,
+};
 
 use crate::{
     daemon::{ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore},
@@ -25,9 +32,7 @@ thread_local! {
 
 fn test_copy() -> Locale {
     signal_with(
-        Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-            SupportedLocale::EnUs,
-        ))),
+        Rc::new(std::cell::RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only()
@@ -35,9 +40,9 @@ fn test_copy() -> Locale {
 
 #[component]
 fn OfflineShell() -> impl IntoElement {
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    nsh_core::element::set_tokens(tokens());
     let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let state = ShellState::new(
         copy,
         WindowNotifications::new(),
@@ -57,9 +62,9 @@ fn OfflineShell() -> impl IntoElement {
 
 #[component]
 fn ConnectedHostShell() -> impl IntoElement {
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    nsh_core::element::set_tokens(tokens());
     let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
     let state = ShellState::new(
         copy,
@@ -121,7 +126,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
         Connection::start_isolated(dir.path().join("offline.sock"), storage.clone()).unwrap(),
     );
     TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
     let baseline_inputs = app.inputs.len();
@@ -221,7 +226,7 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     let connection =
         Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
     TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
     let baseline_inputs = app.inputs.len();
@@ -271,7 +276,7 @@ fn pair_host_and_client_pages_keep_modal_open() {
     let connection =
         Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
     TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
 
@@ -301,12 +306,9 @@ fn pair_host_and_client_pages_keep_modal_open() {
 
 #[component]
 fn PairedRemoteShell() -> impl IntoElement {
-    use octarium_api::{ServiceId, snapshots::RegistryVersion};
-    use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
-
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    nsh_core::element::set_tokens(tokens());
     let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
     let state = ShellState::new(
         copy,
@@ -390,7 +392,7 @@ fn paired_remote_host_exposes_pairing_controls() {
     let connection =
         Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
     TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<PairedRemoteShell>(|| ()), 1180.0, 780.0);
 
@@ -469,14 +471,9 @@ fn add_project_dialog_shows_browse_for_local_host() {
 
 #[component]
 fn LocalProjectShell() -> impl IntoElement {
-    use octarium_api::{ServiceId, snapshots::RegistryVersion};
-    use octarium_ui_workspace::snapshot::{
-        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
-    };
-
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    nsh_core::element::set_tokens(tokens());
     let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
     let state = ShellState::new(
         copy,
@@ -530,16 +527,11 @@ fn LocalProjectShell() -> impl IntoElement {
 
 #[component]
 fn MultiHostAllHostsShell() -> impl IntoElement {
-    use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
-    use octarium_ui_workspace::snapshot::{
-        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
-        WorkspaceRow,
-    };
 
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    nsh_core::element::set_tokens(tokens());
     let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
     let state = ShellState::new(
         copy,
@@ -556,10 +548,8 @@ fn MultiHostAllHostsShell() -> impl IntoElement {
                 backend: remote_backend.clone(),
                 epoch: 1,
             };
-            let p_local =
-                ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-proj")).unwrap();
-            let p_remote =
-                ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims-web")).unwrap();
+            let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local-proj")).unwrap();
+            let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/ims-web")).unwrap();
             let ws_local = WorkspaceKey {
                 backend: local_backend.clone(),
                 workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -749,8 +739,6 @@ fn all_hosts_view_always_shows_local_and_remote_projects_even_when_remote_is_sel
 #[test]
 fn host_scope_capture_respects_can_manage_host_independent_of_endpoint() {
     use super::details::HostScope;
-    use octarium_api::{BackendId, ServiceId, snapshots::RegistryVersion};
-    use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
 
     let backend = BackendId::parse("cap-backend").unwrap();
     let row = |endpoint, can_manage_host, can_manage_pairing| DaemonRow {

@@ -35,14 +35,9 @@ pub use backend::{
     ReservedPromptAccepted, TerminalAgentAdmission, TerminalAgentReporter, allocate_service_id,
     project_settings_controls, session_snapshot, try_allocate_service_id,
 };
-pub(crate) use octarium_domain as domain;
-#[cfg(test)]
-use octarium_pi as pi;
-pub(crate) use octarium_sessions as sessions;
 #[cfg(test)]
 pub(crate) use octarium_store::persistence;
 pub(crate) use octarium_store::{files, workspaces};
-pub(crate) use octarium_telemetry as instrumentation;
 
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]

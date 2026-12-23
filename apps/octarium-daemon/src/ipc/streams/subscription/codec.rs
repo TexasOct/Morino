@@ -4,11 +4,14 @@ use octarium_wire::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::WireRegistrySnapshot,
     error::{WireBackendError, WireErrorCode},
-    ids::{WireServiceId, WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceKey},
-    lifecycle::{
-        WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionMode,
-        WireSubscriptionResource, WireSubscriptionSnapshot,
+    ids::{
+        WireResourceKey, WireServiceId, WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceKey,
     },
+    lifecycle::{
+        WireRuntimeLease, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEventBody,
+        WireSubscriptionMode, WireSubscriptionResource, WireSubscriptionSnapshot,
+    },
+    session::{WireQueueRecoverySnapshot, WireSessionSnapshot},
 };
 
 use super::patch::SubscriptionPatchState;
@@ -25,9 +28,7 @@ pub(super) fn encode_bootstrap(
 
     let mut queue_recoveries = Vec::with_capacity(snapshot.queue_recoveries.len());
     for recovery in &snapshot.queue_recoveries {
-        queue_recoveries.push(octarium_wire::session::WireQueueRecoverySnapshot::try_from(
-            recovery,
-        )?);
+        queue_recoveries.push(WireQueueRecoverySnapshot::try_from(recovery)?);
     }
 
     let mut sessions = Vec::with_capacity(snapshot.sessions.len());
@@ -41,9 +42,9 @@ pub(super) fn encode_bootstrap(
             continue;
         }
         let encoded_session = if payload.mode == WireSubscriptionMode::WorkspaceControl {
-            octarium_wire::session::WireSessionSnapshot::try_from(&session.workspace_control())?
+            WireSessionSnapshot::try_from(&session.workspace_control())?
         } else {
-            octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref())?
+            WireSessionSnapshot::try_from(session.as_ref())?
         };
         sessions.push(encoded_session);
     }
@@ -143,26 +144,24 @@ pub(super) fn event_requested(
 /// the subscriptions whose scope contains that resource.
 pub(super) fn diagnostic_requested(
     resources: &[WireSubscriptionResource],
-    resource: &octarium_wire::ids::WireResourceKey,
+    resource: &WireResourceKey,
 ) -> bool {
     match resource {
-        octarium_wire::ids::WireResourceKey::Backend { .. } => true,
-        octarium_wire::ids::WireResourceKey::Workspace { workspace } => {
+        WireResourceKey::Backend { .. } => true,
+        WireResourceKey::Workspace { workspace } => {
             resources.iter().any(|resource| match resource {
                 WireSubscriptionResource::Workspace(key) => key == workspace,
                 WireSubscriptionResource::Session(key) => &key.workspace == workspace,
                 _ => false,
             })
         }
-        octarium_wire::ids::WireResourceKey::Session { session } => {
-            resources.iter().any(|resource| match resource {
-                WireSubscriptionResource::Workspace(key) => key == &session.workspace,
-                WireSubscriptionResource::Session(key) => key == session,
-                _ => false,
-            })
-        }
-        octarium_wire::ids::WireResourceKey::File { file } => {
-            let workspace = octarium_wire::ids::WireResourceKey::Workspace {
+        WireResourceKey::Session { session } => resources.iter().any(|resource| match resource {
+            WireSubscriptionResource::Workspace(key) => key == &session.workspace,
+            WireSubscriptionResource::Session(key) => key == session,
+            _ => false,
+        }),
+        WireResourceKey::File { file } => {
+            let workspace = WireResourceKey::Workspace {
                 workspace: file.workspace.clone(),
             };
             diagnostic_requested(resources, &workspace)
@@ -216,10 +215,9 @@ pub(super) fn backend_event_requested(
                 _ => false,
             })
         }
-        BackendEvent::Diagnostic { resource, .. } => diagnostic_requested(
-            resources,
-            &octarium_wire::ids::WireResourceKey::from(resource),
-        ),
+        BackendEvent::Diagnostic { resource, .. } => {
+            diagnostic_requested(resources, &WireResourceKey::from(resource))
+        }
     }
 }
 
@@ -240,24 +238,22 @@ pub(super) fn wire_event(
         }
         BackendEvent::QueueRecoveriesChanged => WireSubscriptionEventBody::QueueRecoveriesChanged,
         BackendEvent::SessionChanged(snapshot) => WireSubscriptionEventBody::SessionChanged {
-            session: Box::new(octarium_wire::session::WireSessionSnapshot::try_from(
-                snapshot.as_ref(),
-            )?),
+            session: Box::new(WireSessionSnapshot::try_from(snapshot.as_ref())?),
         },
         BackendEvent::SessionRemoved(session) => WireSubscriptionEventBody::SessionRemoved {
             session: WireSessionKey::from(&session),
         },
         BackendEvent::SessionReleased(lease) => WireSubscriptionEventBody::SessionReleased {
-            lease: octarium_wire::lifecycle::WireRuntimeLease::from(&lease),
+            lease: WireRuntimeLease::from(&lease),
         },
         BackendEvent::WorkspaceReleased(workspace) => {
             WireSubscriptionEventBody::WorkspaceReleased {
-                workspace: octarium_wire::ids::WireWorkspaceKey::from(&workspace),
+                workspace: WireWorkspaceKey::from(&workspace),
             }
         }
         BackendEvent::Diagnostic { resource, error } => WireSubscriptionEventBody::Diagnostic {
-            resource: octarium_wire::ids::WireResourceKey::from(&resource),
-            error: octarium_wire::error::WireBackendError::from(&error),
+            resource: WireResourceKey::from(&resource),
+            error: WireBackendError::from(&error),
         },
     })
 }

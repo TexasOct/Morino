@@ -1,8 +1,7 @@
 //! Finite, privacy-reviewed failure labels; no Display/Debug error parsing.
-use crate::management::FailureKind;
 use octarium_api::ErrorCode;
 
-use crate::InvalidationReason;
+use crate::{InvalidationReason, management::FailureKind};
 
 macro_rules! api_codes {
     ($($variant:ident => $label:literal),+ $(,)?) => {

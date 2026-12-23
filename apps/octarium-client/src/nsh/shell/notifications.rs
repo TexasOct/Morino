@@ -9,6 +9,7 @@ use nsh_core::{PointerEvents, prelude::*};
 use octarium_i18n::{I18n, message::UiText};
 use octarium_ui_kit::{
     design::FeedbackLevel,
+    occlusion::{CoverageObserver, Lease},
     style::{self, ModernStyled, space},
 };
 
@@ -172,10 +173,10 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
     dismiss: impl Fn(K) + Clone + 'static,
 ) -> impl IntoElement {
     let shown = signal(Vec::new());
-    let lease = octarium_ui_kit::occlusion::Lease::focus_only();
+    let lease = Lease::focus_only();
     effect(move || lease.set(shown.with(|items| !items.is_empty())));
     let state = ToastStackState::new();
-    let regional = use_context::<octarium_ui_kit::occlusion::CoverageObserver>().is_some();
+    let regional = use_context::<CoverageObserver>().is_some();
     let hovered = signal(false);
     // Retain authored text; even already-mounted toasts follow locale changes.
     let render = move |text: &UiText| copy.with(|i18n| i18n.borrow_mut().render(text));
@@ -298,8 +299,9 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_i18n::message::MessageId;
+
+    use super::*;
 
     #[test]
     fn publish_at_deduplicates_identical_visible_and_pending_toasts() {

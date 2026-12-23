@@ -1,20 +1,22 @@
 //! Complete authority cases from the former controller, driven by its real owner.
-use octarium_agent_protocol::ThinkingLevel;
+use std::time::{Duration, Instant};
+
+use octarium_agent_protocol::{self as agent_protocol, AgentObservation, ThinkingLevel};
 use octarium_api::{
-    SessionKey,
+    ErrorCode, SessionKey,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
 };
+use octarium_domain::{self as domain, workspace::WorkspaceId};
+use octarium_pi::{
+    self as pi,
+    process::RuntimeEventKind,
+    protocol::{DecodedRecord, PiEvent, RpcResponse},
+};
+use octarium_sessions::{SettingsFailureKind, SettingsStage};
 use serde_json::{Value, json};
 
 use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
-use crate::{
-    pi::{
-        process::RuntimeEventKind,
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-    },
-    sessions::{SettingsFailureKind, SettingsStage},
-    test_support::decode_agent_model as decode_model,
-};
+use crate::test_support::decode_agent_model;
 
 fn model(id: &str) -> Value {
     json!({"provider":"p","id":id,"name":id,"reasoning":true})
@@ -75,7 +77,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: generation(h, key),
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -117,8 +119,8 @@ fn seed(h: &mut Harness, key: &SessionKey) {
         .unwrap()
         .settings
         .models = vec![
-        decode_model(model("a")).unwrap(),
-        decode_model(model("b")).unwrap(),
+        decode_agent_model(model("a")).unwrap(),
+        decode_agent_model(model("b")).unwrap(),
     ];
 }
 
@@ -158,13 +160,13 @@ fn independent_history_keeps_custody_across_settings_completion_and_contention()
             .get_mut(&key.session)
             .unwrap()
             .settings;
-        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        settings.begin(SettingsStage::Synchronizing, Instant::now());
         let operation = settings.operation.as_mut().unwrap();
         operation.state_done = true;
         operation.levels_done = true;
         settings.finish_if_ready();
         assert!(settings.operation.is_none());
-        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        settings.begin(SettingsStage::Synchronizing, Instant::now());
         settings.fail(SettingsFailureKind::Read, "unrelated settings failure");
     }
     drop(held);
@@ -192,7 +194,7 @@ fn history_refusal_releases_recovery_and_expired_old_read_admits_new_refresh() {
         .history
         .history_recovery
         .insert(key.session.clone());
-    runtime.lock().unwrap().send_error = Some(crate::runtime::RuntimeCommandError::Backpressure {
+    runtime.lock().unwrap().send_error = Some(crate::runtime::AgentCommandError::Backpressure {
         session_id: key.session.clone(),
         capacity: 1,
     });
@@ -226,15 +228,13 @@ fn history_refusal_releases_recovery_and_expired_old_read_admits_new_refresh() {
             .unwrap()
             .settings;
         settings.context += 1;
-        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        settings.begin(SettingsStage::Synchronizing, Instant::now());
         settings.operation.as_mut().unwrap().history_done = false;
     }
     h.worker.refresh_settings_history(&key.session);
     drop(held);
-    h.worker.advance_history_reads(
-        std::time::Instant::now() + std::time::Duration::from_secs(31),
-        &mut vec![],
-    );
+    h.worker
+        .advance_history_reads(Instant::now() + Duration::from_secs(31), &mut vec![]);
     assert_eq!(h.command_count("get_entries"), before + 1);
     assert!(
         h.worker.state.sessions.sessions[&key.session]
@@ -326,7 +326,7 @@ fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history()
     seed(&mut h, &key);
     assert!(stored().is_none(), "bootstrap is not an explicit choice");
     let history_reads = h.command_count("get_entries");
-    let conversation = octarium_domain::ConversationSnapshot::from(
+    let conversation = domain::ConversationSnapshot::from(
         h.worker.state.sessions.sessions[&key.session].conversation(),
     );
     for (choice, ack, selected_model, level) in [
@@ -383,7 +383,7 @@ fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history()
         assert_eq!(saved.model.unwrap().id, selected_model);
         assert_eq!(saved.thinking.unwrap().as_str(), level);
         assert_eq!(
-            octarium_domain::ConversationSnapshot::from(resource.conversation()),
+            domain::ConversationSnapshot::from(resource.conversation()),
             conversation
         );
     }
@@ -459,7 +459,7 @@ fn unsent_settings_read_keeps_original_deadline_and_accepts_exactly_once_after_c
         .clone();
     assert!(read.bootstrap);
     let before = h.command_count("get_state");
-    let now = read.deadline - std::time::Duration::from_secs(1);
+    let now = read.deadline - Duration::from_secs(1);
     h.worker.advance_settings_reads(now, &mut Vec::new());
     let settings = &h.worker.state.sessions.sessions[&key.session].settings;
     assert_eq!(settings.unsent_reads[0].context, read.context);
@@ -523,7 +523,7 @@ fn unsent_settings_reads_do_not_cross_timeout_context_or_retired_lease() {
         let now = if boundary == "timeout" {
             read.deadline
         } else {
-            read.deadline - std::time::Duration::from_secs(1)
+            read.deadline - Duration::from_secs(1)
         };
         h.worker.advance_settings_reads(now, &mut Vec::new());
         h.worker.advance_settings_reads(now, &mut Vec::new());
@@ -545,16 +545,15 @@ fn actual_settings_transport_refusal_is_not_retried_as_lock_contention() {
     let (mut h, key) = started("settings-refused");
     seed(&mut h, &key);
     let runtime = h.worker.state.services.runtime.test_runtime();
-    runtime.lock().unwrap().send_error =
-        Some(octarium_agent_protocol::AgentCommandError::Backpressure {
-            session_id: key.session.clone(),
-            capacity: 1,
-        });
+    runtime.lock().unwrap().send_error = Some(agent_protocol::AgentCommandError::Backpressure {
+        session_id: key.session.clone(),
+        capacity: 1,
+    });
     let before = h.command_count("get_state");
     assert!(h.worker.refresh_attached_settings(&key).is_err());
     runtime.lock().unwrap().send_error = None;
     h.worker
-        .advance_settings_reads(std::time::Instant::now(), &mut Vec::new());
+        .advance_settings_reads(Instant::now(), &mut Vec::new());
     assert_eq!(h.command_count("get_state"), before);
     let settings = &h.worker.state.sessions.sessions[&key.session].settings;
     assert!(settings.unsent_reads.is_empty());
@@ -604,7 +603,7 @@ fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
         let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
             panic!("unopened settings request must complete with its structured error");
         };
-        assert_eq!(error.code, octarium_api::ErrorCode::NotOpen);
+        assert_eq!(error.code, ErrorCode::NotOpen);
         assert_eq!(error.detail, "session is not open");
         assert!(!h.worker.state.sessions.contains(&missing.session));
         assert_eq!(h.worker.state.sessions.sessions.len(), sessions);
@@ -644,8 +643,7 @@ fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
     }
     let mut foreign = missing;
     foreign.workspace = h.session_key("scope").workspace;
-    foreign.workspace.workspace =
-        crate::domain::workspace::WorkspaceId::parse("other-workspace").unwrap();
+    foreign.workspace.workspace = WorkspaceId::parse("other-workspace").unwrap();
     let handle = h
         .backend
         .command(Command::Settings {
@@ -655,7 +653,7 @@ fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::WrongBackend)
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::WrongBackend)
     );
     assert_eq!(h.trace.lock().unwrap().commands, commands);
 }
@@ -692,7 +690,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
     );
     assert_eq!(h.command_count("set_model"), 0);
     assert!(
@@ -703,7 +701,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .has_settings_read(&key.session, &request, context)
     );
     let exit = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -716,7 +714,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .is_none()
     );
     let event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -760,7 +758,7 @@ fn explicit_refresh_and_accepted_setter_remain_single_flight() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
     );
     assert_eq!(h.command_count("set_model"), before);
     assert_eq!(
@@ -812,7 +810,7 @@ fn explicit_refresh_and_accepted_setter_remain_single_flight() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
     );
     assert_eq!(h.trace.lock().unwrap().commands.len(), count);
     assert_eq!(
@@ -837,7 +835,7 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
     h.worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -848,7 +846,7 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
             .is_none()
     );
     let history_request = h.issued("get_entries");
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     let context = h
         .worker
         .state
@@ -864,7 +862,7 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
         .runtime
         .set_settings_context(&key.session, context);
     h.worker
-        .tick_settings(now + std::time::Duration::from_secs(31), &mut Vec::new());
+        .tick_settings(now + Duration::from_secs(31), &mut Vec::new());
     assert!(
         h.worker
             .state
@@ -932,9 +930,9 @@ fn dormant_model_choice_does_not_mutate_a_detached_runtime_confirmation() {
         resource.settings.confirmed = Some(
             crate::test_support::decode_agent_selection(state(&key.session, "a", "high")).unwrap(),
         );
-        resource.settings.models = vec![decode_model(model("a")).unwrap()];
-        resource.settings.local_capabilities = vec![octarium_agent_protocol::ModelCapabilities {
-            model: decode_model(model("a")).unwrap().identity(),
+        resource.settings.models = vec![decode_agent_model(model("a")).unwrap()];
+        resource.settings.local_capabilities = vec![agent_protocol::ModelCapabilities {
+            model: decode_agent_model(model("a")).unwrap().identity(),
             levels: vec![ThinkingLevel::Off, ThinkingLevel::High],
             default_thinking: ThinkingLevel::High,
             continuation_thinking: ThinkingLevel::Low,
@@ -994,7 +992,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
         .get_mut(&a.session)
         .unwrap()
         .settings
-        .models = vec![decode_model(model("b")).unwrap()];
+        .models = vec![decode_agent_model(model("b")).unwrap()];
     intent(
         &mut h,
         &a,
@@ -1012,7 +1010,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
     );
     let old_levels = h.issued("get_available_thinking_levels");
     let event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: a.session.clone(),
         generation: generation(&h, &a),
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -1021,12 +1019,12 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
             },
         ))),
     };
-    let history_before = crate::domain::ConversationSnapshot::from(
+    let history_before = domain::ConversationSnapshot::from(
         h.worker.state.sessions.sessions[&a.session].conversation(),
     );
     route(&mut h, event);
     assert_eq!(
-        crate::domain::ConversationSnapshot::from(
+        domain::ConversationSnapshot::from(
             h.worker.state.sessions.sessions[&a.session].conversation(),
         ),
         history_before,
@@ -1330,10 +1328,8 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
     h.worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(
-                json!({"type":"get_entries","since":"t"}),
-            )
-            .unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries","since":"t"}))
+                .unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -1349,7 +1345,7 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
 
 #[test]
 fn model_and_thinking_changes_during_active_work_remain_single_flight_and_confirmed() {
-    use crate::domain::{ConversationPhase, RuntimeState};
+    use octarium_domain::{ConversationPhase, RuntimeState};
     for phase in [
         ConversationPhase::Streaming,
         ConversationPhase::Retrying,
@@ -1519,7 +1515,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentStart))),
@@ -1528,14 +1524,12 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::MessageEnd {
-                message: crate::pi::protocol::normalize_message(
-                    json!({"role":"assistant","content":[],
-                    "stopReason":"error","errorMessage":"stream failed"}),
-                ),
+                message: pi::protocol::normalize_message(json!({"role":"assistant","content":[],
+                    "stopReason":"error","errorMessage":"stream failed"})),
             }))),
         },
     );
@@ -1550,7 +1544,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentSettled))),
@@ -1565,7 +1559,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
         h.worker.state.sessions.sessions[&key.session]
             .conversation()
             .phase,
-        crate::domain::ConversationPhase::Failed
+        domain::ConversationPhase::Failed
     );
     let trace = h.trace.lock().unwrap();
     let command = &trace
@@ -1586,15 +1580,15 @@ fn an_offline_model_is_selectable_whatever_levels_its_catalog_entry_names() {
     let mut h = harness();
     let key = h.session_key("s");
     h.worker.open_session(key.clone()).unwrap();
-    let sonnet = decode_model(model("sonnet")).unwrap();
-    let opus = decode_model(model("opus")).unwrap();
+    let sonnet = decode_agent_model(model("sonnet")).unwrap();
+    let opus = decode_agent_model(model("opus")).unwrap();
     {
         let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
         resource.settings.catalog_loaded = true;
         resource.settings.models = vec![sonnet.clone(), opus.clone()];
         resource.settings.local_capabilities = vec![
             // An ACP agent that advertises no thinking list for this model.
-            octarium_agent_protocol::ModelCapabilities {
+            agent_protocol::ModelCapabilities {
                 model: sonnet.identity(),
                 levels: Vec::new(),
                 default_thinking: ThinkingLevel::Off,
@@ -1602,7 +1596,7 @@ fn an_offline_model_is_selectable_whatever_levels_its_catalog_entry_names() {
                 virtual_model: false,
             },
             // An ACP agent that names its levels opaquely.
-            octarium_agent_protocol::ModelCapabilities {
+            agent_protocol::ModelCapabilities {
                 model: opus.identity(),
                 levels: vec![ThinkingLevel::Off, ThinkingLevel::from("none")],
                 default_thinking: ThinkingLevel::from("none"),

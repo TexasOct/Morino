@@ -1,11 +1,11 @@
 //! One Reserve over the admitted control lane; durable Inspect never replays it.
-use octarium_api::{BackendError, ServiceId, workspace::drafts::WorkspaceDraftIntent};
+use octarium_api::{BackendError, BackendId, ServiceId, workspace::drafts::WorkspaceDraftIntent};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::RequestId;
 use octarium_ui_workspace::provisioning::{
-    Prepared, ReceiptError, ReservationOriginal, Reserve, inspect_reservation,
+    Prepared, ReceiptError, ReservationOriginal, Reserve, WorkspaceProvisioningOutcome,
+    WorkspaceReservation, inspect_reservation,
 };
-use octarium_ui_workspace::provisioning::{WorkspaceProvisioningOutcome, WorkspaceReservation};
 use octarium_wire::workspace::provisioning::{
     FEATURE_WORKSPACE_PROVISIONING_RESERVE, FEATURE_WORKSPACE_PROVISIONING_WORKTREE,
     WireWorkspaceProvisioningReply, WireWorkspaceReservationOriginal,
@@ -51,7 +51,7 @@ impl WorkspaceReservationOriginal {
         self.0.session()
     }
 
-    pub fn backend(&self) -> &octarium_api::BackendId {
+    pub fn backend(&self) -> &BackendId {
         self.0.backend()
     }
 

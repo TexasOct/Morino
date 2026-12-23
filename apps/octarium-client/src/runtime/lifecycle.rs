@@ -1,8 +1,11 @@
 //! Worker startup, plugin composition, polling and bounded shutdown.
 
 use std::{
+    any::Any,
+    collections::HashSet,
+    path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -11,24 +14,45 @@ use std::{
 
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{reconnect::ReconnectState, tasks};
+use octarium_ui_core::{
+    self as ui_core,
+    runtime::{
+        activity::{
+            ClientActivityMode, NetworkKind, PlatformSignal, PlatformSyncPolicy, RevalidateReason,
+        },
+        clock,
+        clock::SleepGapDetector,
+        reconnect::ReconnectState,
+        scope::{ScopeAttachment, WorkspaceCatalog, WorkspaceLocation},
+        tasks,
+        tasks::FeatureTasks,
+        worker::{RuntimeEnv, WorkerEvent, WorkerHost},
+    },
+};
 use octarium_ui_workspace::{
     WorkspaceOwner,
     snapshot::{self, Latest, Snapshot, Status},
+    workers::WorkspaceWorkers,
 };
+use tokio::sync::Notify;
 
-use crate::runtime::{
-    DAEMON_DISCONNECTED, POLL_INTERVAL, Worker, WorkspaceRuntime,
-    connection::{Action, ClientInstaller, Connection, FeatureOwner},
-    daemons,
-    failure::Failure,
-    workspace::backend::BackendOwner,
+use crate::{
+    daemon::ProfileId,
+    ipc::surface::SurfaceMutationSender,
+    management::LocalProfile,
+    runtime::{
+        DAEMON_DISCONNECTED, POLL_INTERVAL, Worker, WorkspaceRuntime,
+        connection::{Action, ClientInstaller, Connection, FeatureOwner},
+        daemons,
+        failure::Failure,
+        workspace::backend::BackendOwner,
+    },
 };
 
 impl Connection {
     pub(crate) fn start(
-        profile: crate::management::LocalProfile,
-        startup_profile: Option<crate::daemon::ProfileId>,
+        profile: LocalProfile,
+        startup_profile: Option<ProfileId>,
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
@@ -43,8 +67,8 @@ impl Connection {
 
     #[cfg(feature = "service-tests")]
     pub(crate) fn start_in(
-        profile: crate::management::LocalProfile,
-        client_directory: std::path::PathBuf,
+        profile: LocalProfile,
+        client_directory: PathBuf,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         Self::start_in_with(
@@ -57,8 +81,8 @@ impl Connection {
 
     #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_in_with(
-        profile: crate::management::LocalProfile,
-        client_directory: std::path::PathBuf,
+        profile: LocalProfile,
+        client_directory: PathBuf,
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
@@ -66,9 +90,9 @@ impl Connection {
     }
 
     pub(crate) fn start_with_profile(
-        profile: crate::management::LocalProfile,
-        client_directory: std::path::PathBuf,
-        startup_profile: Option<crate::daemon::ProfileId>,
+        profile: LocalProfile,
+        client_directory: PathBuf,
+        startup_profile: Option<ProfileId>,
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
@@ -85,7 +109,7 @@ impl Connection {
     #[cfg(test)]
     pub(crate) fn start_with_connector(
         connector: Arc<dyn crate::ipc::BusinessConnector>,
-        client_directory: std::path::PathBuf,
+        client_directory: PathBuf,
     ) -> std::io::Result<Self> {
         let backend = BackendOwner::new_with_connector(connector, client_directory.clone());
         Self::start_worker(
@@ -99,12 +123,12 @@ impl Connection {
 
     fn start_worker(
         backend: BackendOwner,
-        client_directory: std::path::PathBuf,
-        startup_profile: Option<crate::daemon::ProfileId>,
+        client_directory: PathBuf,
+        startup_profile: Option<ProfileId>,
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
-        let presentation = Arc::new(std::sync::OnceLock::new());
+        let presentation = Arc::new(OnceLock::new());
         let worker_presentation = presentation.clone();
         let prewarm_window_ready = Arc::new(AtomicBool::new(false));
         let worker_prewarm_window_ready = prewarm_window_ready.clone();
@@ -121,13 +145,13 @@ impl Connection {
         let worker_locale = locale.clone();
         let workspace_lanes = Arc::new(WorkspaceOwner::default());
         let worker_workspace_lanes = workspace_lanes.clone();
-        let surface_mutations = Arc::new(crate::ipc::surface::SurfaceMutationSender::default());
+        let surface_mutations = Arc::new(SurfaceMutationSender::default());
         let worker_surface_mutations = surface_mutations.clone();
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let (projects, project_roots) = mpsc::sync_channel(2);
-        let worker_notify = Arc::new(tokio::sync::Notify::new());
+        let worker_notify = Arc::new(Notify::new());
         let worker_task_notify = worker_notify.clone();
-        let env = octarium_ui_core::runtime::worker::RuntimeEnv {
+        let env = RuntimeEnv {
             request: request.clone(),
             stop: stop.clone(),
             worker_notify: worker_notify.clone(),
@@ -135,7 +159,7 @@ impl Connection {
             client_directory,
         };
         let mut owner = FeatureOwner::default();
-        let mut workers = octarium_ui_workspace::workers::WorkspaceWorkers::default();
+        let mut workers = WorkspaceWorkers::default();
         {
             let _guard = crate::async_runtime::runtime().enter();
             installer(&env, &mut owner, &mut workers)?;
@@ -169,11 +193,10 @@ impl Connection {
                 model: Snapshot::connecting(1),
                 reconnect: ReconnectState::default(),
                 observation_retry: ReconnectState::default(),
-                policy: octarium_ui_core::runtime::activity::PlatformSyncPolicy::current(),
-                activity: octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
-                last_ui_activity:
-                    octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
-                sleep_detector: octarium_ui_core::runtime::clock::SleepGapDetector::new(),
+                policy: PlatformSyncPolicy::current(),
+                activity: ClientActivityMode::ForegroundActive,
+                last_ui_activity: ClientActivityMode::ForegroundActive,
+                sleep_detector: SleepGapDetector::new(),
                 away_since: None,
                 last_revalidate: None,
                 park_deadline: None,
@@ -219,20 +242,20 @@ impl Connection {
 
     #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_isolated(
-        socket: std::path::PathBuf,
-        client_directory: std::path::PathBuf,
+        socket: PathBuf,
+        client_directory: PathBuf,
     ) -> std::io::Result<Self> {
         Self::start_isolated_with(socket, client_directory, Box::new(|_, _, _| Ok(())))
     }
 
     #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_isolated_with(
-        socket: std::path::PathBuf,
-        client_directory: std::path::PathBuf,
+        socket: PathBuf,
+        client_directory: PathBuf,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         Self::start_in_with(
-            crate::management::LocalProfile::attach(socket),
+            LocalProfile::attach(socket),
             client_directory,
             Arc::new(AtomicBool::new(true)),
             installer,
@@ -243,7 +266,7 @@ impl Connection {
         self.latest.try_lock().ok()?.take()
     }
 
-    pub(crate) fn model_wake(&self) -> Arc<tokio::sync::Notify> {
+    pub(crate) fn model_wake(&self) -> Arc<Notify> {
         self.latest.lock_or_recover().model_wake.clone()
     }
 
@@ -306,14 +329,14 @@ impl Worker {
     /// retaining the last authoritative readings.
     pub(super) fn withdraw_workspace_bindings_with(
         &mut self,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-        reason: octarium_ui_core::runtime::scope::DetachReason,
+        workers: &mut WorkspaceWorkers,
+        reason: ui_core::runtime::scope::DetachReason,
     ) -> Result<(), String> {
         let Some(observation) = self.observation.as_ref() else {
             return Ok(());
         };
-        let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
-        let attachment = octarium_ui_core::runtime::scope::ScopeAttachment {
+        let owner: Arc<dyn Any + Send + Sync> = observation.workspace.clone();
+        let attachment = ScopeAttachment {
             request: self.model.request,
             incarnation: observation.incarnation,
             service: &observation.service,
@@ -323,10 +346,7 @@ impl Worker {
             requests: observation.workspace.requests(),
             owner: &owner,
             store: self.presentation.get(),
-            reconnecting: matches!(
-                reason,
-                octarium_ui_core::runtime::scope::DetachReason::Reconnect
-            ),
+            reconnecting: matches!(reason, ui_core::runtime::scope::DetachReason::Reconnect),
             hints: &(),
             map_request_error: crate::ipc::backend::map_request_error,
         };
@@ -340,29 +360,29 @@ impl Worker {
             ui_wake: &self.ui_wake,
         };
         workers.event(
-            octarium_ui_core::runtime::worker::WorkerEvent::ScopeDetached {
+            WorkerEvent::ScopeDetached {
                 scope: &attachment,
                 reason: match reason {
-                    octarium_ui_core::runtime::scope::DetachReason::Shutdown => {
-                        octarium_ui_core::runtime::worker::DetachReason::Stopped
+                    ui_core::runtime::scope::DetachReason::Shutdown => {
+                        ui_core::runtime::worker::DetachReason::Stopped
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::Navigate => {
-                        octarium_ui_core::runtime::worker::DetachReason::Unselected
+                    ui_core::runtime::scope::DetachReason::Navigate => {
+                        ui_core::runtime::worker::DetachReason::Unselected
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::LinkLost => {
-                        octarium_ui_core::runtime::worker::DetachReason::LinkLost
+                    ui_core::runtime::scope::DetachReason::LinkLost => {
+                        ui_core::runtime::worker::DetachReason::LinkLost
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::Reconnect => {
-                        octarium_ui_core::runtime::worker::DetachReason::Reconnect
+                    ui_core::runtime::scope::DetachReason::Reconnect => {
+                        ui_core::runtime::worker::DetachReason::Reconnect
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::Released => {
-                        octarium_ui_core::runtime::worker::DetachReason::Released
+                    ui_core::runtime::scope::DetachReason::Released => {
+                        ui_core::runtime::worker::DetachReason::Released
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::Reset => {
-                        octarium_ui_core::runtime::worker::DetachReason::Reset
+                    ui_core::runtime::scope::DetachReason::Reset => {
+                        ui_core::runtime::worker::DetachReason::Reset
                     }
-                    octarium_ui_core::runtime::scope::DetachReason::Parked => {
-                        octarium_ui_core::runtime::worker::DetachReason::Parked
+                    ui_core::runtime::scope::DetachReason::Parked => {
+                        ui_core::runtime::worker::DetachReason::Parked
                     }
                 },
             },
@@ -373,7 +393,7 @@ impl Worker {
 
     pub(super) fn withdraw_workspace_bindings(
         &mut self,
-        reason: octarium_ui_core::runtime::scope::DetachReason,
+        reason: ui_core::runtime::scope::DetachReason,
     ) -> Result<(), String> {
         self.with_workspace_runtime(|worker, ws| {
             worker.withdraw_workspace_bindings_with(ws.workers_mut(), reason)
@@ -389,7 +409,7 @@ impl Worker {
         }
     }
 
-    fn withdraw_link_authority(&mut self, reason: octarium_ui_core::runtime::scope::DetachReason) {
+    fn withdraw_link_authority(&mut self, reason: ui_core::runtime::scope::DetachReason) {
         let _ = self.withdraw_workspace_bindings(reason);
         self.retain_content = false;
         self.workspace_lanes.prune();
@@ -400,7 +420,7 @@ impl Worker {
 
     fn fail(&mut self, error: String) {
         self.observation_retry.clear();
-        self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
+        self.withdraw_link_authority(ui_core::runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
@@ -413,7 +433,7 @@ impl Worker {
     fn release(&mut self, error: String) {
         self.observation_retry.clear();
         self.retained_hints.clear();
-        self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::Released);
+        self.withdraw_link_authority(ui_core::runtime::scope::DetachReason::Released);
         self.has_observed_content = false;
         self.retained_service = None;
         self.reconnect.clear();
@@ -461,7 +481,7 @@ impl Worker {
         }
         self.capture_retained_hints();
         self.observation_retry.clear();
-        self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
+        self.withdraw_link_authority(ui_core::runtime::scope::DetachReason::LinkLost);
         if self.selected_is_secondary() {
             if let Some(key) = &self.model.selected {
                 self.daemons
@@ -521,7 +541,7 @@ impl Worker {
             self.retained_service = self.model.service.clone();
         }
         self.capture_retained_hints();
-        self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
+        self.withdraw_link_authority(ui_core::runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
         self.model.status = Status::ObservationUnavailable;
@@ -693,7 +713,7 @@ impl Worker {
         }
     }
 
-    fn dispatch_worker_event(&mut self, event: octarium_ui_core::runtime::worker::WorkerEvent<'_>) {
+    fn dispatch_worker_event(&mut self, event: WorkerEvent<'_>) {
         let scope_healthy = self.scope_healthy();
         self.with_workspace_runtime(|worker, ws| {
             let mut turn = WorkerTurn {
@@ -708,11 +728,8 @@ impl Worker {
         });
     }
 
-    pub(in crate::runtime) fn maybe_emit_revalidate(
-        &mut self,
-        reason: octarium_ui_core::runtime::activity::RevalidateReason,
-    ) {
-        let now = octarium_ui_core::runtime::clock::sample();
+    pub(in crate::runtime) fn maybe_emit_revalidate(&mut self, reason: RevalidateReason) {
+        let now = ui_core::runtime::clock::sample();
         if let Some(last) = self.last_revalidate
             && now.continuous.saturating_sub(last.continuous) < self.policy.revalidate_cooldown
         {
@@ -721,13 +738,11 @@ impl Worker {
         self.last_revalidate = Some(now);
         self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
         self.daemons.schedule_all_registry_refresh_now();
-        self.dispatch_worker_event(octarium_ui_core::runtime::worker::WorkerEvent::Revalidate {
-            reason,
-        });
+        self.dispatch_worker_event(WorkerEvent::Revalidate { reason });
         self.publish();
     }
 
-    fn handle_power_woke(&mut self, reason: octarium_ui_core::runtime::activity::RevalidateReason) {
+    fn handle_power_woke(&mut self, reason: RevalidateReason) {
         let now = Instant::now();
         self.park_deadline = None;
         self.reconnect.set_suspended(false);
@@ -750,8 +765,7 @@ impl Worker {
         } else {
             let cancel_stale_dials = matches!(
                 reason,
-                octarium_ui_core::runtime::activity::RevalidateReason::SystemWake { .. }
-                    | octarium_ui_core::runtime::activity::RevalidateReason::NetworkChanged
+                RevalidateReason::SystemWake { .. } | RevalidateReason::NetworkChanged
             );
             self.daemons
                 .on_wake_or_network_change(&self.backend, cancel_stale_dials);
@@ -772,15 +786,7 @@ impl Worker {
         self.maybe_emit_revalidate(reason);
     }
 
-    pub(in crate::runtime) fn handle_platform_signal(
-        &mut self,
-        signal: octarium_ui_core::runtime::activity::PlatformSignal,
-    ) {
-        use octarium_ui_core::runtime::{
-            activity::{ClientActivityMode, NetworkKind, PlatformSignal, RevalidateReason},
-            clock,
-            worker::WorkerEvent,
-        };
+    pub(in crate::runtime) fn handle_platform_signal(&mut self, signal: PlatformSignal) {
         match signal {
             PlatformSignal::Activity(mode) => {
                 if mode != ClientActivityMode::SystemSuspended {
@@ -901,8 +907,7 @@ impl Worker {
         self.parked = true;
         self.capture_retained_hints();
         // Withdraw bindings before disconnecting sockets so clean release ACKs succeed.
-        let _ = self
-            .withdraw_workspace_bindings(octarium_ui_core::runtime::scope::DetachReason::Parked);
+        let _ = self.withdraw_workspace_bindings(ui_core::runtime::scope::DetachReason::Parked);
         if let Some(mut observation) = self.observation.take() {
             observation.observer.withdraw();
         }
@@ -960,7 +965,7 @@ impl Worker {
                     self.daemons.cancel_dials();
                     self.refuse_queued_panes();
                     let _ = self.withdraw_workspace_bindings(
-                        octarium_ui_core::runtime::scope::DetachReason::Shutdown,
+                        ui_core::runtime::scope::DetachReason::Shutdown,
                     );
                     if let Some(mut observation) = self.observation.take() {
                         observation.observer.withdraw();
@@ -970,11 +975,9 @@ impl Worker {
                         .sleep_detector
                         .poll(Duration::from_secs(2), Duration::from_secs(5))
                     {
-                        self.handle_power_woke(
-                            octarium_ui_core::runtime::activity::RevalidateReason::SystemWake {
-                                sleep_duration: gap.sleep_duration.max(gap.continuous_elapsed),
-                            },
-                        );
+                        self.handle_power_woke(RevalidateReason::SystemWake {
+                            sleep_duration: gap.sleep_duration.max(gap.continuous_elapsed),
+                        });
                         changed = true;
                     }
                     let action = self.actions.lock_or_recover().take();
@@ -1035,19 +1038,17 @@ impl Worker {
                 self.apply_locale();
                 let catalog = (!stopping).then(|| {
                     let backend_requests = self.daemons.connected_requests(&self.backend);
-                    let mut seen = std::collections::HashSet::new();
+                    let mut seen = HashSet::new();
                     let mut workspaces = Vec::new();
                     if self.model.daemons.is_empty() {
                         for row in &self.model.workspaces {
                             if seen.insert(row.key.clone()) {
-                                workspaces.push(
-                                    octarium_ui_core::runtime::scope::WorkspaceLocation {
-                                        key: row.key.clone(),
-                                        project_id: row.project_id.clone(),
-                                        root: row.root().to_path_buf(),
-                                        local: self.backend.local_socket().is_some(),
-                                    },
-                                );
+                                workspaces.push(WorkspaceLocation {
+                                    key: row.key.clone(),
+                                    project_id: row.project_id.clone(),
+                                    root: row.root().to_path_buf(),
+                                    local: self.backend.local_socket().is_some(),
+                                });
                             }
                         }
                     } else {
@@ -1058,19 +1059,17 @@ impl Worker {
                             );
                             for row in &daemon.workspaces {
                                 if seen.insert(row.key.clone()) {
-                                    workspaces.push(
-                                        octarium_ui_core::runtime::scope::WorkspaceLocation {
-                                            key: row.key.clone(),
-                                            project_id: row.project_id.clone(),
-                                            root: row.root().to_path_buf(),
-                                            local,
-                                        },
-                                    );
+                                    workspaces.push(WorkspaceLocation {
+                                        key: row.key.clone(),
+                                        project_id: row.project_id.clone(),
+                                        root: row.root().to_path_buf(),
+                                        local,
+                                    });
                                 }
                             }
                         }
                     }
-                    octarium_ui_core::runtime::scope::WorkspaceCatalog {
+                    WorkspaceCatalog {
                         connected: self.model.connected || !backend_requests.is_empty(),
                         workspaces,
                         backend_requests,
@@ -1121,8 +1120,7 @@ impl Worker {
             };
             self.tasks.wait_tick(wait_interval).await;
         }
-        let _ = self
-            .withdraw_workspace_bindings(octarium_ui_core::runtime::scope::DetachReason::Shutdown);
+        let _ = self.withdraw_workspace_bindings(ui_core::runtime::scope::DetachReason::Shutdown);
         if let Some(mut observation) = self.observation.take() {
             observation.observer.withdraw();
         }
@@ -1141,11 +1139,11 @@ pub(in crate::runtime) struct WorkerTurn<'a> {
     pub request: &'a AtomicU64,
     pub active_request: u64,
     pub scope_healthy: bool,
-    pub tasks: &'a mut dyn octarium_ui_core::runtime::tasks::FeatureTasks,
-    pub ui_wake: &'a Arc<tokio::sync::Notify>,
+    pub tasks: &'a mut dyn FeatureTasks,
+    pub ui_wake: &'a Arc<Notify>,
 }
 
-impl octarium_ui_core::runtime::worker::WorkerHost for WorkerTurn<'_> {
+impl WorkerHost for WorkerTurn<'_> {
     fn request(&self) -> u64 {
         self.request.load(Ordering::Acquire)
     }
@@ -1154,7 +1152,7 @@ impl octarium_ui_core::runtime::worker::WorkerHost for WorkerTurn<'_> {
         self.stop.load(Ordering::Acquire)
     }
 
-    fn tasks(&mut self) -> &mut dyn octarium_ui_core::runtime::tasks::FeatureTasks {
+    fn tasks(&mut self) -> &mut dyn FeatureTasks {
         self.tasks
     }
 

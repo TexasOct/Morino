@@ -15,7 +15,7 @@
 //! and publishes the inbox's [`Watermarks`] with its model. App-level errors
 //! come back as [`Outcome::error`]; session feedback stays on the session.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -25,29 +25,37 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    BackendHandle, ErrorCode, ServiceId, SessionKey, Wake, WorkspaceKey,
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_domain::{session::DraftMode, workspace::ProjectId};
+use octarium_domain::{
+    session::DraftMode, settings::locale::SupportedLocale, workspace::ProjectId,
+};
 use octarium_logging::Logger;
 use octarium_sync::PoisonExt;
-use octarium_ui_message::navigation::{
-    MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, ViewportSample,
+use octarium_ui_message::{
+    navigation::{
+        MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, NavigationView, ViewportAnchor,
+        ViewportSample,
+    },
+    rows::TranscriptRow,
+    transcripts::{CapturedViewport, HistoryJoin, ProseLocation},
 };
 
 use super::{
     AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ExtensionIntent,
     ImportAttachments, QueueIntent, RemoveAttachment, SendIntent, SessionController, SessionHandle,
-    SettingsSubmission, StopIntent, details::DemandSlot, history::HistoryPager,
+    SettingsSubmission, StopIntent, creation::FirstSession, details::DemandSlot,
+    history::HistoryPager,
 };
-use crate::subagents::view_model::InspectionIntent;
 use crate::{
     composer::{
         edits::EditAck,
         port::{CompositionPin, SessionPort},
     },
-    reading::row::SessionRow,
-    reading::viewport_cache,
+    controller::ClearIntent,
+    reading::{context_usage::ContextUsage, row::SessionRow, viewport_cache},
+    subagents::view_model::InspectionIntent,
 };
 
 /// Commands dispatched per frame, and the channel's capacity.
@@ -86,17 +94,12 @@ enum Command {
     Decide(u64, DecisionIntent),
     RespondExtension(u64, ExtensionIntent),
     StopWork(u64, StopIntent),
-    ClearQueue(u64, crate::controller::ClearIntent),
+    ClearQueue(u64, ClearIntent),
     ChangeQueueItem(u64, QueueIntent),
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
-    LoadOlder(
-        u64,
-        SessionKey,
-        Option<NavigationIntent>,
-        super::history::HistoryRequest,
-    ),
+    LoadOlder(u64, SessionKey, Option<NavigationIntent>, HistoryRequest),
     NavigateMessages(u64, SessionKey, NavigationIntent),
 }
 
@@ -155,7 +158,7 @@ pub struct SessionInboxInit {
     creations: Receiver<CreateSession>,
     viewports: PendingViewports,
     logger: Option<Logger>,
-    wake: Option<octarium_api::Wake>,
+    wake: Option<Wake>,
 }
 
 const _: fn() = || {
@@ -172,7 +175,7 @@ impl SessionInboxInit {
     }
 
     /// Notify the worker loop when an asynchronous history query completes.
-    pub fn with_wake(mut self, wake: octarium_api::Wake) -> Self {
+    pub fn with_wake(mut self, wake: Wake) -> Self {
         self.wake = Some(wake);
         self
     }
@@ -256,7 +259,7 @@ impl SessionMailbox {
     pub fn try_create(
         &self,
         workspace: WorkspaceKey,
-        first: Option<super::creation::FirstSession>,
+        first: Option<FirstSession>,
     ) -> Result<u64, String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("The connection worker has stopped".into());
@@ -316,9 +319,9 @@ impl SessionMailbox {
             key,
             intent,
             if reload_tail {
-                super::history::HistoryRequest::Tail
+                HistoryRequest::Tail
             } else {
-                super::history::HistoryRequest::Older
+                HistoryRequest::Older
             },
         )
     }
@@ -328,7 +331,7 @@ impl SessionMailbox {
         request: u64,
         key: SessionKey,
         intent: Option<NavigationIntent>,
-        direction: super::history::HistoryRequest,
+        direction: HistoryRequest,
     ) -> Result<(), ErrorCode> {
         self.commands
             .try_send(Command::LoadOlder(request, key, intent, direction))
@@ -447,7 +450,7 @@ impl SessionPort for SessionMailbox {
             .or_default() += 1;
         Some(CompositionPin(Some(Box::new(move || {
             let mut pins = pins.lock().unwrap_or_else(|e| e.into_inner());
-            if let std::collections::hash_map::Entry::Occupied(mut entry) = pins.entry(key) {
+            if let Entry::Occupied(mut entry) = pins.entry(key) {
                 *entry.get_mut() -= 1;
                 if *entry.get() == 0 {
                     entry.remove();
@@ -479,11 +482,7 @@ impl SessionPort for SessionMailbox {
             .map_err(|_| "Queue action was not admitted; try again".into())
     }
 
-    fn clear_queue(
-        &self,
-        request: u64,
-        intent: crate::controller::ClearIntent,
-    ) -> Result<(), String> {
+    fn clear_queue(&self, request: u64, intent: ClearIntent) -> Result<(), String> {
         self.commands
             .try_send(Command::ClearQueue(request, intent))
             .map_err(|_| "Clear queue was not admitted; try again".into())
@@ -610,7 +609,7 @@ pub struct SessionInbox {
     /// since the last projection. Source keys arrive through `Projection`.
     dirty: HashSet<SessionKey>,
     all_dirty: bool,
-    history: super::history::HistoryPager,
+    history: HistoryPager,
     // Aggregate snapshots authorize commands, but never supply reading or inspection evidence.
     reading_details: HashMap<SessionKey, Arc<SessionSnapshot>>,
     detail_sources: HashMap<SessionKey, ViewportSource>,
@@ -619,7 +618,7 @@ pub struct SessionInbox {
 pub struct CreateSession {
     pub workspace: WorkspaceKey,
     pub submission: u64,
-    pub first: Option<super::creation::FirstSession>,
+    pub first: Option<FirstSession>,
 }
 
 impl SessionInbox {
@@ -1253,31 +1252,22 @@ impl SessionInbox {
     }
 
     /// Apply the presentation locale to saved-history projections.
-    pub fn set_history_locale(
-        &mut self,
-        locale: octarium_domain::settings::locale::SupportedLocale,
-    ) -> bool {
+    pub fn set_history_locale(&mut self, locale: SupportedLocale) -> bool {
         self.history.set_locale(locale)
     }
 
     /// Verified ancestry join for the row's paged prefix.
-    pub fn history_join(
-        &self,
-        key: &SessionKey,
-    ) -> Option<octarium_ui_message::transcripts::HistoryJoin> {
+    pub fn history_join(&self, key: &SessionKey) -> Option<HistoryJoin> {
         self.history.join(key)
     }
 
     /// Paging status for one row, used to publish the service cursor state.
-    pub fn history_paging(&self, key: &SessionKey) -> Option<super::history::PagingView> {
+    pub fn history_paging(&self, key: &SessionKey) -> Option<PagingView> {
         self.history.view(key)
     }
 
     /// Published navigation anchor/follow state for one reading.
-    pub fn history_navigation(
-        &self,
-        key: &SessionKey,
-    ) -> Option<octarium_ui_message::navigation::NavigationView> {
+    pub fn history_navigation(&self, key: &SessionKey) -> Option<NavigationView> {
         self.history.navigation(key)
     }
 
@@ -1289,10 +1279,7 @@ impl SessionInbox {
 
     /// Last measured, locally verified prose candidate. It is not a source
     /// proof for another observation and must not be used as reading authority.
-    pub fn captured_viewport(
-        &self,
-        key: &SessionKey,
-    ) -> Option<&octarium_ui_message::transcripts::CapturedViewport> {
+    pub fn captured_viewport(&self, key: &SessionKey) -> Option<&CapturedViewport> {
         self.history.excerpt(key)
     }
 
@@ -1301,10 +1288,7 @@ impl SessionInbox {
     pub fn stamped_viewport(
         &self,
         key: &SessionKey,
-    ) -> Option<(
-        &octarium_ui_message::transcripts::CapturedViewport,
-        &ViewportSource,
-    )> {
+    ) -> Option<(&CapturedViewport, &ViewportSource)> {
         let (excerpt, stamp) = self.history.stamped_excerpt(key)?;
         (self.detail_sources.get(key) == Some(stamp)).then_some((excerpt, stamp))
     }
@@ -1312,9 +1296,9 @@ impl SessionInbox {
     pub fn resolve_viewport_anchor(
         &self,
         key: &SessionKey,
-        capture: &octarium_ui_message::transcripts::CapturedViewport,
+        capture: &CapturedViewport,
         source: &ViewportSource,
-    ) -> Option<octarium_ui_message::navigation::ViewportAnchor> {
+    ) -> Option<ViewportAnchor> {
         if self.detail_sources.get(key) != Some(source) {
             return None;
         }
@@ -1325,7 +1309,7 @@ impl SessionInbox {
         &self,
         key: &SessionKey,
         service: &ServiceId,
-    ) -> Option<(Arc<Vec<octarium_ui_message::rows::TranscriptRow>>, u64)> {
+    ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
         self.history.parked(key, service)
     }
 
@@ -1333,7 +1317,7 @@ impl SessionInbox {
     pub fn resume_current_bookmark(
         &mut self,
         key: &SessionKey,
-        capture: &octarium_ui_message::transcripts::CapturedViewport,
+        capture: &CapturedViewport,
     ) -> bool {
         self.reading_details
             .get(key)
@@ -1342,19 +1326,13 @@ impl SessionInbox {
 
     /// Detached bookmark metadata; it may describe paged prose but may never be
     /// used to authorize a preview or mark a message read.
-    pub fn reading_marker(
-        &self,
-        key: &SessionKey,
-    ) -> Option<(
-        octarium_ui_message::transcripts::CapturedViewport,
-        &ViewportSource,
-    )> {
+    pub fn reading_marker(&self, key: &SessionKey) -> Option<(CapturedViewport, &ViewportSource)> {
         let source = self.detail_sources.get(key)?;
         let sample = self.history.viewport(key)?;
         let capture = self.history.excerpt(key);
         let (anchor, intra, bookmark) = if sample.following {
             (
-                octarium_ui_message::transcripts::ProseLocation {
+                ProseLocation {
                     entry_id: "".into(),
                     block_index: 0,
                 },
@@ -1381,7 +1359,7 @@ impl SessionInbox {
             let mut bookmark = latest;
             bookmark.entry_id = entry_id.to_string();
             (
-                octarium_ui_message::transcripts::ProseLocation {
+                ProseLocation {
                     entry_id,
                     block_index: 0,
                 },
@@ -1390,7 +1368,7 @@ impl SessionInbox {
             )
         };
         Some((
-            octarium_ui_message::transcripts::CapturedViewport {
+            CapturedViewport {
                 rows: Vec::new(),
                 anchor,
                 intra,
@@ -1470,12 +1448,8 @@ impl SessionInbox {
                 row.subagents = subagents;
             }
             let mut composer = session.composer_view(snapshot, service);
-            composer.context_usage = service.and_then(|_| {
-                crate::reading::context_usage::ContextUsage::project(
-                    snapshot,
-                    self.reading_details.get(&row.key)?,
-                )
-            });
+            composer.context_usage = service
+                .and_then(|_| ContextUsage::project(snapshot, self.reading_details.get(&row.key)?));
             if row.composer != composer {
                 row.composer = composer;
             }
@@ -1609,27 +1583,41 @@ mod tests {
     //! Ports of the pre-extraction worker regressions. Exercise the real channel,
     //! admission and row projection, rather than rebuilding the retired App worker.
     use std::{
-        num::NonZeroUsize,
+        num::{NonZeroU64, NonZeroUsize},
         path::Path,
         sync::{Mutex, atomic::Ordering},
         time::{Duration, Instant},
     };
 
     use octarium_api::{
-        Backend, BackendError, Cancellation, Capabilities, ErrorCode, LocalLifetimePolicy, Query,
-        QueryResult, RequestHandle, RequestId, SnapshotSubscription, Wake,
+        self as api, Backend, BackendError, Cancellation, Capabilities, CommandResult, DraftScope,
+        ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, SessionDraft,
+        SnapshotSubscription, Wake,
         identity::ResourceKey,
         requests::{RequestQueue, RequestReceiver},
-        snapshots::{SessionCommandInventory, SettingAction, SettingChoice, SettingControl},
+        snapshots::{
+            ReadingWindow, SessionCommandInventory, SettingAction, SettingChoice, SettingControl,
+        },
     };
-    use octarium_domain::session::{
-        conversation::TimelineItem,
-        message::{ContentBlock, MessageRole, NormalizedMessage},
+    use octarium_domain::{
+        ConversationDrafts, RuntimeState, SessionId,
+        session::{
+            PromptFile, PromptImage,
+            conversation::TimelineItem,
+            message::{ContentBlock, MessageRole, NormalizedMessage},
+            queue::{QueuePauseReason, QueueState},
+        },
     };
-    use octarium_ui_message::navigation::PublishedProjection;
+    use octarium_ui_message::navigation::{
+        Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
+    };
     use serde_json::json;
 
-    use super::*;
+    use super::{super::details::DetailRestore, *};
+    use crate::controller::{
+        DraftFactory, SessionDraftStore, drafts::composer::test_snapshot,
+        workspace::client::tests::CommandBackend,
+    };
 
     #[test]
     fn creation_sequence_advances_only_on_admission() {
@@ -1655,9 +1643,6 @@ mod tests {
         assert!(mailbox.try_create(workspace("other"), None).is_err());
         assert!(inbox.take_creation().is_none());
     }
-    use crate::controller::{
-        DraftFactory, drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
-    };
 
     struct Fixture {
         backend: Arc<CommandBackend>,
@@ -1846,15 +1831,15 @@ mod tests {
 
     #[test]
     fn attachment_mailbox_persists_then_delivers_real_contents() {
-        use octarium_api::{Command as BackendCommand, CommandResult, SessionDraft};
-        use octarium_domain::ConversationDrafts;
+        use octarium_api::{Command, CommandResult, SessionDraft};
+
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
         let backend: BackendHandle = f.backend.clone();
         let directory = tempfile::tempdir().unwrap();
-        let store = crate::controller::SessionDraftStore::new(
+        let store = SessionDraftStore::new(
             directory.path().join("drafts"),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
@@ -1904,7 +1889,7 @@ mod tests {
             },
         );
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(3);
         let view = loop {
             f.owner.poll_draft_receipts();
             let view = f
@@ -1914,7 +1899,7 @@ mod tests {
                 break view;
             }
             assert!(std::time::Instant::now() < deadline, "{:?}", view.status);
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         };
         assert!(view.text.is_empty());
         assert_eq!(view.files.len(), 2);
@@ -1963,7 +1948,7 @@ mod tests {
             .backend
             .try_next()
             .expect("actual Backend prompt, not mock attachment control");
-        let BackendCommand::PromptWithImages {
+        let Command::PromptWithImages {
             session,
             text,
             images,
@@ -1984,9 +1969,9 @@ mod tests {
         let request = send.completion.id().clone();
         send.completion
             .complete(Ok(CommandResult::Delivered(
-                octarium_api::commands::DeliveryReceipt {
+                api::commands::DeliveryReceipt {
                     request,
-                    lease: octarium_api::identity::RuntimeLease {
+                    lease: api::identity::RuntimeLease {
                         service: f.backend.service.clone(),
                         session: key.clone(),
                         generation: 1,
@@ -2008,7 +1993,7 @@ mod tests {
     #[test]
     fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_ime() {
         use octarium_api::{
-            Command as BackendCommand, CommandResult,
+            Command, CommandResult,
             commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
             identity::{QueueItemId, RuntimeLease},
             snapshots::{InputCapabilities, QueueItemSnapshot},
@@ -2026,7 +2011,7 @@ mod tests {
                 session: key.clone(),
                 generation: 1,
             };
-            let item = QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(7).unwrap());
+            let item = QueueItemId::new(lease.clone(), NonZeroU64::new(7).unwrap());
             let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
             snapshot.input_capabilities =
                 Some(InputCapabilities::new(false, true, false).with_queue_resume(true));
@@ -2037,9 +2022,7 @@ mod tests {
                 image_count: 2,
                 mutable: true,
             }];
-            snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-                octarium_domain::session::queue::QueuePauseReason::Stopped,
-            )));
+            snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
             snapshot.settings.confirmed_lease = Some(lease.clone());
             f.project(true);
             assert_eq!(f.rows[0].queue.cards[0].text, "same\n ");
@@ -2117,7 +2100,7 @@ mod tests {
             assert_eq!(f.inbox.watermarks().queue, 3);
             let request = f.backend.try_next().unwrap();
             assert!(
-                matches!(&request.payload, BackendCommand::ChangeQueueItem { lease: actual, item: selected, action: a } if actual == &lease && selected == &item && *a == action)
+                matches!(&request.payload, Command::ChangeQueueItem { lease: actual, item: selected, action: a } if actual == &lease && selected == &item && *a == action)
             );
             request
                 .completion
@@ -2147,18 +2130,15 @@ mod tests {
 
     #[test]
     fn compact_uses_native_command_and_clears_draft_only_after_success() {
-        use octarium_api::{
-            Command as BackendCommand, CommandResult, snapshots::InputCapabilities,
-        };
-        use octarium_domain::ConversationDrafts;
+        use octarium_api::{Command, CommandResult, snapshots::InputCapabilities};
 
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
         let backend: BackendHandle = f.backend.clone();
         let directory = tempfile::tempdir().unwrap();
-        let store = crate::controller::SessionDraftStore::new(
+        let store = SessionDraftStore::new(
             directory.path(),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
@@ -2247,7 +2227,7 @@ mod tests {
                 continue;
             }
             let send = f.backend.try_next().expect("native compact request");
-            let BackendCommand::CompactSession {
+            let Command::CompactSession {
                 lease,
                 custom_instructions,
             } = &send.payload
@@ -2279,22 +2259,19 @@ mod tests {
     #[test]
     fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurrences() {
         use octarium_api::{
-            Command as BackendCommand, CommandResult,
+            Command, CommandResult,
             commands::{DeliveryReceipt, PromptMode},
             identity::RuntimeLease,
             snapshots::InputCapabilities,
         };
-        use octarium_domain::{
-            ConversationDrafts, RuntimeState,
-            session::{PromptFile, PromptImage},
-        };
+
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
         let backend: BackendHandle = f.backend.clone();
         let directory = tempfile::tempdir().unwrap();
-        let store = crate::controller::SessionDraftStore::new(
+        let store = SessionDraftStore::new(
             directory.path(),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
@@ -2343,7 +2320,7 @@ mod tests {
             .unwrap();
         f.owner.poll_draft_receipts();
         let wait = |f: &mut Fixture| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(3);
             loop {
                 f.owner.poll_draft_receipts();
                 let v = f
@@ -2353,7 +2330,7 @@ mod tests {
                     break v;
                 }
                 assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(2));
             }
         };
         for (submission, caption, count) in [(1, "  caption\n", 2), (2, "second exact\n", 1)] {
@@ -2400,7 +2377,7 @@ mod tests {
                     .is_none()
             );
             let send = f.backend.try_next().unwrap();
-            let BackendCommand::PromptWithImages {
+            let Command::PromptWithImages {
                 text, images, mode, ..
             } = &send.payload
             else {
@@ -2465,7 +2442,7 @@ mod tests {
             assert!(f.backend.try_next().is_none());
             if submission == 1 {
                 // There is one new text-file occurrence, but no new image was fabricated.
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                let deadline = Instant::now() + Duration::from_secs(3);
                 loop {
                     f.owner.poll_draft_receipts();
                     let v = f
@@ -2477,7 +2454,7 @@ mod tests {
                         break;
                     }
                     assert!(std::time::Instant::now() < deadline);
-                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    std::thread::sleep(Duration::from_millis(2));
                 }
             }
         }
@@ -2494,7 +2471,6 @@ mod tests {
 
     #[test]
     fn permission_receipt_dirties_its_row_without_a_backend_revision() {
-        use octarium_api::CommandResult;
         use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
 
         use crate::controller::DecisionIntent;
@@ -2578,8 +2554,6 @@ mod tests {
 
     #[test]
     fn asynchronous_draft_receipt_dirties_only_its_row_without_a_backend_revision() {
-        use octarium_api::{CommandResult, SessionDraft};
-
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
         let other = f.backend.session("unchanged");
@@ -2591,9 +2565,9 @@ mod tests {
         ));
         f.snapshots.insert(other, snapshot);
         let directory = tempfile::tempdir().unwrap();
-        let store = crate::controller::SessionDraftStore::new(
+        let store = SessionDraftStore::new(
             directory.path(),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
@@ -2656,7 +2630,7 @@ mod tests {
         };
         assert_eq!(project_dirty(&mut f), vec![key.clone()]);
         assert!(!f.rows[0].composer.sendable);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(3);
         let mut saw_receipt = false;
         while !f.rows[0].composer.sendable {
             let result = f.owner.poll();
@@ -2673,7 +2647,7 @@ mod tests {
                 "{:?}",
                 f.rows[0].composer.status
             );
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
         assert!(saw_receipt);
         assert_eq!(f.snapshots[&key].revision, revision);
@@ -2693,7 +2667,7 @@ mod tests {
         let keys: Vec<SessionKey> = (0..50)
             .map(|n| SessionKey {
                 workspace: workspace.clone(),
-                session: octarium_domain::SessionId::new(format!("row-{n}")),
+                session: SessionId::new(format!("row-{n}")),
             })
             .collect();
         let mut snapshots = HashMap::new();
@@ -2905,10 +2879,6 @@ mod tests {
 
     #[test]
     fn navigation_is_fenced_by_the_published_reading_handle() {
-        use octarium_ui_message::navigation::{
-            Navigation, NavigationIntent, ViewportAnchor, ViewportSample,
-        };
-
         let mut fixture = Fixture::new();
         let key = fixture.rows[0].key.clone();
         let mut snapshot = (*fixture.snapshots[&key]).clone();
@@ -3024,7 +2994,6 @@ mod tests {
     #[test]
     fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() {
         use octarium_domain::session::history::{CanonicalEntryKind, EntryMeta};
-        use octarium_ui_message::navigation::ViewportAnchor;
 
         use crate::controller::details::Demand;
 
@@ -3043,7 +3012,7 @@ mod tests {
         snapshot.conversation.history_entries = vec![meta];
         let stamp = ViewportSource {
             service: fixture.backend.service.clone(),
-            publication: std::num::NonZeroU64::new(7).unwrap(),
+            publication: NonZeroU64::new(7).unwrap(),
         };
         fixture.inbox.update_detail_with_viewport_source(
             key.clone(),
@@ -3055,7 +3024,7 @@ mod tests {
         let row = rows[0].id;
         let namespace = fixture.rows[0].reading_namespace;
         let visible_since = Instant::now();
-        let measured_at = visible_since + std::time::Duration::from_nanos(1);
+        let measured_at = visible_since + Duration::from_nanos(1);
         let send = |fixture: &Fixture, request, sequence, rows: &Arc<_>| {
             fixture
                 .mailbox
@@ -3187,8 +3156,6 @@ mod tests {
 
     #[test]
     fn passive_viewports_coalesce_outside_the_command_queue() {
-        use octarium_ui_message::navigation::ViewportAnchor;
-
         let mut fixture = Fixture::new();
         let key = fixture.rows[0].key.clone();
         let mut snapshot = (*fixture.snapshots[&key]).clone();
@@ -3343,10 +3310,7 @@ mod tests {
             }
         }
 
-        fn command(
-            &self,
-            _: octarium_api::Command,
-        ) -> Result<RequestHandle<octarium_api::CommandResult>, BackendError> {
+        fn command(&self, _: api::Command) -> Result<RequestHandle<CommandResult>, BackendError> {
             Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "history mailbox fixture has no commands",
@@ -3387,7 +3351,7 @@ mod tests {
         assert!(snapshot.summary.name.is_none());
         // A provider can announce a session path before it writes any history.
         snapshot.summary.session_file = Some("announced.jsonl".into());
-        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries: 0,
         });
@@ -3465,8 +3429,6 @@ mod tests {
 
     #[test]
     fn history_retry_runs_after_dispatch_navigation_and_marks_its_lane_dirty() {
-        use octarium_ui_message::navigation::{Navigation, NavigationIntent};
-
         let mut fixture = Fixture::new();
         let key = fixture.rows[0].key.clone();
         let service = fixture.backend.service.clone();
@@ -3553,8 +3515,6 @@ mod tests {
 
     #[test]
     fn load_older_reports_the_real_mailbox_capacity_and_carries_only_the_follow_pause() {
-        use octarium_ui_message::navigation::{Navigation, NavigationIntent};
-
         let fixture = Fixture::new();
         let key = fixture.rows[0].key.clone();
         for _ in 0..COMMANDS - 1 {
@@ -3608,15 +3568,13 @@ mod tests {
 
     #[test]
     fn focus_on_observed_session_marks_composer_open_without_sending_open_session() {
-        use octarium_api::SessionDraft;
-
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
         let backend: BackendHandle = f.backend.clone();
         let directory = tempfile::tempdir().unwrap();
-        let store = crate::controller::SessionDraftStore::new(
+        let store = SessionDraftStore::new(
             directory.path().join("drafts"),
-            octarium_api::DraftScope::new(
+            DraftScope::new(
                 key.workspace.backend.clone(),
                 key.workspace.workspace.clone(),
             ),
@@ -3671,7 +3629,7 @@ mod tests {
             &mut f.handle,
             vec![open_key.clone(), closed_key.clone()],
             &mut pending,
-            super::super::details::DetailRestore {
+            DetailRestore {
                 request: 1,
                 current_request: &request,
                 published_request: 1,

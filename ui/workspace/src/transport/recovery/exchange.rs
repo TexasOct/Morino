@@ -1,5 +1,6 @@
 //! Queue recovery grants on an already authenticated control lane.
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
@@ -8,8 +9,6 @@ use octarium_wire::{
         WireRecoveryGrant, WireRecoveryReleaseRequest, WireRecoveryReleased,
     },
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub async fn acquire(requests: &Requests, workspace: &WorkspaceKey) -> Result<u64, RequestError> {
     let workspace = WireWorkspaceKey::from(workspace);

@@ -1,4 +1,5 @@
 //! Real request custody and append observations through the composed Backend.
+use octarium_api::{SessionKey, snapshots::SessionSnapshot};
 use octarium_domain::{
     TimelineItem,
     session::{
@@ -6,6 +7,7 @@ use octarium_domain::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
 };
+use octarium_pi as pi;
 
 use super::*;
 
@@ -34,10 +36,7 @@ fn answer_blocks(thought: &str) -> Vec<ContentBlock> {
     ]
 }
 
-fn history_rows<'a>(
-    snapshot: &'a octarium_api::snapshots::SessionSnapshot,
-    id: &str,
-) -> Vec<&'a NormalizedMessage> {
+fn history_rows<'a>(snapshot: &'a SessionSnapshot, id: &str) -> Vec<&'a NormalizedMessage> {
     snapshot
         .conversation
         .timeline
@@ -54,7 +53,7 @@ fn history_rows<'a>(
 }
 
 /// Seed root through the startup read, then retain a genuine second full read.
-fn started_with_root_and_accepted_full_read() -> (Harness, octarium_api::SessionKey, u64, String) {
+fn started_with_root_and_accepted_full_read() -> (Harness, SessionKey, u64, String) {
     let (mut h, key, generation) = started_for_projection();
     let initial = startup_history(&mut h, &key, generation);
     deliver(
@@ -80,7 +79,7 @@ fn started_with_root_and_accepted_full_read() -> (Harness, octarium_api::Session
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted full history read");
@@ -117,11 +116,11 @@ fn appended_entry_does_not_complete_history_receipt_or_advance_since_and_full_re
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
-    let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(
+    let DecodedRecord::Event(appended) = pi::protocol::decode_record(
         json!({"type":"entry_appended","entry":{
         "type":"custom_message","id":"newer","customType":"subagent_control_notice","display":true,"content":"newer observed notification"}}),
     ) else {
@@ -156,8 +155,7 @@ fn appended_entry_does_not_complete_history_receipt_or_advance_since_and_full_re
         .timeline
         .iter()
         .filter_map(|i| match i {
-            crate::domain::TimelineItem::Message(m)
-            | crate::domain::TimelineItem::HistoryMessage(m) => Some(m.plain_text()),
+            TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => Some(m.plain_text()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -169,7 +167,7 @@ fn conflicting_typed_history_receipt_retains_exact_pending_append() {
     let (mut h, key, generation, request) = started_with_root_and_accepted_full_read();
     let original = pending_answer("new thought");
     let DecodedRecord::Event(appended) =
-        crate::pi::protocol::decode_record(json!({"type":"entry_appended","entry":original}))
+        pi::protocol::decode_record(json!({"type":"entry_appended","entry":original}))
     else {
         panic!("entry appended event")
     };
@@ -278,9 +276,9 @@ fn conflicting_typed_history_receipt_retains_exact_pending_append() {
 fn canonical_typed_history_receipt_classifies_the_pending_entry() {
     let (mut h, key, generation, request) = started_with_root_and_accepted_full_read();
     let original = pending_answer("new thought");
-    let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(
-        json!({"type":"entry_appended","entry":original.clone()}),
-    ) else {
+    let DecodedRecord::Event(appended) =
+        pi::protocol::decode_record(json!({"type":"entry_appended","entry":original.clone()}))
+    else {
         panic!("entry appended event")
     };
     deliver(&mut h, vec![event(&key, generation, *appended)]);

@@ -6,14 +6,15 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use octarium_api::events::SubscriptionPoll;
+use octarium_api::{ErrorCode, SnapshotSubscription, events::SubscriptionPoll};
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::{FRAME_WRITE_TIMEOUT, TransportError};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    pty::{WirePtyOutputMetadata, WirePtyStatus},
+    pty::{WirePtyOutput, WirePtyOutputMetadata, WirePtyStatus},
 };
+use tokio::time::Instant;
 
 use crate::{
     backend::{
@@ -21,6 +22,7 @@ use crate::{
         state::{DaemonState, pty_output::OutputLease},
     },
     ipc::unix::UnixHalf,
+    logging::Lane,
 };
 
 struct Progress {
@@ -49,7 +51,7 @@ pub(super) async fn serve(
             &lease.signal,
         )
         .map_err(|_| anyhow!("PTY output source unavailable"))?;
-    let until = tokio::time::Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_secs(2);
     let mut events = loop {
         if lease.revoked() {
             return Err(anyhow!("PTY output revoked before Ready"));
@@ -60,10 +62,7 @@ pub(super) async fn serve(
             .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify_one())))
         {
             Ok(events) => break events,
-            Err(error)
-                if error.code == octarium_api::ErrorCode::Busy
-                    && tokio::time::Instant::now() < until =>
-            {
+            Err(error) if error.code == ErrorCode::Busy && Instant::now() < until => {
                 tokio::select! {
                     () = lease.wait_for_revocation() => return Err(anyhow!("PTY output revoked before Ready")),
                     () = tokio::time::sleep(Duration::from_millis(1)) => {}
@@ -93,7 +92,7 @@ pub(super) async fn serve(
         input_pending: false,
         input_result: None,
     }));
-    crate::logging::client_connected(crate::logging::Lane::PtyOutput);
+    crate::logging::client_connected(Lane::PtyOutput);
     let result = {
         // Both directions belong to this peer task; credit and input can still
         // arrive while the writer awaits socket space. No detached reader.
@@ -126,7 +125,7 @@ pub(super) async fn serve(
         result => result,
     };
     if result.is_ok() {
-        crate::logging::client_disconnected(crate::logging::Lane::PtyOutput, "end_of_stream");
+        crate::logging::client_disconnected(Lane::PtyOutput, "end_of_stream");
     }
     result
 }
@@ -204,8 +203,8 @@ async fn pump(
     state: &DaemonState,
     lease: &OutputLease,
     progress: &Mutex<Progress>,
-    events: &mut octarium_api::SnapshotSubscription,
-    initial: octarium_wire::pty::WirePtyOutput,
+    events: &mut SnapshotSubscription,
+    initial: WirePtyOutput,
     mut cursor: u64,
 ) -> Result<()> {
     if lease.revoked() {
@@ -282,9 +281,7 @@ async fn pump(
                         .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify_one())))
                     {
                         Ok(subscription) => *events = subscription,
-                        Err(error) if error.code == octarium_api::ErrorCode::Busy => {
-                            retry_metadata = true
-                        }
+                        Err(error) if error.code == ErrorCode::Busy => retry_metadata = true,
                         Err(_) => return Err(anyhow!("PTY metadata resync unavailable")),
                     }
                     break;
@@ -293,7 +290,7 @@ async fn pump(
                     metadata_closed = true;
                     break;
                 }
-                Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+                Err(error) if error.code == ErrorCode::Busy => {
                     retry_metadata = true;
                     break;
                 }

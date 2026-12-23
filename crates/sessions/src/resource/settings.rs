@@ -1,11 +1,13 @@
 //! Confirmed runtime selection is independent of recorded history markers.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use octarium_agent_protocol::{
-    AvailableModel, ModelIdentity, RecordedSelection, SessionSelection as SelectionSnapshot,
-    ThinkingLevel,
+    AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults, ModelIdentity,
+    RecordedSelection, SessionIntent, SessionSelection, ThinkingLevel,
 };
+use octarium_api::identity::RuntimeLease;
 use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
+use octarium_store::persistence::SessionComposerSettings;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsIntent {
@@ -25,7 +27,7 @@ pub enum SettingsStage {
 #[derive(Clone, Debug)]
 pub struct SettingsOperation {
     /// Only a correlated, settled setter may update durable preferences.
-    pub setter: Option<octarium_agent_protocol::SessionIntent>,
+    pub setter: Option<SessionIntent>,
     pub stage: SettingsStage,
     pub deadline: Instant,
     pub state_done: bool,
@@ -50,10 +52,10 @@ pub struct SettingsFailure {
 
 #[derive(Clone, Debug)]
 pub struct DeferredSettingsRead {
-    pub lease: octarium_api::identity::RuntimeLease,
+    pub lease: RuntimeLease,
     pub context: u64,
     pub deadline: Instant,
-    pub command: octarium_agent_protocol::SessionIntent,
+    pub command: SessionIntent,
     pub bootstrap: bool,
 }
 
@@ -62,18 +64,18 @@ pub struct SessionSettings {
     pub bootstrap_read: Option<(u64, u64, String)>,
     pub unsent_reads: Vec<DeferredSettingsRead>,
     pub context: u64,
-    pub confirmed: Option<SelectionSnapshot>,
+    pub confirmed: Option<SessionSelection>,
     pub runtime_confirmed: bool,
     /// Only a fully settled correlated selection/levels operation (and history
     /// when attachment explicitly requires it) sets
     /// this generation-local admission fact. Notifications never do.
     pub synchronized: bool,
     /// Tab choices retained independently of observed runtime defaults. Only correlated runtime reads confirm a runtime.
-    pub local: Option<SelectionSnapshot>,
+    pub local: Option<SessionSelection>,
     pub local_explicit: bool,
     pub recorded: Option<RecordedSelection>,
-    pub local_capabilities: Vec<octarium_agent_protocol::ModelCapabilities>,
-    pub local_default: Option<octarium_agent_protocol::ModelDefaults>,
+    pub local_capabilities: Vec<ModelCapabilities>,
+    pub local_default: Option<ModelDefaults>,
     pub models: Vec<AvailableModel>,
     pub levels: Vec<ThinkingLevel>,
     pub levels_model: Option<ModelIdentity>,
@@ -92,7 +94,7 @@ pub struct SessionSettings {
 }
 
 impl SessionSettings {
-    pub fn displayed(&self) -> Option<&SelectionSnapshot> {
+    pub fn displayed(&self) -> Option<&SessionSelection> {
         if self.runtime_confirmed {
             self.confirmed.as_ref()
         } else {
@@ -101,15 +103,12 @@ impl SessionSettings {
     }
 
     pub fn recorded_model(&self) -> Option<&ModelIdentity> {
-        octarium_agent_protocol::ModelCatalog::recorded_identity(
-            &self.local_capabilities,
-            self.recorded.as_ref(),
-        )
+        ModelCatalog::recorded_identity(&self.local_capabilities, self.recorded.as_ref())
     }
 
-    pub fn composer_settings(&self) -> octarium_store::persistence::SessionComposerSettings {
+    pub fn composer_settings(&self) -> SessionComposerSettings {
         let local = self.local.as_ref().filter(|_| self.local_explicit);
-        octarium_store::persistence::SessionComposerSettings {
+        SessionComposerSettings {
             model: local
                 .and_then(|s| s.model.as_ref())
                 .map(AvailableModel::identity),
@@ -205,7 +204,7 @@ impl SessionSettings {
         self.operation = Some(SettingsOperation {
             setter: None,
             stage,
-            deadline: now + std::time::Duration::from_secs(30),
+            deadline: now + Duration::from_secs(30),
             state_done: false,
             levels_done: false,
             // History has its own read lane. Attachment bootstrap explicitly
@@ -275,8 +274,7 @@ impl SessionSettings {
         false
     }
 
-    fn remember_confirmed(&mut self, setter: octarium_agent_protocol::SessionIntent) -> bool {
-        use octarium_agent_protocol::SessionIntent;
+    fn remember_confirmed(&mut self, setter: SessionIntent) -> bool {
         let Some(selection) = self.confirmed.as_ref() else {
             return false;
         };
@@ -304,7 +302,7 @@ impl SessionSettings {
         }
         // The level belongs to this model. Never retain the runtime's revision,
         // activity flags or discovered controls as offline authority.
-        self.local = Some(SelectionSnapshot {
+        self.local = Some(SessionSelection {
             session_id: selection.session_id.clone(),
             model: selection.model.clone(),
             thinking_level: selection.thinking_level.clone(),
@@ -316,7 +314,7 @@ impl SessionSettings {
 
     /// Revisions are scoped to the currently confirmed runtime. Equal snapshots
     /// are harmless for correlated reads; unsolicited duplicates are ignored.
-    pub fn accepts_selection(&self, selection: &SelectionSnapshot, unsolicited: bool) -> bool {
+    pub fn accepts_selection(&self, selection: &SessionSelection, unsolicited: bool) -> bool {
         if !self.runtime_confirmed {
             return true;
         }
@@ -337,7 +335,7 @@ impl SessionSettings {
 
     /// Installs a single complete discovered observation. Does not acknowledge a
     /// command, finish an operation, infer idleness or discharge uncertainty.
-    pub fn observe_selection(&mut self, selection: SelectionSnapshot) {
+    pub fn observe_selection(&mut self, selection: SessionSelection) {
         if let Some(facts) = &selection.settings {
             self.models = facts.models.clone();
             self.levels = facts.thinking_levels.clone();
@@ -375,6 +373,11 @@ impl SessionSettings {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+
+    use octarium_agent_protocol::{
+        AvailableModel, ModelIdentity, RecordedSelection, SessionSelection, SessionSettingsFacts,
+        ThinkingLevel,
+    };
 
     use super::{SessionSettings, SettingsFailureKind, SettingsStage};
     #[test]
@@ -443,12 +446,12 @@ mod tests {
     #[test]
     fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fields() {
         let s = SessionSettings {
-            recorded: Some(octarium_agent_protocol::RecordedSelection {
-                model: Some(octarium_agent_protocol::ModelIdentity {
+            recorded: Some(RecordedSelection {
+                model: Some(ModelIdentity {
                     provider: "removed".into(),
                     id: "old".into(),
                 }),
-                thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+                thinking: Some(ThinkingLevel::High),
                 ..Default::default()
             }),
             local: Some(
@@ -462,30 +465,21 @@ mod tests {
         assert!(selected.thinking.is_none());
     }
 
-    fn discovered(revision: u64, model: &str) -> octarium_agent_protocol::SessionSelection {
-        let model = octarium_agent_protocol::AvailableModel {
+    fn discovered(revision: u64, model: &str) -> SessionSelection {
+        let model = AvailableModel {
             provider: "session-only".into(),
             id: model.into(),
             name: model.into(),
             reasoning: true,
             metadata: Default::default(),
         };
-        octarium_agent_protocol::SessionSelection {
+        SessionSelection {
             session_id: "remote".into(),
             model: Some(model.clone()),
-            thinking_level: Some(octarium_agent_protocol::ThinkingLevel::from(
-                "opaque-effort".to_string(),
-            )),
+            thinking_level: Some(ThinkingLevel::from("opaque-effort".to_string())),
             settings: Some(
-                octarium_agent_protocol::SessionSettingsFacts::discovered(
-                    revision,
-                    vec![model],
-                    true,
-                    true,
-                )
-                .with_thinking_levels(vec![
-                    octarium_agent_protocol::ThinkingLevel::from("opaque-effort".to_string()),
-                ]),
+                SessionSettingsFacts::discovered(revision, vec![model], true, true)
+                    .with_thinking_levels(vec![ThinkingLevel::from("opaque-effort".to_string())]),
             ),
             ..Default::default()
         }
@@ -566,16 +560,16 @@ mod tests {
     #[test]
     fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
         let mut s = SessionSettings {
-            recorded: Some(octarium_agent_protocol::RecordedSelection {
-                model: Some(octarium_agent_protocol::ModelIdentity {
+            recorded: Some(RecordedSelection {
+                model: Some(ModelIdentity {
                     provider: "physical".into(),
                     id: "answer".into(),
                 }),
-                preceding_model_change: Some(octarium_agent_protocol::ModelIdentity {
+                preceding_model_change: Some(ModelIdentity {
                     provider: "router".into(),
                     id: "auto".into(),
                 }),
-                thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+                thinking: Some(ThinkingLevel::High),
                 has_messages: true,
                 options: Vec::new(),
             }),
@@ -591,9 +585,6 @@ mod tests {
         })).unwrap());
         let selected = s.startup_selection();
         assert_eq!(selected.model.unwrap().id, "local");
-        assert_eq!(
-            selected.thinking,
-            Some(octarium_agent_protocol::ThinkingLevel::Max)
-        );
+        assert_eq!(selected.thinking, Some(ThinkingLevel::Max));
     }
 }

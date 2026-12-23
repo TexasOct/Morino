@@ -1,3 +1,11 @@
+use octarium_api::{
+    CommandResult, QueryResult,
+    commands::{ModelChoice, SettingsIntent, ThinkingChoice},
+    events::{BackendEvent, SubscriptionPoll},
+};
+use octarium_domain::HistoryApplyMode;
+use serde_json::Value;
+
 use super::*;
 
 #[test]
@@ -20,9 +28,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     assert!(matches!(query.try_poll().unwrap(), RequestPoll::Pending));
     h.run_held_job(1); // saved history, after the poll scheduled by pump
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::History(batch))) =
-        query.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(QueryResult::History(batch))) = query.try_poll().unwrap() else {
         panic!("retained full history");
     };
     assert_eq!(batch.entries.len(), 8);
@@ -74,7 +80,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
         "high"
     );
     assert_eq!(resource.conversation().hidden_history_entries.len(), 2);
-    let octarium_api::QueryResult::History(incremental) = h
+    let QueryResult::History(incremental) = h
         .worker
         .session_history(key.clone(), Some("user".into()))
         .unwrap()
@@ -105,7 +111,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
             key.clone()
         )))
     );
-    let octarium_api::QueryResult::History(empty) = h
+    let QueryResult::History(empty) = h
         .worker
         .session_history(key.clone(), Some("tail".into()))
         .unwrap()
@@ -121,7 +127,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .apply_history_batch(batch.clone(), crate::domain::HistoryApplyMode::Incremental);
+        .apply_history_batch(batch.clone(), HistoryApplyMode::Incremental);
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]
             .conversation()
@@ -137,7 +143,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
         .unwrap()
         .conversation_mut()
         .leaf_id = Some("user".into());
-    let octarium_api::QueryResult::History(branch) = h
+    let QueryResult::History(branch) = h
         .worker
         .session_history(key.clone(), Some("future".into()))
         .unwrap()
@@ -205,10 +211,8 @@ fn saved_history_and_catalog_settle_in_either_order_without_default_flash() {
         );
         assert!(settings.confirmed_lease.is_none());
         let mut last_event = None;
-        while let octarium_api::events::SubscriptionPoll::Event(event) =
-            bootstrap.subscription.try_poll().unwrap()
-        {
-            if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+        while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
+            if let BackendEvent::SessionChanged(snapshot) = event.value {
                 last_event = Some(snapshot);
             }
         }
@@ -272,7 +276,7 @@ fn held_discovery_rejects_closed_incarnation_and_saved_tabs_hydrate_independentl
         open_b.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
+    let CommandResult::SessionClosePrepared { token, .. } =
         h.worker.prepare_session_close(a.clone()).unwrap()
     else {
         panic!("close");
@@ -398,7 +402,7 @@ fn saved_history_failure_retains_pending_catalog_and_exact_source() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Retry,
+                intent: SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.run_once();
@@ -426,7 +430,7 @@ fn saved_catalog_supersession_and_explicit_choice_reject_old_defaults() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -443,7 +447,7 @@ fn saved_catalog_supersession_and_explicit_choice_reject_old_defaults() {
         .inner
         .settings(
             key.clone(),
-            octarium_api::commands::SettingsIntent::Model(octarium_api::commands::ModelChoice {
+            SettingsIntent::Model(ModelChoice {
                 provider: "p".into(),
                 id: "b".into(),
             }),
@@ -502,7 +506,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
             .unwrap();
         h.worker.inner.run_once();
         if reopen {
-            let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
+            let CommandResult::SessionClosePrepared { token, .. } =
                 h.worker.prepare_session_close(key.clone()).unwrap()
             else {
                 panic!("close preparation");
@@ -551,7 +555,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
                 Some("New saved title")
             );
             let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
-            let expected: Vec<serde_json::Value> = fs::read_to_string(&path)
+            let expected: Vec<Value> = fs::read_to_string(&path)
                 .unwrap()
                 .lines()
                 .skip(1)
@@ -567,7 +571,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
             );
             assert_eq!(conversation.last_entry_id.as_deref(), Some("tail"));
         } else {
-            let batch = crate::pi::history::entry::decode_history_batch(
+            let batch = octarium_pi::history::entry::decode_history_batch(
                 serde_json::json!({"entries":[{"type":"future","id":"advanced","parentId":null}],"leafId":"advanced"}),
             );
             h.worker
@@ -577,7 +581,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
                 .get_mut(&key.session)
                 .unwrap()
                 .conversation_mut()
-                .apply_history_batch(batch, crate::domain::HistoryApplyMode::Full);
+                .apply_history_batch(batch, HistoryApplyMode::Full);
             let revision = h.worker.state.sessions.sessions[&key.session]
                 .transcript_revision()
                 .sources;
@@ -767,8 +771,7 @@ fn saved_discovery_and_workspace_transition_never_reopen_a_closed_tab() {
     ));
     h.run_held_job(0);
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
-        discovery.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(QueryResult::Sessions(records))) = discovery.try_poll().unwrap()
     else {
         panic!("discovered summary");
     };
@@ -814,7 +817,7 @@ fn saved_discovery_and_workspace_transition_never_reopen_a_closed_tab() {
         .unwrap()
         .cancel_workspace_switch(42)
         .unwrap();
-    let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
+    let CommandResult::SessionClosePrepared { token, .. } =
         h.worker.prepare_session_close(key.clone()).unwrap()
     else {
         panic!("close");
@@ -871,21 +874,17 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                         .inner
                         .settings(
                             key.clone(),
-                            octarium_api::commands::SettingsIntent::Model(
-                                octarium_api::commands::ModelChoice {
-                                    provider: "p".into(),
-                                    id: "a".into(),
-                                },
-                            ),
+                            SettingsIntent::Model(ModelChoice {
+                                provider: "p".into(),
+                                id: "a".into(),
+                            }),
                         )
                         .unwrap();
                     h.worker
                         .inner
                         .settings(
                             key.clone(),
-                            octarium_api::commands::SettingsIntent::Thinking(
-                                octarium_api::commands::ThinkingChoice("low".into()),
-                            ),
+                            SettingsIntent::Thinking(ThinkingChoice("low".into())),
                         )
                         .unwrap();
                 }
@@ -902,7 +901,7 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                     .backend
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: octarium_api::commands::SettingsIntent::Retry,
+                        intent: SettingsIntent::Retry,
                     })
                     .unwrap();
                 h.worker.inner.run_once();
@@ -960,7 +959,7 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                             .conversation()
                             .timeline
                             .iter()
-                            .filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == "current catalog failed"))
+                            .filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == "current catalog failed"))
                             .count(),
                         1,
                         "the deferred catalog diagnostic is retained exactly once"

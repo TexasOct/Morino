@@ -12,11 +12,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity};
+use octarium_api::{
+    ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity, snapshots::RegistrySnapshot,
+};
+use octarium_domain::workspace::ClientFormFactor;
+use octarium_ui_workspace::{snapshot::DaemonEndpointSummary, workspace::Members};
+use octarium_wire::surface::WireSurfaceSnapshot;
 
 use crate::{
+    LinkHealthSnapshot,
     daemon::{DaemonLink, DaemonTarget},
-    ipc::ClientControl,
+    ipc::{ClientControl, surface::SurfaceStream},
+    management::LocalProfile,
     runtime::failure::Failure,
 };
 
@@ -29,22 +36,22 @@ pub(in crate::runtime) enum MemberUpdate {
 pub(in crate::runtime) enum SurfaceUpdate {
     Unchanged,
     Unavailable,
-    Snapshot(octarium_wire::surface::WireSurfaceSnapshot),
+    Snapshot(WireSurfaceSnapshot),
 }
 
 pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
-    members: Option<octarium_ui_workspace::workspace::Members>,
-    next_members: Option<std::time::Instant>,
-    surface: Option<crate::ipc::surface::SurfaceStream>,
-    next_surface: Option<std::time::Instant>,
+    members: Option<Members>,
+    next_members: Option<Instant>,
+    surface: Option<SurfaceStream>,
+    next_surface: Option<Instant>,
     surface_supported: bool,
-    form_factor: octarium_domain::workspace::ClientFormFactor,
+    form_factor: ClientFormFactor,
 }
 
 impl BackendOwner {
-    pub(crate) fn new(profile: crate::management::LocalProfile, client_directory: PathBuf) -> Self {
+    pub(crate) fn new(profile: LocalProfile, client_directory: PathBuf) -> Self {
         Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
 
@@ -94,26 +101,24 @@ impl BackendOwner {
     pub(in crate::runtime) fn read_initial_registry(
         &mut self,
         service: &ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, Failure> {
+    ) -> Result<RegistrySnapshot, Failure> {
         let registry = self
             .link
             .control()?
             .registry_snapshot_at(service)
             .map_err(Failure::from)?;
-        self.next_members = Some(std::time::Instant::now());
+        self.next_members = Some(Instant::now());
         self.surface_supported = self.link.control().ok().is_some_and(|control| {
             crate::ipc::surface::daemon_supports_surface_sync(control.bootstrap())
         });
         if self.surface_supported {
-            self.next_surface = Some(std::time::Instant::now());
+            self.next_surface = Some(Instant::now());
         }
         Ok(registry)
     }
 
     #[cfg(feature = "service-tests")]
-    pub(in crate::runtime) fn connect(
-        &mut self,
-    ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
+    pub(in crate::runtime) fn connect(&mut self) -> Result<(RegistrySnapshot, ServiceId), Failure> {
         let service = self.connect_link()?;
         let registry = self
             .read_initial_registry(&service)
@@ -214,13 +219,11 @@ impl BackendOwner {
         self.link.supports_host_pairing()
     }
 
-    pub(in crate::runtime) fn endpoint_summary(
-        &self,
-    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+    pub(in crate::runtime) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         self.link.endpoint_summary()
     }
 
-    pub(in crate::runtime) fn link_health(&self) -> Option<crate::LinkHealthSnapshot> {
+    pub(in crate::runtime) fn link_health(&self) -> Option<LinkHealthSnapshot> {
         self.link.link_health()
     }
 
@@ -241,9 +244,7 @@ impl BackendOwner {
 /// `Failure` into a plain detail string so nothing private leaks into the seam.
 #[cfg(feature = "service-tests")]
 impl BackendOwner {
-    pub(crate) fn service_connect(
-        &mut self,
-    ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), String> {
+    pub(crate) fn service_connect(&mut self) -> Result<(RegistrySnapshot, ServiceId), String> {
         self.connect().map_err(|error| error.detail)
     }
 
@@ -254,7 +255,7 @@ impl BackendOwner {
     pub(crate) fn service_read_initial_registry(
         &mut self,
         service: &ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, String> {
+    ) -> Result<RegistrySnapshot, String> {
         self.read_initial_registry(service)
             .map_err(|error| error.detail)
     }

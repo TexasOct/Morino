@@ -1,16 +1,26 @@
 //! Codex-owned normalization. Raw evidence never selects a generic projection.
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use octarium_agent_protocol::{AvailableModel, SessionSelection};
+use octarium_agent_protocol::{AvailableModel, ModelIdentity, SessionSelection};
+use octarium_domain as domain;
 #[cfg(test)]
 use octarium_domain::session::message::MessageDelta;
-use octarium_domain::session::{
-    event::SessionEvent,
-    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
+use octarium_domain::{
+    DiagnosticOrigin,
+    session::{
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{
+            ContentBlock, ExtensionNotificationLevel, MessageRole, NormalizedMessage,
+            PayloadCoverage,
+        },
+        usage::UsageSnapshot,
+    },
 };
 use serde_json::{Value, json};
 use streaming::streamable;
+
+use crate::tools::CompletedTool;
 
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_HISTORY: usize = 8 * 1024 * 1024;
@@ -64,8 +74,8 @@ pub(crate) struct Projection {
     pub(crate) selection: SessionSelection,
     pub(crate) turn: Option<String>,
     last_turn: Option<String>,
-    turn_models: HashMap<String, Option<octarium_agent_protocol::ModelIdentity>>,
-    usage: Option<octarium_domain::session::usage::UsageSnapshot>,
+    turn_models: HashMap<String, Option<ModelIdentity>>,
+    usage: Option<UsageSnapshot>,
     usage_record: Option<Value>,
     usage_sequence: u64,
     streaming: Option<(String, String)>,
@@ -171,15 +181,14 @@ impl Projection {
     }
     pub(crate) fn commit(&mut self, record: &Value) -> Result<Vec<SessionEntry>, String> {
         let observed = self.observed_file_output(record)?;
-        let tool = crate::tools::CompletedTool::parse(&record["item"])?
-            .map(|tool| tool.with_output(observed));
+        let tool = CompletedTool::parse(&record["item"])?.map(|tool| tool.with_output(observed));
         self.commit_projected(record, tool.as_ref())
     }
 
     fn commit_projected(
         &mut self,
         record: &Value,
-        tool: Option<&crate::tools::CompletedTool>,
+        tool: Option<&CompletedTool>,
     ) -> Result<Vec<SessionEntry>, String> {
         let turn = token(&record["turnId"])
             .ok_or("Codex history record has no turn identity")?
@@ -398,7 +407,7 @@ impl Projection {
                 let message = params[field].as_str().ok_or("invalid Codex warning")?;
                 events.push(SessionEvent::ExtensionNotification {
                     message: message.into(),
-                    level: octarium_domain::session::message::ExtensionNotificationLevel::Warning,
+                    level: ExtensionNotificationLevel::Warning,
                     raw: params.clone(),
                 });
             }
@@ -437,7 +446,7 @@ impl Projection {
                 // Partial output alone is never terminal evidence.
                 let explicit = method == "item/completed" || item["type"] == "functionCallOutput";
                 let inferred = if !explicit && item.get("status").is_some() {
-                    crate::tools::CompletedTool::parse(item).ok().flatten()
+                    CompletedTool::parse(item).ok().flatten()
                 } else {
                     None
                 };
@@ -503,7 +512,7 @@ impl Projection {
                         self.selection.is_compacting = Some(true);
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&turn, &id),
-                            state: octarium_domain::session::activity::ActivityState::Running,
+                            state: domain::session::activity::ActivityState::Running,
                             raw: params.clone(),
                         });
                     }
@@ -520,7 +529,7 @@ impl Projection {
                         return Err("Codex item completion kind differs from its start".into());
                     }
                     let tool = if explicit {
-                        crate::tools::CompletedTool::parse(item)?
+                        CompletedTool::parse(item)?
                     } else {
                         inferred
                     };
@@ -640,7 +649,7 @@ impl Projection {
                         );
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&turn, &id),
-                            state: octarium_domain::session::activity::ActivityState::Succeeded,
+                            state: domain::session::activity::ActivityState::Succeeded,
                             raw: params.clone(),
                         });
                     }
@@ -704,8 +713,8 @@ impl Projection {
                             });
                         }
                         message.state = Some(match status {
-                            "failed" => octarium_domain::session::activity::ActivityState::Failed,
-                            _ => octarium_domain::session::activity::ActivityState::Interrupted,
+                            "failed" => domain::session::activity::ActivityState::Failed,
+                            _ => domain::session::activity::ActivityState::Interrupted,
                         });
                         match status {
                             "interrupted" => message.stop_reason = Some("aborted".into()),
@@ -721,11 +730,9 @@ impl Projection {
                         events.push(SessionEvent::MessageEnd { message });
                     } else if partial["type"] == "contextCompaction" {
                         let state = match status {
-                            "failed" => octarium_domain::session::activity::ActivityState::Failed,
-                            "interrupted" => {
-                                octarium_domain::session::activity::ActivityState::Interrupted
-                            }
-                            _ => octarium_domain::session::activity::ActivityState::Succeeded,
+                            "failed" => domain::session::activity::ActivityState::Failed,
+                            "interrupted" => domain::session::activity::ActivityState::Interrupted,
+                            _ => domain::session::activity::ActivityState::Succeeded,
                         };
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&key.0, &key.1),
@@ -746,7 +753,7 @@ impl Projection {
                         events.push(SessionEvent::ToolStateUpdated {
                             tool_call_id: crate::tools::key(&self.thread, &key.0, &key.1),
                             tool_name,
-                            state: octarium_domain::session::activity::ActivityState::Interrupted,
+                            state: domain::session::activity::ActivityState::Interrupted,
                         });
                     }
                 }
@@ -754,9 +761,9 @@ impl Projection {
                 if self.retrying {
                     events.push(SessionEvent::RetryEnd {
                         state: match status {
-                            "completed" => octarium_domain::ActivityState::Succeeded,
-                            "failed" => octarium_domain::ActivityState::Failed,
-                            _ => octarium_domain::ActivityState::Interrupted,
+                            "completed" => domain::ActivityState::Succeeded,
+                            "failed" => domain::ActivityState::Failed,
+                            _ => domain::ActivityState::Interrupted,
                         },
                         success: status == "completed",
                         raw: params.clone(),
@@ -766,7 +773,7 @@ impl Projection {
                 if status == "failed" && !had_stream {
                     let mut message =
                         NormalizedMessage::new(MessageRole::Assistant, vec![], params.clone());
-                    message.state = Some(octarium_domain::session::activity::ActivityState::Failed);
+                    message.state = Some(domain::session::activity::ActivityState::Failed);
                     message.stop_reason = Some("error".into());
                     message.error_message = Some(error.unwrap_or("Codex turn failed").into());
                     events.push(SessionEvent::MessageEnd { message });
@@ -777,7 +784,7 @@ impl Projection {
                 }) {
                     events.push(SessionEvent::Diagnostic {
                         message: error.into(),
-                        origin: octarium_domain::DiagnosticOrigin::Unspecified,
+                        origin: DiagnosticOrigin::Unspecified,
                     });
                 }
                 if self.completed_turns.len() >= 4096 {
@@ -866,7 +873,7 @@ fn normalize(item: &Value) -> NormalizedMessage {
         item["type"].as_str(),
         Some("agentMessage" | "userMessage" | "reasoning" | "plan")
     ) {
-        message.state = Some(octarium_domain::session::activity::ActivityState::Succeeded);
+        message.state = Some(domain::session::activity::ActivityState::Succeeded);
     }
     // The complete native item stays in raw evidence. Only distinct residual
     // metadata needs an additional Source section beside represented content.

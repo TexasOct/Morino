@@ -21,6 +21,8 @@ use std::{
     time::Duration,
 };
 
+use octarium_paths::UserPaths;
+
 /// How long a login shell may take to report its `PATH`.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A login shell that prints more than this cannot be reporting a `PATH`.
@@ -70,7 +72,7 @@ pub fn launch_path() -> OsString {
     let mut directories: Vec<PathBuf> = std::env::split_paths(&ambient)
         .filter(|directory| !directory.as_os_str().is_empty())
         .collect();
-    let discovered = octarium_paths::UserPaths::discover().bin_directories();
+    let discovered = UserPaths::discover().bin_directories();
     extend_unique(&mut directories, discovered);
     extend_unique(&mut directories, login_directories());
     std::env::join_paths(directories).unwrap_or(ambient)

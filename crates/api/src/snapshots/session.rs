@@ -1,14 +1,24 @@
 //! Retained session, opening, editor and queue projections.
+use std::collections::{HashMap, HashSet};
+
 use octarium_domain::session::{
+    activity::ActivityState,
     catalog::{RuntimeState, SessionSummary},
-    conversation::TimelineItem,
-    projection::ConversationSnapshot,
+    conversation::{TimelineItem, TimelineSource},
+    history::{CanonicalEntryKind, EntryMeta},
+    message::ContentBlock,
+    permission::PermissionRequest,
+    projection::{ConversationSnapshot, ConversationState},
+    provenance::TranscriptSnapshot,
+    queue::QueueState,
 };
 
 use super::settings::SettingsSnapshot;
 use crate::{
+    commands::PromptMode,
     error::BackendError,
     identity::{EditorTextVersion, ExtensionRequestVersion, QueueItemId, RuntimeLease, SessionKey},
+    queries::SessionCommand,
     session::SessionReadState,
 };
 
@@ -72,10 +82,10 @@ impl InputCapabilities {
 #[non_exhaustive]
 pub struct SessionCommandInventory {
     pub version: u64,
-    pub commands: Vec<crate::queries::SessionCommand>,
+    pub commands: Vec<SessionCommand>,
 }
 impl SessionCommandInventory {
-    pub fn new(version: u64, commands: Vec<crate::queries::SessionCommand>) -> Self {
+    pub fn new(version: u64, commands: Vec<SessionCommand>) -> Self {
         Self { version, commands }
     }
 }
@@ -89,7 +99,7 @@ pub struct SessionSnapshot {
     /// None means no profile evidence, not permission to use optional operations.
     pub input_capabilities: Option<InputCapabilities>,
     /// Pending requests belong only to this snapshot's exact runtime generation.
-    pub permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
+    pub permissions: Vec<PermissionRequest>,
     /// Last expired permission request in this generation, retained through exit
     /// so coalesced observers can display timeout feedback exactly once.
     pub permission_timeout: Option<(u64, String)>,
@@ -103,7 +113,7 @@ pub struct SessionSnapshot {
     /// Latest accepted editor intent; Some(empty) is an observed clear.
     pub editor_text: Option<EditorTextObservation>,
     pub revision: u64,
-    pub transcript: octarium_domain::session::provenance::TranscriptSnapshot,
+    pub transcript: TranscriptSnapshot,
     /// Backend projection excludes unsubmitted client drafts.
     pub conversation: ConversationSnapshot,
     /// Observer-only historical coverage. None means a complete source inventory.
@@ -115,15 +125,13 @@ pub struct SessionSnapshot {
     pub runtime: RuntimeState,
     pub queue: Vec<QueueItemSnapshot>,
     /// None is unobserved/remote-owned, not proof that a paused queue is running.
-    pub queue_state: Option<octarium_domain::session::queue::QueueState>,
+    pub queue_state: Option<QueueState>,
 }
 impl SessionSnapshot {
     /// Workspace controls do not carry reading or transcript provenance.
     /// The tab completion fact is the only conversation field on this lane.
     pub fn workspace_control(&self) -> Self {
-        let mut conversation = ConversationSnapshot::from(
-            &octarium_domain::session::projection::ConversationState::default(),
-        );
+        let mut conversation = ConversationSnapshot::from(&ConversationState::default());
         conversation.work_completion = self.conversation.work_completion;
         conversation.pending_extension_request =
             self.conversation.pending_extension_request.clone();
@@ -152,9 +160,7 @@ impl SessionSnapshot {
     pub fn windowed(&self, timeline_limit: usize) -> Self {
         let source = &self.conversation;
         // Build from an empty history instead of cloning then clearing it.
-        let mut body = ConversationSnapshot::from(
-            &octarium_domain::session::projection::ConversationState::default(),
-        );
+        let mut body = ConversationSnapshot::from(&ConversationState::default());
         macro_rules! keep {
             ($($field:ident),* $(,)?) => {
                 $(body.$field = source.$field.clone();)*
@@ -206,7 +212,7 @@ impl SessionSnapshot {
             .skip(start)
             .copied()
             .collect();
-        let transcript = octarium_domain::session::provenance::TranscriptSnapshot {
+        let transcript = TranscriptSnapshot {
             sources: self.transcript.sources,
             stream: self.transcript.stream,
             active: self.transcript.active.clone(),
@@ -224,7 +230,7 @@ impl SessionSnapshot {
                 .collect(),
         };
         // Metadata for retained entries only; native append-order pages remain separate.
-        let ids: std::collections::HashSet<_> = body
+        let ids: HashSet<_> = body
             .timeline
             .iter()
             .filter_map(|item| match item {
@@ -237,8 +243,7 @@ impl SessionSnapshot {
                     .strip_suffix(":model")
                     .or_else(|| marker.id.strip_suffix(":thinking"))
                     .or_else(|| {
-                        (marker.source
-                            == octarium_domain::session::conversation::TimelineSource::History)
+                        (marker.source == TimelineSource::History)
                             .then(|| {
                                 source
                                     .pending_appended_entries
@@ -266,7 +271,7 @@ impl SessionSnapshot {
             // Preserve non-timeline ancestry links (e.g. session info, custom
             // state, hidden entries) when the timeline itself is unclipped so
             // root reachability checks do not mistake them for omitted pages.
-            let parents: std::collections::HashMap<&str, &str> = source
+            let parents: HashMap<&str, &str> = source
                 .history_entries
                 .iter()
                 .filter_map(|entry| Some((entry.id.as_deref()?, entry.parent_id.as_deref()?)))
@@ -282,7 +287,7 @@ impl SessionSnapshot {
         }
         // Pending records are deliberately absent from the reading window.
         // Do not promote their remaining metadata to confirmed evidence.
-        let pending: std::collections::HashSet<_> = source
+        let pending: HashSet<_> = source
             .pending_appended_entries
             .iter()
             .chain(&source.pending_history_updates)
@@ -294,7 +299,7 @@ impl SessionSnapshot {
             .iter()
             .filter(|entry| entry.id.as_deref().is_some_and(|id| meta_ids.contains(id)))
             .map(|entry| {
-                let mut meta = octarium_domain::session::history::EntryMeta::without_raw(
+                let mut meta = EntryMeta::without_raw(
                     entry.id.clone(),
                     entry.parent_id.clone(),
                     entry.timestamp.clone(),
@@ -311,15 +316,12 @@ impl SessionSnapshot {
             .collect();
         // Completed activities stay only while referenced by the retained suffix.
         // A returned command whose process is still observed is live work.
-        let mut tool_ids = std::collections::HashSet::new();
+        let mut tool_ids = HashSet::new();
         for item in &body.timeline {
             if let TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) = item {
                 tool_ids.extend(message.tool_call_id.as_deref());
                 for block in &message.blocks {
-                    if let octarium_domain::session::message::ContentBlock::ToolCall {
-                        id, ..
-                    } = block
-                    {
+                    if let ContentBlock::ToolCall { id, .. } = block {
                         tool_ids.insert(id.as_str());
                     }
                 }
@@ -328,9 +330,7 @@ impl SessionSnapshot {
         for (id, activity) in &source.activities {
             let live = matches!(
                 activity.state,
-                octarium_domain::session::activity::ActivityState::Queued
-                    | octarium_domain::session::activity::ActivityState::Running
-                    | octarium_domain::session::activity::ActivityState::WaitingForInput
+                ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
             );
             if !live && !activity.awaiting_process_exit && !tool_ids.contains(id.as_str()) {
                 continue;
@@ -344,7 +344,7 @@ impl SessionSnapshot {
             .map(|(id, timing)| (id.clone(), timing.clone()))
             .collect();
         let omitted = if start == 0 {
-            let returned_ids: std::collections::HashSet<_> = body
+            let returned_ids: HashSet<_> = body
                 .history_entries
                 .iter()
                 .filter_map(|entry| entry.id.as_deref())
@@ -353,8 +353,7 @@ impl SessionSnapshot {
                 .history_entries
                 .iter()
                 .filter(|entry| {
-                    entry.canonical_kind
-                        == octarium_domain::session::history::CanonicalEntryKind::Message
+                    entry.canonical_kind == CanonicalEntryKind::Message
                         && entry
                             .id
                             .as_deref()
@@ -387,7 +386,7 @@ impl SessionSnapshot {
     fn with_reading(
         &self,
         conversation: ConversationSnapshot,
-        transcript: octarium_domain::session::provenance::TranscriptSnapshot,
+        transcript: TranscriptSnapshot,
         reading_window: Option<ReadingWindow>,
     ) -> Self {
         Self {
@@ -425,7 +424,7 @@ pub struct ReadingWindow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueueItemSnapshot {
     pub item: QueueItemId,
-    pub mode: crate::commands::PromptMode,
+    pub mode: PromptMode,
     pub text: String,
     pub image_count: usize,
     /// Observed full-inventory/lifecycle eligibility; commands revalidate it.

@@ -176,15 +176,18 @@ pub(crate) fn removed_session_keys(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::Arc};
+    use std::{collections::HashSet, num::NonZeroU64, sync::Arc};
 
     use octarium_api::{
-        BackendId, SessionKey, WorkspaceKey,
-        snapshots::{OpeningSnapshot, SettingsSnapshot},
+        BackendId, SessionKey, UnreadCount, WorkspaceKey,
+        identity::ExtensionRequestVersion,
+        snapshots::{
+            InputCapabilities, OpeningSnapshot, SessionCommandInventory, SettingsSnapshot,
+        },
     };
     use octarium_domain::{
-        ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
-        session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
+        ConversationPhase, ConversationSnapshot, ConversationState, RuntimeState, SessionId,
+        SessionSummary, session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
     };
     use octarium_ui_core::runtime::scope::ScopeStamp;
     use tokio::sync::Notify;
@@ -427,7 +430,7 @@ mod tests {
     #[test]
     fn successive_live_revisions_reproject_without_rebuilding_the_tab() {
         let mut live = snapshot("live");
-        Arc::make_mut(&mut live).conversation.phase = octarium_domain::ConversationPhase::Streaming;
+        Arc::make_mut(&mut live).conversation.phase = ConversationPhase::Streaming;
         let other = snapshot("other");
         let service = service();
         let mut merged = merge_sessions(
@@ -481,7 +484,7 @@ mod tests {
     fn read_state_only_publication_dirties_the_session_without_a_revision_change() {
         let previous = snapshot("read-state-only");
         let mut next = (*previous).clone();
-        next.read_state.unread = octarium_api::UnreadCount::Count(3);
+        next.read_state.unread = UnreadCount::Count(3);
         assert_eq!(previous.revision, next.revision);
         assert!(session_source_changed(&previous, &next));
         assert!(!session_source_changed(&next, &next));
@@ -495,23 +498,16 @@ mod tests {
         assert!(session_source_changed(&base, &changed));
 
         let mut changed = (*base).clone();
-        changed.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
-            true, false, false,
-        ));
+        changed.input_capabilities = Some(InputCapabilities::new(true, false, false));
         assert!(session_source_changed(&base, &changed));
 
         let mut changed = (*base).clone();
-        changed.commands = Some(octarium_api::snapshots::SessionCommandInventory::new(
-            1,
-            Vec::new(),
-        ));
+        changed.commands = Some(SessionCommandInventory::new(1, Vec::new()));
         assert!(session_source_changed(&base, &changed));
 
         let mut changed = (*base).clone();
         changed.extension_request_version =
-            Some(octarium_api::identity::ExtensionRequestVersion::new(
-                std::num::NonZeroU64::new(1).unwrap(),
-            ));
+            Some(ExtensionRequestVersion::new(NonZeroU64::new(1).unwrap()));
         assert!(session_source_changed(&base, &changed));
     }
 
@@ -535,7 +531,7 @@ mod tests {
         let mut tabs = first.tabs;
         let mut changed = (*sessions[7]).clone();
         changed.revision += 1;
-        changed.conversation.phase = octarium_domain::ConversationPhase::Streaming;
+        changed.conversation.phase = ConversationPhase::Streaming;
         let mut next_sessions = sessions.clone();
         next_sessions[7] = Arc::new(changed);
         let merged = merge_sessions(

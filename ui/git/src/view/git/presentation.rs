@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::git::{GitDiffContent, GitLineStats};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::BadgeTone,
     style::{self, ColorRole, ModernStyled, dimension, space, typography::MOBILE_META},
 };
@@ -32,7 +33,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                     .items_center()
                     .gap(px(space::XS))
                     .py(px(space::LG))
-                    .child(octarium_ui_kit::badge::icon_circle(
+                    .child(ui_kit::badge::icon_circle(
                         "check",
                         BadgeTone::Success,
                         dimension::CONTROL_HEIGHT,
@@ -67,7 +68,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                 .flex_col()
                 .min_w(px(0.0))
                 .style_when(move || paths.with(Vec::is_empty), |s| s.hidden())
-                .child(octarium_ui_kit::row::collapsible_header(
+                .child(ui_kit::row::collapsible_header(
                     move || expanded.get(),
                     move || count(copy, group.title(), paths.with(Vec::len)),
                     move || expanded.update(|open| *open = !*open),
@@ -144,7 +145,7 @@ fn status_row(
                     .child(
                         nsh_core::element::svg(move || {
                             nsh_core::element::ImageSrc::svg_markup(
-                                octarium_ui_kit::icons::markup(if row.get().expanded {
+                                ui_kit::icons::markup(if row.get().expanded {
                                     "folder-open"
                                 } else {
                                     "folder"

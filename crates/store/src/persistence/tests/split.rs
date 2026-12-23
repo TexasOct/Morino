@@ -2,12 +2,13 @@
 
 use std::{fs, path::Path};
 
-use octarium_api::{BackendId, DraftScope};
+use octarium_api::{BackendId, DraftScope, WorkspaceKey, identity::FileKey};
 use octarium_domain::{
     SessionId,
     files::{DraftAdapterError, DraftSourceState, FileDraft, LineEnding},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceFileId, WorkspaceId},
 };
+use serde_json::Value;
 use tempfile::tempdir;
 
 use crate::persistence::{
@@ -168,8 +169,8 @@ fn file_draft_adapter_enforces_scoped_keys() {
         "gen-one",
         DraftScope::for_session(backend_id(), workspace.clone(), session.clone()),
     );
-    let key = octarium_api::identity::FileKey {
-        workspace: octarium_api::WorkspaceKey {
+    let key = FileKey {
+        workspace: WorkspaceKey {
             backend: backend_id(),
             workspace: workspace.clone(),
         },
@@ -213,7 +214,7 @@ fn s2_backend_shards_round_trip_preserve_unknown_fields_and_reject_newer_or_part
         .unwrap();
     assert_eq!(loaded, state);
 
-    let mut reg_json: serde_json::Value =
+    let mut reg_json: Value =
         serde_json::from_slice(&fs::read(paths.backend_registry_path("gen-shards")).unwrap())
             .unwrap();
     reg_json["futureExtension"] = serde_json::json!({ "keep": true });

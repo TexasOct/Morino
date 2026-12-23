@@ -1,24 +1,27 @@
 use std::{
-    sync::{Arc, Mutex},
+    panic::AssertUnwindSafe,
+    sync::{Arc, Mutex, atomic::AtomicUsize},
     time::Instant,
 };
 
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::{
-    Command, CommandResult, Query, QueryResult, RequestPoll, SessionKey, snapshots::SessionSnapshot,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
+    RequestPoll, SessionKey, commands::PromptMode, identity::RuntimeLease,
+    snapshots::SessionSnapshot,
 };
+use octarium_domain::{self as domain, SessionId};
+use octarium_pi::{self as pi, protocol::PiEvent};
 
 use super::super::*;
-use crate::{
-    pi::protocol::PiEvent,
-    test_support::{Runtime, Trace, event, reader, stores},
-};
+use crate::test_support::{Runtime, Trace, event, reader, stores};
 
-fn admitted<T>(mut attempt: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+fn admitted<T>(mut attempt: impl FnMut() -> Result<T, BackendError>) -> T {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         match attempt() {
             Ok(request) => return request,
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy => {
                 assert!(Instant::now() < deadline, "admission remained busy");
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -60,7 +63,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
         Some(registry),
     )
     .unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         let service = handle.identity();
         let RequestPoll::Ready(Ok(CommandResult::SessionCreated(session))) = admitted(|| {
@@ -77,7 +80,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             handle.command(Command::Prompt {
                 session: session.clone(),
                 text: "original hidden prompt".into(),
-                mode: octarium_api::commands::PromptMode::Prompt,
+                mode: PromptMode::Prompt,
             })
         });
         let prompt_id = prompt.id().clone();
@@ -85,31 +88,30 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             matches!(prompt.wait_timeout(Duration::from_secs(2)).unwrap(), RequestPoll::Ready(Ok(CommandResult::Delivered(ref receipt))) if receipt.request == prompt_id)
         );
         wait_for(&handle, &session, |value| {
-            matches!(value.runtime, crate::domain::RuntimeState::Running)
+            matches!(value.runtime, domain::RuntimeState::Running)
         });
         drop(handle.snapshot_subscribe(vec![], None).unwrap());
-        let record = crate::pi::protocol::decode_record(
+        let record = pi::protocol::decode_record(
             serde_json::json!({"type":"message_end","message":{"role":"user","content":"complete hidden source bytes"}}),
         );
         trace.lock().unwrap().events.extend([
-            crate::pi::process::RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            pi::process::RuntimeEvent {
+                observation: AgentObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
-                kind: crate::pi::process::RuntimeEventKind::Record(record),
+                kind: pi::process::RuntimeEventKind::Record(record),
             },
             event(&session.session, 41, PiEvent::AgentSettled),
         ]);
         let settled = wait_for(&handle, &session, |value| {
-            matches!(value.runtime, crate::domain::RuntimeState::Idle)
+            matches!(value.runtime, domain::RuntimeState::Idle)
         });
         let messages = settled
             .conversation
             .timeline
             .iter()
             .filter_map(|item| {
-                if let octarium_domain::session::conversation::TimelineItem::Message(message) = item
-                {
+                if let domain::session::conversation::TimelineItem::Message(message) = item {
                     Some(message.raw.value()["content"].clone())
                 } else {
                     None
@@ -122,9 +124,9 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
         );
         assert!(settled.conversation.timeline.iter().any(|item| {
             matches!(item,
-                crate::domain::TimelineItem::Message(message)
-                if message.role == octarium_domain::session::message::MessageRole::User
-                    && message.blocks == vec![octarium_domain::session::message::ContentBlock::Text("complete hidden source bytes".into())]
+                domain::TimelineItem::Message(message)
+                if message.role == domain::session::message::MessageRole::User
+                    && message.blocks == vec![domain::session::message::ContentBlock::Text("complete hidden source bytes".into())]
             )
         }));
         std::thread::sleep(Duration::from_millis(5200));
@@ -135,7 +137,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             handle.command(Command::Prompt {
                 session: session.clone(),
                 text: "later explicit prompt".into(),
-                mode: octarium_api::commands::PromptMode::Prompt,
+                mode: PromptMode::Prompt,
             })
         });
         assert!(matches!(
@@ -143,7 +145,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
         ));
         assert_eq!(trace.lock().unwrap().starts.len(), 1);
-        let lease = octarium_api::identity::RuntimeLease {
+        let lease = RuntimeLease {
             service,
             session: session.clone(),
             generation: 41,
@@ -179,7 +181,7 @@ fn shared_host_rejects_changed_address_before_creating_runtime_adapter() {
         adopted.backend_id.clone(),
     )
     .unwrap();
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
     for changed in 0..3 {
         let mut target_paths = paths.clone();
         let mut target = adopted.clone();
@@ -215,7 +217,7 @@ fn shared_host_rejects_changed_address_before_creating_runtime_adapter() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-fn snapshot(handle: &octarium_api::BackendHandle, session: &SessionKey) -> SessionSnapshot {
+fn snapshot(handle: &BackendHandle, session: &SessionKey) -> SessionSnapshot {
     let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = admitted(|| {
         handle.query(Query::Session {
             session: session.clone(),
@@ -229,7 +231,7 @@ fn snapshot(handle: &octarium_api::BackendHandle, session: &SessionKey) -> Sessi
 }
 
 fn wait_for(
-    handle: &octarium_api::BackendHandle,
+    handle: &BackendHandle,
     session: &SessionKey,
     predicate: impl Fn(&SessionSnapshot) -> bool,
 ) -> SessionSnapshot {
@@ -297,15 +299,15 @@ fn explicit_session_close_persists_across_reopen_while_workspace_release_preserv
 
     let s1 = SessionKey {
         workspace: f.workspace.clone(),
-        session: crate::domain::SessionId::new("s-persist-open"),
+        session: SessionId::new("s-persist-open"),
     };
     let s2 = SessionKey {
         workspace: f.workspace.clone(),
-        session: crate::domain::SessionId::new("s-persist-closed-dormant"),
+        session: SessionId::new("s-persist-closed-dormant"),
     };
     let s3 = SessionKey {
         workspace: f.workspace.clone(),
-        session: crate::domain::SessionId::new("s-persist-closed-attached"),
+        session: SessionId::new("s-persist-closed-attached"),
     };
     for key in [&s1, &s2, &s3] {
         registry
@@ -340,7 +342,7 @@ fn explicit_session_close_persists_across_reopen_while_workspace_release_preserv
         handle.command(Command::Prompt {
             session: s3.clone(),
             text: "attach s3".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
     });
     assert!(matches!(
@@ -365,7 +367,7 @@ fn explicit_session_close_persists_across_reopen_while_workspace_release_preserv
                     break token;
                 }
                 RequestPoll::Ready(Err(err))
-                    if err.code == octarium_api::ErrorCode::Busy && Instant::now() < deadline =>
+                    if err.code == ErrorCode::Busy && Instant::now() < deadline =>
                 {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -383,7 +385,7 @@ fn explicit_session_close_persists_across_reopen_while_workspace_release_preserv
             .unwrap();
             match response {
                 RequestPoll::Ready(Err(err))
-                    if err.code == octarium_api::ErrorCode::Busy && Instant::now() < deadline =>
+                    if err.code == ErrorCode::Busy && Instant::now() < deadline =>
                 {
                     std::thread::sleep(Duration::from_millis(5));
                 }

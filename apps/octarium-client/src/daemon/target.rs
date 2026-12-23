@@ -4,16 +4,19 @@
 //! while explicit `--socket`, saved registrations, remote endpoints, and iOS
 //! online mode are attach-only (`AttachOnly` / `Remote`).
 use std::path::{Path, PathBuf};
-
 #[cfg(test)]
 use std::sync::Arc;
 
+use octarium_bootstrap::LocalPaths;
+use octarium_ui_workspace::snapshot::DaemonEndpointSummary;
+
 use super::{ProfileEndpoint, ProfileError, ProfileRecord};
+use crate::management::LocalProfile;
 
 /// Target specification captured by the client daemon access layer.
 #[derive(Clone)]
 pub(crate) enum DaemonTarget {
-    Local(crate::management::LocalProfile),
+    Local(LocalProfile),
     Remote {
         host: String,
         port: u16,
@@ -32,13 +35,13 @@ pub(crate) enum DaemonTarget {
 }
 
 impl DaemonTarget {
-    pub(crate) fn from_local_profile(profile: crate::management::LocalProfile) -> Self {
+    pub(crate) fn from_local_profile(profile: LocalProfile) -> Self {
         Self::Local(profile)
     }
 
     #[cfg(any(test, target_os = "ios"))]
     pub(crate) fn attach(socket: impl Into<PathBuf>) -> Self {
-        Self::Local(crate::management::LocalProfile::attach(socket))
+        Self::Local(LocalProfile::attach(socket))
     }
 
     #[cfg(test)]
@@ -79,7 +82,7 @@ impl DaemonTarget {
             .map(|backend| backend.as_str().to_owned());
         match &record.configuration.endpoint {
             ProfileEndpoint::Unix { socket } => {
-                let mut profile = crate::management::LocalProfile::attach(socket);
+                let mut profile = LocalProfile::attach(socket);
                 if let Some(backend) = &expected_backend {
                     profile = profile.with_expected_backend(backend.as_str());
                 }
@@ -139,32 +142,28 @@ impl DaemonTarget {
         matches!(self, Self::Local(_) | Self::PairedTls { .. })
     }
 
-    pub(crate) fn endpoint_summary(
-        &self,
-    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+    pub(crate) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         match self {
-            Self::Local(profile) => octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix {
+            Self::Local(profile) => DaemonEndpointSummary::Unix {
                 socket: profile.socket().to_path_buf(),
             },
-            Self::Remote { host, port, .. } => {
-                octarium_ui_workspace::snapshot::DaemonEndpointSummary::Remote {
-                    host: host.clone(),
-                    port: *port,
-                }
-            }
+            Self::Remote { host, port, .. } => DaemonEndpointSummary::Remote {
+                host: host.clone(),
+                port: *port,
+            },
             Self::PairedTls {
                 endpoints,
                 port,
                 device_id,
                 ..
-            } => octarium_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls {
+            } => DaemonEndpointSummary::PairedTls {
                 host: endpoints.first().cloned().unwrap_or_default(),
                 port: *port,
                 device_id: device_id.clone(),
             },
             #[cfg(test)]
-            Self::Connector(_) => octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix {
-                socket: std::path::PathBuf::new(),
+            Self::Connector(_) => DaemonEndpointSummary::Unix {
+                socket: PathBuf::new(),
             },
         }
     }
@@ -172,9 +171,7 @@ impl DaemonTarget {
 
 /// The socket a daemon started without `--listen` binds.
 pub fn default_socket_path() -> PathBuf {
-    octarium_bootstrap::LocalPaths::discover()
-        .socket()
-        .to_path_buf()
+    LocalPaths::discover().socket().to_path_buf()
 }
 
 /// Capture the normal local launch policy without connecting or touching disk.
@@ -182,7 +179,7 @@ pub fn default_socket_path() -> PathBuf {
 /// A mobile client has no companion executables and never starts one, so this
 /// exists only where the client may manage the bundled daemon.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn managed_profile_from_environment() -> crate::management::LocalProfile {
+pub fn managed_profile_from_environment() -> LocalProfile {
     let paths = octarium_paths::UserPaths::discover();
     // The daemon and the supervisor are part of this installation, not user
     // configuration: they are resolved beside the running executable on every
@@ -198,7 +195,7 @@ pub fn managed_profile_from_environment() -> crate::management::LocalProfile {
     // A packaged app inherits the launcher's minimal `PATH`; everything the user
     // installed lives on their login shell's path instead.
     .with_path(octarium_bootstrap::launch_path());
-    crate::management::LocalProfile::managed(default_socket_path(), launch)
+    LocalProfile::managed(default_socket_path(), launch)
 }
 
 /// Whether the iOS shell renders without dialing. Simulator builds default to

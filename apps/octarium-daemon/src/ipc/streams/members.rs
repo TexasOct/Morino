@@ -1,7 +1,7 @@
 //! Backend-wide observation. Scope is the authenticated registry, not the set
 //! of workspace leases on this connection. No session body is read here.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,13 +10,14 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, ErrorCode, SubscriptionPoll, WorkspaceKey,
+    BackendError, BackendHandle, ErrorCode, SubscriptionPoll, WorkspaceKey,
     events::Wake,
     observe::{
         Control, Cursor, Interest, Open,
         summary::{Inventory, ResidentChange, ResidentSubscription, WorkspaceChange},
     },
 };
+use octarium_host::SUBSCRIPTION_CAPACITY;
 use octarium_protocol::{FrameKind, OperationRequest, OperationResult};
 use octarium_store::workspaces::{RegistryAccess, WorkspaceRegistryAdapter};
 use octarium_wire::{
@@ -280,7 +281,7 @@ fn capture(
     registry: &WorkspaceRegistryAdapter,
     sources: &mut HashMap<WorkspaceKey, Source>,
     wake: &Wake,
-) -> Result<Option<Inventory>, octarium_api::BackendError> {
+) -> Result<Option<Inventory>, BackendError> {
     let RegistryAccess::Ready(mut inventory) = registry.try_member_inventory(MAX_ROWS)? else {
         return Ok(None);
     };
@@ -307,7 +308,7 @@ fn capture(
             continue;
         };
         let mut valid = false;
-        for _ in 0..=octarium_host::SUBSCRIPTION_CAPACITY {
+        for _ in 0..=SUBSCRIPTION_CAPACITY {
             match source.feed.subscription.try_poll() {
                 Ok(SubscriptionPoll::Event(event)) => match event.value {
                     ResidentChange::Upsert(member) => {
@@ -337,7 +338,7 @@ fn capture(
             }
         }
     }
-    let visible: std::collections::HashSet<_> = inventory
+    let visible: HashSet<_> = inventory
         .workspaces
         .iter()
         .map(|row| &row.workspace)
@@ -381,7 +382,7 @@ mod tests {
     };
 
     use octarium_api::{
-        RequestId as ApiRequestId, WorkspaceKey,
+        WorkspaceKey,
         observe::{
             ConnectionGeneration, Control, Interest, InterestGeneration, Open, StreamId,
             SubscriptionId,
@@ -393,6 +394,7 @@ mod tests {
     };
     use octarium_wire::{
         WIRE_SCHEMA_VERSION,
+        ids::WireWorkspaceKey,
         lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
         observe::{
             OPERATION_OBSERVE_MEMBERS, WireBaseline, WireChange, WireControl, WireDelivery,
@@ -400,6 +402,7 @@ mod tests {
         },
         registry::WireSetWorkspaceArchived,
     };
+    use tokio::runtime::{Builder, Runtime};
 
     use super::*;
     use crate::ipc::control::writer::Writer;
@@ -418,8 +421,8 @@ mod tests {
         (dir, Arc::new(state), workspace)
     }
 
-    fn runtime() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread()
+    fn runtime() -> Runtime {
+        Builder::new_multi_thread()
             .worker_threads(2)
             .enable_time()
             .build()
@@ -434,7 +437,7 @@ mod tests {
             .expect("daemon service identity");
         let nonce = NonZeroU64::new(subscription).expect("subscription ids start at one");
         let open = Open {
-            request: ApiRequestId {
+            request: octarium_api::RequestId {
                 service: service.clone(),
                 sequence,
             },
@@ -504,7 +507,7 @@ mod tests {
         receiver: &mpsc::Receiver<Vec<u8>>,
         workspace: &WorkspaceKey,
     ) -> WireSubscriptionEvent {
-        let expected = octarium_wire::ids::WireWorkspaceKey::from(workspace);
+        let expected = WireWorkspaceKey::from(workspace);
         let deadline = Instant::now() + WAIT;
         loop {
             assert!(

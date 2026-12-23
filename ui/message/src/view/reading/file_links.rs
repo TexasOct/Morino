@@ -1,4 +1,6 @@
 //! Link only the rendered reading document. Copy and source identity stay exact.
+use std::ops::Range;
+
 use nsh_base::text_view::{Block, Document, Inline};
 use octarium_ui_kit::file_links::{LinkTarget, classify_link, file_token};
 
@@ -79,7 +81,7 @@ fn blocks(nodes: &mut [Block]) {
     }
 }
 
-fn code_path(code: &str) -> Option<std::ops::Range<usize>> {
+fn code_path(code: &str) -> Option<Range<usize>> {
     let range = file_token(code)?;
     let raw = &code[range.clone()];
     // Inline code commonly holds command lines; whitespace is only admitted

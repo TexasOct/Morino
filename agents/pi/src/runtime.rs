@@ -1,12 +1,17 @@
 //! Shared lazy identity for the user-managed Node and Pi installation.
 use std::{
+    error::Error,
     ffi::{OsStr, OsString},
+    fmt::{Display, Formatter},
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
 };
 
+use octarium_paths::UserPaths;
 use serde::Deserialize;
+
+use crate::assets::OFFLINE_SETTINGS;
 
 #[derive(Clone, Debug)]
 pub struct LaunchSpec {
@@ -65,7 +70,7 @@ impl RuntimeOptions {
             sdk: std::env::var_os("MORINO_PI_SDK_PATH")
                 .or_else(|| std::env::var_os("PI_PACKAGE_DIR")),
             path: std::env::var_os("PATH").unwrap_or_default(),
-            search: octarium_paths::UserPaths::discover().bin_directories(),
+            search: UserPaths::discover().bin_directories(),
         })
     }
 }
@@ -109,8 +114,8 @@ pub enum ResolutionError {
     Incompatible(String),
     Other(String),
 }
-impl std::fmt::Display for ResolutionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ResolutionError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotInstalled(detail) | Self::Incompatible(detail) | Self::Other(detail) => {
                 f.write_str(detail)
@@ -118,7 +123,7 @@ impl std::fmt::Display for ResolutionError {
         }
     }
 }
-impl std::error::Error for ResolutionError {}
+impl Error for ResolutionError {}
 
 pub fn resolve(options: &RuntimeOptions) -> Result<ResolvedRuntime, String> {
     resolve_checked(options).map_err(|error| error.to_string())
@@ -135,7 +140,7 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
         .args([
             "--input-type=module",
             "--eval",
-            crate::assets::OFFLINE_SETTINGS,
+            OFFLINE_SETTINGS,
             "--",
             "--runtime",
         ])
@@ -251,7 +256,7 @@ pub fn shared() -> Result<&'static ResolvedRuntime, String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
     use super::*;
 
@@ -279,11 +284,7 @@ mod tests {
             probe.to_string().replace('\'', "'\\''")
         );
         std::fs::write(root.join("bin/node"), script).unwrap();
-        std::fs::set_permissions(
-            root.join("bin/node"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        std::fs::set_permissions(root.join("bin/node"), Permissions::from_mode(0o755)).unwrap();
         (
             temp,
             RuntimeOptions {
@@ -391,7 +392,9 @@ mod tests {
         let pinned = cache
             .get_or_resolve(|| {
                 calls += 1;
-                Err(ResolutionError::Other("must not re-probe after success".into()))
+                Err(ResolutionError::Other(
+                    "must not re-probe after success".into(),
+                ))
             })
             .expect("first success stays cached");
         assert_eq!(pinned, &expected);

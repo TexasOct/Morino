@@ -1,11 +1,12 @@
 //! Unified button, icon-button, disclosure, and tile-trigger primitives.
 
+use nsh_base::ButtonElement;
+use nsh_core::{element::Svg, prelude::*};
+
 use crate::style::{
     self, ColorRole, ModernStyled, TypeRole, dimension, motion, shape, space, state, surface,
-    typography,
+    typography, weight::MEDIUM,
 };
-use nsh_base::{ButtonElement, button as raw_button};
-use nsh_core::{element::Svg, prelude::*};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ButtonTone {
@@ -293,7 +294,7 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
 
 /// Standard button frame with unified tone, sizing, and interaction states.
 pub fn button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
-    let base = raw_button()
+    let base = nsh_base::button()
         .flex_row()
         .items_center()
         .justify_center()
@@ -316,7 +317,7 @@ pub fn reactive_button(
     tone: impl Fn() -> ButtonTone + Copy + 'static,
     size: ButtonSize,
 ) -> ButtonElement {
-    let base = raw_button()
+    let base = nsh_base::button()
         .flex_row()
         .items_center()
         .justify_center()
@@ -378,9 +379,13 @@ pub fn compact_action_button(
             |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
         )
         .child(
-            style::adaptive_icon(icon_name, dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM)
-                .flex_none()
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                icon_name,
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_SM,
+            )
+            .flex_none()
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(label)
@@ -388,12 +393,12 @@ pub fn compact_action_button(
                 .modern_type(typography::SECONDARY)
                 .style_when(style::is_touch_layout, |s| {
                     s.modern_type(typography::MOBILE_SEGMENT)
-                        .font_weight(style::weight::MEDIUM)
+                        .font_weight(MEDIUM)
                 }),
         );
 
     style::press_feedback(
-        focus_fill(raw_button())
+        focus_fill(nsh_base::button())
             .flex_row()
             .items_center()
             .justify_center()
@@ -430,7 +435,7 @@ pub fn compact_action_button(
 pub fn icon_button(tone: ButtonTone, size: ButtonSize, icon_name: &str) -> ButtonElement {
     let box_size = size.height();
     let icon_px = size.icon_size();
-    let base = raw_button()
+    let base = nsh_base::button()
         .flex_row()
         .items_center()
         .justify_center()
@@ -448,7 +453,7 @@ pub fn icon_button(tone: ButtonTone, size: ButtonSize, icon_name: &str) -> Butto
 
 /// Borderless compact toolbar icon button (24px default, or custom square size).
 pub fn toolbar_icon_button(icon_name: &str, size: f32) -> ButtonElement {
-    let base = raw_button()
+    let base = nsh_base::button()
         .flex_row()
         .items_center()
         .justify_center()
@@ -461,8 +466,12 @@ pub fn toolbar_icon_button(icon_name: &str, size: f32) -> ButtonElement {
         })
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL);
     apply_tone_with_scale(base, ButtonTone::Ghost, motion::ICON_PRESS_SCALE).child(
-        style::adaptive_icon(icon_name, dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
-            .accessibility_elements_hidden(true),
+        style::adaptive_icon(
+            icon_name,
+            dimension::COMPACT_ICON,
+            dimension::MOBILE_ICON_MD,
+        )
+        .accessibility_elements_hidden(true),
     )
 }
 
@@ -567,7 +576,7 @@ pub fn disclosure_view(
 /// Interactive square/rectangular tile trigger for attachments and media thumbnails.
 pub fn tile_button(size: f32) -> ButtonElement {
     style::press_feedback(
-        focus_fill(raw_button())
+        focus_fill(nsh_base::button())
             .flex_col()
             .items_center()
             .justify_center()

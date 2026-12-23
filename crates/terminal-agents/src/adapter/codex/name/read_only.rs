@@ -2,13 +2,13 @@
 //! otherwise opens WAL files with READWRITE|CREATE. Keep every native file
 //! read-only, deny mutations, and never initialize or delete shared memory.
 use std::{
-    ffi::{c_char, c_int, c_void},
+    ffi::{CStr, c_char, c_int, c_void},
     sync::OnceLock,
 };
 
 use rusqlite::ffi;
 
-const NAME: &std::ffi::CStr = c"octarium-codex-display-readonly";
+const NAME: &CStr = c"octarium-codex-display-readonly";
 
 #[repr(C)]
 struct Guard {
@@ -24,7 +24,7 @@ struct Registered {
 }
 static REGISTERED: OnceLock<Option<Registered>> = OnceLock::new();
 
-pub(super) fn name() -> Option<&'static std::ffi::CStr> {
+pub(super) fn name() -> Option<&'static CStr> {
     REGISTERED
         .get_or_init(|| {
             // SAFETY: initialization precedes registration; SQLite serializes its

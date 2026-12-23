@@ -1,13 +1,12 @@
 //! Exact native Pi custom-message provenance; never text/XML recognition.
-use octarium_domain::session::message::{MessageRole, SupervisorNotice, SupervisorNoticeReason};
+use octarium_domain::session::message::{
+    MessageNotice, MessageRole, SupervisorNotice, SupervisorNoticeReason,
+};
 use serde_json::Value;
 
 mod subagent;
 
-pub(super) fn message_notice(
-    role: &MessageRole,
-    raw: &Value,
-) -> Option<octarium_domain::session::message::MessageNotice> {
+pub(super) fn message_notice(role: &MessageRole, raw: &Value) -> Option<MessageNotice> {
     subagent::decode(role, raw)
 }
 

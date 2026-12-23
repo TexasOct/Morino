@@ -10,6 +10,8 @@ use octarium_api::{
 };
 use octarium_domain::workspace::ProjectId;
 
+use crate::controller::creation::FirstPromptReceipt;
+
 /// A project switch never carries the old project's advertised settings. The
 /// prior agent key is retained until discovery advertises one for the new
 /// project, so the saved target still identifies the explicit choice.
@@ -363,7 +365,7 @@ mod tests {
     }
 }
 
-pub type PendingDraft = Option<(crate::controller::creation::FirstPromptReceipt, u64)>;
+pub type PendingDraft = Option<(FirstPromptReceipt, u64)>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DraftSettlement {
@@ -374,7 +376,7 @@ pub enum DraftSettlement {
 pub fn settle_submission(
     pending: &mut PendingDraft,
     draft_revision: u64,
-    owns_navigation: impl FnOnce(&crate::controller::creation::FirstPromptReceipt) -> bool,
+    owns_navigation: impl FnOnce(&FirstPromptReceipt) -> bool,
     composing: impl FnOnce() -> bool,
 ) -> Option<DraftSettlement> {
     use octarium_sync::PoisonExt;
@@ -403,11 +405,12 @@ pub fn settle_submission(
 mod option_tests {
     use std::path::Path;
 
-    use super::*;
     use octarium_api::snapshots::AgentOption;
     use octarium_domain::session::settings::{
         SessionOption, SessionOptionChange, SessionOptionChoice,
     };
+
+    use super::*;
 
     fn target(project: &Path, backend: &BackendId) -> WorkspaceDraftTarget {
         WorkspaceDraftTarget {

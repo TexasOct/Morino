@@ -5,6 +5,7 @@
 
 use std::{
     collections::VecDeque,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -13,13 +14,15 @@ use std::{
     thread,
 };
 
+use serde::Serialize;
+use tokio::sync::Notify;
+
 mod directory_stream;
 mod replica;
 pub mod workspace;
-pub use directory_stream::DirectoryUpdate;
-pub use directory_stream::{DirectoryEntry as WorkspaceNode, DirectoryFailure as WorkspaceError};
 pub use directory_stream::{
-    DirectoryLane, open as open_directory_stream, supports_directory_patches,
+    DirectoryEntry, DirectoryFailure, DirectoryLane, DirectoryUpdate, open_directory_stream,
+    supports_directory_patches,
 };
 use octarium_api::WorkspaceKey;
 use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
@@ -32,7 +35,7 @@ use crate::{
     FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem, TreeProjectionKey,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct FilesScope {
     pub workspace: WorkspaceKey,
     pub request: u64,
@@ -45,7 +48,7 @@ pub struct FilesView {
     /// Display-only copy while waiting for the authoritative root.
     pub cached_tree: Option<Arc<TreeProjectionItem>>,
     /// Exact host observation, never reconstructed from a display label.
-    pub workspace_root: Option<std::path::PathBuf>,
+    pub workspace_root: Option<PathBuf>,
     pub error: Option<String>,
     /// Independent client preference hydration/save diagnostic. Tree progress
     /// cannot acknowledge it, and it never replaces an actor/admission error.
@@ -54,14 +57,14 @@ pub struct FilesView {
     pub can_create_directory: bool,
     pub preferences: FileTreePreferences,
 }
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Serialize)]
 pub enum FilesAction {
     Expand,
     Collapse,
     Refresh,
     SetPreferences(FileTreePreferenceChange),
 }
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Serialize)]
 pub struct FilesIntent {
     pub scope: FilesScope,
     pub key: TreeProjectionKey,
@@ -69,7 +72,7 @@ pub struct FilesIntent {
 }
 
 pub(crate) enum WakeTarget {
-    Async(Arc<tokio::sync::Notify>),
+    Async(Arc<Notify>),
     Thread(thread::Thread),
 }
 
@@ -97,7 +100,7 @@ impl FileBrowser {
         scope: FilesScope,
         root: String,
         request: Arc<AtomicU64>,
-        list: impl Fn(&FilesTreePath) -> Result<Vec<WorkspaceNode>, WorkspaceError> + Send + 'static,
+        list: impl Fn(&FilesTreePath) -> Result<Vec<DirectoryEntry>, DirectoryFailure> + Send + 'static,
     ) -> Result<Self, String> {
         Self::spawn_with_watch(
             scope,
@@ -113,7 +116,7 @@ impl FileBrowser {
         scope: FilesScope,
         root: String,
         request: Arc<AtomicU64>,
-        list: impl Fn(&FilesTreePath) -> Result<Vec<WorkspaceNode>, WorkspaceError> + Send + 'static,
+        list: impl Fn(&FilesTreePath) -> Result<Vec<DirectoryEntry>, DirectoryFailure> + Send + 'static,
         watch: Result<Option<Box<dyn DirectoryWatch>>, String>,
         preferences: FileTreePreferences,
     ) -> Result<Self, String> {
@@ -203,7 +206,7 @@ impl FileBrowser {
                                 Err(error) => {
                                     model.apply_error(
                                         &load,
-                                        WorkspaceError::Unreadable(error.to_string()),
+                                        DirectoryFailure::Unreadable(error.to_string()),
                                     );
                                 }
                             },

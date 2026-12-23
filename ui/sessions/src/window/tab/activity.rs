@@ -1,8 +1,9 @@
 //! Session facts for tabs, derived from the same admitted snapshot as the row.
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::identity::ResourceKey;
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+use octarium_api::{
+    ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey, snapshots::SessionSnapshot,
+};
 use octarium_domain::RuntimeState;
 use octarium_ui_surface::frame::activity::{Observation, Outcome};
 
@@ -176,13 +177,16 @@ impl SessionActivityTracker {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use octarium_api::{
         BackendId, MessageKey, SessionReadState, UnreadCount, WorkspaceKey,
         snapshots::SettingsSnapshot,
     };
     use octarium_domain::{
         ConversationSnapshot, ConversationState, SessionId, SessionSummary,
-        session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
+        session::{projection::WorkCompletion, provenance::TranscriptSnapshot},
+        workspace::WorkspaceId,
     };
     use octarium_ui_kit::style::StatusLight;
     use octarium_ui_surface::frame::activity::Ledger;
@@ -265,15 +269,14 @@ mod tests {
             epoch: 1,
         };
         let mut snapshot = test_snapshot("acked-tab");
-        snapshot.conversation.work_completion =
-            Some(octarium_domain::session::projection::WorkCompletion {
-                duration: std::time::Duration::from_secs(2),
-                failed: false,
-            });
+        snapshot.conversation.work_completion = Some(WorkCompletion {
+            duration: Duration::from_secs(2),
+            failed: false,
+        });
         let msg = |id: &str| MessageKey {
             session: snapshot.key.clone(),
             source_epoch: 1,
-            native_session: octarium_domain::SessionId::new("native"),
+            native_session: SessionId::new("native"),
             entry_id: id.into(),
         };
         snapshot.summary.unread_activity = true;

@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendSnapshot,
     events::EventHub,
@@ -12,6 +12,7 @@ use octarium_api::{
     requests::{RequestQueue, RequestSequence},
 };
 use octarium_domain::session::catalog::SessionCatalog;
+use octarium_sessions::service::RuntimeService;
 
 use super::{
     LocalBackend, LocalBackendConfig, LocalBackendWorker,
@@ -23,10 +24,12 @@ use super::{
     },
     summaries, terminal,
 };
-use crate::REQUEST_CAPACITY;
-use crate::files::FileServiceAdapter;
-use crate::sessions::service::RuntimeService;
-use crate::workspaces::WorkspaceRegistryAdapter;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::history::{coalescer::LiveStreamCoalescer, durable_writer::DurableHistoryWriter},
+    files::FileServiceAdapter,
+    workspaces::WorkspaceRegistryAdapter,
+};
 
 impl LocalBackend {
     /// Compose a backend over the delivered headless services.
@@ -34,7 +37,7 @@ impl LocalBackend {
     /// `runtime`, `files` and `registry` must already be scoped to
     /// `config.workspace`; the worker adopts them unchanged and never
     /// manufactures state in their place.
-    pub fn new<A: RuntimeAdapter + 'static>(
+    pub fn new<A: AgentRuntimeHost + 'static>(
         config: LocalBackendConfig,
         runtime: RuntimeService<A>,
         files: FileServiceAdapter,
@@ -96,9 +99,7 @@ impl LocalBackend {
             admission: Mutex::new(lifecycle::Admission::new(sequence.clone())),
         });
         let durable_history = registry.durable_history();
-        let durable_writer = crate::backend::history::durable_writer::DurableHistoryWriter::new(
-            durable_history.clone(),
-        );
+        let durable_writer = DurableHistoryWriter::new(durable_history.clone());
         let state = BackendState {
             services: ServicesState {
                 workspace: config.workspace,
@@ -139,7 +140,7 @@ impl LocalBackend {
                 durable_history,
                 durable_writer,
                 durable_fingerprints: HashMap::new(),
-                live_coalescer: crate::backend::history::coalescer::LiveStreamCoalescer::new(),
+                live_coalescer: LiveStreamCoalescer::new(),
                 history_refresh: Default::default(),
                 history_recovery: Default::default(),
                 deferred_history_reads: HashMap::new(),

@@ -2,6 +2,10 @@
 use std::{
     cell::RefCell,
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -9,7 +13,10 @@ use nsh_core::{
     ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend as _,
     element::Root,
 };
-use octarium_domain::settings::locale::SupportedLocale;
+use octarium_domain::{
+    session::{PromptFile, message::ContentBlock, prompt::prompt_delivery_text},
+    settings::locale::SupportedLocale,
+};
 use octarium_ui_text::{
     image::{ImageOverlayHost, ImageRequest},
     markdown::ImageSourceHost,
@@ -35,7 +42,7 @@ fn image_section(
 fn fixture() -> TranscriptRow {
     let mut source = row(2200, 1, "before media");
     let prepared = Content::blocks(
-        &[octarium_domain::session::message::ContentBlock::Image {
+        &[ContentBlock::Image {
             mime_type: Some("image/png".into()),
             data: Some("bm90IGEgcG5n".into()),
         }],
@@ -126,7 +133,7 @@ fn Media(props: MediaProps, _: Scope<NoEvent>) -> impl IntoElement {
                     source.update(|s| {
                         s.sections.iter_mut().find(|s| s.key.3 == 4).unwrap().image =
                             Content::blocks(
-                                &[octarium_domain::session::message::ContentBlock::Image {
+                                &[ContentBlock::Image {
                                     mime_type: Some("image/jpeg".into()),
                                     data: Some("bm90IGEgcG5n".into()),
                                 }],
@@ -422,10 +429,6 @@ struct FileAttachmentsProps {
 
 #[component]
 fn FileAttachments(props: FileAttachmentsProps, _: Scope<NoEvent>) -> impl IntoElement {
-    use octarium_domain::session::{
-        PromptFile, message::ContentBlock, prompt::prompt_delivery_text,
-    };
-
     let files = (0..props.count)
         .map(|i| PromptFile {
             name: format!("notes-{i}.txt"),
@@ -547,7 +550,7 @@ fn untrusted_file_marker_is_literal_selectable_source_not_attachment_provenance(
         nsh_core::Size::new(Points(320.0), Points(800.0)),
     );
     core.set_components(nsh_base::registry());
-    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
     core.set_clipboard(Some(clipboard.clone()));
     core.mount_root(&Root::new::<LiteralMarker>(|| ()));
     let mut m = Mounted::default();
@@ -575,7 +578,6 @@ fn untrusted_file_marker_is_literal_selectable_source_not_attachment_provenance(
 
 #[test]
 fn canonical_image_prose_projection_keeps_sparse_source_keys_duplicates_and_literal_marker() {
-    use octarium_domain::session::message::ContentBlock;
     let blocks = vec![
         ContentBlock::Image {
             mime_type: Some("image/png".into()),
@@ -751,7 +753,7 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
         );
         core.set_components(nsh_base::registry());
         core.set_content_culling(false);
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<UserCopy>(move || UserCopyProps {
             images,
@@ -838,11 +840,6 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
 
 #[test]
 fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
     use base64::Engine as _;
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);

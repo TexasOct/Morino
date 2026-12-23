@@ -9,6 +9,7 @@ use octarium_sync::PoisonExt;
 use serde::{Deserialize, Serialize};
 
 use super::protocol::Frame;
+use crate::{images::Store, memory::DisplayMemory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,12 +40,12 @@ struct Slot {
 }
 
 pub struct Mailbox {
-    images: std::sync::OnceLock<Arc<crate::images::Store>>,
+    images: OnceLock<Arc<Store>>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    termini: std::sync::OnceLock<Arc<crate::termini::Stream>>,
+    termini: OnceLock<Arc<crate::termini::Stream>>,
     mount: u64,
     slot: Mutex<Slot>,
-    memory: Option<Arc<Mutex<crate::memory::DisplayMemory>>>,
+    memory: Option<Arc<Mutex<DisplayMemory>>>,
 }
 
 fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
@@ -55,9 +56,9 @@ fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
 impl Mailbox {
     pub fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
-            images: std::sync::OnceLock::new(),
+            images: OnceLock::new(),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
-            termini: std::sync::OnceLock::new(),
+            termini: OnceLock::new(),
             mount,
             slot: Mutex::default(),
             memory: crate::memory::register_display(false),
@@ -68,7 +69,7 @@ impl Mailbox {
         mailbox
     }
 
-    pub fn set_images(&self, images: Arc<crate::images::Store>) {
+    pub fn set_images(&self, images: Arc<Store>) {
         let _ = self.images.set(images);
     }
 
@@ -122,7 +123,7 @@ impl Mailbox {
             let mut slot = self.slot.lock_or_recover();
             slot.revoked = true;
             if let Some(memory) = &self.memory {
-                *memory.lock_or_recover() = crate::memory::DisplayMemory::default();
+                *memory.lock_or_recover() = DisplayMemory::default();
             }
             slot.frame.take()
         };
@@ -137,13 +138,13 @@ impl Drop for Mailbox {
 }
 
 impl Mailbox {
-    pub fn images(&self) -> Option<Arc<crate::images::Store>> {
+    pub fn images(&self) -> Option<Arc<Store>> {
         self.images.get().cloned()
     }
 }
 
 /// The decoded images of a mounted terminal (empty when it has none).
-pub fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
+pub fn images(mount: u64) -> Option<Arc<Store>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)
         .then(|| mailbox.images.get().cloned())

@@ -1,6 +1,11 @@
 //! File links use the visible emulator cells, never the client process CWD.
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
 use alacritty_terminal::term::cell::Flags;
-use octarium_ui_kit::file_links::{LinkTarget, classify_link, file_token};
+use octarium_ui_kit::file_links::{FileTarget, LinkTarget, classify_link, file_token};
 use serde::{Deserialize, Serialize};
 
 use super::{mailbox::Notice, protocol::Frame};
@@ -76,7 +81,7 @@ pub fn validate(links: &[OscLink], cells: usize) -> Result<(), String> {
 }
 
 /// Paint only the same OSC span that was pressed, not a stale or moved link.
-pub fn pressed_osc_range(frame: &Frame, click: &Click) -> Option<std::ops::Range<usize>> {
+pub fn pressed_osc_range(frame: &Frame, click: &Click) -> Option<Range<usize>> {
     if !click.notice.same_generation(Notice::of(frame)) {
         return None;
     }
@@ -229,10 +234,7 @@ pub fn regions(frame: &Frame) -> Vec<LinkBox> {
 /// Resolve a terminal file target against the program's current working
 /// directory when it is relative. Without a known cwd the target stays
 /// relative for the workspace-root file host.
-pub fn resolve_terminal_file(
-    target: octarium_ui_kit::file_links::FileTarget,
-    cwd: Option<&str>,
-) -> octarium_ui_kit::file_links::FileTarget {
+pub fn resolve_terminal_file(target: FileTarget, cwd: Option<&str>) -> FileTarget {
     if target.path.is_absolute() {
         return target;
     }
@@ -240,8 +242,8 @@ pub fn resolve_terminal_file(
         return target;
     };
     use std::path::Component;
-    let mut normalized = std::path::PathBuf::new();
-    for component in std::path::Path::new(cwd).join(&target.path).components() {
+    let mut normalized = PathBuf::new();
+    for component in Path::new(cwd).join(&target.path).components() {
         match component {
             Component::RootDir => normalized.push("/"),
             Component::CurDir => {}
@@ -329,6 +331,7 @@ pub fn target(frame: &Frame, row: i64, column: u16, allow_plain_path: bool) -> O
 #[cfg(test)]
 mod tests {
     use alacritty_terminal::{Term, event::VoidListener, term::Config, vte::ansi::Processor};
+    use octarium_ui_kit::file_links::FileTarget;
 
     use super::*;
     use crate::runtime::TerminalSize;
@@ -345,7 +348,7 @@ mod tests {
         Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1, Vec::new()).unwrap()
     }
 
-    fn file(target: LinkTarget) -> octarium_ui_kit::file_links::FileTarget {
+    fn file(target: LinkTarget) -> FileTarget {
         match target {
             LinkTarget::File(file) => file,
             other => panic!("expected file target, got {other:?}"),
@@ -478,7 +481,7 @@ mod tests {
         );
 
         let resolved = resolve_terminal_file(
-            octarium_ui_kit::file_links::FileTarget {
+            FileTarget {
                 original: "../lib.rs".into(),
                 path: "../lib.rs".into(),
                 line: None,

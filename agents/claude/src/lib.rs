@@ -4,6 +4,21 @@
 //! bidirectional JSONL on stdio: the product sends prompts and control requests,
 //! the agent sends normalized message frames and its own control requests. Every
 //! wire detail stays inside this crate.
+use std::{
+    ffi::OsString,
+    fmt::{Debug, Formatter},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+use octarium_agent_protocol::{
+    AgentCapabilities, Capability, ToolDisplayProfile, process_host::ProcessHost,
+};
+use octarium_domain::session::subagents::observation::{
+    ObservationInspectRequest, ObservationSteerRequest, ObservationTarget,
+};
+use serde_json::Value;
 mod catalog;
 mod history;
 mod process;
@@ -23,30 +38,30 @@ pub const KEY: &str = "claude";
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
 
 /// Whether this result is a genuine failed turn rather than a user interruption.
-pub fn turn_failed(result: &serde_json::Value) -> bool {
+pub fn turn_failed(result: &Value) -> bool {
     protocol::turn_failed(result)
 }
 
 /// Whether this result records a user-requested interruption.
-pub fn turn_interrupted(result: &serde_json::Value) -> bool {
+pub fn turn_interrupted(result: &Value) -> bool {
     protocol::turn_interrupted(result)
 }
 
 /// Captured launch policy. Construction never probes or starts the executable.
 #[derive(Clone)]
 pub struct ClaudeConfig {
-    pub(crate) executable: std::path::PathBuf,
-    pub(crate) startup_timeout: std::time::Duration,
+    pub(crate) executable: PathBuf,
+    pub(crate) startup_timeout: Duration,
     /// Override for the agent's configuration home (its own storage authority).
-    pub(crate) native_home: Option<std::path::PathBuf>,
+    pub(crate) native_home: Option<PathBuf>,
     /// Extra argv appended after the adapter's own flags.
-    pub(crate) arguments: Vec<std::ffi::OsString>,
+    pub(crate) arguments: Vec<OsString>,
     /// Optional external stdio process container for live handoff across restarts.
-    pub(crate) process_host: Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    pub(crate) process_host: Option<Arc<dyn ProcessHost>>,
 }
 
-impl std::fmt::Debug for ClaudeConfig {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for ClaudeConfig {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ClaudeConfig")
             .field("executable", &self.executable)
@@ -62,9 +77,9 @@ impl Default for ClaudeConfig {
     fn default() -> Self {
         Self {
             executable: std::env::var_os("MORINO_CLAUDE_PATH")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::path::PathBuf::from("claude")),
-            startup_timeout: std::time::Duration::from_secs(60),
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("claude")),
+            startup_timeout: Duration::from_secs(60),
             native_home: None,
             arguments: Vec::new(),
             process_host: None,
@@ -73,35 +88,32 @@ impl Default for ClaudeConfig {
 }
 
 impl ClaudeConfig {
-    pub fn new(executable: impl Into<std::path::PathBuf>) -> Self {
+    pub fn new(executable: impl Into<PathBuf>) -> Self {
         Self {
             executable: executable.into(),
             ..Self::default()
         }
     }
 
-    pub fn with_startup_timeout(mut self, timeout: std::time::Duration) -> Self {
+    pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
         self.startup_timeout = timeout;
         self
     }
 
     /// Use an explicit native configuration home instead of the ambient one.
-    pub fn with_native_home(mut self, home: impl Into<std::path::PathBuf>) -> Self {
+    pub fn with_native_home(mut self, home: impl Into<PathBuf>) -> Self {
         self.native_home = Some(home.into());
         self
     }
 
     /// Append one argument to the native launch without interpreting it.
-    pub fn with_argument(mut self, argument: impl Into<std::ffi::OsString>) -> Self {
+    pub fn with_argument(mut self, argument: impl Into<OsString>) -> Self {
         self.arguments.push(argument.into());
         self
     }
 
     /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
-    pub fn with_process_host(
-        mut self,
-        process_host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
-    ) -> Self {
+    pub fn with_process_host(mut self, process_host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(process_host);
         self
     }
@@ -112,32 +124,31 @@ pub const MAX_INSPECTION_MESSAGES: usize = subagents::MAX_MESSAGES;
 
 /// Allocate one subagent inspection request without touching a runtime.
 pub fn new_subagent_inspection(
-    target: octarium_domain::session::subagents::observation::ObservationTarget,
+    target: ObservationTarget,
     limit: usize,
-) -> Result<octarium_domain::session::subagents::observation::ObservationInspectRequest, String> {
+) -> Result<ObservationInspectRequest, String> {
     subagents::new_inspection_request(target, limit)
 }
 
 /// Allocate one subagent steering request. Delivery is only possible at an
 /// agent's next tool boundary; the host reports that exact outcome.
 pub fn new_subagent_steering(
-    target: octarium_domain::session::subagents::observation::ObservationTarget,
+    target: ObservationTarget,
     text: String,
-) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String> {
+) -> Result<ObservationSteerRequest, String> {
     subagents::new_steer_request(target, text, false)
 }
 
 /// Product-owned mapping from Claude Code tool names to presentation
 /// categories. Unmatched names (including `mcp__<server>__<tool>`) stay generic.
-pub fn tool_profile() -> octarium_agent_protocol::ToolDisplayProfile {
+pub fn tool_profile() -> ToolDisplayProfile {
     tools::profile()
 }
 
 /// Capabilities this adapter actually implements. Declaring less is allowed;
 /// declaring more is the defect [`octarium_agent_protocol::AgentCommandError::Unsupported`]
 /// makes observable.
-pub fn capabilities() -> octarium_agent_protocol::AgentCapabilities {
-    use octarium_agent_protocol::{AgentCapabilities, Capability};
+pub fn capabilities() -> AgentCapabilities {
     AgentCapabilities::none()
         .with(Capability::StreamingDeltas)
         .with(Capability::ToolEvents)

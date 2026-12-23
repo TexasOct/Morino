@@ -1,7 +1,9 @@
 //! Portable (Windows) live directory custody for journalled exclusive creates.
 //! Non-Unix, non-Windows targets return `ErrorCode::Unsupported`.
 use std::{
+    fmt::Display,
     fs, io,
+    mem::MaybeUninit,
     path::{Path, PathBuf},
 };
 
@@ -305,7 +307,7 @@ fn windows_identity(file: &fs::File) -> io::Result<FileObjectIdentity> {
         ) -> i32;
     }
 
-    let mut info = std::mem::MaybeUninit::<ByHandleFileInformation>::zeroed();
+    let mut info = MaybeUninit::<ByHandleFileInformation>::zeroed();
     let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -329,10 +331,10 @@ fn record(lease: &FileOperationLease) -> Result<FileOperationRecord, BackendErro
 fn read_error(error: io::Error) -> BackendError {
     failure(ErrorCode::ReadFailed, error)
 }
-fn failure(code: ErrorCode, detail: impl std::fmt::Display) -> BackendError {
+fn failure(code: ErrorCode, detail: impl Display) -> BackendError {
     BackendError::new(code, format!("live file create: {detail}"))
 }
-fn detail(context: &str, error: impl std::fmt::Display) -> String {
+fn detail(context: &str, error: impl Display) -> String {
     let mut value = format!("{context}: {error}");
     let mut end = value.len().min(4096);
     while !value.is_char_boundary(end) {

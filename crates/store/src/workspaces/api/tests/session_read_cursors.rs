@@ -1,8 +1,14 @@
 use std::fs;
 
 use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_api::{BackendId, ErrorCode, MessageKey, SessionKey, WorkspaceKey};
-use octarium_domain::{SessionId, workspace::WorkspaceDefinition};
+use octarium_api::{
+    BackendId, ErrorCode, MAX_ENTRY_ID_UTF16, MessageKey, SessionKey, WorkspaceKey,
+    commands::CommandResult,
+};
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceDefinition, WorkspaceId},
+};
 use tempfile::tempdir;
 
 use super::{backend_id, open, read_state, register_project_with_workspace, shard_bytes};
@@ -99,7 +105,7 @@ fn old_empty_registry_reads_without_a_cursor_field() {
 fn cursor_persists_through_the_durable_registry() {
     let fixture = fixture();
     let cursor = key(&fixture, "entry-1");
-    let octarium_api::commands::CommandResult::Applied { revision } = fixture
+    let CommandResult::Applied { revision } = fixture
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, None, cursor.clone())
         .unwrap()
@@ -181,7 +187,7 @@ fn identical_cas_is_an_idempotent_non_writing_noop() {
         .compare_and_set_session_read_cursor(&fixture.session, None, cursor.clone())
         .unwrap();
     let before = shard_bytes(&fixture.paths, GENERATION);
-    let octarium_api::commands::CommandResult::Applied { revision } = fixture
+    let CommandResult::Applied { revision } = fixture
         .adapter
         .compare_and_set_session_read_cursor(&fixture.session, Some(&cursor), cursor.clone())
         .unwrap()
@@ -226,7 +232,7 @@ fn invalid_backend_workspace_native_epoch_and_entry_ids_are_rejected() {
     let mut wrong_backend = valid.clone();
     wrong_backend.session.workspace.backend = BackendId::parse("other").unwrap();
     let mut wrong_workspace = valid.clone();
-    wrong_workspace.session.workspace.workspace = octarium_domain::workspace::WorkspaceId::new();
+    wrong_workspace.session.workspace.workspace = WorkspaceId::new();
     let mut wrong_native = valid.clone();
     wrong_native.native_session = SessionId::new("other-native");
     let mut wrong_epoch = valid.clone();
@@ -234,7 +240,7 @@ fn invalid_backend_workspace_native_epoch_and_entry_ids_are_rejected() {
     let mut empty_entry = valid.clone();
     empty_entry.entry_id.clear();
     let mut long_entry = valid.clone();
-    long_entry.entry_id = "x".repeat(octarium_api::MAX_ENTRY_ID_UTF16 + 1);
+    long_entry.entry_id = "x".repeat(MAX_ENTRY_ID_UTF16 + 1);
 
     for (index, invalid) in [
         wrong_backend,

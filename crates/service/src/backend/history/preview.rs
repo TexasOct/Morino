@@ -1,12 +1,17 @@
 //! Off-thread captured-source validation; no canonical session registration.
 use std::{path::PathBuf, sync::Arc};
 
+use octarium_agent_protocol::{AgentCatalog, AgentCatalogError, ModelIdentity};
 use octarium_api::{
     BackendError, ErrorCode, QueryResult, RecordedHistorySelection, SessionHistoryPreview,
-    SessionHistoryPreviewSource, identity::SessionKey,
+    SessionHistoryPreviewSource,
+    commands::{ModelChoice, ThinkingChoice},
+    identity::SessionKey,
 };
+use octarium_domain::{ConversationSnapshot, ConversationState, HistoryApplyMode};
+use octarium_sessions::service::HistoryPreviewPolicy;
 
-use crate::sessions::service::HistoryPreviewPolicy;
+use crate::files::WorkspaceService;
 
 /// Caller must run this on the accounted opening executor after scope admission.
 pub(in crate::backend) fn read_preview(
@@ -14,7 +19,7 @@ pub(in crate::backend) fn read_preview(
     source: PathBuf,
     session_root: PathBuf,
     workspace_root: PathBuf,
-    catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
+    catalog: Arc<dyn AgentCatalog>,
     policy: HistoryPreviewPolicy,
 ) -> Result<QueryResult, BackendError> {
     let relative = source.strip_prefix(&session_root).map_err(|_| {
@@ -24,22 +29,19 @@ pub(in crate::backend) fn read_preview(
         )
     })?;
     // Constructor opens/verifies the existing directory; it creates no store.
-    let directory = crate::files::WorkspaceService::for_workspace(
-        &session_root,
-        session.workspace.workspace.clone(),
-    )
-    .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
+    let directory =
+        WorkspaceService::for_workspace(&session_root, session.workspace.workspace.clone())
+            .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
     let (path, bytes, fingerprint) = directory
         .capture_history_preview(relative, policy.max_bytes)
         .map_err(|error| crate::files::map_file_error(&session.workspace, error))?;
     let native = catalog.native_ref(&workspace_root, &path).ok_or_else(|| {
         BackendError::new(ErrorCode::Unsupported, "history source is unsupported")
     })?;
-    let map_catalog_error = |error: octarium_agent_protocol::AgentCatalogError| {
+    let map_catalog_error = |error: AgentCatalogError| {
         let code = match &error {
-            octarium_agent_protocol::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
-            octarium_agent_protocol::AgentCatalogError::Unsupported
-            | octarium_agent_protocol::AgentCatalogError::UnsupportedFormat { .. } => {
+            AgentCatalogError::Denied { .. } => ErrorCode::Denied,
+            AgentCatalogError::Unsupported | AgentCatalogError::UnsupportedFormat { .. } => {
                 ErrorCode::Unsupported
             }
             _ => ErrorCode::ReadFailed,
@@ -66,15 +68,14 @@ pub(in crate::backend) fn read_preview(
             )
         }
     };
-    let mut conversation = crate::domain::ConversationState::default();
-    conversation.apply_history_batch(saved.batch.clone(), crate::domain::HistoryApplyMode::Full);
+    let mut conversation = ConversationState::default();
+    conversation.apply_history_batch(saved.batch.clone(), HistoryApplyMode::Full);
     conversation.subagent_observation = (*saved.observation).clone();
-    let conversation = Box::new(crate::domain::ConversationSnapshot::from(&conversation));
-    let model =
-        |identity: octarium_agent_protocol::ModelIdentity| octarium_api::commands::ModelChoice {
-            provider: identity.provider,
-            id: identity.id,
-        };
+    let conversation = Box::new(ConversationSnapshot::from(&conversation));
+    let model = |identity: ModelIdentity| ModelChoice {
+        provider: identity.provider,
+        id: identity.id,
+    };
     Ok(QueryResult::SessionHistoryPreview(Arc::new(
         SessionHistoryPreview {
             session,
@@ -91,7 +92,7 @@ pub(in crate::backend) fn read_preview(
                 thinking: saved
                     .selection
                     .thinking
-                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().into())),
+                    .map(|level| ThinkingChoice(level.as_str().into())),
                 preceding_model_change: saved.selection.preceding_model_change.map(model),
                 has_messages: saved.selection.has_messages,
             },

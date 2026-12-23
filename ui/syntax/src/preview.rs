@@ -1,5 +1,7 @@
 //! Fixed source, live accepted scopes and theme-only reprojection. No parsing
 //! or resource IO runs on the UI thread.
+use std::path::Path;
+
 use crate::{
     highlight::{Rgba, TextStyle},
     parsing::SourceText,
@@ -44,7 +46,7 @@ impl Preview {
         appearances: &[SyntaxAppearance; 2],
     ) -> [PreviewPaint; 2] {
         let language = catalog.detect(
-            std::path::Path::new("preview.rs"),
+            Path::new("preview.rs"),
             SOURCE.lines().next().unwrap_or_default(),
         );
         if self.language.as_ref() != Some(&language) {

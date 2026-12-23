@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::{PanelPayloadError, WorkspacePanelPayload};
+
 pub const DOCK_STATE_VERSION: usize = 1;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -69,9 +71,9 @@ pub enum DockSidePlacement {
 pub fn encode_open_panel(
     kind: &str,
     fields: serde_json::Map<String, Value>,
-) -> Result<PanelSnapshot, super::PanelPayloadError> {
+) -> Result<PanelSnapshot, PanelPayloadError> {
     if kind.is_empty() || kind.len() > 64 || kind.chars().any(char::is_control) {
-        return Err(super::PanelPayloadError::MissingKind);
+        return Err(PanelPayloadError::MissingKind);
     }
     let mut object = fields;
     object.insert("kind".to_owned(), Value::String(kind.to_owned()));
@@ -87,7 +89,7 @@ pub fn encode_open_panel(
 /// The payload is written verbatim, so a plugin's own schema round-trips through
 /// a host that never read it. `kind` becomes the panel name, which is what the
 /// layout file indexes panels by.
-pub fn encode_panel_snapshot_raw(kind: &str, payload: serde_json::Value) -> PanelSnapshot {
+pub fn encode_panel_snapshot_raw(kind: &str, payload: Value) -> PanelSnapshot {
     PanelSnapshot {
         panel_name: kind.to_owned(),
         children: Vec::new(),
@@ -95,7 +97,7 @@ pub fn encode_panel_snapshot_raw(kind: &str, payload: serde_json::Value) -> Pane
     }
 }
 
-pub fn encode_panel_snapshot(payload: &super::WorkspacePanelPayload) -> PanelSnapshot {
+pub fn encode_panel_snapshot(payload: &WorkspacePanelPayload) -> PanelSnapshot {
     PanelSnapshot {
         panel_name: payload.panel_name().to_owned(),
         children: Vec::new(),

@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{cell::Cell, path::Path, sync::Arc};
 
 use octarium_ui_syntax::{
     parsing::{SourceText, parse},
@@ -264,7 +264,7 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
     .unwrap();
     assert_eq!(reparsed.display.reused_lines, 0);
     assert_eq!(reparsed.display.parsed_lines, old.display.starts.len());
-    let checks = std::cell::Cell::new(0);
+    let checks = Cell::new(0);
     assert!(
         parse(
             source.as_str().into(),

@@ -3,7 +3,7 @@ use std::{sync::Arc, task::Waker, thread, time::Duration};
 
 use octarium_api::{
     ServiceId, WorkspaceKey,
-    observe::{Baseline, resources::GitOverview},
+    observe::{Baseline, GitScope, Interest, resources::GitOverview},
 };
 use octarium_ui_core::{
     ipc::{
@@ -15,7 +15,10 @@ use octarium_ui_core::{
     },
     runtime::clock::AwakeDeadline,
 };
-use octarium_wire::observe::Receiver;
+use octarium_wire::{
+    lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
+    observe::{OPERATION_OBSERVE_GIT_OVERVIEW, Receiver, WireDelivery},
+};
 
 pub struct Overview {
     requests: Arc<Requests>,
@@ -35,11 +38,11 @@ impl Overview {
         let open = PreparedOpen::new(
             &requests,
             service,
-            octarium_api::observe::Interest::GitOverview {
+            Interest::GitOverview {
                 workspace,
-                scope: octarium_api::observe::GitScope::Workspace,
+                scope: GitScope::Workspace,
             },
-            octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW,
+            OPERATION_OBSERVE_GIT_OVERVIEW,
         )?;
         let stream = LocalSubscription::register(lane, open.subscription(), None);
         stream.queue().wake_current_thread();
@@ -94,11 +97,6 @@ impl Overview {
         }
     }
 }
-
-use octarium_wire::{
-    lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
-    observe::WireDelivery,
-};
 
 /// Correlate the Git delivery cursor with the revision on the subscribed stream.
 fn receive_git_overview(

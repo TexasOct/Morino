@@ -11,8 +11,9 @@ use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::{
-    controller::mailbox::Watermarks, reading::history::projection::HistoryView,
-    reading::row::SessionRow, reading::viewport_cache, window::tab::SessionTabSnapshot,
+    controller::mailbox::Watermarks,
+    reading::{history::projection::HistoryView, row::SessionRow, viewport_cache},
+    window::tab::SessionTabSnapshot,
 };
 
 /// The full session snapshot one window renders.

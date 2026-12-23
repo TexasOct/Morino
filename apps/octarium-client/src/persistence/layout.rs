@@ -15,6 +15,8 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_client_store::base::Directory;
 use octarium_ui_surface::frame::{FrameLayoutDocument, SCHEMA_VERSION};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch::Sender;
 
 const NAMESPACE: &str = "surface-frame";
 const STEM: &str = "layout";
@@ -27,7 +29,7 @@ pub struct LayoutCheckpoint {
     pub layouts: HashMap<String, FrameLayoutDocument>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SurfaceLayoutsDocument {
     schema_version: u32,
@@ -123,7 +125,7 @@ impl SurfaceLayoutStore {
 
     /// One writer serializes checkpoints off the UI thread. A burst of
     /// changes retains only the latest complete layout map.
-    pub fn writer(&self) -> tokio::sync::watch::Sender<Option<LayoutCheckpoint>> {
+    pub fn writer(&self) -> Sender<Option<LayoutCheckpoint>> {
         let (tx, mut rx) = tokio::sync::watch::channel(None::<LayoutCheckpoint>);
         let store = self.clone();
         crate::async_runtime::spawn(async move {
@@ -189,8 +191,9 @@ impl SurfaceLayoutStore {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::*;
     use octarium_ui_surface::frame::{PaneSnapshot, SCHEMA_VERSION, StageSnapshot, TilingSnapshot};
+
+    use super::*;
 
     fn doc(scope: &str) -> FrameLayoutDocument {
         let tiling = TilingSnapshot::Leaf { leaf_id: 0 };

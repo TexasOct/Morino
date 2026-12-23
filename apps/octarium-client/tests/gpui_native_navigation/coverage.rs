@@ -302,11 +302,14 @@ fn check_detached_keyboard_and_edit_menu() {
         (123, "\u{f702}"),
     ] {
         view.ivars().set(0);
-        assert!(super::keyboard::route(host, &key_event(code, ch)));
+        assert!(super::keyboard::keyboard_route(host, &key_event(code, ch)));
         assert_eq!(view.ivars().get(), code);
     }
-    assert!(!super::keyboard::route(host, &key_event(51, "\x7f")));
-    assert!(!super::keyboard::route(host, &key_event(0, "a")));
+    assert!(!super::keyboard::keyboard_route(
+        host,
+        &key_event(51, "\x7f")
+    ));
+    assert!(!super::keyboard::keyboard_route(host, &key_event(0, "a")));
 
     // Localized stock Edit menu repair.
     let root = NSMenu::new(mtm);
@@ -335,7 +338,7 @@ fn check_detached_keyboard_and_edit_menu() {
     add(&edit_menu, "全选", "a", cmd);
     edit_parent.setSubmenu(Some(&edit_menu));
     root.addItem(&edit_parent);
-    super::edit::install_in(&root);
+    super::edit::install_edit_in(&root);
     assert_eq!(edit_menu.itemAtIndex(3).unwrap().action(), Some(sel!(cut:)));
     assert_eq!(
         edit_menu.itemAtIndex(4).unwrap().action(),

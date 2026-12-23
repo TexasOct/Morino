@@ -1,12 +1,17 @@
 //! Readiness for standalone deployments: authenticate without opening a business lane.
-use std::{ffi::OsString, path::PathBuf, time::Duration};
+use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 use octarium_protocol::{ClientIdentity, Hello, Limits, PROTOCOL_VERSION};
 use octarium_transport::{connect_unix, connect_with_reply_timeout};
+use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
 
 pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--socket")) {
+    if args.next().as_deref() != Some(OsStr::new("--socket")) {
         bail!("usage: octarium-daemon health --socket <absolute path>");
     }
     let socket = args
@@ -20,8 +25,8 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let transport = connect_unix(&socket).context("connecting to daemon")?;
     let hello = Hello {
         version: PROTOCOL_VERSION,
-        wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-        wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
+        wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
+        wire_schema_max: WIRE_SCHEMA_VERSION,
         client: ClientIdentity {
             name: "octarium-daemon-health".into(),
             version: env!("CARGO_PKG_VERSION").into(),

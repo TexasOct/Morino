@@ -22,6 +22,7 @@ use octarium_domain::{
     },
 };
 use octarium_logging::{LogContext, Logger};
+use serde_json::Value;
 
 pub(super) fn capabilities(base: AgentCapabilities) -> AgentCapabilities {
     base.with(Capability::QueueFollowUp)
@@ -36,7 +37,7 @@ pub(super) fn capabilities_with_steering(base: AgentCapabilities) -> AgentCapabi
 pub(super) fn wrap(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
 ) -> Box<dyn AgentRuntimeHost> {
     wrap_inner(native, validate, failed, false)
 }
@@ -44,7 +45,7 @@ pub(super) fn wrap(
 pub(super) fn wrap_with_steering(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
 ) -> Box<dyn AgentRuntimeHost> {
     wrap_inner(native, validate, failed, true)
 }
@@ -52,7 +53,7 @@ pub(super) fn wrap_with_steering(
 fn wrap_inner(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
     supports_steering: bool,
 ) -> Box<dyn AgentRuntimeHost> {
     Box::new(Host {
@@ -68,7 +69,7 @@ fn wrap_inner(
 struct Host {
     native: Box<dyn AgentRuntimeHost>,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
-    failed: fn(&serde_json::Value) -> bool,
+    failed: fn(&Value) -> bool,
     supports_steering: bool,
     wake: Option<AgentWake>,
     runs: HashMap<SessionId, Run>,
@@ -209,7 +210,7 @@ impl Run {
         Ok(receipt)
     }
 
-    fn observe(&mut self, event: &AgentEvent, failed: fn(&serde_json::Value) -> bool) {
+    fn observe(&mut self, event: &AgentEvent, failed: fn(&Value) -> bool) {
         match event {
             AgentEvent::Response(response)
                 if self
@@ -606,21 +607,29 @@ impl QueueCustody for Host {
 #[cfg(test)]
 mod tests {
     use std::{
+        fs::Permissions,
         os::unix::fs::PermissionsExt as _,
+        panic::AssertUnwindSafe,
+        path::Path,
         time::{Duration, Instant},
     };
 
-    use octarium_api::snapshots::SessionSnapshot;
     use octarium_api::{
-        Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
+        BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
+        RequestPoll, SessionKey, WorkspaceKey,
+        commands::{PromptMode, QueueItemAction, QueueItemDisposition},
+        snapshots::{SessionSnapshot, SettingAction},
     };
-    use octarium_codex::CodexConfig;
-    use octarium_domain::session::{
-        PromptImage,
-        conversation::TimelineItem,
-        message::{ContentBlock, MessageRole},
+    use octarium_claude::ClaudeConfig;
+    use octarium_codex::{CodexConfig, CodexHost};
+    use octarium_domain::{
+        session::{
+            PromptImage,
+            conversation::TimelineItem,
+            message::{ContentBlock, MessageRole},
+        },
+        workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
     };
-    use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
     use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
     use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
     #[test]
@@ -663,21 +672,21 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let launcher = root.path().join("codex-fixture");
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../agents/codex/tests/support/app-server.mjs");
         std::fs::write(
             &launcher,
             format!("#!/bin/sh\nexec node '{}' 'normal'\n", script.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
 
         let make_host = || {
             super::wrap(
-                octarium_codex::CodexHost::new(
+                CodexHost::new(
                     CodexConfig::new(&launcher).with_startup_timeout(Duration::from_secs(8)),
                 ),
-                octarium_codex::CodexHost::validate_prompt,
+                CodexHost::validate_prompt,
                 |_| false,
             )
         };
@@ -741,7 +750,7 @@ mod tests {
             workspace,
         };
         let launcher = directory.path().join(product);
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../agents")
             .join(product)
             .join("tests/support")
@@ -758,12 +767,12 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
         let registration = if product == "codex" {
             super::super::codex::registration_on(CodexConfig::new(launcher), None)
         } else {
             super::super::claude::registration_on(
-                octarium_claude::ClaudeConfig::new(launcher).with_native_home(directory.path()),
+                ClaudeConfig::new(launcher).with_native_home(directory.path()),
             )
         };
         let dependencies = RuntimeDependencies::from_registration(registration).unwrap();
@@ -774,7 +783,7 @@ mod tests {
             dependencies,
         )
         .unwrap();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let handle = host.handle().unwrap();
             let approval = matches!(mode, "permission" | "permissions-approval");
             let _guard = approval.then(|| handle.permission_consumer(&workspace).unwrap());
@@ -851,8 +860,7 @@ mod tests {
                     "Plan"
                 };
                 let choice = control.choices.iter().find(|c| c.label == target).unwrap();
-                let octarium_api::snapshots::SettingAction::Settings(intent) = &choice.action
-                else {
+                let SettingAction::Settings(intent) = &choice.action else {
                     panic!("missing mode action")
                 };
                 let change = retry(|| {
@@ -912,7 +920,6 @@ mod tests {
             assert_eq!(users(&queued), ["first"]);
             let mut expected = vec!["first", "with attachment", "next"];
             if mode == "follow-up-send-now" {
-                use octarium_api::commands::{QueueItemAction, QueueItemDisposition};
                 let lease = queued.settings.confirmed_lease.clone().unwrap();
                 let send_now = retry(|| {
                     handle.command(Command::ChangeQueueItem {
@@ -957,7 +964,6 @@ mod tests {
             }
             std::fs::write(root.join("continue-turn-1"), "ok").unwrap();
             if mode == "follow-up-failed" {
-                use octarium_api::commands::{QueueItemAction, QueueItemDisposition};
                 use octarium_domain::session::queue::QueuePauseReason;
                 let paused = await_snapshot(&handle, &session, |s| {
                     s.queue_state
@@ -1000,12 +1006,12 @@ mod tests {
         shutdown.unwrap();
     }
 
-    fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+    fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             match operation() {
                 Ok(value) => return value,
-                Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+                Err(error) if error.code == ErrorCode::Busy => {
                     assert!(Instant::now() < until);
                     std::thread::sleep(Duration::from_millis(2));
                 }
@@ -1013,10 +1019,7 @@ mod tests {
             }
         }
     }
-    fn snapshot(
-        handle: &octarium_api::BackendHandle,
-        session: &octarium_api::SessionKey,
-    ) -> Box<SessionSnapshot> {
+    fn snapshot(handle: &BackendHandle, session: &SessionKey) -> Box<SessionSnapshot> {
         let query = retry(|| {
             handle.query(Query::Session {
                 session: session.clone(),
@@ -1031,8 +1034,8 @@ mod tests {
     }
     #[track_caller]
     fn await_snapshot(
-        handle: &octarium_api::BackendHandle,
-        session: &octarium_api::SessionKey,
+        handle: &BackendHandle,
+        session: &SessionKey,
         ready: impl Fn(&SessionSnapshot) -> bool,
     ) -> Box<SessionSnapshot> {
         let deadline = Instant::now() + Duration::from_secs(5);

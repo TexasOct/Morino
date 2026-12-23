@@ -5,6 +5,7 @@
 //! receive. A value of zero is invalid: it would forbid the feature instead of
 //! bounding it.
 use std::{
+    error::Error,
     fmt,
     num::{NonZeroU16, NonZeroU32},
 };
@@ -104,7 +105,7 @@ impl fmt::Display for LimitsError {
     }
 }
 
-impl std::error::Error for LimitsError {}
+impl Error for LimitsError {}
 
 /// Limits one peer offers; the connection uses the minimum of both offers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

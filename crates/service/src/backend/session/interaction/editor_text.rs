@@ -1,16 +1,14 @@
 //! Latest accepted editor intent, independent of opening and transcript identity.
-use std::{collections::HashMap, num::NonZeroU64};
+use std::{collections::HashMap, num::NonZeroU64, sync::Arc};
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     identity::{EditorTextVersion, RuntimeLease},
     snapshots::EditorTextObservation,
 };
+use octarium_domain::{RuntimeState, SessionId, session::presentation::ClosePhase};
 
 use crate::backend::LocalBackendWorker;
-use crate::domain::RuntimeState;
-use crate::domain::SessionId;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::session::presentation::ClosePhase;
 
 #[derive(Default)]
 pub(in crate::backend) struct EditorTextState {
@@ -58,7 +56,7 @@ impl EditorTextState {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     fn editor_lease(&self, id: &SessionId) -> Option<RuntimeLease> {
         let lease = self.state.services.runtime.lease(id)?;
         let resource = self.state.sessions.get(id)?;
@@ -84,7 +82,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         generation: u64,
         text: String,
     ) -> bool {
-        let inner = std::sync::Arc::clone(&self.inner);
+        let inner = Arc::clone(&self.inner);
         let Ok(admission) = inner.admission.try_lock() else {
             return false;
         };

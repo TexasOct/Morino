@@ -5,14 +5,16 @@
 //! against its exact delivered cursor; it is never an alternate bootstrap.
 use std::{collections::BTreeSet, time::Instant};
 
-use octarium_domain::session::projection::ConversationSnapshot;
+use octarium_domain::{
+    HistoryView, LiveRevision,
+    session::{history::HistoryRaw, projection::ConversationSnapshot},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    WireActivityItem, WireConversationPhase, WireEntryMetadata, WireExtensionRequest,
-    WireExtensionWidgetState, WireHookRetention, WireNormalizedMessage, WireObservedToolTiming,
-    WireSessionEntry, WireSessionPlan, WireStreamingMessage, WireTimelineItem, WireUsageSnapshot,
-    WireWorkCompletion,
+    ActivityItem, ConversationPhase, ExtensionRequest, ExtensionWidgetState, HookRetention,
+    NormalizedMessage, SessionPlan, StreamingMessage, TimelineItem, UsageSnapshot,
+    WireEntryMetadata, WireObservedToolTiming, WireSessionEntry, WorkCompletion,
     subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 use crate::{
@@ -51,7 +53,7 @@ pub struct WireTimelineAnchor {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireTimelineAppendEntry {
-    pub item: WireTimelineItem,
+    pub item: TimelineItem,
     pub sequence: Option<u64>,
 }
 
@@ -63,7 +65,7 @@ pub struct WireTimelineAppend {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireTimelineSnapshot {
-    pub entries: Vec<WireTimelineItem>,
+    pub entries: Vec<TimelineItem>,
     pub sequences: Vec<Option<u64>>,
 }
 
@@ -256,20 +258,20 @@ fn baseline_identities(
     Ok(seen)
 }
 
-fn wire_timeline_identity(item: &WireTimelineItem) -> Option<WireTimelineEntryIdentity> {
+fn wire_timeline_identity(item: &TimelineItem) -> Option<WireTimelineEntryIdentity> {
     match item {
-        WireTimelineItem::Message(message) | WireTimelineItem::HistoryMessage(message) => {
+        TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
             source_entry_identity(&message.source_entry_id)
         }
-        WireTimelineItem::Compaction(item) => source_entry_identity(&item.source_entry_id)
+        TimelineItem::Compaction(item) => source_entry_identity(&item.source_entry_id)
             .or_else(|| source_entry_identity(&item.summary.as_ref()?.source_entry_id)),
-        WireTimelineItem::Unknown(item) => source_entry_identity(&item.source_entry_id),
-        WireTimelineItem::Hook(_)
-        | WireTimelineItem::Marker(_)
-        | WireTimelineItem::WorkDuration(..)
-        | WireTimelineItem::HookRetention(_)
-        | WireTimelineItem::Notification { .. }
-        | WireTimelineItem::Diagnostic { .. } => None,
+        TimelineItem::Unknown(item) => source_entry_identity(&item.source_entry_id),
+        TimelineItem::Hook(_)
+        | TimelineItem::Marker(_)
+        | TimelineItem::WorkDuration(..)
+        | TimelineItem::HookRetention(_)
+        | TimelineItem::Notification { .. }
+        | TimelineItem::Diagnostic { .. } => None,
     }
 }
 
@@ -339,22 +341,22 @@ macro_rules! conversation_fields {
 }
 
 conversation_fields! {
-    work_completion: Option<WireWorkCompletion>
+    work_completion: Option<WorkCompletion>
         => |value| Ok(*value),
         |value| Ok(value);
-    suspended_streams: Vec<WireStreamingMessage>
+    suspended_streams: Vec<StreamingMessage>
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    hook_retention: Option<WireHookRetention>
+    hook_retention: Option<HookRetention>
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    plan: Option<WireSessionPlan>
+    plan: Option<SessionPlan>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     work_elapsed_ms as work_started_at: Option<WireElapsedMs>
         => |value| Ok(value.map(|started_at| WireElapsedMs::elapsed_since(started_at, Instant::now()))),
         |value| value.map(|elapsed| elapsed.started_at(Instant::now())).transpose();
-    streaming: Option<WireStreamingMessage>
+    streaming: Option<StreamingMessage>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     streaming_hidden: bool
@@ -366,7 +368,7 @@ conversation_fields! {
     follow_up_queue: Vec<String>
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    activities: std::collections::BTreeMap<String, WireActivityItem>
+    activities: std::collections::BTreeMap<String, ActivityItem>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     tool_timings: std::collections::BTreeMap<String, WireObservedToolTiming>
@@ -376,7 +378,7 @@ conversation_fields! {
         })).collect()),
         |value| value.into_iter().map(|(key, timing)| Ok((key, timing.to_domain(Instant::now())?)))
             .collect::<Result<_, WireBackendError>>();
-    pending_extension_request: Option<WireExtensionRequest>
+    pending_extension_request: Option<ExtensionRequest>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     extension_deadline_remaining_ms as pending_extension_deadline: Option<WireRemainingMs>
@@ -385,7 +387,7 @@ conversation_fields! {
     extension_statuses: std::collections::BTreeMap<String, String>
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    extension_widgets: std::collections::BTreeMap<String, WireExtensionWidgetState>
+    extension_widgets: std::collections::BTreeMap<String, ExtensionWidgetState>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     subagents: Option<WireSubagentSnapshot>
@@ -406,7 +408,7 @@ conversation_fields! {
     extension_title: Option<String>
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    phase: WireConversationPhase
+    phase: ConversationPhase
         => |value| Ok(value.clone()),
         |value| Ok(value);
     last_entry_id: Option<String>
@@ -427,16 +429,16 @@ conversation_fields! {
     context_tokens: Option<u64>
         => |value| Ok(*value),
         |value| Ok(value);
-    usage: Option<WireUsageSnapshot>
+    usage: Option<UsageSnapshot>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     history_entries: Vec<WireEntryMetadata>
         => |value| Ok(value.iter().map(WireEntryMetadata::from).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
-    hidden_history_entries: Vec<octarium_domain::session::history::HistoryRaw>
+    hidden_history_entries: Vec<HistoryRaw>
         => |value| Ok(value.to_vec()),
         |value| Ok(value.into());
-    hidden_live_messages: Vec<WireNormalizedMessage>
+    hidden_live_messages: Vec<NormalizedMessage>
         => |value| Ok(value.clone()),
         |value| Ok(value);
     pending_appended_entries: Vec<WireSessionEntry>
@@ -445,10 +447,10 @@ conversation_fields! {
     pending_history_updates: Vec<WireSessionEntry>
         => |value| Ok(value.iter().map(Into::into).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
-    durable_view: octarium_domain::HistoryView
+    durable_view: HistoryView
         => |value| Ok(value.clone()),
         |value| Ok(value);
-    live_revision: octarium_domain::LiveRevision
+    live_revision: LiveRevision
         => |value| Ok(*value),
         |value| Ok(value);
     observation_watermark: u64
@@ -510,27 +512,35 @@ impl WireConversationPatch {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use octarium_api::snapshots::SessionSnapshot;
-    use octarium_domain::session::{
-        activity::{ActivityItem, ActivityKind, ActivityState, ActivityTiming, ObservedToolTiming},
-        conversation::{
-            CompactionItem, ConversationPhase, ExtensionWidgetState, MarkerKind, TimelineItem,
-            TimelineMarker, TimelineSource,
+    use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+    use octarium_domain::{
+        RuntimeState, SessionId, SessionSummary,
+        session::{
+            activity::{
+                ActivityItem, ActivityKind, ActivityState, ActivityTiming, ObservedToolTiming,
+            },
+            conversation::{
+                CompactionItem, ConversationPhase, ExtensionWidgetState, MarkerKind, TimelineItem,
+                TimelineMarker, TimelineSource,
+            },
+            history::{EntryMeta, SessionEntry, SessionEntryKind},
+            hook::{HookObservation, HookRetention, HookState},
+            message::{
+                ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
+            },
+            plan::{PlanStep, PlanStepStatus, SessionPlan},
+            projection::{
+                ConversationSnapshot, ConversationState, StreamingMessage, WorkCompletion,
+            },
+            subagents::{SessionLiveness, SubagentCaps, SubagentOmitted, SubagentSnapshot},
+            usage::UsageSnapshot,
         },
-        history::{EntryMeta, SessionEntry, SessionEntryKind},
-        hook::{HookObservation, HookRetention, HookState},
-        message::{
-            ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
-        },
-        plan::{PlanStep, PlanStepStatus, SessionPlan},
-        projection::{ConversationSnapshot, ConversationState, StreamingMessage},
-        subagents::{SessionLiveness, SubagentCaps, SubagentOmitted, SubagentSnapshot},
-        usage::UsageSnapshot,
+        workspace::WorkspaceId,
     };
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::session::WireSessionUpdate;
+    use crate::{conversation::WireConversationSnapshot, session::WireSessionUpdate};
 
     fn message(id: &str, text: &str, sequence: u64) -> NormalizedMessage {
         let mut message = NormalizedMessage::new(
@@ -720,17 +730,17 @@ mod tests {
     }
 
     fn session_snapshot(conversation: ConversationSnapshot) -> SessionSnapshot {
-        let key = octarium_api::SessionKey {
-            workspace: octarium_api::WorkspaceKey {
-                backend: octarium_api::BackendId::parse("local").unwrap(),
-                workspace: octarium_domain::workspace::WorkspaceId::new(),
+        let key = SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::new(),
             },
-            session: octarium_domain::SessionId::new("session"),
+            session: SessionId::new("session"),
         };
         SessionSnapshot {
             reading_window: None,
             read_state: Default::default(),
-            summary: octarium_domain::SessionSummary {
+            summary: SessionSummary {
                 id: key.session.clone(),
                 session_file: None,
                 workspace_root: "/tmp/conversation-patch".into(),
@@ -738,7 +748,7 @@ mod tests {
                 name_display: None,
                 first_message: None,
                 last_activity: 0,
-                runtime_state: octarium_domain::RuntimeState::Idle,
+                runtime_state: RuntimeState::Idle,
                 unread_activity: false,
             },
             key,
@@ -755,7 +765,7 @@ mod tests {
             transcript: Default::default(),
             conversation,
             settings: Default::default(),
-            runtime: octarium_domain::RuntimeState::Idle,
+            runtime: RuntimeState::Idle,
             queue: vec![],
             queue_state: None,
         }
@@ -807,7 +817,6 @@ mod tests {
 
     #[test]
     fn work_completion_survives_a_bodyless_window_and_can_be_cleared_by_patch() {
-        use octarium_domain::{RuntimeState, session::projection::WorkCompletion};
         let duration = Duration::new(2, 123_456);
         let mut state = ConversationState::default();
         let TimelineItem::Message(answer) = timeline_item("answer", "body sentinel", 1) else {
@@ -830,13 +839,11 @@ mod tests {
         let mut observed = ConversationSnapshot::from(&state);
         observed.work_completion = Some(evidence);
         let window = session_snapshot(observed).windowed(0);
-        let wire =
-            crate::conversation::WireConversationSnapshot::try_from(&window.conversation).unwrap();
+        let wire = WireConversationSnapshot::try_from(&window.conversation).unwrap();
         let payload = serde_json::to_string(&wire).unwrap();
         assert!(!payload.contains("body sentinel"));
         let decoded = ConversationSnapshot::try_from(
-            serde_json::from_str::<crate::conversation::WireConversationSnapshot>(&payload)
-                .unwrap(),
+            serde_json::from_str::<WireConversationSnapshot>(&payload).unwrap(),
         )
         .unwrap();
         assert_eq!(decoded.work_completion, Some(evidence));

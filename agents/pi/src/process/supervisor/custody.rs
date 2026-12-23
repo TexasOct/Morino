@@ -1,7 +1,9 @@
-use super::{MAX_RUNTIME_SLOTS, RuntimeSupervisor};
-use crate::domain::SessionId;
+use octarium_agent_protocol::QueueCustody;
+use octarium_domain::SessionId;
 
-impl octarium_agent_protocol::QueueCustody for RuntimeSupervisor {
+use super::{MAX_RUNTIME_SLOTS, RuntimeSupervisor};
+
+impl QueueCustody for RuntimeSupervisor {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let key = (id.clone(), generation);
         if self.queue_response_custody.contains_key(&key) {

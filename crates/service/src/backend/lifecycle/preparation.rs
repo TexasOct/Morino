@@ -4,18 +4,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
-    BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey,
+    BackendError, Command, ErrorCode, RequestId, RequestPoll, SessionCloseOwner, SessionKey,
+    WorkspaceKey,
+    commands::CapturedRegistryAuthority,
+    identity::RuntimeLease,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
 };
-use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
+use octarium_domain::{
+    SessionId,
+    workspace::{ProjectMetadata, WorkspaceDefinition},
+};
+use octarium_sessions::service::CaptureAttemptError;
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
-use crate::REQUEST_CAPACITY;
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::CaptureAttemptError;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{LocalBackendWorker, queue::completion::CommandCompletion},
+};
 
 const PROBE_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -58,16 +65,16 @@ enum Draft {
     },
     Workspace {
         captures: Vec<SessionCapture>,
-        leases: Vec<octarium_api::identity::RuntimeLease>,
+        leases: Vec<RuntimeLease>,
     },
 }
 
 enum RegistryWitness {
     Session,
-    Workspace(octarium_api::commands::CapturedRegistryAuthority),
+    Workspace(CapturedRegistryAuthority),
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     fn preparation_workspace<'a>(&self, command: &'a Command) -> &'a WorkspaceKey {
         match command {
             Command::PrepareSessionClose { session }
@@ -152,7 +159,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ids.sort_by(|a, b| a.0.cmp(&b.0));
                 ids.into_iter()
                     .map(|session| {
-                        self.preparation_witness(&octarium_api::SessionKey {
+                        self.preparation_witness(&SessionKey {
                             workspace: workspace.clone(),
                             session,
                         })
@@ -558,7 +565,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     || entry
                         .completion
                         .close_owner()
-                        .is_some_and(octarium_api::SessionCloseOwner::is_revoked)
+                        .is_some_and(SessionCloseOwner::is_revoked)
                     || now >= entry.deadline
                     || entry
                         .completion

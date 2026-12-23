@@ -12,18 +12,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
-    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionOperation,
-};
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
 use octarium_api::{
-    BackendError, ErrorCode, identity::RuntimeLease,
-    workspace::provisioning::WorkspaceDispatchArmed,
+    BackendError, ErrorCode,
+    identity::RuntimeLease,
+    workspace::provisioning::{WorkspaceDispatchArmed, WorkspaceNativeAckReceipt},
 };
+use octarium_domain::SessionId;
+use octarium_sessions::{resource::RetainedOwner, service::ReservedPromptDispatch};
 use octarium_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
 
 use super::{LocalBackend, LocalBackendWorker, lifecycle};
-use crate::domain::SessionId;
-use crate::sessions::{resource::RetainedOwner, service::ReservedPromptDispatch};
 
 const CAPACITY: usize = 64;
 const ACK_DEADLINE: Duration = Duration::from_secs(30);
@@ -61,10 +60,7 @@ impl ReservedPromptAccepted {
     /// Consume the service-issued positive native proof on a trusted IO worker.
     /// This can block on the ORIGINAL registry adapter; never call on a pump.
     /// A write error is uncertain and grants neither retry nor replay permission.
-    pub fn record_native_ack(
-        self,
-    ) -> Result<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt, BackendError>
-    {
+    pub fn record_native_ack(self) -> Result<WorkspaceNativeAckReceipt, BackendError> {
         self.recording.record(self.opening_incarnation)
     }
 }
@@ -213,7 +209,7 @@ impl LocalBackend {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     fn reserved_attachment_current(&self, pending: &Pending) -> bool {
         self.validate_lease(&pending.lease).is_ok()
             && self

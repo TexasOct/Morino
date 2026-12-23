@@ -7,6 +7,7 @@ use octarium_api::{SessionKey, commands::QueueItemAction, identity::QueueItemId}
 use octarium_domain::session::queue::QueuePauseReason;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
     input::{text_field, yield_keyboard_on_focus},
@@ -523,7 +524,7 @@ pub(super) fn status(
                                             view()
                                                 .flex_none()
                                                 .mr(px(space::XS))
-                                                .tooltip(octarium_ui_kit::menu::tooltip(move || {
+                                                .tooltip(ui_kit::menu::tooltip(move || {
                                                     tr(copy, MessageId::SessionQueueTitle, &[])
                                                 }))
                                                 .child(style::adaptive_icon(
@@ -616,7 +617,7 @@ pub(super) fn status(
                                                                 expand_label()
                                                             ).into())
                                                         })
-                                                        .tooltip(octarium_ui_kit::menu::tooltip(
+                                                        .tooltip(ui_kit::menu::tooltip(
                                                             move || capture.get().card.text,
                                                         ))
                                                         .on_press(move || {
@@ -751,7 +752,7 @@ pub(super) fn status(
                                                 .child(
                                                     view()
                                                         .flex_none()
-                                                        .tooltip(octarium_ui_kit::menu::tooltip(
+                                                        .tooltip(ui_kit::menu::tooltip(
                                                             move || {
                                                                 tr(
                                                                     copy,
@@ -1080,7 +1081,7 @@ fn action(
     };
     view()
         .flex_none()
-        .tooltip(octarium_ui_kit::menu::tooltip(move || tr(copy, label, &[])))
+        .tooltip(ui_kit::menu::tooltip(move || tr(copy, label, &[])))
         .child(
             queue_icon(icon_name, role)
                 .accessibility_label(move || Some(tr(copy, label, &[]).into()))

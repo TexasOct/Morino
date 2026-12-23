@@ -1,4 +1,8 @@
 //! Native dialog resolution retires the published reply owner without settling the turn.
+use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use octarium_api::commands::ExtensionAnswer;
+use octarium_domain::session::event::SessionEvent;
+
 use super::*;
 
 #[test]
@@ -13,24 +17,16 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         (lease.generation, "dialog", true),
         (lease.generation, "dialog", true),
     ] {
-        h.trace
-            .lock()
-            .unwrap()
-            .neutral_events
-            .push(octarium_agent_protocol::AgentEnvelope {
-                session_id: key.session.clone(),
-                generation,
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
-                kind: octarium_agent_protocol::AgentEvent::Session(
-                    octarium_domain::session::event::SessionEvent::ExtensionRequestResolved {
-                        id: id.into(),
-                    },
-                ),
-            });
+        h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+            session_id: key.session.clone(),
+            generation,
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::ExtensionRequestResolved { id: id.into() }),
+        });
         h.drain_runtime();
         let snapshot = public_snapshot(&mut h, &key);
         if cleared {
-            assert_eq!(snapshot.runtime, crate::domain::RuntimeState::Running);
+            assert_eq!(snapshot.runtime, octarium_domain::RuntimeState::Running);
             assert!(snapshot.conversation.pending_extension_request.is_none());
             assert!(snapshot.conversation.pending_extension_deadline.is_none());
             assert!(snapshot.extension_request_version.is_none());
@@ -45,7 +41,7 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         } else {
             assert_eq!(
                 snapshot.runtime,
-                crate::domain::RuntimeState::WaitingForInput
+                octarium_domain::RuntimeState::WaitingForInput
             );
             assert_eq!(
                 snapshot
@@ -64,7 +60,7 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         &lease,
         version,
         "dialog",
-        octarium_api::commands::ExtensionAnswer::Confirm(true),
+        ExtensionAnswer::Confirm(true),
     );
     h.worker.inner.run_once();
     assert_eq!(extension_error(&late), ErrorCode::Rejected);

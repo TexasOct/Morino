@@ -2,20 +2,26 @@
 //! waits for pipe/command/exit events; no transport polling timer drives notifications.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    io::{Read, Write},
+    fs::File,
+    io::{Error, ErrorKind, Read, Write},
     os::{
         fd::{AsRawFd, OwnedFd, RawFd},
         unix::process::CommandExt,
     },
-    process::{Child, Command as ProcessCommand, Stdio},
-    sync::{Arc, Condvar, Mutex, mpsc},
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use octarium_agent_protocol::{
     AgentDiagnostic, AgentEvent, AgentLaunchRequest, AgentStartError, ExtensionReply,
-    HistoryAnchor, NativeSessionIdentity, ResponsePayload, SessionIntent, SessionOperation,
-    ThinkingLevel,
+    HistoryAnchor, NativeSessionIdentity, PromptDelivery, ResponsePayload, SessionIntent,
+    SessionOperation, ThinkingLevel,
     intent::ExtensionAnswer,
     process_host::{
         AGENT_HANDOFF_SCHEMA, AdoptionKey, AgentHandoffMeta, HostedProcess, PipesSpawnSpec,
@@ -34,10 +40,13 @@ use tokio::{
     sync::Notify,
 };
 
-use super::{AsyncTaskHandle, COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
+use super::{
+    AsyncTaskHandle, COMMAND_CAPACITY, CatalogRequest, Command, Completion, Emitter, Handle,
+    Physical,
+};
 use crate::{
-    CodexConfig,
-    protocol::{self, Projection, notifications::valid_thread_settings},
+    CodexConfig, KEY, MODE_OPTION,
+    protocol::{self, MAX_FRAME, MAX_HISTORY, Projection, notifications::valid_thread_settings},
     storage,
 };
 
@@ -77,7 +86,7 @@ fn nonblocking(fd: &impl AsRawFd) -> std::io::Result<()> {
     if flags < 0
         || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
     {
-        Err(std::io::Error::last_os_error())
+        Err(Error::last_os_error())
     } else {
         Ok(())
     }
@@ -131,7 +140,7 @@ impl Drop for TerminalReservation {
     }
 }
 
-struct PipeFd(std::fs::File);
+struct PipeFd(File);
 
 impl AsRawFd for PipeFd {
     fn as_raw_fd(&self) -> RawFd {
@@ -140,10 +149,10 @@ impl AsRawFd for PipeFd {
 }
 
 fn into_async_fd<T: Into<OwnedFd>>(fd: T, interest: Interest) -> std::io::Result<AsyncFd<PipeFd>> {
-    let file = std::fs::File::from(fd.into());
+    let file = File::from(fd.into());
     nonblocking(&file)?;
     // SAFETY: the fd is owned by `PipeFd` for the whole `AsyncFd` lifetime.
-    unsafe { AsyncFd::register_with_interest(PipeFd(file), interest) }.map_err(std::io::Error::from)
+    unsafe { AsyncFd::register_with_interest(PipeFd(file), interest) }.map_err(Error::from)
 }
 
 enum ChildBacking {
@@ -171,7 +180,7 @@ impl ChildBacking {
                 match child.try_wait() {
                     Ok(Some(status)) => return Ok(Some(status.code())),
                     Ok(None) => return Ok(None),
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                     Err(error) => {
                         return Err(format!("Codex process exit could not be observed: {error}"));
                     }
@@ -261,9 +270,7 @@ fn complete_shutdown(
             "handshake",
         )));
     }
-    physical
-        .running
-        .store(false, std::sync::atomic::Ordering::Release);
+    physical.running.store(false, Ordering::Release);
     if let Some(terminal) = terminal.as_mut() {
         terminal.emit(AgentEvent::Exited { code });
     }
@@ -286,7 +293,7 @@ fn reap_child_blocking(child: &mut ChildBacking, exit: &mut Option<Option<i32>>)
                     *exit = Some(status.code());
                     break;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         },
@@ -317,12 +324,13 @@ async fn reap_child_async(
                 }
                 Ok(None) => {
                     if let Some(signal) = sigchld.as_deref_mut() {
-                        let _ = tokio::time::timeout(Duration::from_millis(20), signal.recv()).await;
+                        let _ =
+                            tokio::time::timeout(Duration::from_millis(20), signal.recv()).await;
                     } else {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         },
@@ -401,7 +409,7 @@ async fn wait_deadline(next: Option<Instant>) {
 }
 
 pub(super) struct Ready {
-    pub(super) home: std::path::PathBuf,
+    pub(super) home: PathBuf,
     pub(super) native: Option<NativeSessionIdentity>,
 }
 pub(super) type StartupReceiver = mpsc::Receiver<Result<Ready, AgentStartError>>;
@@ -440,162 +448,161 @@ pub(super) fn spawn(
     let canonical_workspace =
         std::fs::canonicalize(&request.workspace).unwrap_or_else(|_| request.workspace.clone());
     let mut adopted_state: Option<(String, Value, Projection)> = None;
-    let (pid, child, stdin, stdout, stderr) = if !catalog_only
-        && let Some(host) = &config.process_host
-    {
-        let adopted = if let Some(native) = &resume {
-            let key = AdoptionKey {
-                agent_key: crate::KEY.to_owned(),
-                workspace: canonical_workspace.clone(),
-                native_session_id: native.session_id.0.clone(),
+    let (pid, child, stdin, stdout, stderr) =
+        if !catalog_only && let Some(host) = &config.process_host {
+            let adopted = if let Some(native) = &resume {
+                let key = AdoptionKey {
+                    agent_key: KEY.to_owned(),
+                    workspace: canonical_workspace.clone(),
+                    native_session_id: native.session_id.0.clone(),
+                };
+                host.adopt_pipes(&key).ok().flatten()
+            } else {
+                None
             };
-            host.adopt_pipes(&key).ok().flatten()
-        } else {
-            None
-        };
-        if let Some(adopted) = adopted {
-            let meta = adopted.meta;
-            let state = &meta.agent_state;
-            let parsed_home = state
-                .get("codex_home")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let parsed_baseline = state.get("settings_baseline").cloned();
-            let parsed_projection = state
-                .get("thread_start_result")
-                .and_then(|res| Projection::new(&request.session.0, res).ok());
-            if let (Some(home), Some(baseline), Some(projection)) =
-                (parsed_home, parsed_baseline, parsed_projection)
-            {
-                adopted_state = Some((home, baseline, projection));
-            }
-            let hosted: Arc<dyn HostedProcess> = Arc::from(adopted.stdio.process);
-            let pid = hosted.pid();
-            let (stdin, stdout, stderr) = {
-                let _enter = runtime.enter();
-                match (
-                    into_async_fd(adopted.stdio.stdin, Interest::WRITABLE),
-                    into_async_fd(adopted.stdio.stdout, Interest::READABLE),
-                    into_async_fd(adopted.stdio.stderr, Interest::READABLE),
-                ) {
-                    (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
-                    (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                        let _ = hosted.close(200);
-                        return Err(failure(error.to_string(), "pipes"));
-                    }
+            if let Some(adopted) = adopted {
+                let meta = adopted.meta;
+                let state = &meta.agent_state;
+                let parsed_home = state
+                    .get("codex_home")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let parsed_baseline = state.get("settings_baseline").cloned();
+                let parsed_projection = state
+                    .get("thread_start_result")
+                    .and_then(|res| Projection::new(&request.session.0, res).ok());
+                if let (Some(home), Some(baseline), Some(projection)) =
+                    (parsed_home, parsed_baseline, parsed_projection)
+                {
+                    adopted_state = Some((home, baseline, projection));
                 }
-            };
-            (pid, ChildBacking::Supervised(hosted), stdin, stdout, stderr)
+                let hosted: Arc<dyn HostedProcess> = Arc::from(adopted.stdio.process);
+                let pid = hosted.pid();
+                let (stdin, stdout, stderr) = {
+                    let _enter = runtime.enter();
+                    match (
+                        into_async_fd(adopted.stdio.stdin, Interest::WRITABLE),
+                        into_async_fd(adopted.stdio.stdout, Interest::READABLE),
+                        into_async_fd(adopted.stdio.stderr, Interest::READABLE),
+                    ) {
+                        (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
+                        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                            let _ = hosted.close(200);
+                            return Err(failure(error.to_string(), "pipes"));
+                        }
+                    }
+                };
+                (pid, ChildBacking::Supervised(hosted), stdin, stdout, stderr)
+            } else {
+                static SEQ: AtomicU64 = AtomicU64::new(1);
+                let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+                let argv = vec![
+                    config.executable.to_string_lossy().into_owned(),
+                    "app-server".into(),
+                    "--listen".into(),
+                    "stdio://".into(),
+                ];
+                let mut env = Vec::new();
+                if let Some(home) = resume
+                    .as_ref()
+                    .and_then(|native| native.authority.as_ref())
+                    .or(config.native_home.as_ref())
+                {
+                    env.push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
+                }
+                let spec = PipesSpawnSpec {
+                    id: format!("codex-{}-{seq}", std::process::id()),
+                    label: format!("agent:codex:{}", request.session.0),
+                    argv,
+                    cwd: request.workspace.clone(),
+                    env,
+                    meta: AgentHandoffMeta {
+                        schema: AGENT_HANDOFF_SCHEMA,
+                        agent_key: KEY.to_owned(),
+                        session_id: request.session.0.clone(),
+                        workspace: canonical_workspace.clone(),
+                        native_session_id: resume
+                            .as_ref()
+                            .map(|n| n.session_id.0.clone())
+                            .unwrap_or_default(),
+                        agent_state: Value::Null,
+                    },
+                };
+                let stdio =
+                    host.spawn_pipes(spec)
+                        .map_err(|reason| AgentStartError::Unavailable {
+                            reason: format!("Could not start Codex: {reason}"),
+                            hint: Some("Install Codex or set MORINO_CODEX_PATH".into()),
+                        })?;
+                let hosted: Arc<dyn HostedProcess> = Arc::from(stdio.process);
+                let pid = hosted.pid();
+                let (stdin, stdout, stderr) = {
+                    let _enter = runtime.enter();
+                    match (
+                        into_async_fd(stdio.stdin, Interest::WRITABLE),
+                        into_async_fd(stdio.stdout, Interest::READABLE),
+                        into_async_fd(stdio.stderr, Interest::READABLE),
+                    ) {
+                        (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
+                        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                            let _ = hosted.close(200);
+                            return Err(failure(error.to_string(), "pipes"));
+                        }
+                    }
+                };
+                (pid, ChildBacking::Supervised(hosted), stdin, stdout, stderr)
+            }
         } else {
-            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let argv = vec![
-                config.executable.to_string_lossy().into_owned(),
-                "app-server".into(),
-                "--listen".into(),
-                "stdio://".into(),
-            ];
-            let mut env = Vec::new();
+            let mut command = std::process::Command::new(&config.executable);
+            command
+                .args(["app-server", "--listen", "stdio://"])
+                .current_dir(&request.workspace)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0);
+            // Resume the captured native authority, not whichever home this later
+            // Desktop process inherited. Initialization still verifies the response.
             if let Some(home) = resume
                 .as_ref()
                 .and_then(|native| native.authority.as_ref())
                 .or(config.native_home.as_ref())
             {
-                env.push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
+                command.env("CODEX_HOME", home);
             }
-            let spec = PipesSpawnSpec {
-                id: format!("codex-{}-{seq}", std::process::id()),
-                label: format!("agent:codex:{}", request.session.0),
-                argv,
-                cwd: request.workspace.clone(),
-                env,
-                meta: AgentHandoffMeta {
-                    schema: AGENT_HANDOFF_SCHEMA,
-                    agent_key: crate::KEY.to_owned(),
-                    session_id: request.session.0.clone(),
-                    workspace: canonical_workspace.clone(),
-                    native_session_id: resume
-                        .as_ref()
-                        .map(|n| n.session_id.0.clone())
-                        .unwrap_or_default(),
-                    agent_state: Value::Null,
-                },
-            };
-            let stdio = host.spawn_pipes(spec).map_err(|reason| {
-                AgentStartError::Unavailable {
-                    reason: format!("Could not start Codex: {reason}"),
-                    hint: Some("Install Codex or set MORINO_CODEX_PATH".into()),
-                }
+            let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
+                reason: format!("Could not start Codex: {e}"),
+                hint: Some("Install Codex or set MORINO_CODEX_PATH".into()),
             })?;
-            let hosted: Arc<dyn HostedProcess> = Arc::from(stdio.process);
-            let pid = hosted.pid();
+            let pid = child.id();
+            let stdin = child.stdin.take().expect("piped stdin");
+            let stdout = child.stdout.take().expect("piped stdout");
+            let stderr = child.stderr.take().expect("piped stderr");
             let (stdin, stdout, stderr) = {
                 let _enter = runtime.enter();
                 match (
-                    into_async_fd(stdio.stdin, Interest::WRITABLE),
-                    into_async_fd(stdio.stdout, Interest::READABLE),
-                    into_async_fd(stdio.stderr, Interest::READABLE),
+                    into_async_fd(stdin, Interest::WRITABLE),
+                    into_async_fd(stdout, Interest::READABLE),
+                    into_async_fd(stderr, Interest::READABLE),
                 ) {
                     (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
                     (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                        let _ = hosted.close(200);
+                        terminate(pid);
+                        let _ = child.wait();
                         return Err(failure(error.to_string(), "pipes"));
                     }
                 }
             };
-            (pid, ChildBacking::Supervised(hosted), stdin, stdout, stderr)
-        }
-    } else {
-        let mut command = ProcessCommand::new(&config.executable);
-        command
-            .args(["app-server", "--listen", "stdio://"])
-            .current_dir(&request.workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        // Resume the captured native authority, not whichever home this later
-        // Desktop process inherited. Initialization still verifies the response.
-        if let Some(home) = resume
-            .as_ref()
-            .and_then(|native| native.authority.as_ref())
-            .or(config.native_home.as_ref())
-        {
-            command.env("CODEX_HOME", home);
-        }
-        let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
-            reason: format!("Could not start Codex: {e}"),
-            hint: Some("Install Codex or set MORINO_CODEX_PATH".into()),
-        })?;
-        let pid = child.id();
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        let (stdin, stdout, stderr) = {
-            let _enter = runtime.enter();
-            match (
-                into_async_fd(stdin, Interest::WRITABLE),
-                into_async_fd(stdout, Interest::READABLE),
-                into_async_fd(stderr, Interest::READABLE),
-            ) {
-                (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
-                (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                    terminate(pid);
-                    let _ = child.wait();
-                    return Err(failure(error.to_string(), "pipes"));
-                }
-            }
+            (pid, ChildBacking::Local(child), stdin, stdout, stderr)
         };
-        (pid, ChildBacking::Local(child), stdin, stdout, stderr)
-    };
     let is_adopted = adopted_state.is_some();
     let (adopted_home, adopted_baseline, adopted_projection) = match adopted_state {
         Some((home, baseline, projection)) => (Some(home), Some(baseline), Some(projection)),
         None => (None, None, None),
     };
     let initial_next = if is_adopted {
-        let tick = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let tick = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
         100_000 + (tick & 0xFFFF) * 100
@@ -609,9 +616,7 @@ pub(super) fn spawn(
     let workspace_write = config.workspace_write;
     let (started, startup) = mpsc::sync_channel(1);
     let physical = Arc::new(Physical::default());
-    physical
-        .running
-        .store(true, std::sync::atomic::Ordering::Release);
+    physical.running.store(true, Ordering::Release);
     *physical.admission.lock_or_recover() = true;
     let worker_physical = physical.clone();
     let timeout = config.startup_timeout;
@@ -651,7 +656,7 @@ pub(super) fn spawn(
         settings_baseline: adopted_baseline,
         resume,
         codex_home: adopted_home,
-        hydrate_seen: std::collections::HashSet::new(),
+        hydrate_seen: HashSet::new(),
         native_claim,
         catalog_only,
         deferred_frames: VecDeque::new(),
@@ -753,10 +758,10 @@ struct Worker {
     emitter: Emitter,
     physical: Arc<Physical>,
     startup: Option<mpsc::SyncSender<Result<Ready, AgentStartError>>>,
-    catalog_requests: mpsc::Receiver<super::CatalogRequest>,
+    catalog_requests: mpsc::Receiver<CatalogRequest>,
     catalog_pending: HashMap<String, (Instant, mpsc::SyncSender<Result<Value, String>>)>,
     startup_deadline: Instant,
-    canonical_workspace: std::path::PathBuf,
+    canonical_workspace: PathBuf,
     request: AgentLaunchRequest,
     pid: u32,
     child: ChildBacking,
@@ -774,7 +779,7 @@ struct Worker {
     resume: Option<NativeSessionIdentity>,
     native_claim: Option<storage::Claim>,
     codex_home: Option<String>,
-    hydrate_seen: std::collections::HashSet<String>,
+    hydrate_seen: HashSet<String>,
     catalog_only: bool,
     deferred_frames: VecDeque<Value>,
     deferred_bytes: usize,
@@ -793,9 +798,7 @@ impl Worker {
     fn queue(&mut self, value: Value) -> Result<(), String> {
         let mut bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
-        if bytes.len() > protocol::MAX_FRAME
-            || self.write_bytes.saturating_add(bytes.len()) > WRITE_BYTES
-        {
+        if bytes.len() > MAX_FRAME || self.write_bytes.saturating_add(bytes.len()) > WRITE_BYTES {
             return Err("Codex write capacity exceeded".into());
         }
         self.write_bytes += bytes.len();
@@ -1049,9 +1052,9 @@ impl Worker {
                         self.write_offset = 0;
                     }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => {
                     self.close_transport();
                     break;
                 }
@@ -1074,20 +1077,20 @@ impl Worker {
                     return Ok(true);
                 }
                 Ok(count) => self.stdout_buffer.extend_from_slice(&bytes[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(true),
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => return Err("Codex stdout failed".into()),
             }
             while let Some(index) = self.stdout_buffer.iter().position(|byte| *byte == b'\n') {
                 let bytes: Vec<_> = self.stdout_buffer.drain(..=index).collect();
-                if bytes.len() > protocol::MAX_FRAME {
+                if bytes.len() > MAX_FRAME {
                     return Err("Codex frame exceeds bound".into());
                 }
                 let frame: Value =
                     serde_json::from_slice(&bytes).map_err(|_| "Malformed Codex JSON frame")?;
                 self.frame(frame)?;
             }
-            if self.stdout_buffer.len() > protocol::MAX_FRAME {
+            if self.stdout_buffer.len() > MAX_FRAME {
                 return Err("Codex incomplete frame exceeds bound".into());
             }
         }
@@ -1102,8 +1105,8 @@ impl Worker {
                     return Ok(true);
                 }
                 Ok(count) => self.stderr_tail.push(&bytes[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(true),
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => return Err("Codex stderr failed".into()),
             }
         }
@@ -1113,7 +1116,7 @@ impl Worker {
         let size = serde_json::to_vec(&frame)
             .map_err(|error| error.to_string())?
             .len();
-        if self.deferred_frames.len() >= 256 || self.deferred_bytes + size > protocol::MAX_HISTORY {
+        if self.deferred_frames.len() >= 256 || self.deferred_bytes + size > MAX_HISTORY {
             return Err("Codex deferred notification capacity exceeded".into());
         }
         self.deferred_bytes += size;
@@ -1177,11 +1180,8 @@ impl Worker {
                             "Codex approval ownership does not match the active turn".into()
                         );
                     }
-                    let token = format!(
-                        "codex-approval-{}-{}",
-                        self.emitter.generation(),
-                        self.next
-                    );
+                    let token =
+                        format!("codex-approval-{}-{}", self.emitter.generation(), self.next);
                     self.next += 1;
                     let (action, kind) = match method {
                         "item/commandExecution/requestApproval" => (
@@ -1335,9 +1335,7 @@ impl Worker {
                 }
             }
             if method == "skills/changed" {
-                if !self.catalog_only
-                    && self.projection.is_some()
-                    && self.skills_refresh.is_none()
+                if !self.catalog_only && self.projection.is_some() && self.skills_refresh.is_none()
                 {
                     let id = format!("skills-{}", self.next);
                     self.next += 1;
@@ -1390,12 +1388,12 @@ impl Worker {
                 .as_str()
                 .ok_or("Codex omitted its native authority")?
                 .to_owned();
-            if !std::path::Path::new(&home).is_absolute()
+            if !Path::new(&home).is_absolute()
                 || self
                     .resume
                     .as_ref()
                     .and_then(|native| native.authority.as_ref())
-                    .is_some_and(|expected| expected != std::path::Path::new(&home))
+                    .is_some_and(|expected| expected != Path::new(&home))
             {
                 return Err("Codex native authority changed".into());
             }
@@ -1437,7 +1435,7 @@ impl Worker {
                 .options
                 .iter()
                 .rev()
-                .find(|change| change.id == crate::MODE_OPTION)
+                .find(|change| change.id == MODE_OPTION)
             {
                 if !self.workspace_write && mode.value != "readOnly" {
                     return Err("A read-only Codex host cannot widen the permission mode".into());
@@ -1470,7 +1468,7 @@ impl Worker {
                 .options
                 .iter()
                 .rev()
-                .find(|change| change.id == crate::MODE_OPTION)
+                .find(|change| change.id == MODE_OPTION)
             {
                 let expected = match mode.value.as_str() {
                     "readOnly" => ("readOnly", "never"),
@@ -1506,7 +1504,7 @@ impl Worker {
             }));
             let projection = Projection::new(&self.request.session.0, result)?;
             let native = storage::identity(
-                std::path::Path::new(
+                Path::new(
                     self.codex_home
                         .as_deref()
                         .ok_or("missing native authority")?,
@@ -1525,7 +1523,7 @@ impl Worker {
             }
             self.child.update_meta(AgentHandoffMeta {
                 schema: AGENT_HANDOFF_SCHEMA,
-                agent_key: crate::KEY.to_owned(),
+                agent_key: KEY.to_owned(),
                 session_id: self.request.session.0.clone(),
                 workspace: self.canonical_workspace.clone(),
                 native_session_id: native.session_id.0.clone(),
@@ -1680,7 +1678,7 @@ impl Worker {
                     let is_steer = matches!(
                         &pending.requested,
                         Some(SessionIntent::Prompt {
-                            delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                            delivery: PromptDelivery::Steer,
                             ..
                         })
                     );
@@ -1812,7 +1810,7 @@ impl Worker {
             }
             self.deferred_bytes = 0;
             storage::identity(
-                std::path::Path::new(
+                Path::new(
                     self.codex_home
                         .as_deref()
                         .ok_or("missing native authority")?,
@@ -2165,7 +2163,7 @@ impl Worker {
             }
             SessionIntent::Abort if projection.turn.is_none() => Some(Ok(ResponsePayload::Ack)),
             SessionIntent::Prompt {
-                delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                delivery: PromptDelivery::Steer,
                 ..
             } if projection.turn.is_none()
                 || self
@@ -2176,7 +2174,7 @@ impl Worker {
                 Some(Err("Codex turn is not active for steering".into()))
             }
             SessionIntent::Prompt {
-                delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                delivery: PromptDelivery::Steer,
                 ..
             } => None,
             SessionIntent::Prompt { .. }
@@ -2213,7 +2211,7 @@ impl Worker {
                     input.push(json!({"type":"skill","name":name,"path":path}));
                 }
                 input.extend(images.iter().map(|image|json!({"type":"image","url":format!("data:{};base64,{}",image.mime_type,image.data)})));
-                if delivery == octarium_agent_protocol::PromptDelivery::Steer {
+                if delivery == PromptDelivery::Steer {
                     (
                         "turn/steer",
                         json!({"threadId":projection.thread,"expectedTurnId":projection.turn,"input":input}),

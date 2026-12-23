@@ -78,7 +78,13 @@ fn sample_runtime(
     Updates::from_runtime(Some(runtime))
 }
 
-fn signed_manifest(secret: &str, version: &str, url: &str, sha256: &str, size: u64) -> (Vec<u8>, Vec<u8>) {
+fn signed_manifest(
+    secret: &str,
+    version: &str,
+    url: &str,
+    sha256: &str,
+    size: u64,
+) -> (Vec<u8>, Vec<u8>) {
     let raw = serde_json::to_vec(&serde_json::json!({
         "id": "app.morino.client",
         "version": version,
@@ -192,10 +198,7 @@ fn stable_to_nightly_switch_offers_nightly_prerelease() {
     let updates = sample_runtime(&dir, "0.1.0", PUBLIC_A, vec![], raw, sig, true);
     let (candidate, _) = updates.fetch(true).unwrap();
     let candidate = candidate.expect("nightly switch should offer nightly prerelease");
-    assert_eq!(
-        candidate.version,
-        Version::parse(nightly_ver).unwrap()
-    );
+    assert_eq!(candidate.version, Version::parse(nightly_ver).unwrap());
 }
 
 #[test]
@@ -354,8 +357,10 @@ fn download_emits_progress_updates_before_ready() {
 
 #[test]
 fn transport_download_reports_content_length_progress() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
 
     let payload = vec![b'x'; 200 * 1024];
     let sha = nsh_updater::sha256(&payload);

@@ -6,6 +6,7 @@ use std::{
 };
 
 use nsh_core::prelude::*;
+use octarium_domain::workspace::ProjectId;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::navigation_blocked,
@@ -34,11 +35,11 @@ pub(super) type HostPageReply = (HostReply, Option<Page>);
 pub(super) enum Page {
     List,
     Details(HostTarget),
-    Project(HostTarget, octarium_domain::workspace::ProjectId),
+    Project(HostTarget, ProjectId),
     Name {
         target: HostTarget,
         scope: HostScope,
-        project: Option<octarium_domain::workspace::ProjectId>,
+        project: Option<ProjectId>,
     },
     Add,
     Edit(ProfileRecord),
@@ -172,7 +173,7 @@ impl HostManager {
         self,
         target: HostTarget,
         scope: HostScope,
-        project: Option<octarium_domain::workspace::ProjectId>,
+        project: Option<ProjectId>,
         current: String,
     ) {
         self.show(Page::Name {

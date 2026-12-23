@@ -1,8 +1,10 @@
 //! Update prompt banner mounted above the sidebar footer.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, labeled_button};
-use octarium_ui_kit::style::{self, ColorRole, dimension, shape, space, weight};
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    style::{self, ColorRole, dimension, shape, space, weight},
+};
 
 use super::tr;
 use crate::{
@@ -31,13 +33,12 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         }
     });
     dynamic(move || {
-        use MessageId as T;
         let (candidate, note) = match status.get() {
             Status::Available(c) => (c, None),
-            Status::Downloading(c, _) => (c, Some(T::SettingsUpdatesDownloading)),
-            Status::Ready(c) => (c, Some(T::SettingsUpdatesDmgReady)),
-            Status::Opening(c) => (c, Some(T::SettingsUpdatesOpeningDmg)),
-            Status::DownloadFailed(c) => (c, Some(T::SettingsUpdatesDmgFailed)),
+            Status::Downloading(c, _) => (c, Some(MessageId::SettingsUpdatesDownloading)),
+            Status::Ready(c) => (c, Some(MessageId::SettingsUpdatesDmgReady)),
+            Status::Opening(c) => (c, Some(MessageId::SettingsUpdatesOpeningDmg)),
+            Status::DownloadFailed(c) => (c, Some(MessageId::SettingsUpdatesDmgFailed)),
             _ => return view().into_element(),
         };
         let id = candidate.id;
@@ -49,26 +50,34 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
             .clone()
             .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
         let primary = match phase {
-            Status::Downloading(..) => {
-                Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))
-            }
+            Status::Downloading(..) => Some((
+                MessageId::SettingsUpdatesCancelDownload,
+                "x",
+                ButtonTone::Secondary,
+            )),
             Status::Opening(_) => None,
             #[cfg(target_os = "macos")]
             Status::Ready(_) if install.is_some() => Some((
-                T::SettingsUpdatesInstallRestart,
+                MessageId::SettingsUpdatesInstallRestart,
                 "download",
                 ButtonTone::Primary,
             )),
-            Status::Ready(_) if candidate.can_open_page() => {
-                Some((T::SettingsUpdatesOpen, "external-link", ButtonTone::Primary))
-            }
+            Status::Ready(_) if candidate.can_open_page() => Some((
+                MessageId::SettingsUpdatesOpen,
+                "external-link",
+                ButtonTone::Primary,
+            )),
             Status::Ready(_) => None,
-            _ if service.can_download(&candidate) => {
-                Some((T::SettingsUpdatesDownload, "download", ButtonTone::Primary))
-            }
-            _ if candidate.can_open_page() => {
-                Some((T::SettingsUpdatesOpen, "external-link", ButtonTone::Primary))
-            }
+            _ if service.can_download(&candidate) => Some((
+                MessageId::SettingsUpdatesDownload,
+                "download",
+                ButtonTone::Primary,
+            )),
+            _ if candidate.can_open_page() => Some((
+                MessageId::SettingsUpdatesOpen,
+                "external-link",
+                ButtonTone::Primary,
+            )),
             _ => None,
         };
         let dismiss = service.clone();
@@ -79,11 +88,11 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         .then(|| {
             let service = service.clone();
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "external-link")
-                .accessibility_label(move || Some(tr(copy, T::SettingsUpdatesOpen).into()))
+                .accessibility_label(move || Some(tr(copy, MessageId::SettingsUpdatesOpen).into()))
                 .on_press(move || {
                     service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
                 })
-                .child(text(move || tr(copy, T::SettingsUpdatesOpen)))
+                .child(text(move || tr(copy, MessageId::SettingsUpdatesOpen)))
                 .into_element()
         });
         let fallback = (matches!(phase, Status::DownloadFailed(_))
@@ -91,11 +100,11 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         .then(|| {
             let service = service.clone();
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "external-link")
-                .accessibility_label(move || Some(tr(copy, T::SettingsUpdatesOpen).into()))
+                .accessibility_label(move || Some(tr(copy, MessageId::SettingsUpdatesOpen).into()))
                 .on_press(move || {
                     service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
                 })
-                .child(text(move || tr(copy, T::SettingsUpdatesOpen)))
+                .child(text(move || tr(copy, MessageId::SettingsUpdatesOpen)))
         });
         let mut secondary: Vec<AnyElement> = Vec::new();
         if let Some(button) = fallback {
@@ -123,7 +132,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
                             text(move || {
                                 copy.with(|i| {
                                     i.borrow_mut().tr(
-                                        T::SettingsUpdatesAvailable,
+                                        MessageId::SettingsUpdatesAvailable,
                                         &[("version", UiValue::Text(version.clone()))],
                                     )
                                 })
@@ -135,7 +144,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
                     .child(closable.then(|| {
                         icon_button(ButtonTone::Ghost, ButtonSize::Compact, "x")
                             .accessibility_label(move || {
-                                Some(tr(copy, T::SettingsUpdatesDismiss).into())
+                                Some(tr(copy, MessageId::SettingsUpdatesDismiss).into())
                             })
                             .on_press(move || dismiss.remind_later(id))
                     })),
@@ -150,13 +159,13 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
                     .accessibility_label(move || Some(tr(copy, label).into()))
                     .on_press(move || match label {
                         #[cfg(target_os = "macos")]
-                        T::SettingsUpdatesInstallRestart => {
+                        MessageId::SettingsUpdatesInstallRestart => {
                             if let Some(install) = &install {
                                 (install.0)(id);
                             }
                         }
-                        T::SettingsUpdatesCancelDownload => service.cancel_download(id),
-                        T::SettingsUpdatesDownload => {
+                        MessageId::SettingsUpdatesCancelDownload => service.cancel_download(id),
+                        MessageId::SettingsUpdatesDownload => {
                             service.download(id);
                         }
                         _ => {

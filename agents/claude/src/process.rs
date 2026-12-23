@@ -4,16 +4,18 @@
 //! pipe. A start that never becomes ready still leaves physical custody here, so
 //! a failed start cannot silently leave a process behind.
 use std::{
-    io::{BufRead, BufReader, Read as _, Write as _},
-    process::{Child as StdChild, ChildStdin, Command, Stdio},
+    io::{BufRead, BufReader, Error, ErrorKind, Read as _, Write as _},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::process_host::AgentHandoffMeta;
 use octarium_sync::PoisonExt;
 
 /// Grace between closing the agent's input and forcing a kill.
@@ -71,7 +73,7 @@ pub(crate) struct Channel {
     pub(crate) running: AtomicBool,
     pub(crate) admission: Mutex<bool>,
     pub(crate) notify: Notify,
-    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
     stderr: Mutex<String>,
 }
 
@@ -126,7 +128,7 @@ impl Channel {
         self.stop.lock_or_recover().is_some()
     }
 
-    pub(crate) fn adopt_thread(&self, thread: std::thread::JoinHandle<()>) {
+    pub(crate) fn adopt_thread(&self, thread: JoinHandle<()>) {
         *self.thread.lock_or_recover() = Some(thread);
     }
 
@@ -171,7 +173,7 @@ pub(crate) fn spawn<C: Send + 'static>(
     workspace: &std::path::Path,
     home: &std::path::Path,
     commands: Receiver<C>,
-) -> Result<(StdChild, ChildStdin, Pipes<C>), String> {
+) -> Result<(Child, ChildStdin, Pipes<C>), String> {
     use std::os::unix::process::CommandExt as _;
 
     let mut command = Command::new(executable);
@@ -190,7 +192,7 @@ pub(crate) fn spawn<C: Send + 'static>(
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
+                return Err(Error::last_os_error());
             }
             Ok(())
         });
@@ -244,13 +246,13 @@ pub(crate) fn spawn<C: Send + 'static>(
 
 #[cfg(unix)]
 pub(crate) enum ChildBacking {
-    Local(StdChild),
+    Local(Child),
     Supervised(Box<dyn octarium_agent_protocol::process_host::HostedProcess>),
 }
 
 #[cfg(not(unix))]
 pub(crate) enum ChildBacking {
-    Local(StdChild),
+    Local(Child),
 }
 
 #[cfg(unix)]
@@ -340,15 +342,7 @@ pub(crate) fn spawn_supervised<C: Send + 'static>(
 pub(crate) fn from_adopted<C: Send + 'static>(
     adopted: octarium_agent_protocol::process_host::AdoptedPipes,
     commands: Receiver<C>,
-) -> Result<
-    (
-        ChildBacking,
-        StdinWriter,
-        Pipes<C>,
-        octarium_agent_protocol::process_host::AgentHandoffMeta,
-    ),
-    String,
-> {
+) -> Result<(ChildBacking, StdinWriter, Pipes<C>, AgentHandoffMeta), String> {
     let pipes = start_pipe_readers(
         std::fs::File::from(adopted.stdio.stdout),
         std::fs::File::from(adopted.stdio.stderr),
@@ -369,7 +363,7 @@ pub(crate) fn spawn<C: Send + 'static>(
     _workspace: &std::path::Path,
     _home: &std::path::Path,
     _commands: Receiver<C>,
-) -> Result<(StdChild, ChildStdin, Pipes<C>), String> {
+) -> Result<(Child, ChildStdin, Pipes<C>), String> {
     Err("Claude Code sessions require Unix process ownership".into())
 }
 
@@ -441,7 +435,7 @@ pub(crate) struct Owned<C> {
 }
 
 impl<C> Owned<C> {
-    pub(crate) fn new(child: StdChild, stdin: ChildStdin, pipes: Pipes<C>) -> Self {
+    pub(crate) fn new(child: Child, stdin: ChildStdin, pipes: Pipes<C>) -> Self {
         let pid = child.id() as i32;
         Self {
             child: Some(ChildBacking::Local(child)),
@@ -453,11 +447,7 @@ impl<C> Owned<C> {
         }
     }
 
-    pub(crate) fn from_backing(
-        child: ChildBacking,
-        stdin: StdinWriter,
-        pipes: Pipes<C>,
-    ) -> Self {
+    pub(crate) fn from_backing(child: ChildBacking, stdin: StdinWriter, pipes: Pipes<C>) -> Self {
         let pid = match &child {
             ChildBacking::Local(child) => child.id() as i32,
             #[cfg(unix)]
@@ -481,10 +471,7 @@ impl<C> Owned<C> {
         false
     }
 
-    pub(crate) fn update_meta(
-        &self,
-        meta: octarium_agent_protocol::process_host::AgentHandoffMeta,
-    ) {
+    pub(crate) fn update_meta(&self, meta: AgentHandoffMeta) {
         #[cfg(unix)]
         if let Some(ChildBacking::Supervised(proc)) = self.child.as_ref() {
             proc.update_meta(meta);
@@ -498,8 +485,8 @@ impl<C> Owned<C> {
             return Ok(());
         }
         let Some(stdin) = self.stdin.as_mut() else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::BrokenPipe,
+            return Err(Error::new(
+                ErrorKind::BrokenPipe,
                 "Claude Code input is closed",
             ));
         };

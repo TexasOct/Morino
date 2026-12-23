@@ -17,9 +17,9 @@ use std::{
 use nsh_core::prelude::{Point, Points};
 use octarium_ui_kit::style::space;
 
-use super::HistoryLoad;
-use super::paging::{
-    self, EdgeAnchor, FailureScope, PageDirection, Prepend, ScrollGeometry, UpwardBurst,
+use super::{
+    HistoryLoad,
+    paging::{self, EdgeAnchor, FailureScope, PageDirection, Prepend, ScrollGeometry, UpwardBurst},
 };
 
 const USER_INPUT_GRACE: Duration = Duration::from_millis(250);
@@ -1112,11 +1112,11 @@ pub(super) fn disclosure_scroll_target(actual: f32, pending: f32, delta: f32) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use nsh_core::prelude::*;
-
     use octarium_domain::session::message::MessageRole;
     use octarium_ui_message::rows::RowId;
+
+    use super::*;
 
     fn row_ids() -> (RowId, RowId) {
         let rows = crate::test_transcript::projected_with_roles(

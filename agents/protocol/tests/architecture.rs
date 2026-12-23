@@ -1,9 +1,11 @@
 //! Inspect each package's default normal graph, not all declared optional edges.
-use std::{collections::HashMap, process::Command};
+use std::{collections::HashMap, path::Path, process::Command};
+
+use serde_json::Value;
 
 #[test]
 fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
         .current_dir(&root)
         .args(["metadata", "--no-deps", "--format-version=1", "--offline"])
@@ -14,7 +16,7 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
     let packages: HashMap<_, _> = metadata["packages"]
         .as_array()
         .unwrap()

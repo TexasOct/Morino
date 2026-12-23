@@ -1,17 +1,17 @@
 //! Native CLI configuration is confined to this adapter crate.
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 use adapter::{LaunchContext, ProgramSpec, adapter};
-use octarium_api::terminal_agents::TerminalAgentObservation;
-use octarium_domain::workspace::TerminalAgentKind;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 use tempfile::TempDir;
 
 mod adapter;
@@ -39,8 +39,8 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Check a Pi resume report against the exact session the current adapter observed.
 pub fn verify_pi_resume_selection(locator: &str, root: &Path, reported_session: &str) -> bool {
-    let restore = octarium_domain::workspace::TerminalAgentRestore::new(TerminalAgentKind::Pi)
-        .with_locator(Some(locator.to_owned()));
+    let restore =
+        TerminalAgentRestore::new(TerminalAgentKind::Pi).with_locator(Some(locator.to_owned()));
     restore::decode(&restore, root).is_ok_and(|(context, session)| {
         context.validate_environment().is_ok()
             && (session.id == reported_session
@@ -123,7 +123,7 @@ impl PreparedAgent {
 
     /// Restore exactly the persisted session, or fail without launching a fresh CLI.
     pub fn restore(
-        saved: &octarium_domain::workspace::TerminalAgentRestore,
+        saved: &TerminalAgentRestore,
         helper: &Path,
         root: &Path,
     ) -> Result<Self, String> {
@@ -132,7 +132,7 @@ impl PreparedAgent {
     /// Exact restoration with the same cancellation and subprocess custody as a
     /// fresh workspace launch; cancellation never falls back to a fresh session.
     pub fn restore_cancellable(
-        saved: &octarium_domain::workspace::TerminalAgentRestore,
+        saved: &TerminalAgentRestore,
         helper: &Path,
         root: &Path,
         cancelled: &dyn Fn() -> bool,
@@ -166,10 +166,9 @@ impl PreparedAgent {
             &mut prepared.arguments,
             &mut prepared.environment,
         )?;
-        prepared.environment.push((
-            "MORINO_RESUME_SESSION_ID".into(),
-            session.id.clone().into(),
-        ));
+        prepared
+            .environment
+            .push(("MORINO_RESUME_SESSION_ID".into(), session.id.clone().into()));
         prepared.environment.extend(context.environment());
         prepared.restore_context = Some(context);
         if let Some(receiver) = &mut prepared.receiver {
@@ -336,7 +335,7 @@ impl PreparedAgent {
             let _ = fs::remove_dir_all(dir);
         }
     }
-    pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
+    pub fn drain(&mut self) -> Vec<Observation> {
         let Some(receiver) = &mut self.receiver else {
             return Vec::new();
         };
@@ -353,20 +352,19 @@ impl PreparedAgent {
 
 /// Adapter state events that OSC 7501 supersedes. Identity, naming, recovery,
 /// lifecycle and coverage keep flowing from the adapter.
-fn reports_activity(event: &TerminalAgentObservation) -> bool {
-    use TerminalAgentObservation as O;
+fn reports_activity(event: &Observation) -> bool {
     matches!(
         event,
-        O::Idle
-            | O::State { .. }
-            | O::Working
-            | O::WaitingForInput { .. }
-            | O::WaitingForPermission { .. }
-            | O::RequestResolved { .. }
-            | O::Ready { .. }
-            | O::StopAttempt
-            | O::SessionEnded
-            | O::Interrupted
+        Observation::Idle
+            | Observation::State { .. }
+            | Observation::Working
+            | Observation::WaitingForInput { .. }
+            | Observation::WaitingForPermission { .. }
+            | Observation::RequestResolved { .. }
+            | Observation::Ready { .. }
+            | Observation::StopAttempt
+            | Observation::SessionEnded
+            | Observation::Interrupted
     )
 }
 
@@ -413,8 +411,8 @@ fn resolve(spec: &ProgramSpec) -> Result<PathBuf, String> {
 
 fn resolve_program(
     spec: &ProgramSpec,
-    explicit: Option<&std::ffi::OsStr>,
-    search_path: Option<&std::ffi::OsStr>,
+    explicit: Option<&OsStr>,
+    search_path: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
         let path = PathBuf::from(path);
@@ -499,15 +497,12 @@ fn probe_version_with_group(
 }
 
 #[cfg(test)]
-fn wait_for_version_probe(
-    child: &mut std::process::Child,
-    timeout: Duration,
-) -> Result<(), String> {
+fn wait_for_version_probe(child: &mut Child, timeout: Duration) -> Result<(), String> {
     wait_for_version_probe_cancellable(child, timeout, &|| false, false)
 }
 
 fn wait_for_version_probe_cancellable(
-    child: &mut std::process::Child,
+    child: &mut Child,
     timeout: Duration,
     cancelled: &dyn Fn() -> bool,
     private_group: bool,
@@ -515,7 +510,7 @@ fn wait_for_version_probe_cancellable(
     // This guard also covers unwinding from the caller's cancellation callback.
     // Only probes created with process_group(0) may signal the owned group.
     struct Probe<'a> {
-        child: &'a mut std::process::Child,
+        child: &'a mut Child,
         private_group: bool,
         finished: bool,
     }
@@ -559,6 +554,11 @@ fn wait_for_version_probe_cancellable(
 
 #[cfg(test)]
 mod tests {
+    use std::panic::AssertUnwindSafe;
+
+    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
+    use octarium_domain::workspace::TerminalAgentRestore;
+
     use super::*;
 
     #[test]
@@ -608,17 +608,19 @@ mod tests {
 
     #[test]
     fn older_profiles_launch_without_observation() {
-        use TerminalAgentKind as K;
-
         let directory = tempfile::tempdir().unwrap();
         let program = version_script(directory.path(), "0.0.1");
         let helper = directory.path().join("not-needed");
         for (kind, binary, env) in [
-            (K::Antigravity, "agy", "MORINO_AGY_BIN"),
-            (K::Kilo, "kilo", "MORINO_KILO_BIN"),
-            (K::Cursor, "cursor-agent", "MORINO_CURSOR_BIN"),
-            (K::Copilot, "copilot", "MORINO_COPILOT_BIN"),
-            (K::Droid, "droid", "MORINO_DROID_BIN"),
+            (TerminalAgentKind::Antigravity, "agy", "MORINO_AGY_BIN"),
+            (TerminalAgentKind::Kilo, "kilo", "MORINO_KILO_BIN"),
+            (
+                TerminalAgentKind::Cursor,
+                "cursor-agent",
+                "MORINO_CURSOR_BIN",
+            ),
+            (TerminalAgentKind::Copilot, "copilot", "MORINO_COPILOT_BIN"),
+            (TerminalAgentKind::Droid, "droid", "MORINO_DROID_BIN"),
         ] {
             let spec = adapter(kind).program();
             assert_eq!((spec.program, spec.env_override), (binary, env));
@@ -631,8 +633,8 @@ mod tests {
             assert!(!prepared.supported());
             assert!(prepared.drain().is_empty());
 
-            let saved = octarium_domain::workspace::TerminalAgentRestore::new(kind)
-                .with_locator(Some("invalid locator".into()));
+            let saved =
+                TerminalAgentRestore::new(kind).with_locator(Some("invalid locator".into()));
             assert_eq!(
                 PreparedAgent::restore(&saved, &helper, directory.path())
                     .err()
@@ -668,7 +670,7 @@ mod tests {
                 .unwrap();
             let pid = child.id() as libc::pid_t;
             let start = Instant::now();
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 wait_for_version_probe_cancellable(
                     &mut child,
                     Duration::from_secs(15),
@@ -1035,44 +1037,43 @@ mod tests {
 
     #[test]
     fn program_activity_drops_only_the_events_the_protocol_replaces() {
-        use TerminalAgentObservation as O;
         for event in [
-            O::Idle,
-            O::State {
+            Observation::Idle,
+            Observation::State {
                 working: true,
                 input: Vec::new(),
                 permission: Vec::new(),
-                last_turn: octarium_api::terminal_agents::TerminalAgentTurn::Unknown,
+                last_turn: AgentTurn::Unknown,
             },
-            O::Working,
-            O::WaitingForInput {
+            Observation::Working,
+            Observation::WaitingForInput {
                 request: "q".into(),
             },
-            O::WaitingForPermission {
+            Observation::WaitingForPermission {
                 request: "p".into(),
             },
-            O::RequestResolved {
+            Observation::RequestResolved {
                 request: "p".into(),
             },
-            O::Ready {
-                turn: octarium_api::terminal_agents::TerminalAgentTurn::Ended,
+            Observation::Ready {
+                turn: AgentTurn::Ended,
             },
-            O::StopAttempt,
-            O::SessionEnded,
-            O::Interrupted,
+            Observation::StopAttempt,
+            Observation::SessionEnded,
+            Observation::Interrupted,
         ] {
             assert!(reports_activity(&event), "{event:?}");
         }
         for event in [
-            O::Started,
-            O::StartFailed,
-            O::SessionSelected,
-            O::SessionName { name: None },
-            O::ResumeLocator { locator: None },
-            O::Connected { complete: true },
-            O::Lost,
-            O::Stopping,
-            O::Exited { code: None },
+            Observation::Started,
+            Observation::StartFailed,
+            Observation::SessionSelected,
+            Observation::SessionName { name: None },
+            Observation::ResumeLocator { locator: None },
+            Observation::Connected { complete: true },
+            Observation::Lost,
+            Observation::Stopping,
+            Observation::Exited { code: None },
         ] {
             assert!(!reports_activity(&event), "{event:?}");
         }

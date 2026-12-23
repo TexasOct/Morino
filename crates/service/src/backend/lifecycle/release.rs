@@ -1,22 +1,26 @@
 //! Original release completions, captured authority and committed progress.
 use std::{collections::HashMap, time::Instant};
 
+use octarium_agent_protocol::{AgentRuntimeHost, ExitReason};
 use octarium_api::{
-    BackendError, Command, CommandResult, ErrorCode,
-    identity::{PreparationToken, RequestId, RuntimeLease, SessionKey},
+    BackendError, Command, CommandResult, ErrorCode, SessionCloseOwner,
+    events::BackendEvent,
+    identity::{PreparationToken, RequestId, ResourceKey, RuntimeLease, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
 };
-
-use crate::backend::{
-    LocalBackendWorker, queue::completion::CommandCompletion, state::WorkspaceReleasePreparation,
+use octarium_domain::{SessionId, SessionSummary, session::presentation::ClosePhase};
+use octarium_sessions::{
+    resource::settings::SettingsStage,
+    service::{CaptureAttemptError, ReleaseCapture, ReleaseOwnership, STOP_TIMEOUT},
 };
-use crate::domain::SessionId;
-use crate::domain::SessionSummary;
-use crate::sessions::service::CaptureAttemptError;
-use crate::sessions::service::ReleaseCapture;
-use crate::sessions::service::ReleaseOwnership;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_domain::session::presentation::ClosePhase;
+
+use crate::{
+    OUTCOME_CAPACITY,
+    backend::{
+        LocalBackendWorker, queue::completion::CommandCompletion,
+        state::WorkspaceReleasePreparation,
+    },
+};
 
 pub(in crate::backend) enum CloseReleaseDraft {
     Committed(RuntimeLease),
@@ -53,7 +57,7 @@ pub(in crate::backend) struct SessionWitness {
     ownership: ReleaseOwnership,
     phase: ClosePhase,
     context: u64,
-    settings: Option<(crate::sessions::resource::settings::SettingsStage, Instant)>,
+    settings: Option<(SettingsStage, Instant)>,
     preparations: Vec<u64>,
     prompt: Option<u64>,
     retained_work: bool,
@@ -82,21 +86,14 @@ struct PendingRelease {
 #[derive(Default)]
 pub(in crate::backend) struct ReleaseState {
     sessions: HashMap<(SessionId, u64), PendingRelease>,
-    closes: HashMap<
-        u64,
-        (
-            PreparationToken,
-            RuntimeLease,
-            Option<octarium_api::SessionCloseOwner>,
-        ),
-    >,
+    closes: HashMap<u64, (PreparationToken, RuntimeLease, Option<SessionCloseOwner>)>,
 }
 
 impl ReleaseState {
     pub(in crate::backend) fn close_owner(
         &self,
         token: &PreparationToken,
-    ) -> Option<&Option<octarium_api::SessionCloseOwner>> {
+    ) -> Option<&Option<SessionCloseOwner>> {
         self.closes
             .get(&token.sequence)
             .filter(|(original, _, _)| original == token)
@@ -108,7 +105,7 @@ impl ReleaseState {
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn session_preparations(&self, key: &SessionKey) -> Vec<u64> {
         let mut preparations: Vec<_> = self
             .state
@@ -214,9 +211,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     CaptureAttemptError::Draining { generation, status }
                 }
                 CaptureAttemptError::Refused(mut error) => {
-                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                        key.clone(),
-                    )));
+                    error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
                     CaptureAttemptError::Refused(error)
                 }
             })?;
@@ -260,9 +255,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     error.code = ErrorCode::Starting;
                     error.detail = "session start owns preparation admission".into();
                 }
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                    key.clone(),
-                )));
+                error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
                 error
             })?;
         Ok(SessionCapture {
@@ -302,9 +295,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .refresh_prepared_release_capture(&key.session, &mut capture.runtime)
             .map_err(|mut error| {
-                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                    key.clone(),
-                )));
+                error.resource = Some(Box::new(ResourceKey::Session(key.clone())));
                 error
             })?;
         capture.epoch = self
@@ -529,7 +520,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.finish_release_observer(completion, result);
                 return Ok(());
             }
-            if release.observers.len() >= crate::OUTCOME_CAPACITY {
+            if release.observers.len() >= OUTCOME_CAPACITY {
                 return Err(release_error(
                     &lease.session,
                     ErrorCode::Busy,
@@ -554,9 +545,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.services.runtime.note_stop_intent(
             &lease.session.session,
             if close.is_some() {
-                octarium_agent_protocol::ExitReason::SessionClosed
+                ExitReason::SessionClosed
             } else {
-                octarium_agent_protocol::ExitReason::ExplicitStop
+                ExitReason::ExplicitStop
             },
         );
         self.state
@@ -577,7 +568,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn trim_release_records(&mut self) -> Result<(), BackendError> {
-        while self.state.lifecycle.releases.sessions.len() >= crate::OUTCOME_CAPACITY {
+        while self.state.lifecycle.releases.sessions.len() >= OUTCOME_CAPACITY {
             let key = self
                 .state
                 .lifecycle
@@ -730,7 +721,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             if let Some(result) = preparation.terminal.clone() {
                 self.finish_release_observer(completion, result);
             } else {
-                if preparation.observers.len() >= crate::OUTCOME_CAPACITY {
+                if preparation.observers.len() >= OUTCOME_CAPACITY {
                     return Err(BackendError::new(
                         ErrorCode::Busy,
                         "workspace release observer capacity reached",
@@ -770,12 +761,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             preparation.committed = true;
             let _ = completion.downstream_accepted();
             preparation.observers.push(completion);
-            let deadline = Instant::now() + crate::sessions::service::STOP_TIMEOUT;
+            let deadline = Instant::now() + STOP_TIMEOUT;
             for lease in leases {
-                self.state.services.runtime.note_stop_intent(
-                    &lease.session.session,
-                    octarium_agent_protocol::ExitReason::WorkspaceRelease,
-                );
+                self.state
+                    .services
+                    .runtime
+                    .note_stop_intent(&lease.session.session, ExitReason::WorkspaceRelease);
                 self.state.services.runtime.stop_generation_until(
                     lease.session.session,
                     lease.generation,
@@ -837,9 +828,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     lease: lease.clone(),
                 })
                 .map_err(|mut error| {
-                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                        lease.session.clone(),
-                    )));
+                    error.resource = Some(Box::new(ResourceKey::Session(lease.session.clone())));
                     error
                 });
             if result.is_ok()
@@ -961,9 +950,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match result {
                     Ok(()) => preparation.progress.released.push(lease),
                     Err(mut error) => {
-                        error.resource = Some(Box::new(
-                            octarium_api::identity::ResourceKey::Session(lease.session),
-                        ));
+                        error.resource = Some(Box::new(ResourceKey::Session(lease.session)));
                         preparation.progress.failures.push(error);
                     }
                 }
@@ -982,10 +969,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         ErrorCode::PartialTeardown,
                         "workspace release has retained resource failures",
                     );
-                    error.resource =
-                        Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
-                            preparation.workspace.clone(),
-                        )));
+                    error.resource = Some(Box::new(ResourceKey::Workspace(
+                        preparation.workspace.clone(),
+                    )));
                     Err(error)
                 };
                 preparation.terminal = Some(result.clone());
@@ -998,9 +984,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let _ = self.publish_session(&id);
                 }
                 if result.is_ok() {
-                    let _ = self.inner.hub.publish(|_| {
-                        octarium_api::events::BackendEvent::WorkspaceReleased(workspace)
-                    });
+                    let _ = self
+                        .inner
+                        .hub
+                        .publish(|_| BackendEvent::WorkspaceReleased(workspace));
                 }
                 for observer in observers {
                     self.finish_release_observer(observer, result.clone());
@@ -1015,9 +1002,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         result: &Result<CommandResult, BackendError>,
     ) {
         let _ = self.inner.hub.publish(|_| match result {
-            Ok(_) => octarium_api::events::BackendEvent::SessionReleased(lease.clone()),
-            Err(error) => octarium_api::events::BackendEvent::Diagnostic {
-                resource: octarium_api::identity::ResourceKey::Session(lease.session.clone()),
+            Ok(_) => BackendEvent::SessionReleased(lease.clone()),
+            Err(error) => BackendEvent::Diagnostic {
+                resource: ResourceKey::Session(lease.session.clone()),
                 error: error.clone(),
             },
         });

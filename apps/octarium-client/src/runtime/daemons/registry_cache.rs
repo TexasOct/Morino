@@ -4,25 +4,27 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll, Waker},
     time::Instant,
 };
 
-use tokio::task::JoinHandle;
-
 use octarium_api::{
-    BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
-    snapshots::RegistrySnapshot,
+    BackendId, ServiceId, WorkspaceKey,
+    observe::summary::WorkspaceActivity,
+    snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
 use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
+use octarium_wire::surface::WireSurfaceSnapshot;
+use tokio::task::JoinHandle;
 
 use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate, SurfaceUpdate};
 
 #[derive(Default)]
 pub(super) struct CachedRegistry {
     pub(super) service: Option<ServiceId>,
-    pub(super) version: Option<octarium_api::snapshots::RegistryVersion>,
+    pub(super) version: Option<RegistryVersion>,
     pub(super) host_name: Option<String>,
     pub(super) projects: Vec<snapshot::ProjectRow>,
     pub(super) workspaces: Vec<snapshot::WorkspaceRow>,
@@ -30,8 +32,7 @@ pub(super) struct CachedRegistry {
     pub(super) member_backend: Option<BackendId>,
     pub(super) member_feed: MemberFeedState,
     pub(super) member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
-    pub(super) surface_snapshot:
-        Option<std::sync::Arc<octarium_wire::surface::WireSurfaceSnapshot>>,
+    pub(super) surface_snapshot: Option<Arc<WireSurfaceSnapshot>>,
     pub(super) surface_supported: bool,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
@@ -170,7 +171,7 @@ impl CachedRegistry {
                     .as_deref()
                     .is_none_or(|current| current.revision != next.revision || current != &next);
                 if replace {
-                    self.surface_snapshot = Some(std::sync::Arc::new(next));
+                    self.surface_snapshot = Some(Arc::new(next));
                     changed = true;
                 }
                 changed

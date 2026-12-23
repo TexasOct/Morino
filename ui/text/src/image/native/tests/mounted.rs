@@ -1,12 +1,13 @@
 //! Real compact native-image mount with the bounded asynchronous decoder.
-use std::{collections::HashMap, sync::atomic::Ordering};
+use std::{collections::HashMap, sync::atomic::Ordering, time::Instant};
 
 use nsh_core::{
     ApproxTextEngine, Core, MountItem, NodeId, Points, TouchEvent, TouchPhase, TouchPoint,
     element::Root,
 };
+use tokio::runtime::{Builder, Runtime};
 
-use super::*;
+use super::{super::super::tests::TEST_LOCK, *};
 
 mod viewer;
 
@@ -79,8 +80,8 @@ fn TranscriptThumb() -> impl IntoElement {
 
 #[test]
 fn transcript_thumbnail_uses_the_decoded_aspect_without_replacing_the_trigger() {
-    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -126,8 +127,8 @@ fn DocumentImageFailure() -> impl IntoElement {
 }
 #[test]
 fn document_image_failure_states_the_failure_beside_its_alt() {
-    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -254,8 +255,8 @@ impl Mounted {
         }
     }
     fn pump(&mut self, core: &mut Core<ApproxTextEngine>, done: impl Fn(&Self) -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
             core.run_component_tasks();
             self.collect(core);
             if done(self) {
@@ -344,7 +345,7 @@ impl Mounted {
     }
 }
 fn core<C: nsh_core::element::Component<Props = ()>>(
-    runtime: &tokio::runtime::Runtime,
+    runtime: &Runtime,
 ) -> (Core<ApproxTextEngine>, Mounted) {
     let mut core = Core::new(
         ApproxTextEngine,
@@ -360,8 +361,8 @@ fn core<C: nsh_core::element::Component<Props = ()>>(
 }
 #[test]
 fn compact_uses_admitted_png_independent_pools_full_modal_and_exact_focus_restore() {
-    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -463,8 +464,8 @@ fn compact_uses_admitted_png_independent_pools_full_modal_and_exact_focus_restor
 }
 #[test]
 fn pending_permit_wait_cancels_on_unmount_and_errors_remain_bounded_inspectable() {
-    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let _lock = TEST_LOCK.lock().unwrap();
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -527,7 +528,7 @@ fn mount_tab_image_decodes_full_image_and_opens_viewer_on_press() {
         )
     }
 
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let runtime = Runtime::new().unwrap();
     let (mut core, mut m) = core::<TabImageFixture>(&runtime);
     m.pump(&mut core, |m| !m.images.is_empty());
     let (&image_id, _) = m.images.iter().next().unwrap();

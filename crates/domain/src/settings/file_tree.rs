@@ -28,7 +28,7 @@ pub struct FileTreePreferences {
 }
 
 /// Intent deltas avoid replacing another choice from a stale UI projection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum FileTreePreferenceChange {
     SortField(FileTreeSortField),
     ToggleDirection,

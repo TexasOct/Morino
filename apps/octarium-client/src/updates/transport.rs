@@ -42,10 +42,7 @@ pub(super) fn check_url(url: &str) -> Result<(), CheckError> {
     }
     #[cfg(test)]
     if parsed.scheme() == "http"
-        && matches!(
-            parsed.host_str(),
-            Some("127.0.0.1" | "localhost" | "[::1]")
-        )
+        && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
     {
         return Ok(());
     }
@@ -103,7 +100,9 @@ pub(super) fn download_to_file(
         if cancel.load(Ordering::Acquire) {
             return Err(DownloadError::Cancelled);
         }
-        let read = reader.read(&mut buffer).map_err(|_| DownloadError::Failed)?;
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|_| DownloadError::Failed)?;
         if read == 0 {
             break;
         }
@@ -127,7 +126,9 @@ pub(super) fn download_to_file(
         on_progress(DownloadProgress { downloaded, total });
     }
     verifier.finish().map_err(|_| DownloadError::Failed)?;
-    temp.as_file().sync_all().map_err(|_| DownloadError::Failed)?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| DownloadError::Failed)?;
     let _ = fs::remove_file(dest);
     temp.persist(dest).map_err(|_| DownloadError::Failed)?;
     if let Ok(dir) = File::open(parent) {
@@ -160,7 +161,9 @@ pub(super) fn fetch_verified_bytes(
         if cancel.load(Ordering::Acquire) {
             return Err(DownloadError::Cancelled);
         }
-        let read = reader.read(&mut buffer).map_err(|_| DownloadError::Failed)?;
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|_| DownloadError::Failed)?;
         if read == 0 {
             break;
         }

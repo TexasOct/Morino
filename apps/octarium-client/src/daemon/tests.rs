@@ -1,3 +1,11 @@
+use std::{
+    cell::RefCell,
+    fs::Permissions,
+    os::unix::fs::{PermissionsExt, symlink},
+};
+
+use octarium_paths::UserPaths;
+
 use super::*;
 
 fn id(value: &str) -> ProfileId {
@@ -214,7 +222,6 @@ fn validation_and_duplicate_endpoints_do_not_modify_the_catalog() {
 
 #[test]
 fn reading_registrations_rejects_redirected_or_writable_directories_without_mutation() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
     let (root, store) = store();
     assert_eq!(store.load().unwrap(), ProfileCatalog::default());
     assert!(
@@ -236,15 +243,15 @@ fn reading_registrations_rejects_redirected_or_writable_directories_without_muta
         ProfileStore::new(alias).unwrap().load().is_err(),
         "a redirected catalog must not grant desktop attach authority"
     );
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    std::fs::set_permissions(root.path(), Permissions::from_mode(0o777)).unwrap();
     assert!(store.load().is_err(), "a writable ancestor must be refused");
     assert_eq!(
         std::fs::metadata(root.path()).unwrap().permissions().mode() & 0o777,
         0o777,
         "read must not repair permissions or mutate trust storage"
     );
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::set_permissions(&store.directory, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::fs::set_permissions(root.path(), Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&store.directory, Permissions::from_mode(0o750)).unwrap();
     assert_eq!(store.load().unwrap().profiles.len(), 1);
     assert_eq!(
         std::fs::metadata(&store.directory)
@@ -259,7 +266,7 @@ fn reading_registrations_rejects_redirected_or_writable_directories_without_muta
 #[test]
 fn first_save_syncs_ancestors_and_a_failed_sync_is_not_acknowledged() {
     let (_root, store) = store();
-    let visited = std::cell::RefCell::new(Vec::new());
+    let visited = RefCell::new(Vec::new());
     storage::prepare_directory(&store.directory, |path| {
         visited.borrow_mut().push(path.to_path_buf());
         if path == store.directory.parent().unwrap() {
@@ -271,7 +278,7 @@ fn first_save_syncs_ancestors_and_a_failed_sync_is_not_acknowledged() {
     .unwrap_err();
     assert!(!store.directory.join("daemon-profiles-v1.json").exists());
     assert_eq!(visited.borrow()[0], store.directory);
-    let retried = std::cell::RefCell::new(Vec::new());
+    let retried = RefCell::new(Vec::new());
     storage::prepare_directory(&store.directory, |path| {
         retried.borrow_mut().push(path.to_path_buf());
         Ok(())
@@ -351,7 +358,6 @@ fn pinned_endpoint_cannot_be_retargeted_and_identity_is_not_silently_rebound() {
 
 #[test]
 fn locked_store_refuses_a_competing_writer_and_uses_private_files() {
-    use std::os::unix::fs::PermissionsExt;
     let (_root, store) = store();
     let lock = storage::lock(&store.directory).unwrap();
     assert!(
@@ -454,12 +460,10 @@ fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
 
 #[test]
 fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_sandbox_root() {
-    use std::os::unix::fs::PermissionsExt;
-
     struct UnlockGuard(std::path::PathBuf);
     impl Drop for UnlockGuard {
         fn drop(&mut self) {
-            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::set_permissions(&self.0, Permissions::from_mode(0o755));
         }
     }
 
@@ -467,21 +471,20 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
     let container = root.path().join("container");
     let library = container.join("Library");
     std::fs::create_dir_all(&library).unwrap();
-    std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::set_permissions(&container, std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(&library, Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&container, Permissions::from_mode(0o555)).unwrap();
     let _unlock = UnlockGuard(container.clone());
 
     let home_os = container.as_os_str().to_os_string();
-    let client_dir = octarium_paths::UserPaths::from_ios_environment(|name| {
-        (name == "HOME").then(|| home_os.clone())
-    })
-    .client()
-    .to_path_buf();
+    let client_dir =
+        UserPaths::from_ios_environment(|name| (name == "HOME").then(|| home_os.clone()))
+            .client()
+            .to_path_buf();
     let app_support = library.join("Application Support");
     let morino = app_support.join("Morino");
     assert_eq!(client_dir, morino.join("client"));
 
-    let visited = std::cell::RefCell::new(Vec::new());
+    let visited = RefCell::new(Vec::new());
     storage::prepare_directory_with_sandbox(&client_dir, Some(&app_support), |path| {
         visited.borrow_mut().push(path.to_path_buf());
         Ok(())

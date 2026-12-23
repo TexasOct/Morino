@@ -17,7 +17,6 @@ pub use desktop_layout::{
     DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode, SessionTabLabel,
     SessionTabLabels, valid_session_tab_labels,
 };
-
 pub use dock::{
     AGENT_PANEL_NAME, BROWSER_PANEL_NAME, DecodedPanelPayload, FILE_PANEL_NAME,
     KnownPanelPayloadWire, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES, MAX_OPEN_TABS,

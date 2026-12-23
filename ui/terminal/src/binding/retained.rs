@@ -8,7 +8,7 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use super::{Admission, Binding, BindingOwner, Registry};
-use crate::daemon::PtyOpener as DaemonPtyOpener;
+use crate::daemon::PtyOpener;
 
 #[derive(Clone, Debug)]
 pub(super) struct LiveTerminals {
@@ -115,9 +115,7 @@ impl<O: BindingOwner> Retained<O> {
         }
     }
 
-    pub fn current_refresh_target(
-        &self,
-    ) -> Option<(u64, WorkspaceKey, ServiceId, DaemonPtyOpener)> {
+    pub fn current_refresh_target(&self) -> Option<(u64, WorkspaceKey, ServiceId, PtyOpener)> {
         let slot = self.0.slot.lock().ok()?;
         let binding = slot.as_ref()?;
         Some((

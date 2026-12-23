@@ -2,13 +2,15 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::menu::tooltip;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, StatusLight, dimension, motion, space, typography, weight,
+use octarium_ui_kit::{
+    menu::tooltip,
+    style::{
+        self, ColorRole, ModernStyled, StatusLight, dimension, motion, space, typography, weight,
+    },
 };
 
 use super::{
-    model::{Row, Target, message},
+    model::{NavigatorTarget, Row, message},
     tr,
 };
 use crate::nsh::app::Locale;
@@ -256,8 +258,8 @@ fn metadata_fact(
 
 pub(super) fn row_label(row: &Row, copy: Locale) -> String {
     match &row.target {
-        Target::Project(_) => row.title.clone(),
-        Target::Workspace(_, _) => {
+        NavigatorTarget::Project(_) => row.title.clone(),
+        NavigatorTarget::Workspace(_, _) => {
             let status_text = tr(copy, message(row.status()));
             let Some(summary) = &row.summary else {
                 return format!("{} · {status_text}", row.title);

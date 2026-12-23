@@ -3,8 +3,9 @@ use std::{
     any::Any,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -22,31 +23,37 @@ use octarium_api::{
 };
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{OperationRequest, Outcome};
-use octarium_ui_core::ipc::request::Requests;
-use octarium_ui_core::runtime::{
-    scope::ScopeAttachment,
-    worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerPlugin},
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        scope::ScopeAttachment,
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerPlugin},
+    },
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::create::{
         OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply, WireFileCreateRequest,
-        WireFileCreateScope, WireFileCreateValue,
+        WireFileCreateScope, WireFileCreateValue, WireFileOperationIntent,
     },
 };
-use tokio::sync::Notify;
+use serde::Serialize;
+use tokio::{
+    runtime::{Builder, Runtime},
+    sync::Notify,
+};
 
 use super::TestHost;
 use crate::{
     browser::FilesScope,
     create::{
-        coordinator::{self as create_coordinator, MAX_WAITING},
+        FileCreateTarget,
+        coordinator::{self, MAX_WAITING},
         test_requests::{ScriptedRequests, bootstrap_for},
     },
     plugin::{FilesFeature, FilesHandle, build},
     runtime::{
-        DraftPersistenceHost, FileCreateCapture as Capture, FileCreateTicket as Ticket,
-        FilesWorkspaceOwner, SeedFuture,
+        DraftPersistenceHost, FileCreateCapture, FileCreateTicket, FilesWorkspaceOwner, SeedFuture,
     },
 };
 
@@ -93,8 +100,8 @@ fn service(epoch: u128) -> ServiceId {
     }
 }
 
-fn capture() -> Capture {
-    Capture {
+fn capture() -> FileCreateCapture {
+    FileCreateCapture {
         scope: FilesScope {
             workspace: workspace(),
             request: 1,
@@ -104,7 +111,7 @@ fn capture() -> Capture {
     }
 }
 
-fn completed(value: impl serde::Serialize) -> Outcome {
+fn completed(value: impl Serialize) -> Outcome {
     Outcome::Completed {
         body: serde_json::to_value(value).unwrap(),
     }
@@ -138,7 +145,7 @@ fn captured(scope: WireFileCreateScope) -> Outcome {
     })
 }
 
-fn receipt(intent: octarium_wire::files::create::WireFileOperationIntent) -> Outcome {
+fn receipt(intent: WireFileOperationIntent) -> Outcome {
     let record = FileOperationRecord {
         intent: intent.to_api().unwrap(),
         revision: 3,
@@ -201,8 +208,8 @@ impl FilesWorkspaceOwner for CreateOwner {
         false
     }
 
-    fn register_file_creation(&self) -> crate::create::FileCreateTarget {
-        crate::create::FileCreateTarget::new(
+    fn register_file_creation(&self) -> FileCreateTarget {
+        FileCreateTarget::new(
             self.requests.clone(),
             self.key.clone(),
             &bootstrap_for(&self.daemon_service),
@@ -221,15 +228,12 @@ struct Harness {
     files: FilesHandle<CreateOwner>,
     owner: Option<Arc<CreateOwner>>,
     directory: tempfile::TempDir,
-    _runtime: tokio::runtime::Runtime,
+    _runtime: Runtime,
 }
 
 impl Harness {
     fn new() -> Self {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let runtime = Builder::new_current_thread().enable_time().build().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let env = RuntimeEnv {
             request: Arc::new(AtomicU64::new(1)),
@@ -260,7 +264,7 @@ impl Harness {
         peer: &ScriptedRequests,
         scope: FilesScope,
         releases: Arc<AtomicUsize>,
-    ) -> std::sync::Weak<CreateOwner> {
+    ) -> Weak<CreateOwner> {
         let owner = Arc::new(CreateOwner {
             key: scope.workspace.clone(),
             root: self.directory.path().to_path_buf(),
@@ -280,7 +284,7 @@ impl Harness {
         &mut self,
         peer: &ScriptedRequests,
         releases: Arc<AtomicUsize>,
-    ) -> std::sync::Weak<CreateOwner> {
+    ) -> Weak<CreateOwner> {
         self.install_with(peer, capture().scope, releases)
     }
 
@@ -330,14 +334,14 @@ impl Harness {
         self.feature.poll(&mut self.host);
     }
 
-    fn queue(&self) -> Ticket {
+    fn queue(&self) -> FileCreateTicket {
         self.files
             .create_file(capture(), "alias".into(), "new.rs".into())
             .unwrap()
     }
 }
 
-fn finish(ticket: &Ticket) -> create_coordinator::Progress {
+fn finish(ticket: &FileCreateTicket) -> coordinator::Progress {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(progress) = ticket.progress().unwrap()
@@ -605,6 +609,6 @@ fn admitted_create_retains_acquired_owner_and_receipt_across_navigation_stop_and
     assert_eq!(releases.load(Ordering::SeqCst), 1);
 }
 
-fn mpsc_pair<T>() -> (std::sync::mpsc::Sender<T>, std::sync::mpsc::Receiver<T>) {
+fn mpsc_pair<T>() -> (Sender<T>, Receiver<T>) {
     std::sync::mpsc::channel()
 }

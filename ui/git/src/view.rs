@@ -3,7 +3,7 @@
 //!
 //! Panes read the host's published Git view and submit Git intents through
 //! the host callback.
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
@@ -32,7 +32,7 @@ pub(crate) fn observe_error(read: impl Fn() -> Option<String> + 'static) {
     let notify = use_context::<GitFeedback>();
     let link_state = use_context::<GitLinkState>();
     let reconnect = use_context::<GitReconnect>();
-    let last = std::cell::RefCell::new(None);
+    let last = RefCell::new(None);
     effect(move || {
         let next = read().filter(|error| !error.is_empty());
         if *last.borrow() != next {

@@ -5,6 +5,9 @@
 //! neutral observation model; it never guesses a child identity from display
 //! text and never steers a run.
 use std::{
+    collections::HashMap,
+    fs::File,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -22,9 +25,9 @@ use octarium_domain::{
             InspectionErrorCode, InspectionMessage, InspectionMessageKind, SubagentActivity,
             SubagentState,
             observation::{
-                InspectProducer, OBSERVATION_INSPECTION_KIND, OBSERVATION_KIND,
-                ObservationControls, ObservationCoverage, ObservationExecution, ObservationField,
-                ObservationFields, ObservationFreshness, ObservationIdentity,
+                InspectProducer, MAX_STEER_TEXT_BYTES, OBSERVATION_INSPECTION_KIND,
+                OBSERVATION_KIND, ObservationControls, ObservationCoverage, ObservationExecution,
+                ObservationField, ObservationFields, ObservationFreshness, ObservationIdentity,
                 ObservationInspectReply, ObservationInspectRequest, ObservationNode,
                 ObservationNodeKind, ObservationOmitted, ObservationRunner, ObservationSnapshot,
                 ObservationSteerRequest, ObservationStreamPhase, ObservationTarget,
@@ -140,7 +143,7 @@ pub(crate) fn scan(dir: &SessionDir) -> Result<(Vec<AgentFile>, bool), String> {
     let directory = dir.subagents();
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok((Vec::new(), false));
         }
         Err(error) => return Err(error.to_string()),
@@ -169,7 +172,7 @@ pub(crate) fn scan(dir: &SessionDir) -> Result<(Vec<AgentFile>, bool), String> {
         if agent_id.is_empty() || agent_id.len() > 128 || agent_id.chars().any(char::is_control) {
             continue;
         }
-        let meta = std::fs::File::open(&path)
+        let meta = File::open(&path)
             .and_then(|file| {
                 use std::io::Read as _;
                 let mut bytes = Vec::new();
@@ -682,7 +685,7 @@ impl Tracker {
             }
             views.push(run.view());
         }
-        let by_tool: std::collections::HashMap<String, String> = views
+        let by_tool: HashMap<String, String> = views
             .iter()
             .filter_map(|view| {
                 view.tool_use_id
@@ -690,8 +693,7 @@ impl Tracker {
                     .map(|tool| (tool.clone(), view.run_id.clone()))
             })
             .collect();
-        let mut children: std::collections::HashMap<String, Vec<RunView>> =
-            std::collections::HashMap::new();
+        let mut children: HashMap<String, Vec<RunView>> = HashMap::new();
         let mut roots = Vec::new();
         for view in &views {
             match view
@@ -743,10 +745,10 @@ impl Tracker {
 
 fn build_node(
     view: &RunView,
-    children: &std::collections::HashMap<String, Vec<RunView>>,
+    children: &HashMap<String, Vec<RunView>>,
     owner: &str,
     depth: u64,
-    by_tool: &std::collections::HashMap<String, String>,
+    by_tool: &HashMap<String, String>,
     steer: bool,
 ) -> ObservationNode {
     ObservationNode {
@@ -1117,9 +1119,7 @@ pub fn new_steer_request(
         return Err("subagent target does not belong to Claude Code".into());
     }
     validate_target(&target)?;
-    if text.len() > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
-        || (!receipt_only && text.trim().is_empty())
-    {
+    if text.len() > MAX_STEER_TEXT_BYTES || (!receipt_only && text.trim().is_empty()) {
         return Err("invalid subagent steering text".into());
     }
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -1187,11 +1187,12 @@ pub(crate) fn disk_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::session::subagents::{
         InspectionMessageKind, observation::ObservationInspectRequest,
     };
     use serde_json::json;
+
+    use super::*;
 
     fn started(tool_use_id: &str, task_id: &str, depth: u64) -> Value {
         json!({

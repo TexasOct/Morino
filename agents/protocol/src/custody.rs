@@ -9,7 +9,7 @@
 
 use octarium_domain::SessionId;
 
-use crate::Generation;
+use crate::{AgentCommandError, Generation, Receipt, SessionIntent};
 
 pub(crate) mod dispatch;
 pub(crate) mod gate;
@@ -64,10 +64,10 @@ pub trait QueueCustody: Send {
         &mut self,
         _session: &SessionId,
         _generation: Generation,
-        _original: &crate::Receipt,
-        _intent: crate::SessionIntent,
-    ) -> Result<crate::Receipt, crate::AgentCommandError> {
-        Err(crate::AgentCommandError::InvalidCommand)
+        _original: &Receipt,
+        _intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        Err(AgentCommandError::InvalidCommand)
     }
 
     /// Reserve one owner's custody for this exact session and generation before

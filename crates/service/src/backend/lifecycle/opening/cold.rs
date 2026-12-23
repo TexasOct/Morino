@@ -1,24 +1,25 @@
 //! Dormant saved history: one pinned source for the tail, exact reads and promotion.
-use std::{path::Path, time::Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
-use octarium_agent_protocol::{AgentCatalog, NativeSessionRef};
+use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef};
 use octarium_api::{
     BackendError, ErrorCode, QueryResult, SessionKey,
     requests::{RequestPhase, RetainedOutcome},
     snapshots::SessionSnapshot,
 };
+use octarium_domain::SessionId;
 
 use super::{
     ColdHistory, ColdReadingState, LoadedHistory, OpeningResult, Outcome, PreviewPending,
     history::read_catalog_history,
 };
-use crate::backend::LocalBackendWorker;
-use crate::backend::QueryCompletion;
-use crate::backend::history::pages::Fence;
-use crate::backend::history::pages::PageAnchor;
-use crate::backend::history::pages::ReadJob;
-use crate::domain::SessionId;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::backend::{
+    LocalBackendWorker, QueryCompletion,
+    history::pages::{Fence, PageAnchor, PinnedIndex, ReadJob},
+};
 
 type ColdOpen = (Fence, ReadJob);
 
@@ -47,23 +48,21 @@ pub(super) fn load_opening(
 
 /// Promotion may race an in-flight page read on the same reader. Contention
 /// is retryable; a changed source is not.
-fn hydrate(
-    pin: &crate::backend::history::pages::PinnedIndex,
-) -> Result<LoadedHistory, BackendError> {
+fn hydrate(pin: &PinnedIndex) -> Result<LoadedHistory, BackendError> {
     let mut attempt = 0;
     loop {
         match pin.read_exact(None) {
             Ok(batch) => return Ok(LoadedHistory::Hydrated(batch)),
             Err(error) if error.code == ErrorCode::Busy && attempt < 3 => {
                 attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => return Err(error),
         }
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_cold_open(
         &self,
         key: &SessionKey,
@@ -116,7 +115,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// tail window, unread counts or bookmarks. Drop it and ask for a Retry
     /// instead of letting a later read publish facts from the old revision.
     pub(in crate::backend) fn refresh_cold_sources(&mut self, now: Instant) {
-        const PROBE: std::time::Duration = std::time::Duration::from_millis(250);
+        const PROBE: Duration = Duration::from_millis(250);
         if self
             .state
             .sessions

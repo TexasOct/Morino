@@ -1,4 +1,6 @@
 //! Consuming reserved dispatch through actual registry custody and queued workers.
+use std::num::NonZeroUsize;
+
 use octarium_agent_protocol::{AvailableModel, SessionSelection, ThinkingLevel};
 use octarium_api::{
     BackendError, ErrorCode,
@@ -10,7 +12,14 @@ use octarium_store::{
     workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner, WorkspaceRegistryAdapter},
 };
 
-use super::*;
+use super::{
+    super::{
+        ProducerResult, ReservedPromptDispatch, ReservedPromptReceipt,
+        provisioning::DispatchDelivery,
+    },
+    *,
+};
+use crate::{resource::settings::SessionSettings, runtime::AgentEvent};
 
 struct Policy;
 impl WorkspaceReservationPreflight for Policy {
@@ -49,7 +58,7 @@ fn reserved_with_bounded_poll(
             .unwrap()
             .bounded_reserved_poll = true;
         h.service
-            .enable_bounded_poll(std::num::NonZeroUsize::new(4).unwrap())
+            .enable_bounded_poll(NonZeroUsize::new(4).unwrap())
             .unwrap();
     }
     let registry = WorkspaceRegistryAdapter::open_or_init(
@@ -113,8 +122,8 @@ fn reserved_with_bounded_poll(
     (h, registry, record, lease)
 }
 
-fn confirmed_settings() -> crate::resource::settings::SessionSettings {
-    crate::resource::settings::SessionSettings {
+fn confirmed_settings() -> SessionSettings {
+    SessionSettings {
         runtime_confirmed: true,
         synchronized: true,
         confirmed: Some(SessionSelection {
@@ -145,8 +154,8 @@ fn winner(
 
 fn result(
     h: &mut Harness,
-    observer: &super::super::ReservedPromptDispatch,
-) -> Result<super::super::ReservedPromptReceipt, BackendError> {
+    observer: &ReservedPromptDispatch,
+) -> Result<ReservedPromptReceipt, BackendError> {
     h.run_jobs();
     h.service.receive_lifecycle(Duration::from_millis(20));
     observer
@@ -254,7 +263,7 @@ fn reserved_dispatch_registers_one_transport_receipt_before_releasing_events() {
             .try_take_event(|_| Ok::<_, ()>(()))
             .unwrap()
             .unwrap();
-        let crate::runtime::RuntimeEventKind::Response(response) = event.kind else {
+        let AgentEvent::Response(response) = event.kind else {
             panic!("expected queued response");
         };
         assert_eq!(response.id.as_deref(), Some(request));
@@ -534,9 +543,9 @@ fn reserved_dispatch_closed_owner_never_turns_an_empty_native_receipt_into_succe
     let id = *h.service.dispatch_jobs.keys().next().unwrap();
     h.service
         .dispatch_tx
-        .send(super::super::ProducerResult {
+        .send(ProducerResult {
             id,
-            value: super::super::provisioning::DispatchDelivery {
+            value: DispatchDelivery {
                 result: Ok(String::new()),
                 recording: None,
             },

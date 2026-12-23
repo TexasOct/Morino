@@ -1,13 +1,14 @@
 //! Snapshot projection of an offline model catalog into project/session settings.
 use octarium_agent_protocol::ModelCatalog;
+use octarium_api::{
+    commands::{ModelChoice, ThinkingChoice},
+    snapshots::{ModelOption, SelectedModel, Selection, SettingsControls, SettingsSnapshot},
+};
+use serde_json::Value;
 
 /// Flatten an offline model catalog into the settings snapshot for a new project
 /// or session.
-pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::SettingsSnapshot {
-    use octarium_api::{
-        commands::{ModelChoice, ThinkingChoice},
-        snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
-    };
+pub fn settings_snapshot(catalog: &ModelCatalog) -> SettingsSnapshot {
     let models = catalog
         .models
         .iter()
@@ -19,10 +20,7 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::Set
             },
             name: model.name.clone(),
             reasoning: model.reasoning,
-            context_window: model
-                .metadata
-                .get("contextWindow")
-                .and_then(serde_json::Value::as_u64),
+            context_window: model.metadata.get("contextWindow").and_then(Value::as_u64),
             levels: catalog
                 .capabilities_of(&model.identity())
                 .map(|cap| {
@@ -49,10 +47,7 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::Set
             identity: choice.clone().unwrap(),
             name: model.name.clone(),
             reasoning: model.reasoning,
-            context_window: model
-                .metadata
-                .get("contextWindow")
-                .and_then(serde_json::Value::as_u64),
+            context_window: model.metadata.get("contextWindow").and_then(Value::as_u64),
         }),
         thinking: catalog
             .default
@@ -72,7 +67,7 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::Set
                 .collect()
         })
         .unwrap_or_default();
-    let mut controls = octarium_api::snapshots::SettingsControls::default();
+    let mut controls = SettingsControls::default();
     controls.options =
         octarium_api::snapshots::offline_options_control(&catalog.session_options, &[]);
     SettingsSnapshot {

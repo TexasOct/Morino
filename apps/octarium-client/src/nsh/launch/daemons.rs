@@ -3,6 +3,8 @@
 //! it does not leave a pretend background connection after this process exits.
 use std::{ffi::OsString, process::ExitCode};
 
+use octarium_paths::UserPaths;
+
 use crate::daemon::{
     ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
 };
@@ -87,7 +89,7 @@ fn text(value: Option<OsString>, name: &str) -> Result<String, String> {
 
 pub(in crate::nsh) fn run(command: Command) -> ExitCode {
     let result = (|| {
-        let store = ProfileStore::new(octarium_paths::UserPaths::discover().client().to_path_buf())
+        let store = ProfileStore::new(UserPaths::discover().client().to_path_buf())
             .map_err(|e| e.to_string())?;
         execute(store, command)
     })();

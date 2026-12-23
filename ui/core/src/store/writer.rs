@@ -1,17 +1,21 @@
 use std::{
+    collections::HashMap,
     fs::File,
-    io::{Read, Write},
+    io::{Error, ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Condvar, Mutex, Weak, mpsc},
     time::{Duration, Instant},
 };
 
 use octarium_api::{BackendError, ErrorCode};
+use octarium_client_store::base::Directory;
 use octarium_sync::PoisonExt;
 use tokio::{runtime::Handle, sync::Notify};
 
-use super::{Patch, Revision, Selector, Versioned, document::Document};
-use octarium_client_store::base::Directory;
+use super::{
+    Patch, Revision, Selector, Versioned,
+    document::{Document, Key},
+};
 
 const NAMESPACE: &str = "client-presentation";
 const STEM: &str = "presentation";
@@ -84,7 +88,7 @@ impl PreparedClientStore {
             let _lock = &lock;
             let mut bytes = BoundedBytes(Vec::new());
             serde_json::to_writer(&mut bytes, doc).map_err(|error| {
-                if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                if error.io_error_kind() == Some(ErrorKind::FileTooLarge) {
                     oversized()
                 } else {
                     BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -432,7 +436,7 @@ struct BoundedBytes(Vec<u8>);
 impl Write for BoundedBytes {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         if data.len() > MAX_BYTES - self.0.len() {
-            return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+            return Err(Error::from(ErrorKind::FileTooLarge));
         }
         self.0.extend_from_slice(data);
         Ok(data.len())
@@ -453,7 +457,7 @@ fn oversized() -> BackendError {
 struct State {
     document: Arc<Document>,
     receipts: Receipts,
-    watchers: std::collections::HashMap<super::document::Key, Vec<Weak<mpsc::SyncSender<()>>>>,
+    watchers: HashMap<Key, Vec<Weak<mpsc::SyncSender<()>>>>,
     closing: bool,
     closed: bool,
 }
@@ -563,12 +567,14 @@ async fn worker(
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::WorkspaceKey;
+    use tokio::runtime::{Builder, Handle};
+
     use super::*;
     use crate::store::{
         LayoutEpoch, LayoutRecord,
         tests::{WAIT, workspace},
     };
-    use octarium_api::WorkspaceKey;
 
     fn disclosure_patch(ws: &WorkspaceKey, epoch: LayoutEpoch, label: &str) -> Patch {
         Patch::Disclosure {
@@ -790,7 +796,7 @@ mod tests {
             ClientStore::prepare(dir.path()).err().unwrap().code,
             ErrorCode::Busy
         );
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("test-client-store")
             .build()
@@ -826,7 +832,7 @@ mod tests {
 
     #[test]
     fn start_on_uses_injected_runtime_and_closes_on_save_panic() {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("test-presentation-pool")
             .build()
@@ -834,7 +840,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let store = ClientStore::start_on(Document::default(), runtime.handle(), move |_| {
             tx.send((
-                tokio::runtime::Handle::try_current().is_ok(),
+                Handle::try_current().is_ok(),
                 std::thread::current().name().map(str::to_owned),
             ))
             .unwrap();

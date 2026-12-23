@@ -1,4 +1,5 @@
 use std::{
+    any::Any,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -6,29 +7,33 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
-use octarium_transport::TransportError;
-use octarium_ui_core::ipc::{
-    control_lane::ControlLane,
-    outbound::Outbound,
-    request::{RequestError, Requests},
+use octarium_transport::{Transport, TransportError};
+use octarium_ui_core::{
+    ipc::{
+        control_lane::ControlLane,
+        outbound::Outbound,
+        request::{RequestError, Requests},
+    },
+    runtime::{
+        scope::ScopeAttachment,
+        tasks::{FeatureTasks, TaskRunner},
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost},
+    },
 };
-use octarium_ui_core::runtime::{
-    scope::ScopeAttachment,
-    tasks::{FeatureTasks, TaskRunner},
-    worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost},
-};
-use tokio::sync::Notify;
+use tokio::{runtime::Builder, sync::Notify};
 
 use super::*;
-use crate::reader::{GitAction, GitIntent, GitScope};
-use crate::setup::SetupStep;
+use crate::{
+    reader::{GitAction, GitIntent, GitScope},
+    setup::SetupStep,
+};
 
 struct DummyTransport;
 
-impl octarium_transport::Transport for DummyTransport {
+impl Transport for DummyTransport {
     fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
         Ok(())
     }
@@ -56,7 +61,7 @@ fn test_requests() -> Arc<Requests> {
 }
 
 fn test_map_error(error: RequestError) -> BackendError {
-    BackendError::new(octarium_api::ErrorCode::Closed, error.to_string())
+    BackendError::new(ErrorCode::Closed, error.to_string())
 }
 
 struct Host {
@@ -96,10 +101,7 @@ impl WorkerHost for Host {
 
 #[test]
 fn install_wires_handle_and_feature_lifecycle() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     rt.block_on(async {
         let env = RuntimeEnv {
             request: Arc::new(AtomicU64::new(5)),
@@ -125,7 +127,7 @@ fn install_wires_handle_and_feature_lifecycle() {
             tasks: TaskRunner::default(),
         };
 
-        let owner: Arc<dyn std::any::Any + Send + Sync> = Arc::new(());
+        let owner: Arc<dyn Any + Send + Sync> = Arc::new(());
         let attachment = ScopeAttachment {
             request: 5,
             incarnation: 1,

@@ -9,6 +9,7 @@ use octarium_api::{
     BackendError, BackendHandle, ErrorCode, QueueRecoveryKey, ServiceId, SessionDraftPersistence,
     SessionKey, commands::QueuePayload, snapshots::SessionSnapshot,
 };
+use octarium_domain::session::DraftMode;
 
 use super::custody::SessionHandle;
 use crate::composer::edits::EditAck;
@@ -154,11 +155,7 @@ impl SessionHandle {
         self.with_composers(|owner| owner.send(backend, snapshot, intent))?
     }
 
-    pub fn select_queue_mode(
-        &mut self,
-        key: &SessionKey,
-        mode: octarium_domain::session::DraftMode,
-    ) -> Result<(), String> {
+    pub fn select_queue_mode(&mut self, key: &SessionKey, mode: DraftMode) -> Result<(), String> {
         self.with_composers(|owner| owner.select_queue_mode(key, mode))?
     }
 

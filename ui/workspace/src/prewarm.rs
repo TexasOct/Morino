@@ -1,5 +1,6 @@
 //! Owns background workspace opens and their handoff to foreground selection.
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
@@ -10,9 +11,11 @@ use octarium_ui_core::runtime::{
     worker::{WorkerEvent, WorkerHost},
 };
 
-use crate::registry::{ProjectRow, WorkspaceRow};
-use crate::selection::{Opening, SelectionRequest};
-use crate::workers::WorkspaceWorkers;
+use crate::{
+    registry::{ProjectRow, WorkspaceRow},
+    selection::{Opening, SelectionRequest},
+    workers::WorkspaceWorkers,
+};
 
 const CONCURRENT: usize = 2;
 const RETAINED: usize = 2;
@@ -91,7 +94,7 @@ pub fn candidates<'a, C>(
             (daemon.backend == row.key.backend).then_some((row, control, daemon))
         })
         .collect();
-    candidates.sort_by_key(|(row, _, _)| std::cmp::Reverse(running(&row.key)));
+    candidates.sort_by_key(|(row, _, _)| Reverse(running(&row.key)));
     candidates
 }
 
@@ -290,11 +293,14 @@ impl<O> Prewarm<O> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+
     use super::*;
 
     #[test]
     fn candidates_preserve_first_row_eligibility_and_order_equal_activity() {
-        use octarium_domain::workspace::{ProjectId, WorkspaceId};
         let row = |backend: &str, workspace: &str, root: &str| WorkspaceRow {
             key: WorkspaceKey {
                 backend: BackendId::parse(backend).unwrap(),
@@ -302,7 +308,7 @@ mod tests {
             },
             title: workspace.into(),
             project: root.into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new(root)).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new(root)).unwrap(),
             checkout: None,
             naming: None,
         };
@@ -355,7 +361,7 @@ mod tests {
         let backend = octarium_api::BackendId::parse("prewarm-test").unwrap();
         let key = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("target").unwrap(),
+            workspace: WorkspaceId::parse("target").unwrap(),
         };
         (key, ServiceId { backend, epoch })
     }
@@ -440,7 +446,7 @@ mod tests {
     fn reconnect_reclaims_cancelled_slots_and_preserves_queued_completions() {
         let (key, daemon) = source(1);
         let other = WorkspaceKey {
-            workspace: octarium_domain::workspace::WorkspaceId::parse("other").unwrap(),
+            workspace: WorkspaceId::parse("other").unwrap(),
             ..key.clone()
         };
         let mut prewarm = Prewarm::<()>::default();
@@ -463,8 +469,10 @@ mod tests {
     fn prewarm_resources_settles_and_cancels_at_deadline() {
         use std::sync::Arc;
 
-        use octarium_ui_core::runtime::tasks::{FeatureTasks, TaskRunner};
-        use octarium_ui_core::runtime::worker::WorkerPlugin;
+        use octarium_ui_core::runtime::{
+            tasks::{FeatureTasks, TaskRunner},
+            worker::WorkerPlugin,
+        };
         use tokio::sync::Notify;
 
         #[derive(Default)]
@@ -551,7 +559,7 @@ mod tests {
         let backend = octarium_api::BackendId::parse("prewarm-evict").unwrap();
         let ws = |name: &str| WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse(name).unwrap(),
+            workspace: WorkspaceId::parse(name).unwrap(),
         };
         let service = ServiceId {
             backend: backend.clone(),

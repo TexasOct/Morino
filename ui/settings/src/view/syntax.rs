@@ -7,10 +7,14 @@ use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::syntax::SyntaxThemePreferences;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, space,
-    typography::{SETTINGS_NOTE, SETTINGS_TITLE},
-    weight::EMPHASIS,
+use octarium_ui_kit::{
+    self as ui_kit,
+    design::FeedbackLevel,
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{SETTINGS_NOTE, SETTINGS_TITLE},
+        weight::EMPHASIS,
+    },
 };
 
 use super::{copy::Copy, panel::SettingsPanel};
@@ -404,8 +408,7 @@ impl SyntaxResourceState {
         }
     }
 
-    pub(super) fn local_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
-        use octarium_ui_kit::design::FeedbackLevel;
+    pub(super) fn local_level(&self) -> FeedbackLevel {
         match &self.local {
             LocalOperation::NotStarted { .. } | LocalOperation::Rejected { .. } => {
                 FeedbackLevel::Error
@@ -422,8 +425,7 @@ impl SyntaxResourceState {
             _ => FeedbackLevel::Info,
         }
     }
-    pub(super) fn external_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
-        use octarium_ui_kit::design::FeedbackLevel;
+    pub(super) fn external_level(&self) -> FeedbackLevel {
         match self.external.as_ref().map(|operation| &operation.state) {
             Some(SyntaxOperationState::Rejected { .. }) => FeedbackLevel::Error,
             Some(SyntaxOperationState::Unconfirmed) => FeedbackLevel::Warning,
@@ -621,16 +623,16 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                                             .truncate(),
                                     ),
                             )
-                            .child(octarium_ui_kit::control::segmented_toggle(
+                            .child(ui_kit::control::segmented_toggle(
                                 vec![
-                                    octarium_ui_kit::control::SegmentedOption {
+                                    ui_kit::control::SegmentedOption {
                                         icon: "sun",
                                         label: Rc::new(move || {
                                             copy.text(MessageId::SettingsSyntaxPreviewLight)
                                         }),
                                         test_id: "syntax-preview-toggle-light",
                                     },
-                                    octarium_ui_kit::control::SegmentedOption {
+                                    ui_kit::control::SegmentedOption {
                                         icon: "moon",
                                         label: Rc::new(move || {
                                             copy.text(MessageId::SettingsSyntaxPreviewDark)
@@ -719,7 +721,7 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
             }
         })
         .trigger(
-            octarium_ui_kit::input::select_trigger(
+            ui_kit::input::select_trigger(
                 "code",
                 move || {
                     let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {

@@ -7,6 +7,7 @@ use nsh_core::{element::input, prelude::*};
 use octarium_api::snapshots::{SettingChoice, SettingControl};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     brand::AgentMark,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, motion,
@@ -262,7 +263,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         );
         if let Some(mark) = mark {
             button = button.child(
-                octarium_ui_kit::brand::composer_mark(mark)
+                ui_kit::brand::composer_mark(mark)
                     .flex_none()
                     .text_color(style::color(ColorRole::Body))
                     .accessibility_elements_hidden(true),
@@ -331,7 +332,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
             s.flex_col()
                 .w_full()
                 .h(move || {
-                    let vh = octarium_ui_kit::viewport::size().height.0;
+                    let vh = ui_kit::viewport::size().height.0;
                     let avail = (vh - keyboard_height().0).max(260.0);
                     px((avail * dimension::MOBILE_SHEET_HEIGHT_RATIO)
                         .clamp(260.0, dimension::MOBILE_SHEET_MAX_HEIGHT))
@@ -488,7 +489,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         px(safe_area().bottom.0.max(space::LG))
                     }
                 })
-                .child(when(|| true, octarium_ui_kit::occlusion::modal))
+                .child(when(|| true, ui_kit::occlusion::modal))
                 .child(header)
                 .child(style::divider())
                 .child(body)
@@ -589,7 +590,7 @@ fn agent_card(
         .gap(px(6.0));
     if let Some(mark) = mark {
         right = right.child(
-            octarium_ui_kit::brand::composer_mark(mark)
+            ui_kit::brand::composer_mark(mark)
                 .flex_none()
                 .text_color(style::color(ColorRole::Body))
                 .accessibility_elements_hidden(true),
@@ -679,7 +680,7 @@ fn model_card(
         .gap(px(6.0));
     if let Some(mark) = mark {
         right = right.child(
-            octarium_ui_kit::brand::composer_mark(mark)
+            ui_kit::brand::composer_mark(mark)
                 .flex_none()
                 .text_color(style::color(ColorRole::Body))
                 .accessibility_elements_hidden(true),
@@ -1263,7 +1264,7 @@ fn choice_list_body(
                         .px(px(space::MD + 2.0))
                         .modern_type(typography::UI)
                         .text_color(style::color(ColorRole::Text))
-                        .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
+                        .placeholder_color(ui_kit::input::placeholder_quiet)
                         .placeholder(move || tr(copy, MessageId::SessionModelSearch, &[]))
                         .bg(style::surface_fill(SurfaceRole::DialogField))
                         .rounded(px(shape::MOBILE_INPUT))
@@ -1442,7 +1443,7 @@ fn choice_list_body(
                     );
                     if let Some(mark) = mark {
                         row = row.child(
-                            octarium_ui_kit::brand::mark_icon(mark)
+                            ui_kit::brand::mark_icon(mark)
                                 .w(px(dimension::MOBILE_BRAND_MARK))
                                 .h(px(dimension::MOBILE_BRAND_MARK))
                                 .flex_none()

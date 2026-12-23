@@ -1,10 +1,22 @@
 //! Detached client state. Backend definitions are read through an injected
 //! daemon port, projected solely for validation, and never persisted here.
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    fmt::{Debug, Formatter},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_api::{BackendId, commands::CapturedRegistryAuthority, snapshots::RegistrySnapshot};
+use octarium_domain::{
+    settings::file_tree::FileTreePreferences,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
-use super::{ClientPreferenceError, ClientPreferenceStore, ClientStateV4, RegistryProjection};
+use super::{
+    ClientPreferenceError, ClientPreferenceStore, ClientStateV4, RegistryProjection,
+    SplitStorePaths,
+};
+use crate::SPLIT_STORE_WRITE_LOCK;
 
 const CLIENT_GENERATION: &str = "remote-client-v1";
 
@@ -20,23 +32,14 @@ pub(super) struct RemoteClientStore {
     backend: BackendId,
     pub(super) full_registry: bool,
     registry: Arc<dyn Fn() -> Result<RegistrySnapshot, String> + Send + Sync>,
-    pub(super) removal_authority: Option<
-        Arc<
-            dyn Fn() -> Result<octarium_api::commands::CapturedRegistryAuthority, String>
-                + Send
-                + Sync,
-        >,
-    >,
+    pub(super) removal_authority:
+        Option<Arc<dyn Fn() -> Result<CapturedRegistryAuthority, String> + Send + Sync>>,
     pub(super) file_identity: Option<Arc<RemoteFileIdentity>>,
 }
-type RemoteFileIdentity = dyn Fn(
-        &octarium_domain::workspace::WorkspaceId,
-        &octarium_domain::workspace::WorkspaceFileId,
-    ) -> Result<octarium_domain::workspace::WorkspaceFileId, String>
-    + Send
-    + Sync;
-impl std::fmt::Debug for RemoteClientStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+type RemoteFileIdentity =
+    dyn Fn(&WorkspaceId, &WorkspaceFileId) -> Result<WorkspaceFileId, String> + Send + Sync;
+impl Debug for RemoteClientStore {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteClientStore")
             .field("path", &self.path)
             .field("backend", &self.backend)
@@ -81,7 +84,7 @@ impl ClientPreferenceStore {
     /// Only client-global fields may be applied from this projection. Backend
     /// references remain untrusted until the online store validates them.
     pub fn read_local_document(
-        path: &std::path::Path,
+        path: &Path,
     ) -> Result<Option<ClientStateV4>, ClientPreferenceError> {
         let state = match super::read_document::<ClientStateV4>(path) {
             Ok(state) => state,
@@ -138,7 +141,7 @@ impl ClientPreferenceStore {
             file_identity: None,
         };
         let projection = source.registry_projection(CLIENT_GENERATION)?;
-        let _write = crate::SPLIT_STORE_WRITE_LOCK
+        let _write = SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
         let mut state = if path
@@ -163,9 +166,7 @@ impl ClientPreferenceStore {
             super::write_client_state_atomic(&path, &state)?;
         }
         Ok(Self {
-            paths: super::SplitStorePaths::new(
-                path.parent().unwrap_or_else(|| std::path::Path::new(".")),
-            ),
+            paths: SplitStorePaths::new(path.parent().unwrap_or_else(|| Path::new("."))),
             generation: CLIENT_GENERATION.into(),
             remote: Some(source),
             local: None,
@@ -179,7 +180,7 @@ impl ClientPreferenceStore {
     pub fn device_local(path: impl Into<PathBuf>) -> Result<Self, ClientPreferenceError> {
         let path = path.into();
         let backend = BackendId::parse("local").expect("local backend");
-        let _write = crate::SPLIT_STORE_WRITE_LOCK
+        let _write = SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
         if path
@@ -195,9 +196,7 @@ impl ClientPreferenceStore {
             state.validate_local()?;
         }
         Ok(Self {
-            paths: super::SplitStorePaths::new(
-                path.parent().unwrap_or_else(|| std::path::Path::new(".")),
-            ),
+            paths: SplitStorePaths::new(path.parent().unwrap_or_else(|| Path::new("."))),
             generation: CLIENT_GENERATION.into(),
             remote: None,
             local: Some(LocalClientStore { path, backend }),
@@ -230,10 +229,7 @@ impl ClientPreferenceStore {
     /// The callback must address the same daemon as the registry callback.
     pub fn with_removal_authority(
         mut self,
-        authority: impl Fn() -> Result<octarium_api::commands::CapturedRegistryAuthority, String>
-        + Send
-        + Sync
-        + 'static,
+        authority: impl Fn() -> Result<CapturedRegistryAuthority, String> + Send + Sync + 'static,
     ) -> Self {
         if let Some(remote) = &mut self.remote {
             remote.removal_authority = Some(Arc::new(authority));
@@ -245,10 +241,7 @@ impl ClientPreferenceStore {
     /// runs on the persistence worker and must not inspect the client filesystem.
     pub fn with_file_identity(
         mut self,
-        resolve: impl Fn(
-            &octarium_domain::workspace::WorkspaceId,
-            &octarium_domain::workspace::WorkspaceFileId,
-        ) -> Result<octarium_domain::workspace::WorkspaceFileId, String>
+        resolve: impl Fn(&WorkspaceId, &WorkspaceFileId) -> Result<WorkspaceFileId, String>
         + Send
         + Sync
         + 'static,
@@ -261,10 +254,10 @@ impl ClientPreferenceStore {
     /// Persist only the device-local file-tree preferences when no daemon
     /// preference store is attached (e.g. mobile connecting to paired hosts).
     pub fn save_local_file_tree(
-        path: &std::path::Path,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+        path: &Path,
+        preferences: FileTreePreferences,
     ) -> Result<(), ClientPreferenceError> {
-        let _write = crate::SPLIT_STORE_WRITE_LOCK
+        let _write = SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
         let mut state = match super::read_document::<ClientStateV4>(path) {
@@ -294,34 +287,44 @@ impl ClientPreferenceStore {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        collections::HashMap,
+        path::Path,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
-    use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+    use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
     use octarium_domain::{
         SessionId,
         settings::appearance::{AppearancePreference, ThemePreset},
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+        workspace::{
+            ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
+        },
     };
 
     use super::{
         super::{ClientPreferences, ClientStateUpdate},
         *,
     };
+    use crate::{coordinator::ClientPreferenceCoordinator, dock::WorkspaceSnapshot};
 
     mod file_tree {
         use std::time::Duration;
 
-        use octarium_domain::settings::file_tree::{
-            FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
+        use octarium_domain::settings::{
+            file_tree::{FileTreePreferences, FileTreeSortDirection, FileTreeSortField},
+            material::{MaterialIntensity, MaterialPreferences},
         };
+        use serde_json::Value;
 
         use super::*;
-        use crate::coordinator::ClientPreferenceCoordinator;
+        use crate::{coordinator::ClientPreferenceCoordinator, dock::WorkspaceSnapshot};
 
         fn preferences() -> FileTreePreferences {
             FileTreePreferences {
-                field: Field::Modified,
-                direction: Direction::Descending,
+                field: FileTreeSortField::Modified,
+                direction: FileTreeSortDirection::Descending,
                 show_hidden: false,
             }
         }
@@ -335,7 +338,13 @@ mod tests {
                     .unwrap();
             let original = store.load_document().unwrap();
             let mut missing = serde_json::to_value(&original).unwrap();
-            assert!(missing.as_object_mut().unwrap().remove("fileTree").is_some());
+            assert!(
+                missing
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fileTree")
+                    .is_some()
+            );
             let missing_bytes = serde_json::to_vec(&missing).unwrap();
             std::fs::write(&path, &missing_bytes).unwrap();
             assert!(store.load_file_tree().is_err());
@@ -351,7 +360,7 @@ mod tests {
             expected.file_tree = preferences();
             assert_eq!(store.load_document().unwrap(), expected);
             for invalid in [
-                serde_json::Value::Null,
+                Value::Null,
                 serde_json::json!({"field":"mime","direction":"ascending","showHidden":true}),
                 serde_json::json!({"field":"name","direction":"ascending","showHidden":true,"unknown":1}),
             ] {
@@ -388,10 +397,9 @@ mod tests {
                     store.clone(),
                     Duration::from_secs(30),
                 );
-                let materials = octarium_domain::settings::material::MaterialPreferences {
+                let materials = MaterialPreferences {
                     enabled: false,
-                    intensity: octarium_domain::settings::material::MaterialIntensity::new(88)
-                        .unwrap(),
+                    intensity: MaterialIntensity::new(88).unwrap(),
                 };
                 if !file_tree_last {
                     writer.schedule_file_tree(preferences()).unwrap();
@@ -403,10 +411,8 @@ mod tests {
                     Some("zh-CN".into()),
                 );
                 writer.schedule(appearance.clone()).unwrap();
-                let snapshot = crate::dock::WorkspaceSnapshot::for_workspace(
-                    row.id.clone(),
-                    row.project_id.as_path(),
-                );
+                let snapshot =
+                    WorkspaceSnapshot::for_workspace(row.id.clone(), row.project_id.as_path());
                 writer
                     .schedule_workspace_snapshot(snapshot.clone(), row.session_ids.clone())
                     .unwrap();
@@ -462,7 +468,7 @@ mod tests {
     fn backend() -> BackendId {
         BackendId::parse("detached-test").unwrap()
     }
-    fn registry(root: &std::path::Path) -> RegistrySnapshot {
+    fn registry(root: &Path) -> RegistrySnapshot {
         let project = ProjectMetadata {
             id: ProjectId::from_persisted_path(root).unwrap(),
             display_name: "Daemon project".into(),
@@ -479,10 +485,7 @@ mod tests {
             version: None,
             archived_projects: Default::default(),
             host_name: None,
-            workspace_naming: std::collections::HashMap::from([(
-                workspace.id.clone(),
-                octarium_domain::workspace::WorkspaceNaming::user(),
-            )]),
+            workspace_naming: HashMap::from([(workspace.id.clone(), WorkspaceNaming::user())]),
             workspaces: vec![workspace],
             projects: vec![project],
         }
@@ -526,7 +529,7 @@ mod tests {
         let path = dir.path().join("state.json");
         let mut document = ClientStateV4::new(CLIENT_GENERATION.into(), backend());
         document.appearance = AppearancePreference::Dark;
-        document.active_workspace = Some(octarium_api::WorkspaceKey {
+        document.active_workspace = Some(WorkspaceKey {
             backend: backend(),
             workspace: WorkspaceId::new(),
         });
@@ -564,11 +567,11 @@ mod tests {
             let current = current.clone();
             move || Ok(current.lock().unwrap().clone())
         };
-        let removed_key = octarium_api::WorkspaceKey {
+        let removed_key = WorkspaceKey {
             backend: backend(),
             workspace: removed.workspaces[0].id.clone(),
         };
-        let surviving_key = octarium_api::WorkspaceKey {
+        let surviving_key = WorkspaceKey {
             backend: backend(),
             workspace: surviving.workspaces[0].id.clone(),
         };
@@ -601,11 +604,11 @@ mod tests {
         ));
         assert_eq!(std::fs::read(&path).unwrap(), stale);
 
-        let mut writer = crate::coordinator::ClientPreferenceCoordinator::new(store);
+        let mut writer = ClientPreferenceCoordinator::new(store);
         writer
             .schedule_active_workspace(surviving_key.clone())
             .unwrap();
-        writer.flush(std::time::Duration::from_secs(2)).unwrap();
+        writer.flush(Duration::from_secs(2)).unwrap();
         let saved = ClientPreferenceStore::read_local_document(&path)
             .unwrap()
             .unwrap();
@@ -649,8 +652,7 @@ mod tests {
             Some("en-US".into()),
         );
         store.apply(&preference).unwrap();
-        let snapshot =
-            crate::dock::WorkspaceSnapshot::for_workspace(row.id.clone(), row.project_id.as_path());
+        let snapshot = WorkspaceSnapshot::for_workspace(row.id.clone(), row.project_id.as_path());
         let mut update = ClientStateUpdate::default();
         update.snapshots.insert(
             row.id.clone(),
@@ -687,7 +689,7 @@ mod tests {
         update.snapshots.insert(
             row.id.clone(),
             (
-                crate::dock::WorkspaceSnapshot::for_workspace(row.id, row.project_id.as_path()),
+                WorkspaceSnapshot::for_workspace(row.id, row.project_id.as_path()),
                 vec![SessionId::new("unadmitted")],
                 None,
             ),
@@ -782,9 +784,7 @@ mod tests {
     #[test]
     fn device_local_persists_all_global_preferences_across_cold_reopen() {
         use octarium_domain::settings::{
-            file_tree::{
-                FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
-            },
+            file_tree::{FileTreePreferences, FileTreeSortDirection, FileTreeSortField},
             fonts::FontPreferences,
             material::{MaterialIntensity, MaterialPreferences},
             syntax::SyntaxThemePatch,
@@ -809,8 +809,8 @@ mod tests {
             intensity: MaterialIntensity::new(64).unwrap(),
         };
         let file_tree = FileTreePreferences {
-            field: Field::Modified,
-            direction: Direction::Descending,
+            field: FileTreeSortField::Modified,
+            direction: FileTreeSortDirection::Descending,
             show_hidden: false,
         };
         store.apply(&prefs).unwrap();

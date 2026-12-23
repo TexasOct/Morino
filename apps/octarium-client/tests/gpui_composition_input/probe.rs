@@ -7,17 +7,20 @@ use nsh_platform_gpui::{
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use octarium_client::nsh::native::NativeView as AppKitComponent;
+use octarium_client::nsh::native::NativeView;
+use serde_json::Value;
+
+use super::native::Host;
 
 struct Input(Retained<NSView>);
-impl AppKitComponent for Input {
+impl NativeView for Input {
     fn view(&self) -> Retained<NSView> {
         self.0.clone()
     }
-    fn set_prop(&mut self, _: &str, _: Option<&serde_json::Value>) {}
+    fn set_prop(&mut self, _: &str, _: Option<&Value>) {}
 }
 struct Probe {
-    host: super::native::Host,
+    host: Host,
     clicks: Rc<Cell<usize>>,
     clipped: bool,
     size: [f32; 2],
@@ -111,7 +114,7 @@ pub fn run() {
         let input = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.,0.),NSSize::new(300.,200.)));
         let retained = input.clone();
         let opened = cx.open_window(gpui::WindowOptions { show: false, focus: false, window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(400.),gpui::px(240.))))), ..Default::default() }, |_, cx| cx.new(|_| {
-            Probe { host: super::native::Host::new(Box::new(Input(input))), clicks, clipped: true, size: [300.,200.] }
+            Probe { host: Host::new(Box::new(Input(input))), clicks, clipped: true, size: [300.,200.] }
         }));
         let handle = cx.foreground_executor().block_on(opened).expect("private hidden GPUI window");
         let any: gpui::AnyWindowHandle = handle.into();

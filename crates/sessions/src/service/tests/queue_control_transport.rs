@@ -1,5 +1,8 @@
 //! Queue-control transport receipts, deadlines and generation rechecks.
 
+use octarium_agent_protocol::AgentLaunchRequest;
+use octarium_api::ErrorCode;
+
 use super::*;
 
 #[test]
@@ -41,7 +44,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
         h.service
             .send_command(
                 &id,
-                crate::pi::agent::commands::intent_from_command(
+                octarium_pi::agent::commands::intent_from_command(
                     serde_json::json!({"type":"prompt","message":"new"})
                 )
                 .unwrap()
@@ -54,7 +57,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
             .send_queue_phase(&lease, true, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        ErrorCode::Rejected
     );
     assert!(
         !h.service
@@ -83,7 +86,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
             .send_queue_phase(&lease, true, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        ErrorCode::Rejected
     );
     assert_eq!(h.service.correlate(&id, &abort).unwrap().kind, "abort");
     h.service.finish_queue_control(&lease, deadline);
@@ -101,7 +104,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
 
 #[test]
 fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_receipt() {
-    use super::super::RuntimeAdapter;
+    use super::super::AgentRuntimeHost;
     let mut h = Harness::new();
     let id = SessionId::new("queue-replacement");
     h.open(&id.0);
@@ -110,7 +113,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let _owner = admitted_queue_owner(&mut h, &lease, deadline);
     let runtime = h.service.test_runtime();
-    runtime.lock().unwrap().send_error = Some(RuntimeCommandError::Backpressure {
+    runtime.lock().unwrap().send_error = Some(AgentCommandError::Backpressure {
         session_id: id.clone(),
         capacity: 1,
     });
@@ -119,19 +122,19 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Backpressure
+        ErrorCode::Backpressure
     );
     assert!(!h.service.queue_control_pending(&id));
     assert!(h.service.sessions[&id].host.pending.is_empty());
     runtime.lock().unwrap().send_error = None;
     let stopped = runtime.lock().unwrap().stop(&id, Duration::ZERO);
     assert!(
-        matches!(stopped, RuntimeStopOutcome::Stopped { generation: actual, .. } if actual == generation)
+        matches!(stopped, AgentStopOutcome::Stopped { generation: actual, .. } if actual == generation)
     );
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(octarium_agent_protocol::AgentLaunchRequest {
+        .start(AgentLaunchRequest {
             fresh_membership_epoch: None,
             session: id.clone(),
             workspace: h._root.path().to_path_buf(),
@@ -147,7 +150,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::StaleGeneration
+        ErrorCode::StaleGeneration
     );
     assert!(!h.service.queue_control_pending(&id));
     assert!(h.service.sessions[&id].host.pending.is_empty());

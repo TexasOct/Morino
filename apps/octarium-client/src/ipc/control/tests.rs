@@ -1,9 +1,15 @@
 //! Typed control adapters exercised over the authenticated production connector.
 
+use std::path::Path;
+
+use octarium_api::{BackendId, ServiceId};
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use octarium_wire::ids::WirePath;
+
 use crate::ipc::fixtures::ScriptedControl;
 
-fn backend() -> octarium_api::BackendId {
-    octarium_api::BackendId::parse("settings-import").unwrap()
+fn backend() -> BackendId {
+    BackendId::parse("settings-import").unwrap()
 }
 
 #[test]
@@ -24,14 +30,14 @@ fn typed_control_decodes_registry_identity_and_registration() {
     assert_eq!(project.display_name, "Registered");
     assert_eq!(project.description.as_deref(), Some("Description"));
     assert_eq!(project.id.as_path(), root.path());
-    let definition = octarium_domain::workspace::WorkspaceDefinition {
-        id: octarium_domain::workspace::WorkspaceId::new(),
+    let definition = WorkspaceDefinition {
+        id: WorkspaceId::new(),
         project_id: project.id,
         checkout: None,
         name: "First workspace".into(),
         session_ids: vec![],
     };
-    let stale = octarium_api::ServiceId {
+    let stale = ServiceId {
         epoch: service.epoch + 1,
         ..service
     };
@@ -73,7 +79,7 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
     let root = tempfile::tempdir().unwrap();
     for invalid in [false, true] {
         let project = if invalid {
-            std::path::Path::new("relative-project")
+            Path::new("relative-project")
         } else {
             root.path()
         };
@@ -82,7 +88,7 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
             selected_agent: "pi".into(),
             settings: WireSettingsSnapshot {
                 agent: Some("pi".into()),
-                project: Some(octarium_wire::ids::WirePath::from_path(project).unwrap()),
+                project: Some(WirePath::from_path(project).unwrap()),
                 ..WireSettingsSnapshot::default()
             },
         };

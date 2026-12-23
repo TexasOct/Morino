@@ -1,6 +1,7 @@
 use octarium_domain::settings::appearance::ThemePreset;
 
 use super::*;
+use crate::design::surfaces::SurfaceMode;
 
 fn adaptive(role: ColorRole, preset: ThemePreset) -> AdaptiveColor {
     crate::style::preset::adaptive(role, Some(preset), 1.0)
@@ -195,12 +196,8 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
             ("Surface canvas", SurfaceRole::Canvas),
             ("Surface card", SurfaceRole::Card),
         ] {
-            let p = crate::design::surfaces::palette_for(
-                Some(preset),
-                crate::design::surfaces::SurfaceMode::Solid,
-                role,
-                0.72,
-            );
+            let p =
+                crate::design::surfaces::palette_for(Some(preset), SurfaceMode::Solid, role, 0.72);
             let paint = p.fill[usize::from(dark)];
             let expected: nsh_core::Color = nsh_core::color::rgb(paint.rgb)
                 .to_hsla()

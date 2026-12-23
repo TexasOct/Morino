@@ -8,6 +8,10 @@ use nsh_core::{
     storage::{StorageBackend, StorageChange},
 };
 use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::I18n;
+use octarium_ui_browser::surface::BROWSER_KIND;
+use octarium_ui_settings::view::panel::SettingsPanel;
+use octarium_ui_workspace::snapshot::Snapshot;
 
 use super::*;
 use crate::nsh::{
@@ -46,13 +50,11 @@ impl StorageBackend for MemoryStorage {
 fn ShellPreferenceHarness() -> impl IntoElement {
     nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
     let copy: Locale = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let settings = SettingsPanel::new(Err("offline".into()));
     let state = ShellState::new(
         copy,
         WindowNotifications::new(),
@@ -60,7 +62,7 @@ fn ShellPreferenceHarness() -> impl IntoElement {
         |_, _| {
             (
                 ClientLink {
-                    model: signal(octarium_ui_workspace::snapshot::Snapshot::connecting(1)),
+                    model: signal(Snapshot::connecting(1)),
                     connection: None,
                 },
                 None,
@@ -131,18 +133,16 @@ fn opening_tiling_panel_dismisses_overlay_drawer_but_keeps_docked_and_segment_sw
     fn DrawerDismissHarness() -> impl IntoElement {
         nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
         let copy: Locale = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         )
         .read_only();
-        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let settings = SettingsPanel::new(Err("offline".into()));
         let host = AppHost::new(settings);
         let state = ShellState::new(copy, WindowNotifications::new(), host, |_, _| {
             (
                 ClientLink {
-                    model: signal(octarium_ui_workspace::snapshot::Snapshot::connecting(1)),
+                    model: signal(Snapshot::connecting(1)),
                     connection: None,
                 },
                 None,
@@ -187,10 +187,7 @@ fn opening_tiling_panel_dismisses_overlay_drawer_but_keeps_docked_and_segment_sw
                         .on_press(move || {
                             open_tile.read(|s| s.command_sink())(HostCommand::OpenPanel {
                                 slot: SurfaceSlot::Tiling,
-                                resource: ResourceKey::new(
-                                    octarium_ui_browser::surface::BROWSER_KIND,
-                                    "b1",
-                                ),
+                                resource: ResourceKey::new(BROWSER_KIND, "b1"),
                                 placement: PlacementHint::NewStage,
                             });
                         }),

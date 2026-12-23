@@ -16,20 +16,36 @@
 //!   document is validated against it before any write, so a stale generation or an invalid
 //!   document cannot be partially adopted.
 
-use std::{collections::HashMap, fs, io::Read, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::{Display, Formatter},
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+use octarium_api::{BackendId, DraftScope, WorkspaceKey, commands::CapturedRegistryAuthority};
 use octarium_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},
+        file_tree::FileTreePreferences,
+        fonts::FontPreferences,
+        material::MaterialPreferences,
+        shortcuts::{ShortcutPatch, ShortcutPreferences},
         syntax::{FileLanguageOverrides, SyntaxThemePatch, SyntaxThemePreferences},
     },
     workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
 
 use crate::{
+    SPLIT_STORE_WRITE_LOCK,
     base::atomic::write_atomic,
+    coordinator::WriteFence,
     dock::WorkspaceSnapshot,
+    drafts::GenerationDraftStore,
     paths::{MAX_METADATA_BYTES, SplitStorePaths},
     state::{ClientStateError, ClientStateV4, RegistryProjection},
 };
@@ -85,41 +101,41 @@ impl ClientPreferences {
 /// dock change within the same debounce interval.
 #[derive(Clone, Debug)]
 pub struct ClientNavigation {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub project_order: Vec<ProjectId>,
     pub workspace_order: Vec<WorkspaceId>,
-    pub active_workspace: Option<octarium_api::WorkspaceKey>,
+    pub active_workspace: Option<WorkspaceKey>,
 }
 
 /// Explicit client-reference retirement, applied while backend definitions exist.
 /// This patch never removes definitions or unrelated client preferences.
 #[derive(Clone, Debug)]
 pub struct ClientWorkspaceRemoval {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub workspaces: Vec<WorkspaceId>,
     pub projects: Vec<ProjectId>,
 }
 
 #[derive(Default)]
 pub struct ClientStateUpdate {
-    pub snapshot_fence: Option<Arc<dyn crate::coordinator::WriteFence>>,
+    pub snapshot_fence: Option<Arc<dyn WriteFence>>,
     pub preferences: Option<ClientPreferences>,
     pub navigation: Option<ClientNavigation>,
-    pub active_workspace: Option<octarium_api::WorkspaceKey>,
+    pub active_workspace: Option<WorkspaceKey>,
     pub snapshots: HashMap<
         WorkspaceId,
         (
             WorkspaceSnapshot,
             Vec<SessionId>,
-            Option<octarium_api::commands::CapturedRegistryAuthority>,
+            Option<CapturedRegistryAuthority>,
         ),
     >,
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
-    pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
-    pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
-    pub materials: Option<octarium_domain::settings::material::MaterialPreferences>,
-    pub file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
+    pub fonts: Option<FontPreferences>,
+    pub shortcuts: ShortcutPatch,
+    pub materials: Option<MaterialPreferences>,
+    pub file_tree: Option<FileTreePreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
@@ -174,8 +190,8 @@ pub enum ClientPreferenceError {
     Encoding(String),
 }
 
-impl std::fmt::Display for ClientPreferenceError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ClientPreferenceError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotActivated => formatter.write_str("no activated client-state document"),
             Self::Client(error) => write!(formatter, "client-state validation failed: {error}"),
@@ -187,7 +203,7 @@ impl std::fmt::Display for ClientPreferenceError {
     }
 }
 
-impl std::error::Error for ClientPreferenceError {}
+impl Error for ClientPreferenceError {}
 
 impl From<ClientStateError> for ClientPreferenceError {
     fn from(error: ClientStateError) -> Self {
@@ -221,7 +237,7 @@ impl ClientPreferenceStore {
     }
 
     /// Backend namespace validated by this writer's bootstrap.
-    pub fn backend_id(&self) -> Result<octarium_api::BackendId, ClientPreferenceError> {
+    pub fn backend_id(&self) -> Result<BackendId, ClientPreferenceError> {
         if let Some(local) = &self.local {
             return Ok(local.backend.clone());
         }
@@ -232,7 +248,7 @@ impl ClientPreferenceStore {
         &self.generation
     }
 
-    pub fn client_state_path(&self) -> std::path::PathBuf {
+    pub fn client_state_path(&self) -> PathBuf {
         if let Some(remote) = &self.remote {
             remote.path.clone()
         } else {
@@ -247,11 +263,8 @@ impl ClientPreferenceStore {
     /// File drafts in this client's existing generation and namespace. The
     /// caller supplies its captured backend/workspace scope; no source-file IO
     /// or store activation occurs while constructing this adapter.
-    pub fn file_drafts(
-        &self,
-        scope: octarium_api::DraftScope,
-    ) -> crate::drafts::GenerationDraftStore {
-        crate::drafts::GenerationDraftStore::new(self.paths.clone(), self.generation.clone(), scope)
+    pub fn file_drafts(&self, scope: DraftScope) -> GenerationDraftStore {
+        GenerationDraftStore::new(self.paths.clone(), self.generation.clone(), scope)
     }
 
     /// Load and validate the activated client preferences.
@@ -274,16 +287,13 @@ impl ClientPreferenceStore {
         Ok(self.read_validated_client()?.syntax_themes)
     }
 
-    pub fn load_shortcuts(
-        &self,
-    ) -> Result<octarium_domain::settings::shortcuts::ShortcutPreferences, ClientPreferenceError>
-    {
+    pub fn load_shortcuts(&self) -> Result<ShortcutPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.shortcuts)
     }
 
     pub fn apply_shortcut_patch(
         &self,
-        shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
+        shortcuts: ShortcutPatch,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             shortcuts,
@@ -291,22 +301,17 @@ impl ClientPreferenceStore {
         })
     }
 
-    pub fn load_fonts(
-        &self,
-    ) -> Result<octarium_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
+    pub fn load_fonts(&self) -> Result<FontPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.fonts)
     }
 
-    pub fn load_file_tree(
-        &self,
-    ) -> Result<octarium_domain::settings::file_tree::FileTreePreferences, ClientPreferenceError>
-    {
+    pub fn load_file_tree(&self) -> Result<FileTreePreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.file_tree)
     }
 
     pub fn apply_file_tree(
         &self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+        preferences: FileTreePreferences,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             file_tree: Some(preferences),
@@ -314,26 +319,20 @@ impl ClientPreferenceStore {
         })
     }
 
-    pub fn apply_fonts(
-        &self,
-        fonts: octarium_domain::settings::fonts::FontPreferences,
-    ) -> Result<(), ClientPreferenceError> {
+    pub fn apply_fonts(&self, fonts: FontPreferences) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             fonts: Some(fonts),
             ..Default::default()
         })
     }
 
-    pub fn load_materials(
-        &self,
-    ) -> Result<octarium_domain::settings::material::MaterialPreferences, ClientPreferenceError>
-    {
+    pub fn load_materials(&self) -> Result<MaterialPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.materials)
     }
 
     pub fn apply_materials(
         &self,
-        materials: octarium_domain::settings::material::MaterialPreferences,
+        materials: MaterialPreferences,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             materials: Some(materials),
@@ -456,7 +455,7 @@ impl ClientPreferenceStore {
                     "backend-scoped preference updates require a daemon registry".into(),
                 ));
             }
-            let _write_guard = crate::SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
                 ClientPreferenceError::Io("split-state write lock is poisoned".into())
             })?;
             let mut client = self.read_device_local(local)?;
@@ -490,7 +489,7 @@ impl ClientPreferenceStore {
             .as_ref()
             .map(|remote| remote.registry_projection(&self.generation))
             .transpose()?;
-        let _write_guard = crate::SPLIT_STORE_WRITE_LOCK
+        let _write_guard = SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
         let (mut client, backend) = match remote_backend {
@@ -768,7 +767,7 @@ fn read_document_bytes_bounded(
 ) -> Result<Vec<u8>, ClientPreferenceError> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Err(ClientPreferenceError::NotActivated);
         }
         Err(error) => return Err(ClientPreferenceError::Io(error.to_string())),

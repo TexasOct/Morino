@@ -4,7 +4,7 @@
 //! daemon never registers it. It speaks the real agent port and emits real
 //! session events; no provider process, credential or network path is used.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -13,17 +13,19 @@ use std::{
 use octarium_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentObservation,
-    AgentProfile, AgentRegistration, AgentResponse, AgentRuntimeHost, AgentStartResult,
-    AgentStatus, AgentStopOutcome, AvailableModel, Capability, CapturedHistory, ClearedQueue,
-    ExtensionReply, ModelCatalog, NativeSessionIdentity, NativeSessionRef, PromptDelivery,
-    QueueCustody, Receipt, ResponsePayload, SavedOpening, SavedSession, SessionIntent,
-    SessionOperation, SessionSelection, SessionSettingsFacts, SettingsDiscovery, SubagentAction,
-    SubagentCapabilities, SubagentObserver, ThinkingLevel,
+    AgentProfile, AgentRegistration, AgentResponse, AgentRuntimeHost, AgentStartError,
+    AgentStartResult, AgentStatus, AgentStopOutcome, AvailableModel, Capability, CapturedHistory,
+    ClearedQueue, ExtensionReply, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
+    PromptDelivery, QueueCustody, Receipt, ResponsePayload, SavedOpening, SavedSession,
+    SessionIntent, SessionOperation, SessionSelection, SessionSettingsFacts, SettingsDiscovery,
+    SubagentAction, SubagentCapabilities, SubagentObserver, ThinkingLevel,
+    response::CommandInventory,
 };
 use octarium_domain::{
     SessionId,
     session::{
         event::SessionEvent,
+        history::HistoryBatch,
         message::{
             ContentBlock, ExtensionMethod, ExtensionRequest, MessageDelta, MessageRole,
             NormalizedMessage,
@@ -31,6 +33,7 @@ use octarium_domain::{
         permission::{
             PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
         },
+        prompt::PromptInputPolicy,
         subagents::{
             SubagentEvent, SubagentInspectionRequest, SubagentState,
             observation::{
@@ -43,6 +46,7 @@ use octarium_domain::{
         },
     },
 };
+use octarium_protocol::MAX_CHUNKED_BYTES;
 
 pub const KEY: &str = "fixture";
 pub const ENV: &str = "MORINO_DAEMON_FIXTURE_AGENT";
@@ -106,9 +110,7 @@ fn fixture_settings(id: &SessionId) -> SessionSelection {
         metadata: Default::default(),
     };
     let facts = SessionSettingsFacts::discovered(19, vec![model.clone()], true, true)
-        .with_input(octarium_domain::session::prompt::PromptInputPolicy::new(
-            true, None,
-        ))
+        .with_input(PromptInputPolicy::new(true, None))
         .with_thinking_levels(vec![ThinkingLevel::Unknown("opaque-level".into())])
         .with_choices(
             Vec::new(),
@@ -153,7 +155,7 @@ struct Host {
     shutdown_hold: Option<(PathBuf, PathBuf)>,
     queue_hold: Option<(PathBuf, PathBuf)>,
     queue_inventory: HashMap<SessionId, ClearedQueue>,
-    question_queue: HashMap<SessionId, std::collections::VecDeque<ExtensionRequest>>,
+    question_queue: HashMap<SessionId, VecDeque<ExtensionRequest>>,
     active_question: HashMap<SessionId, String>,
     held_clears: Vec<(SessionId, u64, PathBuf, AgentEvent)>,
     stream_append: Option<PathBuf>,
@@ -374,17 +376,15 @@ impl SubagentObserver for Host {
                 command: Some(SessionOperation::DiscoverCommands),
                 success: true,
                 error: None,
-                payload: ResponsePayload::Commands(Ok(
-                    octarium_agent_protocol::response::CommandInventory {
-                        revision: Some(1),
-                        commands: Vec::new(),
-                        subagents: SubagentCapabilities {
-                            refresh: true,
-                            inspect: true,
-                            steer: true,
-                        },
+                payload: ResponsePayload::Commands(Ok(CommandInventory {
+                    revision: Some(1),
+                    commands: Vec::new(),
+                    subagents: SubagentCapabilities {
+                        refresh: true,
+                        inspect: true,
+                        steer: true,
                     },
-                )),
+                })),
                 selection_metadata: None,
                 output: None,
             })),
@@ -502,10 +502,7 @@ impl AgentRuntimeHost for Host {
             })
     }
 
-    fn start(
-        &mut self,
-        request: AgentLaunchRequest,
-    ) -> Result<AgentStartResult, octarium_agent_protocol::AgentStartError> {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let native = NativeSessionIdentity::new(
             request.session.clone(),
             request
@@ -548,15 +545,13 @@ impl AgentRuntimeHost for Host {
                 )),
                 SessionIntent::ReadHistory { .. } => Some((
                     SessionOperation::ReadHistory,
-                    ResponsePayload::History(Some(
-                        octarium_domain::session::history::HistoryBatch {
-                            entries: Vec::new(),
-                            leaf_id: None,
-                            usage: None,
-                            hooks: Vec::new(),
-                            hook_retention: None,
-                        },
-                    )),
+                    ResponsePayload::History(Some(HistoryBatch {
+                        entries: Vec::new(),
+                        leaf_id: None,
+                        usage: None,
+                        hooks: Vec::new(),
+                        hook_retention: None,
+                    })),
                 )),
                 _ => None,
             };
@@ -635,7 +630,7 @@ impl AgentRuntimeHost for Host {
                 if text.starts_with("fixture-question") {
                     let receipt = self.receipt();
                     let questions = fixture_questions();
-                    let mut questions = std::collections::VecDeque::from(questions);
+                    let mut questions = VecDeque::from(questions);
                     let first = questions.pop_front().expect("fixture questions");
                     self.active_question.insert(id.clone(), first.id.clone());
                     self.question_queue.insert(id.clone(), questions);
@@ -702,8 +697,7 @@ impl AgentRuntimeHost for Host {
                     // Above the chunked-object ceiling: the daemon must return a
                     // typed Oversized result rather than truncate a large result.
                     let response = "fixture oversized response ";
-                    response
-                        .repeat(octarium_protocol::MAX_CHUNKED_BYTES as usize / response.len() + 1)
+                    response.repeat(MAX_CHUNKED_BYTES as usize / response.len() + 1)
                 } else if large {
                     // Content plus its raw copy exceeds the reported 35 MB
                     // snapshot while remaining below the chunked-object ceiling.
@@ -848,7 +842,7 @@ impl AgentRuntimeHost for Host {
         if let Some(next) = self
             .question_queue
             .get_mut(id)
-            .and_then(std::collections::VecDeque::pop_front)
+            .and_then(VecDeque::pop_front)
         {
             self.active_question.insert(id.clone(), next.id.clone());
             self.queue(
@@ -980,7 +974,7 @@ impl QueueCustody for Host {
 /// behavior never reads or writes these paths.
 struct FixtureCatalog;
 impl AgentCatalog for FixtureCatalog {
-    fn storage_root(&self, workspace: &Path) -> Result<std::path::PathBuf, AgentCatalogError> {
+    fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         Ok(workspace.join(".fixture-agent"))
     }
     fn saved_sessions(

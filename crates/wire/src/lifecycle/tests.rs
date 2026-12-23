@@ -1,13 +1,20 @@
+use octarium_api::{
+    BackendId, WorkspaceKey,
+    identity::SessionKey,
+    requests::{RequestPhase, RetainedOutcome},
+};
+use octarium_domain::{SessionId, workspace::WorkspaceId};
+
 use super::*;
 
 #[test]
 fn session_removal_is_a_successful_generation_independent_event() {
-    let session = api::identity::SessionKey {
-        workspace: api::WorkspaceKey {
-            backend: api::BackendId::parse("removal").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+    let session = SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("removal").unwrap(),
+            workspace: WorkspaceId::new(),
         },
-        session: octarium_domain::SessionId("removed".into()),
+        session: SessionId("removed".into()),
     };
     let event = WireSubscriptionEventBody::SessionRemoved {
         session: WireSessionKey::from(&session),
@@ -37,7 +44,7 @@ fn pending_retains_its_phase_and_cancelled_retains_its_work_kind() {
         let decoded: WireRetainedOutcome = serde_json::from_value(json).expect("decoding pending");
         assert_eq!(decoded, wire);
         match decoded.to_api().expect("pending converts") {
-            api::requests::RetainedOutcome::Pending(restored) => {
+            RetainedOutcome::Pending(restored) => {
                 assert_eq!(restored, phase.into());
             }
             other => panic!("pending became {other:?}"),
@@ -58,16 +65,16 @@ fn pending_retains_its_phase_and_cancelled_retains_its_work_kind() {
         let outcome = decoded.to_api().expect("cancel converts");
         match work {
             WireOutcomeKind::Query => {
-                let api::requests::RetainedOutcome::Query(Err(error)) = outcome else {
+                let RetainedOutcome::Query(Err(error)) = outcome else {
                     panic!("query cancellation must stay a query");
                 };
-                assert_eq!(error.code, api::ErrorCode::Cancelled);
+                assert_eq!(error.code, octarium_api::ErrorCode::Cancelled);
             }
             WireOutcomeKind::Command | WireOutcomeKind::Control => {
-                let api::requests::RetainedOutcome::Command(Err(error)) = outcome else {
+                let RetainedOutcome::Command(Err(error)) = outcome else {
                     panic!("command cancellation must stay a command");
                 };
-                assert_eq!(error.code, api::ErrorCode::Cancelled);
+                assert_eq!(error.code, octarium_api::ErrorCode::Cancelled);
             }
         }
     }
@@ -75,8 +82,7 @@ fn pending_retains_its_phase_and_cancelled_retains_its_work_kind() {
 
 #[test]
 fn retained_pending_roundtrips_through_the_api_phase() {
-    let api_pending =
-        api::requests::RetainedOutcome::Pending(api::requests::RequestPhase::DownstreamAccepted);
+    let api_pending = RetainedOutcome::Pending(RequestPhase::DownstreamAccepted);
     let wire = WireRetainedOutcome::try_from(&api_pending).expect("pending converts");
     assert_eq!(
         wire,

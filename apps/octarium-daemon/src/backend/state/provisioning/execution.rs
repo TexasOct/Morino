@@ -1,11 +1,19 @@
 //! One retained daemon attempt on the existing request executor. No session
 //! startup state machine lives here: the exact service owns fresh admission,
 //! settled settings, dispatch and native acknowledgement.
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 use octarium_api::{
     ServiceId, WorkspaceKey,
-    workspace::{drafts::WorkspaceProvisioningId, provisioning::WorkspaceReservationRecord},
+    workspace::{
+        drafts::WorkspaceProvisioningId,
+        provisioning::{WorkspaceNativeAckReceipt, WorkspaceReservationRecord},
+    },
 };
 use octarium_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceRegistryAdapter};
 use octarium_sync::PoisonExt;
@@ -20,12 +28,13 @@ use octarium_wire::{
 };
 
 use super::DaemonState;
+use crate::ipc::control::tasks::BUSINESS_THREADS;
 
 const CAPACITY: usize = 64;
 // Leave executor workers available for Inspect, explicit release and shutdown.
-const MAX_RUNNING: usize = crate::ipc::control::tasks::BUSINESS_THREADS / 2;
-const DEADLINE: std::time::Duration = std::time::Duration::from_secs(110);
-static SETTLED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const MAX_RUNNING: usize = BUSINESS_THREADS / 2;
+const DEADLINE: Duration = Duration::from_secs(110);
+static SETTLED_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(in crate::backend::state) struct Execution {
     original: Box<WorkspaceReservationRecord>,
@@ -35,7 +44,7 @@ pub(in crate::backend::state) struct Execution {
 
 fn evict_settled_execution(
     registry: &WorkspaceRegistryAdapter,
-    executions: &mut std::collections::HashMap<WorkspaceProvisioningId, Execution>,
+    executions: &mut HashMap<WorkspaceProvisioningId, Execution>,
 ) -> bool {
     let pick = |pred: &dyn Fn(&Execution) -> bool| {
         executions
@@ -71,10 +80,9 @@ fn evict_settled_execution(
     }
 }
 
-struct Running<'a>(&'a std::sync::atomic::AtomicUsize);
+struct Running<'a>(&'a AtomicUsize);
 impl<'a> Running<'a> {
     fn acquire(state: &'a DaemonState) -> Result<Self, WireBackendError> {
-        use std::sync::atomic::Ordering;
         state
             .provisioning_running
             .try_update(Ordering::AcqRel, Ordering::Acquire, |running| {
@@ -91,7 +99,7 @@ impl<'a> Running<'a> {
 }
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -231,8 +239,7 @@ impl DaemonState {
                     .get_mut(&operation)
                     .expect("retained executions are never evicted while Pending");
                 entry.state = execution.clone();
-                entry.settled_seq =
-                    Some(SETTLED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                entry.settled_seq = Some(SETTLED_SEQ.fetch_add(1, Ordering::Relaxed));
                 drop(executions);
                 Ok(execution_reply(&record, execution))
             }
@@ -265,7 +272,7 @@ impl DaemonState {
         let _admission = self.workspace_operation()?;
         let mut slots = self.workspaces.lock_or_recover();
         let mut holds = self.provisioning_holds.lock_or_recover();
-        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+        if self.stopping.load(Ordering::Acquire) {
             return Err(WireBackendError::new(
                 WireErrorCode::Stopping,
                 "daemon is stopping",
@@ -299,7 +306,7 @@ impl DaemonState {
         &self,
         record: &WorkspaceReservationRecord,
     ) -> Result<WireWorkspaceExecutionState, WireBackendError> {
-        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+        if self.stopping.load(Ordering::Acquire) {
             return Err(WireBackendError::new(
                 WireErrorCode::Stopping,
                 "daemon is stopping",
@@ -344,13 +351,13 @@ impl DaemonState {
             }
         };
         let armed = winner.armed().clone();
-        let deadline = std::time::Instant::now() + DEADLINE;
+        let deadline = Instant::now() + DEADLINE;
         let mut acquired = self.acquire_interest(None, &record.destination.workspace);
         let (token, service) = loop {
             match acquired {
                 WireWorkspacePoll::Ready { .. } => {
                     let slots = self.workspaces.lock_or_recover();
-                    if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                    if self.stopping.load(Ordering::Acquire) {
                         return Ok(unknown("daemon stopped before original startup"));
                     }
                     let Some(slot) = slots.get(&record.destination.workspace) else {
@@ -358,11 +365,11 @@ impl DaemonState {
                     };
                     break (slot.token.clone(), slot.handle.identity());
                 }
-                WireWorkspacePoll::Pending { ticket } if std::time::Instant::now() < deadline => {
-                    if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                WireWorkspacePoll::Pending { ticket } if Instant::now() < deadline => {
+                    if self.stopping.load(Ordering::Acquire) {
                         return Ok(unknown("daemon stopped during original acquisition"));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    std::thread::sleep(Duration::from_millis(2));
                     let Ok(_admission) = self.workspace_operation() else {
                         return Ok(unknown(
                             "original workspace publication was fenced; never replay",
@@ -380,7 +387,7 @@ impl DaemonState {
         };
         let acceptance = {
             let slots = self.workspaces.lock_or_recover();
-            if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            if self.stopping.load(Ordering::Acquire) {
                 return Ok(unknown("daemon stopped before original startup"));
             }
             if !slots
@@ -399,7 +406,7 @@ impl DaemonState {
             }
         };
         loop {
-            if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            if self.stopping.load(Ordering::Acquire) {
                 return Ok(unknown(
                     "daemon stopped while the original native outcome was pending",
                 ));
@@ -433,8 +440,8 @@ impl DaemonState {
                         error: WireBackendError::from(&error),
                     });
                 }
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(2))
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2))
                 }
                 Ok(None) => {
                     return Ok(unknown(
@@ -491,9 +498,7 @@ fn observed_execution(
     Ok(retained.map(|entry| entry.state.clone()))
 }
 
-fn accepted_state(
-    receipt: octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt,
-) -> WireWorkspaceExecutionState {
+fn accepted_state(receipt: WorkspaceNativeAckReceipt) -> WireWorkspaceExecutionState {
     WireWorkspaceExecutionState::AcceptedInProcess {
         service: (&receipt.historical_lease().service).into(),
         generation: receipt.generation,
@@ -520,23 +525,39 @@ mod tests {
     //! Real registry + host + fresh service + native port, without a provider process.
     use std::{
         collections::{HashMap, VecDeque},
+        path::{Path, PathBuf},
         sync::{Arc, Mutex},
         time::{Duration, Instant},
     };
 
     use octarium_agent_protocol::{
-        AgentCommandError, AgentEnvelope, AgentLaunchRequest, AgentObservation, AgentRuntimeHost,
-        AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, ExtensionReply,
+        AgentCapabilities, AgentCommandError, AgentEnvelope, AgentIdentity, AgentKey,
+        AgentLaunchRequest, AgentObservation, AgentProfile, AgentRuntimeHost, AgentStartError,
+        AgentStartResult, AgentStatus, AgentStopOutcome, Capability, ExtensionReply,
         NativeSessionIdentity, NativeSessionRef, QueueCustody, Receipt, SessionIntent,
     };
+    use octarium_api::{
+        self as api, BackendError, Command, Query, QueryResult,
+        workspace::{
+            drafts::{
+                WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftModel,
+                WorkspaceDraftPayload, WorkspaceDraftSettings,
+            },
+            provisioning::WorkspaceReservationPreflight,
+        },
+    };
     use octarium_domain::SessionId;
-    use octarium_host::RuntimeDependencies;
+    use octarium_host::{RuntimeDependencies, StartupConfig};
     use octarium_pi::{
+        agent::catalog::PiCatalog,
         process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, RpcResponse},
     };
+    use octarium_protocol::{Epoch, OperationName, OperationRequest, Outcome, RequestId};
+    use serde_json::Value;
 
-    use super::{super::tests as reservation, *};
+    use super::{super::tests, *};
+    use crate::backend::host::Host;
 
     #[derive(Default)]
     struct Trace {
@@ -544,23 +565,22 @@ mod tests {
         events: VecDeque<AgentEnvelope>,
         held: VecDeque<AgentEnvelope>,
         starts: usize,
-        launched_in: Option<std::path::PathBuf>,
+        launched_in: Option<PathBuf>,
         prompts: Vec<String>,
-        prompt_images: Vec<serde_json::Value>,
+        prompt_images: Vec<Value>,
         hold_prompt: bool,
         receipts: u64,
     }
     struct Profile;
-    impl octarium_agent_protocol::AgentProfile for Profile {
-        fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-            octarium_agent_protocol::AgentIdentity {
-                key: octarium_agent_protocol::AgentKey::new("pi"),
+    impl AgentProfile for Profile {
+        fn identity(&self) -> AgentIdentity {
+            AgentIdentity {
+                key: AgentKey::new("pi"),
                 display_name: "Execution fixture".into(),
                 version: Default::default(),
             }
         }
-        fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-            use octarium_agent_protocol::{AgentCapabilities, Capability};
+        fn capabilities(&self) -> AgentCapabilities {
             AgentCapabilities::none()
                 .with(Capability::ModelSwitch)
                 .with(Capability::ThinkingLevels)
@@ -685,13 +705,13 @@ mod tests {
         }
     }
     struct Allow;
-    impl octarium_api::workspace::provisioning::WorkspaceReservationPreflight for Allow {
+    impl WorkspaceReservationPreflight for Allow {
         fn validate_session(
             &self,
             _: &str,
-            _: &octarium_api::workspace::drafts::WorkspaceDraftSettings,
-            _: &octarium_api::workspace::drafts::WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+            _: &WorkspaceDraftSettings,
+            _: &WorkspaceDraftPayload,
+        ) -> Result<(), BackendError> {
             Ok(())
         }
     }
@@ -772,14 +792,12 @@ mod tests {
 
     fn dependencies(trace: Arc<Mutex<Trace>>) -> RuntimeDependencies {
         let runtime = trace;
-        let reader = Arc::new(|_: &std::path::Path| {
+        let reader = Arc::new(|_: &Path| {
             Ok(serde_json::from_value(serde_json::json!({"models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],"capabilities":[],"default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}})).unwrap())
         });
         RuntimeDependencies::from_catalog(
             move || Box::new(Runtime(runtime.clone())),
-            Arc::new(octarium_pi::agent::catalog::PiCatalog::with_model_reader(
-                reader,
-            )),
+            Arc::new(PiCatalog::with_model_reader(reader)),
         )
         .with_profile(Arc::new(Profile))
     }
@@ -790,29 +808,27 @@ mod tests {
     fn reserve_payload(
         state: &DaemonState,
         text: &str,
-        attachments: Vec<octarium_api::workspace::drafts::WorkspaceDraftAttachment>,
+        attachments: Vec<WorkspaceDraftAttachment>,
     ) -> WorkspaceReservationRecord {
         reserve_at(state, text, attachments, None)
     }
     fn reserve_at(
         state: &DaemonState,
         text: &str,
-        attachments: Vec<octarium_api::workspace::drafts::WorkspaceDraftAttachment>,
+        attachments: Vec<WorkspaceDraftAttachment>,
         base: Option<String>,
     ) -> WorkspaceReservationRecord {
-        let mut request = reservation::request(
+        let mut request = tests::request(
             state,
-            reservation::project(state),
+            tests::project(state),
             "executed-workspace",
             "executed-session",
         );
-        request.intent.target.agent =
-            octarium_api::workspace::drafts::WorkspaceDraftAgent::Session { agent: "pi".into() };
-        request.intent.target.settings.model =
-            Some(octarium_api::workspace::drafts::WorkspaceDraftModel {
-                provider: "isolated".into(),
-                id: "model".into(),
-            });
+        request.intent.target.agent = WorkspaceDraftAgent::Session { agent: "pi".into() };
+        request.intent.target.settings.model = Some(WorkspaceDraftModel {
+            provider: "isolated".into(),
+            id: "model".into(),
+        });
         request.intent.target.settings.thinking = Some("off".into());
         request.intent.payload.text = text.into();
         request.intent.payload.attachments = attachments;
@@ -873,31 +889,25 @@ mod tests {
             .handle
             .clone();
         let query = handle
-            .query(octarium_api::Query::Session {
+            .query(Query::Session {
                 session: record.destination.clone(),
             })
             .unwrap();
         let mut lease = None;
         wait(|| {
-            if let octarium_api::RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(
-                snapshot,
-            ))) = query.try_poll().unwrap()
+            if let api::RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+                query.try_poll().unwrap()
             {
                 lease = snapshot.settings.confirmed_lease.clone();
             }
             lease.is_some()
         });
         let result = handle
-            .command(octarium_api::Command::ReleaseSession {
+            .command(Command::ReleaseSession {
                 lease: lease.unwrap(),
             })
             .unwrap();
-        wait(|| {
-            matches!(
-                result.try_poll().unwrap(),
-                octarium_api::RequestPoll::Ready(Ok(_))
-            )
-        });
+        wait(|| matches!(result.try_poll().unwrap(), api::RequestPoll::Ready(Ok(_))));
         wait(|| trace.lock().unwrap().running.is_empty());
     }
 
@@ -954,7 +964,6 @@ mod tests {
 
     #[test]
     fn named_execution_route_validates_authority_and_observes_without_starting() {
-        use octarium_protocol::{OperationName, OperationRequest, Outcome, RequestId};
         use octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_EXECUTION;
         let (_dir, state, trace) = fixture();
         let record = reserve(&state);
@@ -1073,18 +1082,17 @@ mod tests {
         drop(state);
 
         let trace = Arc::new(Mutex::new(Trace::default()));
-        let host = crate::backend::host::Host::open(
-            octarium_host::StartupConfig {
+        let host = Host::open(
+            StartupConfig {
                 session_root_override: Some(dir.path().join("sessions")),
                 data_dir: dir.path().to_path_buf(),
             },
-            octarium_protocol::Epoch(2),
+            Epoch(2),
             dependencies(trace.clone()),
         )
         .unwrap();
         let (owner, info, capabilities) = host.into_parts();
-        let service =
-            octarium_api::identity::allocate_service_id(owner.backend_id().clone()).unwrap();
+        let service = api::identity::allocate_service_id(owner.backend_id().clone()).unwrap();
         let state = DaemonState::new(owner, info, capabilities, service);
         let assert_historical = || {
             for reply in [execute(&state, &record).unwrap(), inspect(&state, &record)] {
@@ -1228,8 +1236,6 @@ mod tests {
 
     #[test]
     fn image_first_prompt_dispatches_once_and_remains_inspectable() {
-        use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
-        use octarium_protocol::{OperationName, OperationRequest};
         use octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION;
         let (_dir, state, trace) = fixture();
         let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1FUAAAAASUVORK5CYII=";
@@ -1255,16 +1261,11 @@ mod tests {
         );
         assert_eq!(trace.lock().unwrap().starts, 0);
         let operation = OperationRequest {
-            id: octarium_protocol::RequestId::new(
-                state.info().backend_id.clone(),
-                state.info().epoch,
-                1,
-            ),
+            id: RequestId::new(state.info().backend_id.clone(), state.info().epoch, 1),
             name: OperationName::new(OPERATION_WORKSPACE_IMAGE_EXECUTION).unwrap(),
             arguments: serde_json::to_value(&request).unwrap(),
         };
-        let octarium_protocol::Outcome::Completed { body } =
-            crate::ipc::dispatch::answer(&state, 99, &operation)
+        let Outcome::Completed { body } = crate::ipc::dispatch::answer(&state, 99, &operation)
         else {
             panic!("image execution operation did not complete");
         };
@@ -1349,18 +1350,17 @@ mod tests {
         drop(state);
 
         let trace = Arc::new(Mutex::new(Trace::default()));
-        let host = crate::backend::host::Host::open(
-            octarium_host::StartupConfig {
+        let host = Host::open(
+            StartupConfig {
                 session_root_override: Some(dir.path().join("sessions")),
                 data_dir: dir.path().to_path_buf(),
             },
-            octarium_protocol::Epoch(2),
+            Epoch(2),
             dependencies(trace.clone()),
         )
         .unwrap();
         let (owner, info, capabilities) = host.into_parts();
-        let service =
-            octarium_api::identity::allocate_service_id(owner.backend_id().clone()).unwrap();
+        let service = api::identity::allocate_service_id(owner.backend_id().clone()).unwrap();
         assert_eq!(service.backend, original_service.backend);
         assert_ne!(service.epoch, original_service.epoch);
         let reopened = DaemonState::new(owner, info, capabilities, service);
@@ -1430,8 +1430,8 @@ mod tests {
     #[test]
     fn first_send_launches_once_in_the_managed_checkout() {
         let (_dir, state, trace) = fixture();
-        let project = reservation::project(&state);
-        let git = |args: &[&str]| reservation::fixture_git(&project, args);
+        let project = tests::project(&state);
+        let git = |args: &[&str]| tests::fixture_git(&project, args);
         git(&["init", "-q"]);
         git(&["commit", "-q", "--allow-empty", "-m", "base"]);
         let record = reserve_at(&state, "hello", vec![], Some(git(&["rev-parse", "HEAD"])));
@@ -1473,21 +1473,17 @@ mod tests {
     fn settled_executions_evict_safely_past_capacity_and_preserve_durable_ack() {
         let (_dir, state, trace) = fixture();
         let reserve_named = |tag: &str| {
-            let mut request = reservation::request(
+            let mut request = tests::request(
                 &state,
-                reservation::project(&state),
+                tests::project(&state),
                 &format!("evict-ws-{tag}"),
                 &format!("evict-s-{tag}"),
             );
-            request.intent.target.agent =
-                octarium_api::workspace::drafts::WorkspaceDraftAgent::Session {
-                    agent: "pi".into(),
-                };
-            request.intent.target.settings.model =
-                Some(octarium_api::workspace::drafts::WorkspaceDraftModel {
-                    provider: "isolated".into(),
-                    id: "model".into(),
-                });
+            request.intent.target.agent = WorkspaceDraftAgent::Session { agent: "pi".into() };
+            request.intent.target.settings.model = Some(WorkspaceDraftModel {
+                provider: "isolated".into(),
+                id: "model".into(),
+            });
             request.intent.target.settings.thinking = Some("off".into());
             request.intent.payload.text = tag.into();
             request.intent.payload.attachments.clear();

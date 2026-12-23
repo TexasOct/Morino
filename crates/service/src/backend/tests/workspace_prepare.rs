@@ -1,3 +1,11 @@
+use octarium_agent_protocol::AgentLaunchRequest;
+use octarium_api::{
+    self as api, CommandResult, SessionKey,
+    commands::{SettingsIntent, ThinkingChoice},
+    events::BackendEvent,
+    identity::{ExtensionRequestVersion, RuntimeLease},
+};
+
 use super::*;
 
 #[test]
@@ -23,9 +31,7 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Thinking(
-                octarium_api::commands::ThinkingChoice("low".into()),
-            ),
+            intent: SettingsIntent::Thinking(ThinkingChoice("low".into())),
         })
         .unwrap();
     h.worker.run_once();
@@ -44,7 +50,7 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     let held_open = h
@@ -76,8 +82,7 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
-        prepare.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) = prepare.try_poll().unwrap()
     else {
         panic!("actual preparation");
     };
@@ -138,10 +143,10 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
     assert_eq!(format!("{:?}", h.settings_snapshot(&key).local), explicit);
     let current = h.settings_snapshot(&key);
     let mut last = None;
-    while let octarium_api::events::SubscriptionPoll::Event(event) =
+    while let api::events::SubscriptionPoll::Event(event) =
         bootstrap.subscription.try_poll().unwrap()
     {
-        if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+        if let BackendEvent::SessionChanged(snapshot) = event.value {
             last = Some(snapshot);
         }
     }
@@ -158,15 +163,15 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
     h.worker.inner.run_once();
     assert!(matches!(
         outcome.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+        RequestPoll::Ready(Ok(api::QueryResult::RequestOutcome(
+            api::requests::RetainedOutcome::Command(Err(_))
         )))
     ));
     let recovery = h
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     let new_open = h
@@ -201,9 +206,9 @@ fn api_workspace_prepare_preserves_authority_and_settles_discovery_with_recovery
 
 fn assert_expired_extension_refusal(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
-    lease: &octarium_api::identity::RuntimeLease,
-    version: octarium_api::identity::ExtensionRequestVersion,
+    key: &SessionKey,
+    lease: &RuntimeLease,
+    version: ExtensionRequestVersion,
     expected: ErrorCode,
 ) {
     use octarium_api::commands::ExtensionAnswer;
@@ -255,7 +260,7 @@ fn assert_expired_extension_refusal(
     assert_eq!(h.worker.state.interaction.extensions.next_version, counter);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        api::SubscriptionPoll::Empty
     ));
     let fresh = h.backend.snapshot_subscribe(Vec::new(), None).unwrap();
     assert_eq!(
@@ -421,7 +426,7 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
             }
             "gone" => {
                 assert!(
-                    matches!(runtime.lock().unwrap().stop(&key.session, Duration::ZERO), RuntimeStopOutcome::Stopped { generation, .. } if generation == lease.generation)
+                    matches!(runtime.lock().unwrap().stop(&key.session, Duration::ZERO), AgentStopOutcome::Stopped { generation, .. } if generation == lease.generation)
                 );
                 ErrorCode::NotRunning
             }
@@ -429,7 +434,7 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
                 let replacement = runtime
                     .lock()
                     .unwrap()
-                    .start(octarium_agent_protocol::AgentLaunchRequest {
+                    .start(AgentLaunchRequest {
                         fresh_membership_epoch: None,
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
@@ -509,8 +514,8 @@ fn extension_expired_dialog_refuses_preparation_and_committed_release() {
                 panic!("actual expired-dialog preparation");
             };
             let token = match result {
-                octarium_api::CommandResult::SessionClosePrepared { token, .. } => token,
-                octarium_api::CommandResult::Prepared(preparation) => preparation.token,
+                CommandResult::SessionClosePrepared { token, .. } => token,
+                CommandResult::Prepared(preparation) => preparation.token,
                 _ => panic!("actual preparation token"),
             };
             if kind.starts_with("commit") {
@@ -592,7 +597,7 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
                     .backend
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: octarium_api::commands::SettingsIntent::Refresh,
+                        intent: SettingsIntent::Refresh,
                     })
                     .unwrap();
                 h.worker.inner.run_once();
@@ -610,7 +615,7 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
                 })
                 .unwrap();
             h.worker.inner.run_once();
-            let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
+            let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) =
                 prepare.try_poll().unwrap()
             else {
                 panic!("actual preparation completion");
@@ -669,16 +674,16 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
                 h.worker.inner.run_once();
                 assert!(matches!(
                     outcome.try_poll().unwrap(),
-                    RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
-                        octarium_api::requests::RetainedOutcome::Query(Err(_))
+                    RequestPoll::Ready(Ok(api::QueryResult::RequestOutcome(
+                        api::requests::RetainedOutcome::Query(Err(_))
                     )))
                 ));
             }
             let mut events = 0;
-            while let octarium_api::events::SubscriptionPoll::Event(event) =
+            while let api::events::SubscriptionPoll::Event(event) =
                 bootstrap.subscription.try_poll().unwrap()
             {
-                if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+                if let BackendEvent::SessionChanged(snapshot) = event.value {
                     assert!(snapshot.conversation.history_entries.is_empty());
                     assert!(snapshot.settings.local.is_none());
                     events += 1;
@@ -690,7 +695,7 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
                     .backend
                     .command(Command::Settings {
                         session: keys[0].clone(),
-                        intent: octarium_api::commands::SettingsIntent::Retry,
+                        intent: SettingsIntent::Retry,
                     })
                     .unwrap();
                 h.worker.inner.run_once();
@@ -714,7 +719,7 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
                     .backend
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: octarium_api::commands::SettingsIntent::Retry,
+                        intent: SettingsIntent::Retry,
                     })
                     .unwrap();
                 h.worker.run_once();
@@ -756,8 +761,7 @@ fn workspace_release_is_a_two_phase_capture() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
-        prepare.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) = prepare.try_poll().unwrap()
     else {
         panic!("expected a prepared release");
     };
@@ -772,7 +776,7 @@ fn workspace_release_is_a_two_phase_capture() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseValidated(validated))) =
+    let RequestPoll::Ready(Ok(api::QueryResult::ReleaseValidated(validated))) =
         validate.try_poll().unwrap()
     else {
         panic!("expected a validated release");
@@ -813,7 +817,7 @@ fn workspace_release_is_a_two_phase_capture() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) =
+    let RequestPoll::Ready(Ok(api::QueryResult::ReleaseProgress(progress))) =
         progress.try_poll().unwrap()
     else {
         panic!("expected progress");
@@ -832,9 +836,7 @@ fn workspace_release_is_a_two_phase_capture() {
     assert!(matches!(commit.try_poll().unwrap(), RequestPoll::Pending));
     h.run_jobs();
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
-        commit.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(CommandResult::Applied { .. })) = commit.try_poll().unwrap() else {
         panic!("expected a committed release");
     };
 

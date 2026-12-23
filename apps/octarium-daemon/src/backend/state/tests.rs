@@ -1,10 +1,17 @@
 //! Preselection naming uses durable authority without composing a workspace.
-use octarium_api::{BackendId, Command, CommandResult, identity::allocate_service_id};
+use std::path::PathBuf;
+
+use octarium_api::{
+    BackendId, Command, CommandResult, identity::allocate_service_id, snapshots::RegistryVersion,
+};
 use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance};
 use octarium_host::{RuntimeDependencies, StartupConfig};
+use octarium_pi::agent::catalog::PiCatalog;
 use octarium_protocol::Epoch;
+use octarium_wire::{ids::WireServiceId, registry::WireSetWorkspaceArchived};
 
 use super::*;
+use crate::backend::host::Host;
 
 fn fixture() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
     let dir = tempfile::tempdir().unwrap();
@@ -12,19 +19,19 @@ fn fixture() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
     std::fs::create_dir(&root).unwrap();
     let dependencies = RuntimeDependencies::from_catalog(
         || panic!("preselection must not construct a runtime"),
-        Arc::new(octarium_pi::agent::catalog::PiCatalog::with_model_reader(
-            Arc::new(|_| panic!("preselection must not read the SDK")),
-        )),
+        Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
+            panic!("preselection must not read the SDK")
+        }))),
     );
     fixture_with_dependencies(dir, root, dependencies)
 }
 
 pub(crate) fn fixture_with_dependencies(
     dir: tempfile::TempDir,
-    root: std::path::PathBuf,
+    root: PathBuf,
     dependencies: RuntimeDependencies,
 ) -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
-    let host = crate::backend::host::Host::open(
+    let host = Host::open(
         StartupConfig {
             session_root_override: Some(dir.path().join("sessions")),
             data_dir: dir.path().to_path_buf(),
@@ -79,9 +86,9 @@ fn a_queued_acquire_cannot_attach_after_its_origin_is_released() {
 fn archive_hides_and_refuses_acquisition_until_restored_without_composing() {
     let (_dir, state, key) = fixture();
     state.register_close_owner(1);
-    let change = |version, archived| octarium_wire::registry::WireSetWorkspaceArchived {
+    let change = |version, archived| WireSetWorkspaceArchived {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,
-        service: octarium_wire::ids::WireServiceId::from(&state.service),
+        service: WireServiceId::from(&state.service),
         workspace: WireWorkspaceKey::from(&key),
         version,
         archived,
@@ -213,7 +220,7 @@ fn host_settings_and_project_archive_require_exact_service_and_version() {
     let snapshot = state.registry_snapshot().unwrap().to_api().unwrap();
     let project = snapshot.projects[0].id.clone();
     let version = snapshot.version.clone().unwrap();
-    let wire_version = |version: &octarium_api::snapshots::RegistryVersion| WireRegistryVersion {
+    let wire_version = |version: &RegistryVersion| WireRegistryVersion {
         generation: version.generation.clone(),
         revision: version.revision,
     };

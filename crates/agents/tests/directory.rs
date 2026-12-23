@@ -1,4 +1,10 @@
 //! Two independent fake implementations through the real durable registry.
+use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
+use octarium_api::WorkspaceKey;
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceDefinition, WorkspaceId},
+};
 #[path = "directory/bounded_poll.rs"]
 mod bounded_poll;
 #[path = "directory/discovery_scope.rs"]
@@ -23,10 +29,8 @@ use octarium_agent_protocol::{
     AgentCatalogError, AgentKey, AgentLaunchRequest, NativeSessionIdentity, NativeSessionRef,
     SessionIntent, SubagentAction,
 };
-use octarium_domain::SessionId;
-use octarium_store::workspaces::WorkspaceRegistryAdapter;
-
 use octarium_agents::AgentDirectory;
+use octarium_store::workspaces::WorkspaceRegistryAdapter;
 
 use crate::test_support::{Trace, fixture, registry};
 
@@ -221,7 +225,6 @@ fn dispatch_and_subagent_validation_use_exact_session_and_preserve_explicit_stor
 
 #[test]
 fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
-    use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
     let f = fixture();
     let trace = Arc::new(Trace::default());
     let native = NativeSessionIdentity::new(
@@ -310,12 +313,11 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
 
 #[test]
 fn history_pages_honor_workspace_checkout_root_and_reject_project_root() {
-    use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
     let f = fixture();
     let checkout = f._dir.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
-    let worktree_id = octarium_domain::workspace::WorkspaceId::new();
-    let definition = octarium_domain::workspace::WorkspaceDefinition {
+    let worktree_id = WorkspaceId::new();
+    let definition = WorkspaceDefinition {
         id: worktree_id.clone(),
         project_id: f.project.clone(),
         checkout: Some(checkout.clone()),
@@ -323,7 +325,7 @@ fn history_pages_honor_workspace_checkout_root_and_reject_project_root() {
         session_ids: vec![],
     };
     f.registry.register_workspace(definition.clone()).unwrap();
-    let worktree_key = octarium_api::WorkspaceKey {
+    let worktree_key = WorkspaceKey {
         backend: f.workspace.backend.clone(),
         workspace: worktree_id,
     };

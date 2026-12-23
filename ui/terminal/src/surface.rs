@@ -1,5 +1,31 @@
 //! Terminal as a surface plugin: one retained native panel per instance.
 
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{
+    SyncedTerminalStatus, TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
+};
+use octarium_ui_kit::{
+    self as ui_kit,
+    brand::agent_icon,
+    design::{FeedbackLevel, dimension::TAB_MARK_GAP},
+    file_links::{FileOpenHost, FileTarget},
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
+};
+use octarium_ui_surface::{
+    frame::{
+        RetainedContent,
+        close::{CloseJob, CloseKind, ClosePromptItem},
+    },
+    plugin::{
+        AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
+        GuardKind, GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RequestKind, ResourceKey, SurfaceSlot, TabPresentation,
+        WorkspaceVcsService,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 mod worker;
 
 use std::{
@@ -9,32 +35,13 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
-    brand::agent_icon,
-    design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
-};
-use octarium_ui_surface::{
-    frame::{
-        RetainedContent,
-        close::{CloseJob, CloseKind, ClosePromptItem},
-    },
-    plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor, PanelInstance,
-        PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
-    },
-};
-
 use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::{
     binding::SavedTerminal,
     view::{
-        KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont, TerminalLeaf,
+        KIND, PanelFocus, RetainedTerminalHost, TerminalDock, TerminalFont, TerminalLeaf,
         TerminalTab, agent_product_name, close_kind, close_summary_for_count,
     },
 };
@@ -48,7 +55,7 @@ pub struct SyncedTerminalInfo {
     pub title: String,
     pub osc_title: Option<String>,
     pub agent_kind: Option<TerminalAgentKind>,
-    pub status: octarium_domain::workspace::SyncedTerminalStatus,
+    pub status: SyncedTerminalStatus,
 }
 
 /// Frame-level table of daemon-synced terminal metadata keyed by `(workspace, terminal_id)`.
@@ -106,7 +113,7 @@ pub fn encode_saved_terminal_label(
 
 /// Persisted terminal tab identity: enough to rebuild its binding and resume
 /// its shell or managed agent after a restart.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SavedTerminalTab {
     workspace: WorkspaceKey,
     terminal: String,
@@ -267,22 +274,22 @@ impl PanelProvider for TerminalProvider {
         if let Err(error) = state.open_terminal(&host, agent, placement) {
             let phase = host.snapshot.link_phase.get_untracked();
             match octarium_ui_surface::plugin::evaluate_error_text(
-                octarium_ui_surface::plugin::RequestKind::Mutation,
+                RequestKind::Mutation,
                 &error,
                 phase,
             ) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     host.dispatch(HostCommand::RequestReconnect);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                FailureDisposition::WakeAndNotify(message) => {
                     host.dispatch(HostCommand::RequestReconnect);
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
                     });
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                FailureDisposition::Notify(message) => {
                     host.dispatch(HostCommand::ShowToast {
                         message,
                         level: FeedbackLevel::Error,
@@ -610,8 +617,7 @@ impl PanelInstance for TerminalInstance {
         let synced = self.synced.clone();
         if state.backend.is_some() || restored.is_some() || resource_terminal_id.is_some() {
             let watch_state = state.clone();
-            let last_restore: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
-                Rc::new(RefCell::new(None));
+            let last_restore: Rc<RefCell<Option<(u64, ServiceId)>>> = Rc::new(RefCell::new(None));
             effect(move || {
                 let _ = watch_state.binding_version.get();
                 let current_incarnation =
@@ -702,8 +708,7 @@ impl PanelInstance for TerminalInstance {
                     let focused = host.snapshot.focused;
                     let compact = host.snapshot.compact;
                     let copy = host.snapshot.locale;
-                    let prefs =
-                        host.service::<octarium_ui_surface::plugin::ClientPreferencesService>();
+                    let prefs = host.service::<ClientPreferencesService>();
                     let font_tokens = host.snapshot.font_tokens;
                     let font = computed(move || {
                         if let Some(prefs) = &prefs {
@@ -717,17 +722,14 @@ impl PanelInstance for TerminalInstance {
                             let mono = font_tokens.get().mono;
                             TerminalFont {
                                 #[cfg(any(target_os = "ios", target_os = "android"))]
-                                family: Some(
-                                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned(),
-                                ),
+                                family: Some(ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
                                 size: Some(f64::from(mono.size)),
                                 ..TerminalFont::default()
                             }
                         }
                     });
-                    let focus_bridge = TerminalFocus::current().unwrap_or_else(|| {
-                        TerminalFocus::new(move || visible.get() && focused.get())
-                    });
+                    let focus_bridge = PanelFocus::current()
+                        .unwrap_or_else(|| PanelFocus::new(move || visible.get() && focused.get()));
                     let open_file_host = host.clone();
                     let toast_host = host.clone();
                     let close_host = host.clone();
@@ -755,22 +757,22 @@ impl PanelInstance for TerminalInstance {
                                         last_failure.set(Some(failure.id));
                                         let phase = toast_host.snapshot.link_phase.get_untracked();
                                         match octarium_ui_surface::plugin::evaluate_error_text(
-                                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                                            RequestKind::Mutation,
                                             &failure.message,
                                             phase,
                                         ) {
-                                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                            FailureDisposition::Silent => {}
+                                            FailureDisposition::WakeSilently => {
                                                 toast_host.dispatch(HostCommand::RequestReconnect);
                                             }
-                                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                                            FailureDisposition::WakeAndNotify(message) => {
                                                 toast_host.dispatch(HostCommand::RequestReconnect);
                                                 toast_host.dispatch(HostCommand::ShowToast {
                                                     message,
                                                     level: FeedbackLevel::Error,
                                                 });
                                             }
-                                            octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                                            FailureDisposition::Notify(message) => {
                                                 toast_host.dispatch(HostCommand::ShowToast {
                                                     message,
                                                     level: FeedbackLevel::Error,
@@ -795,7 +797,7 @@ impl PanelInstance for TerminalInstance {
                         .min_h(px(0.0))
                         .h_full()
                         .element_ref(&focus)
-                        .child(octarium_ui_kit::native::clip_scope(focus, || 0.0, body))
+                        .child(ui_kit::native::clip_scope(focus, || 0.0, body))
                 },
             ))
             .into_element()
@@ -838,10 +840,10 @@ impl PanelInstance for TerminalInstance {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .gap(px(octarium_ui_kit::design::dimension::TAB_MARK_GAP))
+                    .gap(px(TAB_MARK_GAP))
                     .child(style::status_glyph(status, "terminal"));
                 if let Some(kind) = agent.get() {
-                    leading = leading.child(octarium_ui_kit::brand::agent_icon(kind));
+                    leading = leading.child(ui_kit::brand::agent_icon(kind));
                 }
                 leading.into_element()
             }),
@@ -849,9 +851,7 @@ impl PanelInstance for TerminalInstance {
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        let vcs = self
-            .host
-            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let vcs = self.host.service::<WorkspaceVcsService>()?;
         let state = self.state.clone();
         let request = self.request;
         let restored_ws = self.restored.as_ref().map(|r| r.workspace.clone());
@@ -951,19 +951,19 @@ impl PanelInstance for TerminalInstance {
         true
     }
 
-    fn tab_sidebar_decoration(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         let agent = self.agent;
-        Some(std::rc::Rc::new(move || {
+        Some(Rc::new(move || {
             agent.get().map_or_else(
                 || view().into_element(),
-                |kind| octarium_ui_kit::brand::agent_icon(kind).into_element(),
+                |kind| ui_kit::brand::agent_icon(kind).into_element(),
             )
         }))
     }
 
-    fn tab_sidebar_status(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         let status = self.status;
-        Some(std::rc::Rc::new(move || {
+        Some(Rc::new(move || {
             style::status_glyph(status, "terminal").into_element()
         }))
     }
@@ -991,7 +991,7 @@ impl PanelInstance for TerminalInstance {
         backend.admit_close(self.request, prompt)
     }
 
-    fn handle_action(&self, action: &str, payload: &serde_json::Value) {
+    fn handle_action(&self, action: &str, payload: &Value) {
         match action {
             "focus" | "select" => {
                 if let Some(key) = payload.as_str() {
@@ -1019,8 +1019,8 @@ impl PanelInstance for TerminalInstance {
     }
 }
 
-fn open_file_link(host: &HostBridge, target: &octarium_ui_kit::file_links::FileTarget) -> bool {
-    host.service::<octarium_ui_kit::file_links::FileOpenHost>()
+fn open_file_link(host: &HostBridge, target: &FileTarget) -> bool {
+    host.service::<FileOpenHost>()
         .is_some_and(|service| (service.open)(target))
 }
 

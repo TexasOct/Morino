@@ -1,17 +1,24 @@
 //! Native transcript decoding. One JSONL line is one source record; this module
 //! never writes, migrates or re-encodes the agent's own store.
-use std::{collections::HashMap, io::Read as _, path::Path};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{ErrorKind, Read as _},
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
-use crate::protocol::MODEL_PROVIDER;
 use octarium_agent_protocol::{AgentCatalogError, ModelIdentity, RecordedSelection};
 use octarium_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, MessageRole, NormalizedMessage},
+    message::{ContentBlock, HistoryReconciliation, MessageRole, NormalizedMessage},
     tool::ToolPresentation,
     usage::{TokenUsage, UsageSnapshot},
 };
 use serde_json::Value;
+
+use crate::protocol::MODEL_PROVIDER;
 
 /// Largest transcript this adapter materializes as a complete batch.
 pub(crate) const MAX_TRANSCRIPT: usize = 32 * 1024 * 1024;
@@ -232,8 +239,7 @@ pub(crate) fn record_entries(
             // The CLI assigns transcript metadata after accepting the input.
             // Reconcile each ordinary prompt with its live, pre-UUID frame.
             if message.role == MessageRole::User && !sidechain {
-                message.history_reconciliation =
-                    octarium_domain::session::message::HistoryReconciliation::NormalizedContent;
+                message.history_reconciliation = HistoryReconciliation::NormalizedContent;
             }
             message.annotation = sidechain;
             message.tool_presentations = presentations;
@@ -351,7 +357,7 @@ pub(crate) fn decode(bytes: &[u8], leaf: Option<&str>) -> Result<HistoryBatch, A
 
 pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, AgentCatalogError> {
     let metadata = std::fs::metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
+        if error.kind() == ErrorKind::NotFound {
             AgentCatalogError::SourceMissing {
                 detail: path.display().to_string(),
             }
@@ -365,7 +371,7 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, AgentCatalogError> {
         });
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    std::fs::File::open(path)
+    File::open(path)
         .and_then(|mut file| file.read_to_end(&mut bytes))
         .map_err(io)?;
     Ok(bytes)
@@ -401,12 +407,12 @@ pub(crate) fn recorded_selection(batch: &HistoryBatch) -> RecordedSelection {
 pub(crate) struct Facts {
     pub(crate) first_message: Option<String>,
     pub(crate) last_activity: u64,
-    pub(crate) recorded_workspace: Option<std::path::PathBuf>,
+    pub(crate) recorded_workspace: Option<PathBuf>,
 }
 
 pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError> {
     let metadata = std::fs::metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
+        if error.kind() == ErrorKind::NotFound {
             AgentCatalogError::SourceMissing {
                 detail: path.display().to_string(),
             }
@@ -417,10 +423,10 @@ pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError>
     let last_activity = metadata
         .modified()
         .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    File::open(path)
         .and_then(|file| file.take(cap as u64).read_to_end(&mut bytes))
         .map_err(io)?;
     let text = String::from_utf8_lossy(&bytes);
@@ -433,7 +439,7 @@ pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError>
         if recorded_workspace.is_none()
             && let Some(cwd) = raw["cwd"].as_str().filter(|cwd| cwd.starts_with('/'))
         {
-            recorded_workspace = Some(std::path::PathBuf::from(cwd));
+            recorded_workspace = Some(PathBuf::from(cwd));
         }
         if first_message.is_some() {
             continue;
@@ -467,14 +473,14 @@ pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError>
 
 /// Recorded working directory of a captured transcript's own rows. An adapter
 /// compares this with the opening request; it is never a routing authority.
-pub(crate) fn recorded_workspace(bytes: &[u8]) -> Option<std::path::PathBuf> {
+pub(crate) fn recorded_workspace(bytes: &[u8]) -> Option<PathBuf> {
     let text = std::str::from_utf8(bytes).ok()?;
     for line in text.lines().take(64) {
         let Ok(raw) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         if let Some(cwd) = raw["cwd"].as_str().filter(|cwd| cwd.starts_with('/')) {
-            return Some(std::path::PathBuf::from(cwd));
+            return Some(PathBuf::from(cwd));
         }
     }
     None
@@ -483,7 +489,7 @@ pub(crate) fn recorded_workspace(bytes: &[u8]) -> Option<std::path::PathBuf> {
 /// Source identity proven by the transcript's own first records.
 pub(crate) struct SourceIdentity {
     pub(crate) session: String,
-    pub(crate) workspace: std::path::PathBuf,
+    pub(crate) workspace: PathBuf,
 }
 
 pub(crate) fn source_identity(bytes: &[u8]) -> Option<SourceIdentity> {
@@ -504,7 +510,7 @@ pub(crate) fn source_identity(bytes: &[u8]) -> Option<SourceIdentity> {
             workspace = raw["cwd"]
                 .as_str()
                 .filter(|value| value.starts_with('/'))
-                .map(std::path::PathBuf::from);
+                .map(PathBuf::from);
         }
         if session.is_some() && workspace.is_some() {
             break;
@@ -518,9 +524,10 @@ pub(crate) fn source_identity(bytes: &[u8]) -> Option<SourceIdentity> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::session::message::{ContentBlock, MessageRole};
     use serde_json::Value;
+
+    use super::*;
 
     const USER: &str = r#"{"type":"user","uuid":"u1","parentUuid":null,"cwd":"/tmp/ws","sessionId":"s-1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hello there"}]}}"#;
     const ASSISTANT: &str = r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"/tmp/ws","sessionId":"s-1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"call_1","name":"Bash","input":{"command":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"cache_read_input_tokens":4,"output_tokens":2}}}"#;

@@ -9,32 +9,32 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use tokio::{
-    runtime::{Handle, Runtime},
-    sync::{Notify, mpsc},
-};
-
+use octarium_api::{BackendId, WorkspaceKey};
 use octarium_client_store::{
     ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
     ClientPreferenceStore, ClientPreferences, PersistenceEvent,
 };
 use octarium_domain::settings::{
-    fonts::FontPreferences, material::MaterialPreferences, shortcuts::ShortcutPatch,
-    syntax::SyntaxThemePatch,
+    file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
+    shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
+};
+use tokio::{
+    runtime::{Builder, Handle, Runtime},
+    sync::{Notify, mpsc, watch::Receiver},
 };
 
 use crate::SettingsPreferences;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalNavigation {
-    pub active_workspace: Option<octarium_api::WorkspaceKey>,
-    pub available_backends: Vec<octarium_api::BackendId>,
+    pub active_workspace: Option<WorkspaceKey>,
+    pub available_backends: Vec<BackendId>,
 }
 
 /// How many explicit Flush receipts may be outstanding at once.
@@ -118,8 +118,8 @@ pub enum Update {
     Error(String),
 }
 enum Command {
-    SaveFileTree(octarium_domain::settings::file_tree::FileTreePreferences),
-    SaveActiveWorkspace(octarium_api::WorkspaceKey),
+    SaveFileTree(FileTreePreferences),
+    SaveActiveWorkspace(WorkspaceKey),
     /// Appearance, preset and locale share the store's preference tuple, so every
     /// send carries the current full snapshot and its own category receipt.
     Save {
@@ -175,7 +175,7 @@ pub struct LocalStateHandle {
 struct LocalState {
     navigation: Option<LocalNavigation>,
     pending_revision: Option<u64>,
-    file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
+    file_tree: Option<FileTreePreferences>,
     error: Option<String>,
 }
 
@@ -191,17 +191,14 @@ impl LocalStateHandle {
 
     /// Initial validated value or latest admitted explicit choice. This is not
     /// a durability receipt; error() reports the writer independently.
-    pub fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {
+    pub fn file_tree(&self) -> Option<FileTreePreferences> {
         self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .file_tree
     }
 
-    pub fn save_file_tree(
-        &self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
-    ) -> Result<(), String> {
+    pub fn save_file_tree(&self, preferences: FileTreePreferences) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.file_tree.is_none() {
             return Err("file-tree preferences are not hydrated".into());
@@ -214,7 +211,7 @@ impl LocalStateHandle {
     }
 
     /// Save workspace selection without replacing the user's ordering.
-    pub fn save_active_workspace(&self, key: octarium_api::WorkspaceKey) -> Result<(), String> {
+    pub fn save_active_workspace(&self, key: WorkspaceKey) -> Result<(), String> {
         let navigation = self.navigation().ok_or("local state is not hydrated")?;
         if !navigation.available_backends.contains(&key.backend) {
             return Err("workspace backend is unavailable".into());
@@ -348,10 +345,10 @@ pub struct Preferences {
 }
 
 fn standalone_runtime() -> Result<&'static Handle, String> {
-    static RUNTIME: std::sync::OnceLock<Result<Runtime, String>> = std::sync::OnceLock::new();
+    static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
+            Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .thread_name("octarium-settings-tasks")
@@ -925,7 +922,7 @@ impl Preferences {
         self.local.clone()
     }
 
-    pub fn subscribe_updates(&self) -> tokio::sync::watch::Receiver<u64> {
+    pub fn subscribe_updates(&self) -> Receiver<u64> {
         self.ui_wake.subscribe()
     }
 
@@ -1035,17 +1032,21 @@ impl Drop for Preferences {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+    use std::{collections::HashMap, path::Path, thread};
+
+    use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
     use octarium_client_store::{
         ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
     };
-    use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
+    use octarium_domain::{
+        settings::appearance::{AppearancePreference, ThemePreset},
+        workspace::WorkspaceNaming,
+    };
 
     use super::*;
     use crate::selection::Selection;
-    use std::{sync::mpsc as std_mpsc, thread};
 
-    fn store(path: &std::path::Path) -> ClientPreferenceStore {
+    fn store(path: &Path) -> ClientPreferenceStore {
         ClientPreferenceStore::remote(path, BackendId::parse("settings-fixture").unwrap(), || {
             Ok(RegistrySnapshot {
                 version: None,
@@ -1362,10 +1363,7 @@ mod tests {
             host_name: None,
             projects: vec![project.clone()],
             workspaces: vec![workspace.clone()],
-            workspace_naming: std::collections::HashMap::from([(
-                workspace.id.clone(),
-                octarium_domain::workspace::WorkspaceNaming::user(),
-            )]),
+            workspace_naming: HashMap::from([(workspace.id.clone(), WorkspaceNaming::user())]),
         };
         let mut seed = ClientStateV4::new("remote-client-v1".into(), backend.clone());
         seed.appearance = AppearancePreference::Dark;
@@ -1382,7 +1380,7 @@ mod tests {
             light: Some("fixture-light".into()),
             dark: Some("fixture-dark".into()),
         };
-        seed.active_workspace = Some(octarium_api::WorkspaceKey {
+        seed.active_workspace = Some(WorkspaceKey {
             backend: backend.clone(),
             workspace: workspace.id.clone(),
         });
@@ -1437,7 +1435,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir.path().join("client-state-v4.json"));
         let document = store.load_document().unwrap();
-        let (release, wait) = std_mpsc::sync_channel(1);
+        let (release, wait) = std::sync::mpsc::sync_channel(1);
         let worker = Preferences::start(move || {
             wait.recv_timeout(Duration::from_secs(3)).unwrap();
             Ok(store)
@@ -1497,7 +1495,7 @@ mod tests {
     fn actual_worker_drop_captures_one_deadline_before_blocked_bootstrap_finishes() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir.path().join("client-state-v4.json"));
-        let (release, wait) = std_mpsc::sync_channel(1);
+        let (release, wait) = std::sync::mpsc::sync_channel(1);
         let worker = Preferences::start(move || {
             wait.recv_timeout(Duration::from_secs(3)).unwrap();
             Ok(store)
@@ -1678,7 +1676,9 @@ mod tests {
 
     mod categories {
         use octarium_client_store::ClientPreferences;
-        use octarium_domain::settings::{fonts::FontTarget, locale::LocalePreference};
+        use octarium_domain::settings::{
+            fonts::FontTarget, locale::LocalePreference, syntax::SyntaxThemePatch,
+        };
 
         use super::*;
 
@@ -1761,11 +1761,7 @@ mod tests {
             // Seed remaining categories through their original independent store writes.
             store.apply_fonts(preferences.fonts).unwrap();
             store
-                .apply_syntax_theme_patch(
-                    octarium_domain::settings::syntax::SyntaxThemePatch::Light(
-                        preferences.syntax.light,
-                    ),
-                )
+                .apply_syntax_theme_patch(SyntaxThemePatch::Light(preferences.syntax.light))
                 .unwrap();
             let original = store.clone();
             let worker = Preferences::start(move || Ok(original)).unwrap();
@@ -1823,15 +1819,16 @@ mod tests {
 
         use octarium_client_store::ClientPreferenceStore;
         use octarium_domain::settings::file_tree::{
-            FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
+            FileTreePreferences, FileTreeSortDirection, FileTreeSortField,
         };
+        use tokio::runtime::Builder;
 
         use super::*;
 
         fn choice() -> FileTreePreferences {
             FileTreePreferences {
-                field: Field::Type,
-                direction: Direction::Descending,
+                field: FileTreeSortField::Type,
+                direction: FileTreeSortDirection::Descending,
                 show_hidden: false,
             }
         }
@@ -1842,8 +1839,8 @@ mod tests {
             let store = store(&dir.path().join("client-state-v4.json"));
             store.apply_file_tree(choice()).unwrap();
             let original = store.clone();
-            let (entered, blocked) = std_mpsc::channel();
-            let (release, gate) = std_mpsc::channel();
+            let (entered, blocked) = std::sync::mpsc::channel();
+            let (release, gate) = std::sync::mpsc::channel();
             let worker = Preferences::start(move || {
                 entered.send(()).unwrap();
                 gate.recv().unwrap();
@@ -1864,7 +1861,7 @@ mod tests {
             selection.apply(next(&worker), Some(&worker));
             assert_eq!(local.file_tree(), Some(choice()));
             let expected = FileTreePreferences {
-                field: Field::Modified,
+                field: FileTreeSortField::Modified,
                 ..choice()
             };
             local.save_file_tree(expected).unwrap();
@@ -1982,7 +1979,7 @@ mod tests {
             store.apply_file_tree(choice()).unwrap();
             let attempts = Arc::new(AtomicUsize::new(0));
             let attempt_count = attempts.clone();
-            let runtime = tokio::runtime::Builder::new_multi_thread()
+            let runtime = Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .build()
@@ -2028,7 +2025,7 @@ mod tests {
 
         #[test]
         fn retryable_opener_shutdown_preserves_bootstrap_error_without_blocking() {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
+            let runtime = Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .build()
@@ -2049,7 +2046,7 @@ mod tests {
 
         #[test]
         fn wait_for_install_allows_bootstrap_failure_while_preserving_wait_error() {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
+            let runtime = Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .build()
@@ -2094,7 +2091,7 @@ mod tests {
 
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("client-state-v4.json");
-            let runtime = tokio::runtime::Builder::new_multi_thread()
+            let runtime = Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .build()

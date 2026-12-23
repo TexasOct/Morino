@@ -6,10 +6,11 @@
 
 use std::{collections::BTreeMap, time::Instant};
 
-use octarium_domain::session::{
-    activity as domain_activity, conversation as domain_conversation, history as domain_history,
+use octarium_domain::{
+    HistoryView, LiveRevision,
+    session::{PromptImage, activity, conversation, history, projection::ConversationSnapshot},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use self::subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot};
 use crate::{
@@ -41,8 +42,8 @@ pub struct WirePromptImage {
     pub display_name: Option<String>,
 }
 
-impl From<&octarium_domain::session::PromptImage> for WirePromptImage {
-    fn from(value: &octarium_domain::session::PromptImage) -> Self {
+impl From<&PromptImage> for WirePromptImage {
+    fn from(value: &PromptImage) -> Self {
         Self {
             mime_type: value.mime_type.clone(),
             data: value.data.to_string(),
@@ -51,7 +52,7 @@ impl From<&octarium_domain::session::PromptImage> for WirePromptImage {
     }
 }
 
-impl From<WirePromptImage> for octarium_domain::session::PromptImage {
+impl From<WirePromptImage> for PromptImage {
     fn from(value: WirePromptImage) -> Self {
         Self {
             mime_type: value.mime_type,
@@ -61,21 +62,16 @@ impl From<WirePromptImage> for octarium_domain::session::PromptImage {
     }
 }
 
-pub(crate) use octarium_domain::session::activity::ActivityItem as WireActivityItem;
-pub(crate) use octarium_domain::session::conversation::ConversationPhase as WireConversationPhase;
-pub(crate) use octarium_domain::session::conversation::ExtensionWidgetState as WireExtensionWidgetState;
-pub(crate) use octarium_domain::session::conversation::TimelineItem as WireTimelineItem;
-pub(crate) use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
-pub(crate) use octarium_domain::session::hook::HookObservation as WireHookObservation;
-pub(crate) use octarium_domain::session::hook::HookRetention as WireHookRetention;
-pub(crate) use octarium_domain::session::message::{
-    ExtensionRequest as WireExtensionRequest, NormalizedMessage as WireNormalizedMessage,
-};
-pub(crate) use octarium_domain::session::projection::{
-    StreamingMessage as WireStreamingMessage, WorkCompletion as WireWorkCompletion,
-};
-pub(crate) use octarium_domain::session::provenance::{
-    StreamEpoch as WireStreamEpoch, TranscriptSnapshot as WireTranscriptSnapshot,
+pub(crate) use octarium_domain::session::{
+    activity::ActivityItem,
+    conversation::{ConversationPhase, ExtensionWidgetState, TimelineItem},
+    history::CanonicalEntryKind,
+    hook::{HookObservation, HookRetention},
+    message::{ExtensionRequest, NormalizedMessage},
+    plan::SessionPlan,
+    projection::{StreamingMessage, WorkCompletion},
+    provenance::{StreamEpoch, TranscriptSnapshot},
+    usage::UsageSnapshot,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,16 +81,16 @@ pub enum WireActivityTiming {
     Reported { elapsed_ms: WireElapsedMs },
 }
 
-impl From<&domain_activity::ActivityTiming> for WireActivityTiming {
-    fn from(value: &domain_activity::ActivityTiming) -> Self {
+impl From<&activity::ActivityTiming> for WireActivityTiming {
+    fn from(value: &activity::ActivityTiming) -> Self {
         match value {
-            domain_activity::ActivityTiming::Running { started_at } => Self::Running {
+            activity::ActivityTiming::Running { started_at } => Self::Running {
                 elapsed_ms: WireElapsedMs::elapsed_since(*started_at, Instant::now()),
             },
-            domain_activity::ActivityTiming::Completed { elapsed } => Self::Completed {
+            activity::ActivityTiming::Completed { elapsed } => Self::Completed {
                 elapsed_ms: WireElapsedMs::saturating(*elapsed),
             },
-            domain_activity::ActivityTiming::Reported { elapsed } => Self::Reported {
+            activity::ActivityTiming::Reported { elapsed } => Self::Reported {
                 elapsed_ms: WireElapsedMs::saturating(*elapsed),
             },
         }
@@ -102,18 +98,15 @@ impl From<&domain_activity::ActivityTiming> for WireActivityTiming {
 }
 
 impl WireActivityTiming {
-    pub fn to_domain(
-        &self,
-        now: Instant,
-    ) -> Result<domain_activity::ActivityTiming, WireBackendError> {
+    pub fn to_domain(&self, now: Instant) -> Result<activity::ActivityTiming, WireBackendError> {
         Ok(match self {
-            Self::Running { elapsed_ms } => domain_activity::ActivityTiming::Running {
+            Self::Running { elapsed_ms } => activity::ActivityTiming::Running {
                 started_at: elapsed_ms.started_at(now)?,
             },
-            Self::Completed { elapsed_ms } => domain_activity::ActivityTiming::Completed {
+            Self::Completed { elapsed_ms } => activity::ActivityTiming::Completed {
                 elapsed: elapsed_ms.duration(),
             },
-            Self::Reported { elapsed_ms } => domain_activity::ActivityTiming::Reported {
+            Self::Reported { elapsed_ms } => activity::ActivityTiming::Reported {
                 elapsed: elapsed_ms.duration(),
             },
         })
@@ -130,8 +123,8 @@ impl WireObservedToolTiming {
     pub fn to_domain(
         &self,
         now: Instant,
-    ) -> Result<domain_activity::ObservedToolTiming, WireBackendError> {
-        Ok(domain_activity::ObservedToolTiming {
+    ) -> Result<activity::ObservedToolTiming, WireBackendError> {
+        Ok(activity::ObservedToolTiming {
             tool_name: self.tool_name.clone(),
             timing: self.timing.to_domain(now)?,
         })
@@ -162,9 +155,6 @@ impl From<&WireSessionLiveness> for WireSessionLivenessSnapshot {
     }
 }
 
-pub(crate) use octarium_domain::session::plan::SessionPlan as WireSessionPlan;
-pub(crate) use octarium_domain::session::usage::UsageSnapshot as WireUsageSnapshot;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireConversationDrafts {
     pub prompt: String,
@@ -175,8 +165,8 @@ pub struct WireConversationDrafts {
     pub follow_up_images: Vec<WirePromptImage>,
 }
 
-impl From<&domain_conversation::ConversationDrafts> for WireConversationDrafts {
-    fn from(value: &domain_conversation::ConversationDrafts) -> Self {
+impl From<&conversation::ConversationDrafts> for WireConversationDrafts {
+    fn from(value: &conversation::ConversationDrafts) -> Self {
         Self {
             prompt: value.prompt.clone(),
             steer: value.steer.clone(),
@@ -188,7 +178,7 @@ impl From<&domain_conversation::ConversationDrafts> for WireConversationDrafts {
     }
 }
 
-impl From<WireConversationDrafts> for domain_conversation::ConversationDrafts {
+impl From<WireConversationDrafts> for conversation::ConversationDrafts {
     fn from(value: WireConversationDrafts) -> Self {
         Self {
             prompt: value.prompt,
@@ -206,57 +196,53 @@ impl From<WireConversationDrafts> for domain_conversation::ConversationDrafts {
 /// Authoritative conversation projection, excluding unsubmitted drafts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireConversationSnapshot {
-    pub work_completion: Option<WireWorkCompletion>,
-    pub timeline: Vec<WireTimelineItem>,
+    pub work_completion: Option<WorkCompletion>,
+    pub timeline: Vec<TimelineItem>,
     pub timeline_sequences: Vec<Option<u64>>,
-    pub suspended_streams: Vec<WireStreamingMessage>,
-    pub hook_retention: Option<WireHookRetention>,
-    pub plan: Option<WireSessionPlan>,
+    pub suspended_streams: Vec<StreamingMessage>,
+    pub hook_retention: Option<HookRetention>,
+    pub plan: Option<SessionPlan>,
     pub work_elapsed_ms: Option<WireElapsedMs>,
-    pub streaming: Option<WireStreamingMessage>,
+    pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
     pub steering_queue: Vec<String>,
     pub follow_up_queue: Vec<String>,
-    pub activities: BTreeMap<String, WireActivityItem>,
+    pub activities: BTreeMap<String, ActivityItem>,
     pub tool_timings: BTreeMap<String, WireObservedToolTiming>,
-    pub pending_extension_request: Option<WireExtensionRequest>,
+    pub pending_extension_request: Option<ExtensionRequest>,
     pub extension_deadline_remaining_ms: Option<WireRemainingMs>,
     pub extension_statuses: BTreeMap<String, String>,
-    pub extension_widgets: BTreeMap<String, WireExtensionWidgetState>,
+    pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
     pub subagents: Option<WireSubagentSnapshot>,
     pub subagent_observation: WireRetainedObservation,
     pub subagent_protocol_error: Option<String>,
     pub session_liveness: Option<WireSessionLiveness>,
     pub subagent_status_uncertain: bool,
     pub extension_title: Option<String>,
-    pub phase: WireConversationPhase,
+    pub phase: ConversationPhase,
     pub last_entry_id: Option<String>,
     pub leaf_id: Option<String>,
     pub current_provider: Option<String>,
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
     pub context_tokens: Option<u64>,
-    pub usage: Option<WireUsageSnapshot>,
+    pub usage: Option<UsageSnapshot>,
     pub history_entries: Vec<WireEntryMetadata>,
-    pub hidden_history_entries: Vec<domain_history::HistoryRaw>,
-    pub hidden_live_messages: Vec<WireNormalizedMessage>,
+    pub hidden_history_entries: Vec<history::HistoryRaw>,
+    pub hidden_live_messages: Vec<NormalizedMessage>,
     pub pending_appended_entries: Vec<WireSessionEntry>,
     pub pending_history_updates: Vec<WireSessionEntry>,
     #[serde(default)]
-    pub durable_view: octarium_domain::HistoryView,
+    pub durable_view: HistoryView,
     #[serde(default)]
-    pub live_revision: octarium_domain::LiveRevision,
+    pub live_revision: LiveRevision,
     pub observation_watermark: u64,
 }
 
-impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
-    for WireConversationSnapshot
-{
+impl TryFrom<&ConversationSnapshot> for WireConversationSnapshot {
     type Error = WireBackendError;
 
-    fn try_from(
-        value: &octarium_domain::session::projection::ConversationSnapshot,
-    ) -> Result<Self, Self::Error> {
+    fn try_from(value: &ConversationSnapshot) -> Result<Self, Self::Error> {
         let now = Instant::now();
         Ok(Self {
             timeline: value.timeline.clone(),
@@ -334,9 +320,7 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
     }
 }
 
-impl TryFrom<WireConversationSnapshot>
-    for octarium_domain::session::projection::ConversationSnapshot
-{
+impl TryFrom<WireConversationSnapshot> for ConversationSnapshot {
     type Error = WireBackendError;
 
     fn try_from(value: WireConversationSnapshot) -> Result<Self, Self::Error> {
@@ -409,14 +393,14 @@ pub struct WireEntryMetadata {
     pub id: Option<String>,
     pub parent_id: Option<String>,
     pub timestamp: Option<String>,
-    pub raw: domain_history::HistoryRaw,
+    pub raw: history::HistoryRaw,
     /// Advisory to API clients; the store/service remain the authority.
     #[serde(default)]
-    pub canonical_kind: WireCanonicalEntryKind,
+    pub canonical_kind: CanonicalEntryKind,
 }
 
-impl From<&domain_history::EntryMeta> for WireEntryMetadata {
-    fn from(value: &domain_history::EntryMeta) -> Self {
+impl From<&history::EntryMeta> for WireEntryMetadata {
+    fn from(value: &history::EntryMeta) -> Self {
         Self {
             id: value.id.clone(),
             parent_id: value.parent_id.clone(),
@@ -427,10 +411,10 @@ impl From<&domain_history::EntryMeta> for WireEntryMetadata {
     }
 }
 
-impl From<WireEntryMetadata> for domain_history::EntryMeta {
+impl From<WireEntryMetadata> for history::EntryMeta {
     fn from(value: WireEntryMetadata) -> Self {
         let mut meta =
-            domain_history::EntryMeta::new(value.id, value.parent_id, value.timestamp, value.raw);
+            history::EntryMeta::new(value.id, value.parent_id, value.timestamp, value.raw);
         meta.canonical_kind = value.canonical_kind;
         meta
     }
@@ -444,7 +428,7 @@ pub struct WireSessionEntry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WireSessionEntryKind {
-    Message(WireNormalizedMessage),
+    Message(NormalizedMessage),
     ModelChange {
         provider: Option<String>,
         model_id: Option<String>,
@@ -457,13 +441,13 @@ pub enum WireSessionEntryKind {
     CustomState {
         custom_type: Option<String>,
     },
-    CustomMessage(WireNormalizedMessage),
+    CustomMessage(NormalizedMessage),
     Label,
     SessionInfo {
         name: Option<String>,
     },
-    BranchSummary(WireNormalizedMessage),
-    Compaction(WireNormalizedMessage),
+    BranchSummary(NormalizedMessage),
+    Compaction(NormalizedMessage),
     CompactionMarker,
     SessionHeader,
     Unknown {
@@ -471,8 +455,8 @@ pub enum WireSessionEntryKind {
     },
 }
 
-impl From<&domain_history::SessionEntry> for WireSessionEntry {
-    fn from(value: &domain_history::SessionEntry) -> Self {
+impl From<&history::SessionEntry> for WireSessionEntry {
+    fn from(value: &history::SessionEntry) -> Self {
         Self {
             meta: (&value.meta).into(),
             kind: (&value.kind).into(),
@@ -480,7 +464,7 @@ impl From<&domain_history::SessionEntry> for WireSessionEntry {
     }
 }
 
-impl From<WireSessionEntry> for domain_history::SessionEntry {
+impl From<WireSessionEntry> for history::SessionEntry {
     fn from(value: WireSessionEntry) -> Self {
         Self {
             meta: value.meta.into(),
@@ -489,49 +473,43 @@ impl From<WireSessionEntry> for domain_history::SessionEntry {
     }
 }
 
-impl From<&domain_history::SessionEntryKind> for WireSessionEntryKind {
-    fn from(value: &domain_history::SessionEntryKind) -> Self {
+impl From<&history::SessionEntryKind> for WireSessionEntryKind {
+    fn from(value: &history::SessionEntryKind) -> Self {
         match value {
-            domain_history::SessionEntryKind::Message(message) => Self::Message(message.clone()),
-            domain_history::SessionEntryKind::ModelChange { provider, model_id } => {
-                Self::ModelChange {
-                    provider: provider.clone(),
-                    model_id: model_id.clone(),
-                }
-            }
-            domain_history::SessionEntryKind::ThinkingLevelChange { level } => {
-                Self::ThinkingLevelChange {
-                    level: level.clone(),
-                }
-            }
-            domain_history::SessionEntryKind::Usage => Self::Usage,
-            domain_history::SessionEntryKind::ContextMetadata => Self::ContextMetadata,
-            domain_history::SessionEntryKind::CustomState { custom_type } => Self::CustomState {
+            history::SessionEntryKind::Message(message) => Self::Message(message.clone()),
+            history::SessionEntryKind::ModelChange { provider, model_id } => Self::ModelChange {
+                provider: provider.clone(),
+                model_id: model_id.clone(),
+            },
+            history::SessionEntryKind::ThinkingLevelChange { level } => Self::ThinkingLevelChange {
+                level: level.clone(),
+            },
+            history::SessionEntryKind::Usage => Self::Usage,
+            history::SessionEntryKind::ContextMetadata => Self::ContextMetadata,
+            history::SessionEntryKind::CustomState { custom_type } => Self::CustomState {
                 custom_type: custom_type.clone(),
             },
-            domain_history::SessionEntryKind::CustomMessage(message) => {
+            history::SessionEntryKind::CustomMessage(message) => {
                 Self::CustomMessage(message.clone())
             }
-            domain_history::SessionEntryKind::Label => Self::Label,
-            domain_history::SessionEntryKind::SessionInfo { name } => {
+            history::SessionEntryKind::Label => Self::Label,
+            history::SessionEntryKind::SessionInfo { name } => {
                 Self::SessionInfo { name: name.clone() }
             }
-            domain_history::SessionEntryKind::BranchSummary(message) => {
+            history::SessionEntryKind::BranchSummary(message) => {
                 Self::BranchSummary(message.clone())
             }
-            domain_history::SessionEntryKind::Compaction(message) => {
-                Self::Compaction(message.clone())
-            }
-            domain_history::SessionEntryKind::CompactionMarker => Self::CompactionMarker,
-            domain_history::SessionEntryKind::SessionHeader => Self::SessionHeader,
-            domain_history::SessionEntryKind::Unknown { entry_type } => Self::Unknown {
+            history::SessionEntryKind::Compaction(message) => Self::Compaction(message.clone()),
+            history::SessionEntryKind::CompactionMarker => Self::CompactionMarker,
+            history::SessionEntryKind::SessionHeader => Self::SessionHeader,
+            history::SessionEntryKind::Unknown { entry_type } => Self::Unknown {
                 entry_type: entry_type.clone(),
             },
         }
     }
 }
 
-impl From<WireSessionEntryKind> for domain_history::SessionEntryKind {
+impl From<WireSessionEntryKind> for history::SessionEntryKind {
     fn from(value: WireSessionEntryKind) -> Self {
         match value {
             WireSessionEntryKind::Message(message) => Self::Message(message),
@@ -560,13 +538,13 @@ impl From<WireSessionEntryKind> for domain_history::SessionEntryKind {
 pub struct WireHistoryBatch {
     pub entries: Vec<WireSessionEntry>,
     pub leaf_id: Option<String>,
-    pub usage: Option<WireUsageSnapshot>,
-    pub hooks: Vec<WireHookObservation>,
-    pub hook_retention: Option<WireHookRetention>,
+    pub usage: Option<UsageSnapshot>,
+    pub hooks: Vec<HookObservation>,
+    pub hook_retention: Option<HookRetention>,
 }
 
-impl From<&domain_history::HistoryBatch> for WireHistoryBatch {
-    fn from(value: &domain_history::HistoryBatch) -> Self {
+impl From<&history::HistoryBatch> for WireHistoryBatch {
+    fn from(value: &history::HistoryBatch) -> Self {
         Self {
             entries: value.entries.iter().map(Into::into).collect(),
             leaf_id: value.leaf_id.clone(),
@@ -577,7 +555,7 @@ impl From<&domain_history::HistoryBatch> for WireHistoryBatch {
     }
 }
 
-impl From<WireHistoryBatch> for domain_history::HistoryBatch {
+impl From<WireHistoryBatch> for history::HistoryBatch {
     fn from(value: WireHistoryBatch) -> Self {
         Self {
             entries: value.entries.into_iter().map(Into::into).collect(),
@@ -594,12 +572,12 @@ struct BorrowedEntryMetadata<'a> {
     id: Option<&'a str>,
     parent_id: Option<&'a str>,
     timestamp: Option<&'a str>,
-    raw: &'a domain_history::HistoryRaw,
-    canonical_kind: &'a WireCanonicalEntryKind,
+    raw: &'a history::HistoryRaw,
+    canonical_kind: &'a CanonicalEntryKind,
 }
 
-impl<'a> From<&'a domain_history::EntryMeta> for BorrowedEntryMetadata<'a> {
-    fn from(value: &'a domain_history::EntryMeta) -> Self {
+impl<'a> From<&'a history::EntryMeta> for BorrowedEntryMetadata<'a> {
+    fn from(value: &'a history::EntryMeta) -> Self {
         Self {
             id: value.id.as_deref(),
             parent_id: value.parent_id.as_deref(),
@@ -616,8 +594,8 @@ struct BorrowedSessionEntry<'a> {
     kind: BorrowedSessionEntryKind<'a>,
 }
 
-impl<'a> From<&'a domain_history::SessionEntry> for BorrowedSessionEntry<'a> {
-    fn from(value: &'a domain_history::SessionEntry) -> Self {
+impl<'a> From<&'a history::SessionEntry> for BorrowedSessionEntry<'a> {
+    fn from(value: &'a history::SessionEntry) -> Self {
         Self {
             meta: (&value.meta).into(),
             kind: (&value.kind).into(),
@@ -627,7 +605,7 @@ impl<'a> From<&'a domain_history::SessionEntry> for BorrowedSessionEntry<'a> {
 
 #[derive(Serialize)]
 enum BorrowedSessionEntryKind<'a> {
-    Message(&'a WireNormalizedMessage),
+    Message(&'a NormalizedMessage),
     ModelChange {
         provider: Option<&'a str>,
         model_id: Option<&'a str>,
@@ -640,13 +618,13 @@ enum BorrowedSessionEntryKind<'a> {
     CustomState {
         custom_type: Option<&'a str>,
     },
-    CustomMessage(&'a WireNormalizedMessage),
+    CustomMessage(&'a NormalizedMessage),
     Label,
     SessionInfo {
         name: Option<&'a str>,
     },
-    BranchSummary(&'a WireNormalizedMessage),
-    Compaction(&'a WireNormalizedMessage),
+    BranchSummary(&'a NormalizedMessage),
+    Compaction(&'a NormalizedMessage),
     CompactionMarker,
     SessionHeader,
     Unknown {
@@ -654,50 +632,42 @@ enum BorrowedSessionEntryKind<'a> {
     },
 }
 
-impl<'a> From<&'a domain_history::SessionEntryKind> for BorrowedSessionEntryKind<'a> {
-    fn from(value: &'a domain_history::SessionEntryKind) -> Self {
+impl<'a> From<&'a history::SessionEntryKind> for BorrowedSessionEntryKind<'a> {
+    fn from(value: &'a history::SessionEntryKind) -> Self {
         match value {
-            domain_history::SessionEntryKind::Message(message) => Self::Message(message),
-            domain_history::SessionEntryKind::ModelChange { provider, model_id } => {
-                Self::ModelChange {
-                    provider: provider.as_deref(),
-                    model_id: model_id.as_deref(),
-                }
-            }
-            domain_history::SessionEntryKind::ThinkingLevelChange { level } => {
-                Self::ThinkingLevelChange {
-                    level: level.as_deref(),
-                }
-            }
-            domain_history::SessionEntryKind::Usage => Self::Usage,
-            domain_history::SessionEntryKind::ContextMetadata => Self::ContextMetadata,
-            domain_history::SessionEntryKind::CustomState { custom_type } => Self::CustomState {
+            history::SessionEntryKind::Message(message) => Self::Message(message),
+            history::SessionEntryKind::ModelChange { provider, model_id } => Self::ModelChange {
+                provider: provider.as_deref(),
+                model_id: model_id.as_deref(),
+            },
+            history::SessionEntryKind::ThinkingLevelChange { level } => Self::ThinkingLevelChange {
+                level: level.as_deref(),
+            },
+            history::SessionEntryKind::Usage => Self::Usage,
+            history::SessionEntryKind::ContextMetadata => Self::ContextMetadata,
+            history::SessionEntryKind::CustomState { custom_type } => Self::CustomState {
                 custom_type: custom_type.as_deref(),
             },
-            domain_history::SessionEntryKind::CustomMessage(message) => {
-                Self::CustomMessage(message)
-            }
-            domain_history::SessionEntryKind::Label => Self::Label,
-            domain_history::SessionEntryKind::SessionInfo { name } => Self::SessionInfo {
+            history::SessionEntryKind::CustomMessage(message) => Self::CustomMessage(message),
+            history::SessionEntryKind::Label => Self::Label,
+            history::SessionEntryKind::SessionInfo { name } => Self::SessionInfo {
                 name: name.as_deref(),
             },
-            domain_history::SessionEntryKind::BranchSummary(message) => {
-                Self::BranchSummary(message)
-            }
-            domain_history::SessionEntryKind::Compaction(message) => Self::Compaction(message),
-            domain_history::SessionEntryKind::CompactionMarker => Self::CompactionMarker,
-            domain_history::SessionEntryKind::SessionHeader => Self::SessionHeader,
-            domain_history::SessionEntryKind::Unknown { entry_type } => Self::Unknown {
+            history::SessionEntryKind::BranchSummary(message) => Self::BranchSummary(message),
+            history::SessionEntryKind::Compaction(message) => Self::Compaction(message),
+            history::SessionEntryKind::CompactionMarker => Self::CompactionMarker,
+            history::SessionEntryKind::SessionHeader => Self::SessionHeader,
+            history::SessionEntryKind::Unknown { entry_type } => Self::Unknown {
                 entry_type: entry_type.as_deref(),
             },
         }
     }
 }
 
-pub(crate) struct BorrowedSessionEntries<'a>(pub(crate) &'a [domain_history::SessionEntry]);
+pub(crate) struct BorrowedSessionEntries<'a>(pub(crate) &'a [history::SessionEntry]);
 
 impl Serialize for BorrowedSessionEntries<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
         let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
         for entry in self.0 {
@@ -711,13 +681,13 @@ impl Serialize for BorrowedSessionEntries<'_> {
 pub(crate) struct BorrowedHistoryBatch<'a> {
     entries: BorrowedSessionEntries<'a>,
     leaf_id: Option<&'a str>,
-    usage: Option<&'a WireUsageSnapshot>,
-    hooks: &'a [WireHookObservation],
-    hook_retention: Option<&'a WireHookRetention>,
+    usage: Option<&'a UsageSnapshot>,
+    hooks: &'a [HookObservation],
+    hook_retention: Option<&'a HookRetention>,
 }
 
-impl<'a> From<&'a domain_history::HistoryBatch> for BorrowedHistoryBatch<'a> {
-    fn from(value: &'a domain_history::HistoryBatch) -> Self {
+impl<'a> From<&'a history::HistoryBatch> for BorrowedHistoryBatch<'a> {
+    fn from(value: &'a history::HistoryBatch) -> Self {
         Self {
             entries: BorrowedSessionEntries(&value.entries),
             leaf_id: value.leaf_id.as_deref(),

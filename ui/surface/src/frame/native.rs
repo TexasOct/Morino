@@ -3,6 +3,8 @@
 //! A native body is absolute inside its pane card, clipped by the card, and
 //! hidden rather than unmounted when its tab is not selected.
 
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 use octarium_ui_kit::design::dimension;
 
@@ -33,7 +35,7 @@ pub fn retained_tile_body_with_header(
     header_visible: impl Fn() -> bool + 'static,
     visible: impl Fn() -> bool + 'static,
 ) -> View {
-    let bounds = std::rc::Rc::new(move || {
+    let bounds = Rc::new(move || {
         let rect = bounds();
         if header_visible() {
             body_bounds(rect)
@@ -58,8 +60,9 @@ pub fn retained_tile_body_with_header(
 
 #[cfg(test)]
 mod tests {
-    use super::body_bounds;
     use octarium_ui_kit::design::dimension;
+
+    use super::body_bounds;
 
     #[test]
     fn the_body_starts_under_the_header_and_never_goes_negative() {

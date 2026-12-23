@@ -7,7 +7,7 @@ use octarium_domain::session::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{conversation::WireStreamEpoch, error::WireBackendError};
+use crate::{conversation::StreamEpoch, error::WireBackendError};
 
 const MAX_OPS: usize = 64;
 const MAX_SUFFIX_BYTES: usize = 64 * 1024;
@@ -16,7 +16,7 @@ const MAX_SUFFIX_BYTES: usize = 64 * 1024;
 pub struct WireStreamDelta {
     // Session and subscription base revision are on the containing update.
     pub sources: u64,
-    pub stream: WireStreamEpoch,
+    pub stream: StreamEpoch,
     /// Local draft occurrence. This also identifies anonymous provider drafts.
     pub observation_sequence: u64,
     /// Sequence on the delivered subscription, not the source epoch.
@@ -40,7 +40,7 @@ pub enum WireStreamAppendKind {
     ToolArguments,
 }
 
-fn active(snapshot: &SessionSnapshot) -> Option<(WireStreamEpoch, u64, &StreamingMessage)> {
+fn active(snapshot: &SessionSnapshot) -> Option<(StreamEpoch, u64, &StreamingMessage)> {
     let stream = snapshot.transcript.active.as_ref()?;
     let draft = snapshot.conversation.streaming.as_ref()?;
     let message = draft.message.as_ref()?;

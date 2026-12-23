@@ -1,5 +1,9 @@
 //! Extension-response transport admission and its exact reservations.
 
+use std::time::Instant;
+
+use octarium_api::ErrorCode;
+
 use super::*;
 
 #[test]
@@ -51,7 +55,7 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     h.service
         .send_command(
             &id,
-            crate::pi::agent::commands::intent_from_command(
+            octarium_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),
@@ -60,13 +64,13 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     let before = h.service.sessions[&id].host.pending.len();
     // Controlled attached-start reservation, as in the existing lifecycle control.
     h.service.sessions.get_mut(&id).unwrap().host.start_token = Some(55);
-    let deadline = std::time::Instant::now() - Duration::from_secs(1);
+    let deadline = Instant::now() - Duration::from_secs(1);
     assert_eq!(
         h.service
             .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Starting
+        ErrorCode::Starting
     );
     assert_eq!(h.service.generation(&id), Some(generation));
     assert_eq!(h.service.sessions[&id].host.start_token, Some(55));
@@ -97,7 +101,7 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
         h.service
             .send_command(
                 &id,
-                crate::pi::agent::commands::intent_from_command(serde_json::json!({"type":kind}))
+                octarium_pi::agent::commands::intent_from_command(serde_json::json!({"type":kind}))
                     .unwrap(),
             )
             .unwrap();
@@ -108,7 +112,7 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
         .iter()
         .map(|(id, p)| (id.clone(), p.kind.clone(), p.context, p.cursor, p.deadline))
         .collect();
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(30);
     h.service
         .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
         .unwrap();
@@ -144,7 +148,6 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
 
 #[test]
 fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock() {
-    use octarium_api::ErrorCode;
     let mut h = Harness::new();
     let id = SessionId::new("extension-admission");
     h.open(&id.0);
@@ -200,7 +203,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     runtime.lock().unwrap().reserved.clear();
     // Retained generation is valid, but status work crosses the absolute deadline.
     runtime.lock().unwrap().extension_status_delay = Duration::from_millis(10);
-    let deadline = std::time::Instant::now() + Duration::from_millis(2);
+    let deadline = Instant::now() + Duration::from_millis(2);
     assert_eq!(
         h.service
             .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
@@ -211,31 +214,31 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     runtime.lock().unwrap().extension_status_delay = Duration::ZERO;
     for (error, expected) in [
         (
-            RuntimeCommandError::Backpressure {
+            AgentCommandError::Backpressure {
                 session_id: id.clone(),
                 capacity: 1,
             },
             ErrorCode::Backpressure,
         ),
         (
-            RuntimeCommandError::Disconnected {
+            AgentCommandError::Disconnected {
                 session_id: id.clone(),
             },
             ErrorCode::NotRunning,
         ),
         (
-            RuntimeCommandError::Stopping {
+            AgentCommandError::Stopping {
                 session_id: id.clone(),
             },
             ErrorCode::Stopping,
         ),
         (
-            RuntimeCommandError::NotRunning {
+            AgentCommandError::NotRunning {
                 session_id: id.clone(),
             },
             ErrorCode::NotRunning,
         ),
-        (RuntimeCommandError::InvalidCommand, ErrorCode::InvalidInput),
+        (AgentCommandError::InvalidCommand, ErrorCode::InvalidInput),
     ] {
         runtime.lock().unwrap().send_error = Some(error);
         assert_eq!(
@@ -266,15 +269,12 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
 
 #[test]
 fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_intent() {
-    use octarium_api::ErrorCode;
     let mut h = Harness::new();
     let id = SessionId::new("extension-lifecycle");
     h.open(&id.0);
     let generation = h.run_start(&id);
     let lease = h.service.lease(&id).unwrap();
-    let idle = h
-        .service
-        .tick_idle(std::time::Instant::now(), Duration::ZERO);
+    let idle = h.service.tick_idle(Instant::now(), Duration::ZERO);
     assert_eq!(idle.len(), 1);
     assert_eq!(idle[0].generation, generation);
     assert_eq!(
@@ -297,7 +297,7 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
         ErrorCode::Starting
     );
     h.service.sessions.get_mut(&id).unwrap().host.start_token = None;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let _owner = admitted_queue_owner(&mut h, &lease, deadline);
     h.service.send_queue_phase(&lease, false, deadline).unwrap();
     assert_eq!(

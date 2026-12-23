@@ -1,6 +1,7 @@
 //! Daemon-owned original operation journal. Blocking worker/headless API only.
 //! No method here opens a workspace entry or executes a filesystem mutation.
 use std::{
+    fmt::Display,
     fs::File,
     io::Read,
     path::PathBuf,
@@ -337,7 +338,7 @@ fn read_record(
     directory.sync(&file)?;
     Ok(Some(document.record))
 }
-fn storage(code: ErrorCode, detail: impl std::fmt::Display) -> BackendError {
+fn storage(code: ErrorCode, detail: impl Display) -> BackendError {
     BackendError::new(code, format!("file operation journal: {detail}"))
 }
 
@@ -347,6 +348,7 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
         path::Path,
+        process::{Command, Stdio},
         time::{Duration, Instant},
     };
 
@@ -354,6 +356,7 @@ mod tests {
         FileCreateKind, FileOperationAuthority, FileOperationId,
     };
     use octarium_domain::workspace::WorkspaceId;
+    use serde_json::Value;
     use tempfile::tempdir;
 
     use super::*;
@@ -627,32 +630,32 @@ mod tests {
         let root = tempdir().unwrap();
         let store = journal(root.path());
         drop(store.prepare(intent()).unwrap());
-        let original: serde_json::Value =
+        let original: Value =
             serde_json::from_slice(&fs::read(path(root.path())).unwrap()).unwrap();
         let mut variants = vec![
             b"broken json".to_vec(),
             vec![b' '; MAX_DOCUMENT_BYTES as usize + 1],
         ];
         for mutate in [
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["version"] = 99.into();
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"]["intent"]["key"]["backend"] = "foreign".into();
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"]["intent"]["key"]["extra"] = true.into();
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"]["intent"]["authority"]["root"]["extra"] = true.into();
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"]["revision"] = 0.into();
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"].as_object_mut().unwrap().remove("status");
             },
-            |value: &mut serde_json::Value| {
+            |value: &mut Value| {
                 value["record"]["intent"]["name"] = "../escape".into();
             },
         ] {
@@ -811,7 +814,7 @@ mod tests {
     fn process_lock_and_kill_recovery_never_replay_an_unconfirmed_effect() {
         for effect in [false, true] {
             let root = tempdir().unwrap();
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            let mut child = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "persistence::file_operations::tests::child_executor",
@@ -822,7 +825,7 @@ mod tests {
                     "MORINO_FILE_JOURNAL_EFFECT",
                     if effect { "yes" } else { "no" },
                 )
-                .stdout(std::process::Stdio::null())
+                .stdout(Stdio::null())
                 .spawn()
                 .unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);

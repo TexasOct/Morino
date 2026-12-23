@@ -1,12 +1,17 @@
 //! Lifecycle logging fields and terminal-outcome retention.
 
-use super::*;
+use octarium_agent_protocol::{ModelIdentity, ThinkingLevel};
+use octarium_api::{BackendError, ErrorCode};
+use octarium_logging::{self as logging, DiagnosticOptions, DiagnosticScope, LoggingOptions};
+use serde_json::Value;
+
+use super::{super::StopDelivery, *};
 
 #[test]
 fn logging_exact_stop_outcome_is_retained_once_across_repeated_and_late_observation() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = logging::start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -20,12 +25,12 @@ fn logging_exact_stop_outcome_is_retained_once_across_repeated_and_late_observat
     let id = SessionId::new("PRIVATE_SESSION_SENTINEL");
     let generation = h.run_start(&id);
     h.service.stop_generation(id.clone(), generation);
-    assert!(h.service.apply_stop_outcome(RuntimeStopOutcome::Forced {
+    assert!(h.service.apply_stop_outcome(AgentStopOutcome::Forced {
         session_id: id.clone(),
         generation,
         code: Some(9)
     }));
-    assert!(!h.service.apply_stop_outcome(RuntimeStopOutcome::Stopped {
+    assert!(!h.service.apply_stop_outcome(AgentStopOutcome::Stopped {
         session_id: id,
         generation,
         code: Some(0)
@@ -44,7 +49,7 @@ fn logging_exact_stop_outcome_is_retained_once_across_repeated_and_late_observat
             if path.extension().unwrap() == "jsonl" {
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -83,15 +88,15 @@ fn logging_owner_queue_attempt() -> bool {
     h.service
         .send_command(
             &id,
-            crate::pi::agent::commands::intent_from_command(
+            octarium_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),
         )
         .unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = logging::start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -101,15 +106,10 @@ fn logging_owner_queue_attempt() -> bool {
     let directory = logger.directory().unwrap().to_path_buf();
     h.service.set_test_logger(logger.clone());
     logger
-        .start_diagnostic(
-            octarium_logging::DiagnosticOptions::new(&[
-                octarium_logging::DiagnosticScope::Sessions,
-            ])
-            .unwrap(),
-        )
+        .start_diagnostic(DiagnosticOptions::new(&[DiagnosticScope::Sessions]).unwrap())
         .unwrap();
     let expected = serde_json::to_value(logger.diagnostic_observation().with_context(
-        crate::instrumentation::service_context(&logger, &h.service.service, None, None),
+        octarium_telemetry::service_context(&logger, &h.service.service, None, None),
     ))
     .unwrap();
     for _ in 0..5 {
@@ -124,7 +124,7 @@ fn logging_owner_queue_attempt() -> bool {
             assert!(!text.contains("PRIVATE_"));
             records.extend(
                 text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap()),
             );
         }
     }
@@ -167,21 +167,17 @@ fn logging_owner_queue_attempt() -> bool {
 #[test]
 fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_fields() {
     for (case, code, outcome) in [
-        (
-            "deadline",
-            octarium_api::ErrorCode::DeadlineExceeded,
-            "unknown",
-        ),
-        ("worker", octarium_api::ErrorCode::WorkerFailed, "unknown"),
-        ("absent", octarium_api::ErrorCode::NotRunning, "not_running"),
+        ("deadline", ErrorCode::DeadlineExceeded, "unknown"),
+        ("worker", ErrorCode::WorkerFailed, "unknown"),
+        ("absent", ErrorCode::NotRunning, "not_running"),
     ] {
         let mut h = Harness::new();
         h.open("PRIVATE_STOP_SENTINEL");
         let id = SessionId::new("PRIVATE_STOP_SENTINEL");
         let generation = h.run_start(&id);
         let logs = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = logging::start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_stderr(false),
@@ -196,19 +192,16 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
         if case == "deadline" {
             h.service.tick_releases(deadline);
         } else {
-            h.service.receive_stop_delivery(super::super::StopDelivery {
+            h.service.receive_stop_delivery(StopDelivery {
                 id: id.clone(),
                 generation,
-                result: Err(octarium_api::BackendError::new(
-                    code,
-                    "PRIVATE_ERROR_SENTINEL",
-                )),
+                result: Err(BackendError::new(code, "PRIVATE_ERROR_SENTINEL")),
             });
             h.service.tick_releases(Instant::now());
         }
         h.service.log_lifecycle();
         for _ in 0..4 {
-            h.service.apply_stop_outcome(RuntimeStopOutcome::Stopped {
+            h.service.apply_stop_outcome(AgentStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation,
                 code: Some(0),
@@ -224,7 +217,7 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
                 assert!(!text.contains("PRIVATE_"));
                 records.extend(
                     text.lines()
-                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
                 );
             }
         }
@@ -256,8 +249,8 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
 #[test]
 fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra_start() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = logging::start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("octarium=debug")
@@ -272,11 +265,11 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
     h.open("PRIVATE_START_FLAGS");
     let id = SessionId::new("PRIVATE_START_FLAGS");
     let selection = RecordedSelection {
-        model: Some(octarium_agent_protocol::ModelIdentity {
+        model: Some(ModelIdentity {
             provider: "PRIVATE_PROVIDER".into(),
             id: "PRIVATE_MODEL".into(),
         }),
-        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+        thinking: Some(ThinkingLevel::High),
         ..Default::default()
     };
     h.service.ensure_runtime(&id, selection.clone()).unwrap();
@@ -289,7 +282,7 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
             assert!(!text.contains("PRIVATE"));
             records.extend(
                 text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap()),
             );
         }
     }
@@ -304,7 +297,7 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
     assert_eq!(starts[0]["fields"]["saved_session_present"], false);
     assert_eq!(
         starts[0]["context"],
-        serde_json::to_value(crate::instrumentation::start_context(
+        serde_json::to_value(octarium_telemetry::start_context(
             &logger,
             &h.service.service,
             &h.service.sessions[&id].workspace,
@@ -322,8 +315,8 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
         h.open("PRIVATE_START_TERMINAL");
         let id = SessionId::new("PRIVATE_START_TERMINAL");
         let logs = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
-            octarium_logging::LoggingOptions::new()
+        let guard = logging::start(
+            LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_filter("octarium=debug")
@@ -351,7 +344,7 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
                 assert!(!text.contains("PRIVATE"));
                 records.extend(
                     text.lines()
-                        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()),
+                        .map(|l| serde_json::from_str::<Value>(l).unwrap()),
                 );
             }
         }
@@ -365,7 +358,7 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
         assert_eq!(own.len(), 1);
         assert_eq!(
             own[0]["context"],
-            serde_json::to_value(crate::instrumentation::start_context(
+            serde_json::to_value(octarium_telemetry::start_context(
                 &logger,
                 &h.service.service,
                 &h.service.sessions[&id].workspace,
@@ -393,8 +386,8 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
 #[test]
 fn logging_runtime_lifecycle_events_remain_privacy_safe_and_structurally_distinct() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = logging::start(
+        LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter("debug")
@@ -418,7 +411,7 @@ fn logging_runtime_lifecycle_events_remain_privacy_safe_and_structurally_distinc
     }
     assert!(matches!(
         h.service.try_release_capture(&id),
-        Err(crate::sessions::service::CaptureAttemptError::Draining { .. })
+        Err(crate::service::CaptureAttemptError::Draining { .. })
     ));
     let _ = h.service.request_poll();
     h.run_jobs();
@@ -435,7 +428,7 @@ fn logging_runtime_lifecycle_events_remain_privacy_safe_and_structurally_distinc
             let text = std::fs::read_to_string(entry.path()).unwrap();
             assert!(!text.contains("PRIVATE_"));
             for line in text.lines() {
-                let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                let record: Value = serde_json::from_str(line).unwrap();
                 if let Some(name) = record["event"].as_str() {
                     event_names.push(name.to_owned());
                 }

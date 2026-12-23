@@ -211,8 +211,9 @@ pub(crate) fn valid_image(mime_type: &str, encoded_len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::session::tool::ToolCategory;
+
+    use super::*;
 
     #[test]
     fn built_in_tools_resolve_to_presentation_categories() {

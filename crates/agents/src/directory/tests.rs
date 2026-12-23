@@ -6,8 +6,10 @@ use std::sync::Arc;
 use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
 use octarium_domain::SessionId;
 
-use crate::AgentDirectory;
-use crate::test_support::{Trace, fixture, registry};
+use crate::{
+    AgentDirectory,
+    test_support::{Trace, fixture, registry},
+};
 
 #[test]
 fn injected_directory_preserves_native_uniqueness_and_stable_admission() {

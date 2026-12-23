@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use nsh_core::prelude::{Owner, Signal, signal};
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_surface::plugin::ResourceKey;
+use octarium_ui_surface::plugin::{ResourceKey, WorkspaceVcsProvider, WorkspaceVcsSummary};
 
 use crate::{
     pane::GitPaneStore,
@@ -141,11 +141,7 @@ impl GitState {
 
     /// Seed one workspace summary for a client test.
     #[cfg(feature = "test-support")]
-    pub fn seed_summary_for_test(
-        &self,
-        workspace: octarium_api::WorkspaceKey,
-        summary: crate::reader::WorkspaceGitSummary,
-    ) {
+    pub fn seed_summary_for_test(&self, workspace: WorkspaceKey, summary: WorkspaceGitSummary) {
         self.store.update(|store| {
             store.summaries.insert(workspace, summary);
         });
@@ -172,28 +168,23 @@ impl GitState {
     }
 }
 
-fn to_vcs_summary(
-    summary: WorkspaceGitSummary,
-) -> octarium_ui_surface::plugin::WorkspaceVcsSummary {
-    octarium_ui_surface::plugin::WorkspaceVcsSummary {
+fn to_vcs_summary(summary: WorkspaceGitSummary) -> WorkspaceVcsSummary {
+    WorkspaceVcsSummary {
         branch: summary.branch,
         worktree: summary.worktree,
         linked_worktree: summary.linked_worktree,
     }
 }
 
-impl octarium_ui_surface::plugin::WorkspaceVcsProvider for GitState {
-    fn summaries(&self) -> HashMap<WorkspaceKey, octarium_ui_surface::plugin::WorkspaceVcsSummary> {
+impl WorkspaceVcsProvider for GitState {
+    fn summaries(&self) -> HashMap<WorkspaceKey, WorkspaceVcsSummary> {
         GitState::summaries(self)
             .into_iter()
             .map(|(key, summary)| (key, to_vcs_summary(summary)))
             .collect()
     }
 
-    fn summary_for(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<octarium_ui_surface::plugin::WorkspaceVcsSummary> {
+    fn summary_for(&self, workspace: &WorkspaceKey) -> Option<WorkspaceVcsSummary> {
         GitState::summary_for(self, workspace).map(to_vcs_summary)
     }
 
@@ -204,10 +195,7 @@ impl octarium_ui_surface::plugin::WorkspaceVcsProvider for GitState {
         registry_request: Option<u64>,
         selected: Option<&WorkspaceKey>,
         registry_service: Option<&ServiceId>,
-    ) -> Option<(
-        WorkspaceKey,
-        octarium_ui_surface::plugin::WorkspaceVcsSummary,
-    )> {
+    ) -> Option<(WorkspaceKey, WorkspaceVcsSummary)> {
         GitState::observed_summary(
             self,
             connected,

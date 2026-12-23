@@ -2,18 +2,18 @@
 //!
 //! A retained opening is gated here before any prompt, read or workspace transition observes it.
 
+use octarium_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
 use octarium_api::{
     BackendError, ErrorCode,
-    identity::{SessionKey, WorkspaceKey},
+    identity::{ResourceKey, SessionKey, WorkspaceKey},
 };
+use octarium_domain::SessionId;
+use octarium_sessions::SettingsFailureKind;
 
 use super::{Pending, session_error};
 use crate::backend::LocalBackendWorker;
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     #[cfg(test)]
     pub(in crate::backend) fn test_with_opening_producers_held<R>(
         &mut self,
@@ -57,9 +57,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(&key.session)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            });
+            .is_some_and(|profile| profile.settings_discovery() == SettingsDiscovery::Session);
         let settings = &self.state.sessions.sessions[&key.session].settings;
         if let Some(error) = &opening.history_error {
             return Err(error.clone());
@@ -131,9 +129,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<(), BackendError> {
         if self.opening_workspace_prepared(workspace) {
             let mut error = BackendError::new(ErrorCode::Busy, "Workspace release is prepared");
-            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
-                workspace.clone(),
-            )));
+            error.resource = Some(Box::new(ResourceKey::Workspace(workspace.clone())));
             return Err(error);
         }
         Ok(())
@@ -213,9 +209,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ),
                 Pending::Discover(key, completion) => {
                     let mut error = BackendError::new(ErrorCode::Rejected, detail);
-                    error.resource = Some(Box::new(
-                        octarium_api::identity::ResourceKey::Workspace(key),
-                    ));
+                    error.resource = Some(Box::new(ResourceKey::Workspace(key)));
                     self.complete_opening_query(completion, Err(error));
                 }
             }

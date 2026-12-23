@@ -4,11 +4,16 @@ use std::{collections::HashMap, sync::Arc};
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey,
-    commands::{QueueItemAction, QueueItemReceipt, QueueRecoveryKey},
-    identity::QueueItemId,
-    snapshots::SessionSnapshot,
+    commands::{
+        PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueueRecoveryKey,
+    },
+    identity::{QueueItemId, RuntimeLease},
+    snapshots::{QueueItemSnapshot, SessionSnapshot},
 };
-use octarium_domain::RuntimeState;
+use octarium_domain::{
+    RuntimeState,
+    session::queue::{QueuePauseReason, QueueState},
+};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 
 use super::control::{StopTarget, valid_request};
@@ -17,7 +22,7 @@ use crate::controller::drafts::composer::Composers;
 #[derive(Clone, PartialEq, Eq)]
 pub struct QueueCard {
     pub item: QueueItemId,
-    pub mode: octarium_api::commands::PromptMode,
+    pub mode: PromptMode,
     pub text: String,
     pub image_count: usize,
     pub mutable: bool,
@@ -32,7 +37,7 @@ pub struct QueueView {
     pub target: Option<StopTarget>,
     pub cards: Vec<QueueCard>,
     pub paused: bool,
-    pub pause_reason: Option<octarium_domain::session::queue::QueuePauseReason>,
+    pub pause_reason: Option<QueuePauseReason>,
     pub resumable: bool,
     pub clearable: bool,
     pub busy: bool,
@@ -93,8 +98,8 @@ struct Original {
     restored: bool,
     revision: u64,
     submitted_cursor: Option<u64>,
-    submitted_queue: Vec<octarium_api::snapshots::QueueItemSnapshot>,
-    submitted_queue_state: Option<octarium_domain::session::queue::QueueState>,
+    submitted_queue: Vec<QueueItemSnapshot>,
+    submitted_queue_state: Option<QueueState>,
     status: UiText,
 }
 #[derive(Default)]
@@ -220,8 +225,8 @@ impl Items {
     ) -> Result<(), String> {
         self.submit_at(backend, snapshot, intent, None)
     }
-    fn prune(&mut self, evict_other_settled_for: Option<&octarium_api::identity::RuntimeLease>) {
-        let lease_key = |lease: &octarium_api::identity::RuntimeLease| {
+    fn prune(&mut self, evict_other_settled_for: Option<&RuntimeLease>) {
+        let lease_key = |lease: &RuntimeLease| {
             (
                 lease.service.clone(),
                 lease.session.clone(),
@@ -358,7 +363,7 @@ impl Items {
     pub(crate) fn restore(
         &mut self,
         composers: &mut Composers,
-        snapshots: &HashMap<octarium_api::SessionKey, Arc<SessionSnapshot>>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
         pinned: &dyn Fn(&SessionKey) -> bool,
     ) -> bool {
         let mut changed = false;
@@ -384,7 +389,7 @@ impl Items {
             }
             changed |= if r.action == QueueItemAction::Edit
                 && r.error.is_none()
-                && r.disposition == octarium_api::commands::QueueItemDisposition::Applied
+                && r.disposition == QueueItemDisposition::Applied
             {
                 composers.import_edited_item(&key, &r.recovery, snapshot)
             } else {
@@ -405,17 +410,20 @@ impl Items {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU64;
+    use std::{num::NonZeroU64, time::Duration};
 
     use octarium_api::{
-        BackendError,
-        commands::{PromptMode, QueueItemDisposition},
+        BackendError, DraftScope, QueueControlKind, QueueControlReceipt, QueueControlRecovery,
+        QueuedText,
+        commands::{PromptMode, QueueItemDisposition, QueuePayload},
         snapshots::{InputCapabilities, QueueItemSnapshot},
     };
+    use octarium_domain::session::queue::{QueuePauseReason, QueueState};
 
     use super::*;
-    use crate::controller::{
-        drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
+    use crate::{
+        controller::{drafts::composer::test_snapshot, workspace::client::tests::CommandBackend},
+        reading::row::SessionRow,
     };
 
     fn fixture() -> (Arc<CommandBackend>, SessionSnapshot, QueueItemId) {
@@ -455,8 +463,7 @@ mod tests {
         let mut duplicate = snapshot.queue[0].clone();
         duplicate.item = QueueItemId::new(item.lease().clone(), NonZeroU64::new(2).unwrap());
         snapshot.queue.push(duplicate);
-        let mut row =
-            crate::reading::row::SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
+        let mut row = SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
         assert_eq!(row.queue.cards.len(), 2);
         assert_ne!(row.queue.cards[0].item, row.queue.cards[1].item);
         assert_eq!(row.queue.cards[1].text, "  exact 中文\n");
@@ -483,9 +490,7 @@ mod tests {
             QueueItemAction::Resume,
         ] {
             let (backend, mut snapshot, item) = fixture();
-            snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-                octarium_domain::session::queue::QueuePauseReason::Stopped,
-            )));
+            snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
             snapshot.settings.confirmed_lease = Some(item.lease().clone());
             let mut items = Items::default();
             items
@@ -584,9 +589,7 @@ mod tests {
         );
         snapshot.input_capabilities =
             Some(InputCapabilities::new(false, true, false).with_queue_resume(true));
-        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-            octarium_domain::session::queue::QueuePauseReason::Stopped,
-        )));
+        snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
         snapshot.settings.confirmed_lease = Some(item.lease().clone());
         let mut second = snapshot.queue[0].clone();
         second.item = QueueItemId::new(item.lease().clone(), NonZeroU64::new(2).unwrap());
@@ -618,9 +621,7 @@ mod tests {
         let mut items = Items::default();
         let view = items.view(&snapshot, Some(service));
         assert!(view.cards[0].send_now);
-        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
-            octarium_domain::session::queue::QueuePauseReason::Stopped,
-        )));
+        snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
         snapshot.settings.confirmed_lease = Some(item.lease().clone());
         let view = items.view(&snapshot, Some(service));
         assert!(view.cards[0].send_now, "paused with resume authority");
@@ -699,11 +700,6 @@ mod tests {
 
     #[test]
     fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_preserve_draft() {
-        use octarium_api::DraftScope;
-        use octarium_api::{
-            QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
-            commands::QueuePayload,
-        };
         use octarium_domain::{
             ConversationDrafts,
             session::{PromptFile, PromptImage},
@@ -829,7 +825,7 @@ mod tests {
             snapshots.insert(snapshot.key.clone(), Arc::new(snapshot.clone()));
             items.tick();
             stops.tick();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
             loop {
                 items.restore(&mut composers, &snapshots, &|_| false);
                 stops.restore(&mut composers, &snapshots, &|_| false);
@@ -838,7 +834,7 @@ mod tests {
                     break;
                 }
                 assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(2));
             }
             for _ in 0..3 {
                 items.tick();
@@ -878,7 +874,7 @@ mod tests {
                 item: item.clone(),
                 action: QueueItemAction::Edit,
                 disposition: QueueItemDisposition::Applied,
-                recovery: vec![octarium_api::commands::QueuePayload {
+                recovery: vec![QueuePayload {
                     text: "do not import".into(),
                     images: vec![],
                     mode: PromptMode::FollowUp,
@@ -973,41 +969,40 @@ mod tests {
     fn prunes_superseded_settled_originals_while_retaining_blocked_unrestored_and_pending() {
         let (backend, mut snapshot, item) = fixture();
         let mut items = Items::default();
-        let submit_and_settle =
-            |items: &mut Items,
-             snapshot: &mut SessionSnapshot,
-             action: QueueItemAction,
-             error: Option<BackendError>,
-             recovery: Vec<octarium_api::commands::QueuePayload>| {
-                items
-                    .submit_at(
-                        &(backend.clone() as BackendHandle),
-                        snapshot,
-                        intent(snapshot, &backend.service, &item, action.clone()),
-                        None,
-                    )
-                    .unwrap();
-                let request = backend.try_next().unwrap();
-                request
-                    .completion
-                    .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
-                        request: request.completion.id().clone(),
-                        operation: request.completion.id().clone(),
-                        lease: item.lease().clone(),
-                        item: item.clone(),
-                        action,
-                        disposition: if error.is_some() {
-                            QueueItemDisposition::Stopped
-                        } else {
-                            QueueItemDisposition::Applied
-                        },
-                        recovery,
-                        error,
-                    })))
-                    .unwrap();
-                items.tick();
-                snapshot.revision += 1;
-            };
+        let submit_and_settle = |items: &mut Items,
+                                 snapshot: &mut SessionSnapshot,
+                                 action: QueueItemAction,
+                                 error: Option<BackendError>,
+                                 recovery: Vec<QueuePayload>| {
+            items
+                .submit_at(
+                    &(backend.clone() as BackendHandle),
+                    snapshot,
+                    intent(snapshot, &backend.service, &item, action.clone()),
+                    None,
+                )
+                .unwrap();
+            let request = backend.try_next().unwrap();
+            request
+                .completion
+                .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                    request: request.completion.id().clone(),
+                    operation: request.completion.id().clone(),
+                    lease: item.lease().clone(),
+                    item: item.clone(),
+                    action,
+                    disposition: if error.is_some() {
+                        QueueItemDisposition::Stopped
+                    } else {
+                        QueueItemDisposition::Applied
+                    },
+                    recovery,
+                    error,
+                })))
+                .unwrap();
+            items.tick();
+            snapshot.revision += 1;
+        };
 
         submit_and_settle(
             &mut items,

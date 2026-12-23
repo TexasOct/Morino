@@ -7,14 +7,14 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Condvar, Mutex},
-    thread::JoinHandle,
+    thread::{Builder, JoinHandle},
 };
 
-use octarium_agent_protocol::{AgentRuntimeHost as RuntimeAdapter, NativeSessionRef};
+use octarium_agent_protocol::{AgentRuntimeHost, NativeSessionRef};
 use octarium_domain::{SessionId, session::history::EntryMeta};
 use octarium_store::persistence::DurableHistoryStore;
 
-use crate::backend::LocalBackendWorker;
+use crate::backend::{LocalBackendWorker, history::pages::INDEX_RECORDS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::backend) struct DurableHistoryFingerprint {
@@ -228,7 +228,7 @@ impl DurableHistoryWriter {
         }
         let store = self.store.clone();
         let inner = Arc::clone(&self.inner);
-        if let Ok(spawned) = std::thread::Builder::new()
+        if let Ok(spawned) = Builder::new()
             .name("octarium-durable-history".into())
             .spawn(move || writer_loop(store, inner))
         {
@@ -326,7 +326,7 @@ fn writer_loop(store: DurableHistoryStore, inner: Arc<(Mutex<WriterState>, Condv
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn session_native_locator(
         &self,
         id: &SessionId,
@@ -359,7 +359,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         };
         let entries = crate::backend::history::durable_pages::snapshot_confirmed_entries(
             resource.conversation(),
-            crate::backend::history::pages::INDEX_RECORDS,
+            INDEX_RECORDS,
         );
         if entries.is_empty() {
             return;
@@ -386,7 +386,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if is_suffix_extension {
             let prev = prev.expect("checked suffix extension");
             let suffix = entries[prev.count..].to_vec();
-            let truncated = entries.first().is_some_and(|entry| entry.parent_id.is_some());
+            let truncated = entries
+                .first()
+                .is_some_and(|entry| entry.parent_id.is_some());
             let fallback_full = (!prev.window_prefix_omitted).then_some((entries, truncated));
             self.state.history.durable_fingerprints.insert(
                 id.clone(),
@@ -410,12 +412,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         }
 
-        let truncated = entries.first().is_some_and(|entry| entry.parent_id.is_some());
-        if prev
-            .as_ref()
-            .is_some_and(|prev| prev.window_prefix_omitted)
-            && truncated
-        {
+        let truncated = entries
+            .first()
+            .is_some_and(|entry| entry.parent_id.is_some());
+        if prev.as_ref().is_some_and(|prev| prev.window_prefix_omitted) && truncated {
             // Do not overwrite a deeper durable store with a shallower truncated slice.
             return;
         }

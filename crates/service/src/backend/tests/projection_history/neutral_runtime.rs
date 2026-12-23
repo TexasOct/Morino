@@ -2,9 +2,20 @@
 use std::time::Instant;
 
 use octarium_agent_protocol::{
-    AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload, SessionSelection,
+    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
+    AgentProfile, AgentResponse, AvailableModel, Capability, ResponsePayload, SessionIntent,
+    SessionOperation, SessionSelection, SessionSettingsFacts, SettingsDiscovery, ThinkingLevel,
     response::SelectionMetadata,
 };
+use octarium_api::{
+    SessionKey,
+    commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
+};
+use octarium_domain::{
+    RuntimeState,
+    session::{event::SessionEvent, history::HistoryBatch, prompt::PromptInputPolicy},
+};
+use octarium_sessions::SettingsStage;
 
 use super::*;
 
@@ -23,11 +34,11 @@ fn deliver_neutral(h: &mut Harness, events: Vec<AgentEnvelope>) {
         .drain(Duration::from_secs(10));
     h.worker.inner.pump();
 }
-fn envelope(key: &octarium_api::SessionKey, generation: u64, kind: AgentEvent) -> AgentEnvelope {
+fn envelope(key: &SessionKey, generation: u64, kind: AgentEvent) -> AgentEnvelope {
     AgentEnvelope {
         session_id: key.session.clone(),
         generation,
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         kind,
     }
 }
@@ -39,14 +50,14 @@ fn selection(request: String, id: &str) -> AgentResponse {
         error: None,
         payload: ResponsePayload::Selection(Ok(SessionSelection {
             session_id: id.into(),
-            model: Some(octarium_agent_protocol::AvailableModel {
+            model: Some(AvailableModel {
                 provider: "neutral".into(),
                 id: "chosen".into(),
                 name: "Chosen".into(),
                 reasoning: false,
                 metadata: Default::default(),
             }),
-            thinking_level: Some(octarium_agent_protocol::ThinkingLevel::Off),
+            thinking_level: Some(ThinkingLevel::Off),
             is_streaming: Some(false),
             is_compacting: None,
             ..Default::default()
@@ -61,18 +72,18 @@ fn selection(request: String, id: &str) -> AgentResponse {
 }
 
 struct ReasoningProfile(bool);
-impl octarium_agent_protocol::AgentProfile for ReasoningProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-        octarium_agent_protocol::AgentIdentity {
-            key: octarium_agent_protocol::AgentKey::new("neutral-selection"),
+impl AgentProfile for ReasoningProfile {
+    fn identity(&self) -> AgentIdentity {
+        AgentIdentity {
+            key: AgentKey::new("neutral-selection"),
             display_name: "Neutral selection".into(),
             version: Default::default(),
         }
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        let capabilities = octarium_agent_protocol::AgentCapabilities::none();
+    fn capabilities(&self) -> AgentCapabilities {
+        let capabilities = AgentCapabilities::none();
         if self.0 {
-            capabilities.with(octarium_agent_protocol::Capability::ThinkingLevels)
+            capabilities.with(Capability::ThinkingLevels)
         } else {
             capabilities
         }
@@ -80,21 +91,20 @@ impl octarium_agent_protocol::AgentProfile for ReasoningProfile {
 }
 
 struct SessionDiscoveredProfile;
-impl octarium_agent_protocol::AgentProfile for SessionDiscoveredProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
+impl AgentProfile for SessionDiscoveredProfile {
+    fn identity(&self) -> AgentIdentity {
         ReasoningProfile(false).identity()
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_agent_protocol::AgentCapabilities::none()
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities::none()
     }
-    fn settings_discovery(&self) -> octarium_agent_protocol::SettingsDiscovery {
-        octarium_agent_protocol::SettingsDiscovery::Session
+    fn settings_discovery(&self) -> SettingsDiscovery {
+        SettingsDiscovery::Session
     }
 }
 
 #[test]
 fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() {
-    use octarium_api::commands::PromptMode;
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(SessionDiscoveredProfile));
     let key = h.session_key("session-discovered-first");
@@ -116,10 +126,8 @@ fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() 
         is_streaming: Some(false),
         is_compacting: Some(false),
         settings: Some(
-            octarium_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
-                .with_input(octarium_domain::session::prompt::PromptInputPolicy::new(
-                    false, None,
-                )),
+            SessionSettingsFacts::discovered(1, vec![], false, false)
+                .with_input(PromptInputPolicy::new(false, None)),
         ),
         ..Default::default()
     };
@@ -154,7 +162,7 @@ fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() 
             generation,
             AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(state),
-                command: Some(octarium_agent_protocol::SessionOperation::ReadSelection),
+                command: Some(SessionOperation::ReadSelection),
                 success: true,
                 error: None,
                 payload: ResponsePayload::Selection(Ok(observed)),
@@ -176,18 +184,16 @@ fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() 
             generation,
             AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(history),
-                command: Some(octarium_agent_protocol::SessionOperation::ReadHistory),
+                command: Some(SessionOperation::ReadHistory),
                 success: true,
                 error: None,
-                payload: ResponsePayload::History(Some(
-                    octarium_domain::session::history::HistoryBatch {
-                        entries: vec![],
-                        leaf_id: None,
-                        usage: None,
-                        hooks: vec![],
-                        hook_retention: None,
-                    },
-                )),
+                payload: ResponsePayload::History(Some(HistoryBatch {
+                    entries: vec![],
+                    leaf_id: None,
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
+                })),
                 selection_metadata: None,
                 output: None,
             })),
@@ -208,13 +214,12 @@ fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() 
 }
 
 struct ModelOnlyProfile;
-impl octarium_agent_protocol::AgentProfile for ModelOnlyProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
+impl AgentProfile for ModelOnlyProfile {
+    fn identity(&self) -> AgentIdentity {
         ReasoningProfile(false).identity()
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_agent_protocol::AgentCapabilities::none()
-            .with(octarium_agent_protocol::Capability::ModelSwitch)
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities::none().with(Capability::ModelSwitch)
     }
 }
 
@@ -264,12 +269,11 @@ fn model_switch_without_reasoning_still_requires_model_confirmation() {
 
 #[test]
 fn dormant_startup_model_choice_does_not_require_live_model_switching() {
-    use octarium_api::commands::{ModelChoice, SettingsIntent};
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
     let key = h.session_key("startup-model-only");
     h.worker.open_session(key.clone()).unwrap();
-    let model = octarium_agent_protocol::AvailableModel {
+    let model = AvailableModel {
         provider: "native".into(),
         id: "fixed".into(),
         name: "Fixed".into(),
@@ -342,7 +346,6 @@ fn dormant_startup_model_choice_does_not_require_live_model_switching() {
 
 #[test]
 fn identity_and_single_flight_refusals_precede_capability_checks() {
-    use octarium_api::commands::{SettingsIntent, ThinkingChoice};
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
     let key = h.session_key("precedence");
@@ -377,10 +380,7 @@ fn identity_and_single_flight_refusals_precede_capability_checks() {
         .get_mut(&key.session)
         .unwrap()
         .settings
-        .begin(
-            crate::sessions::SettingsStage::Synchronizing,
-            Instant::now(),
-        );
+        .begin(SettingsStage::Synchronizing, Instant::now());
     assert_eq!(
         h.worker
             .settings(
@@ -466,18 +466,16 @@ fn agent_without_reasoning_completes_settings_and_history_without_thinking_reads
         assert_eq!(h.command_count("get_entries"), 1);
         let history = AgentResponse {
             id: Some(h.issued("get_entries")),
-            command: Some(octarium_agent_protocol::SessionOperation::ReadHistory),
+            command: Some(SessionOperation::ReadHistory),
             success: true,
             error: None,
-            payload: ResponsePayload::History(Some(
-                octarium_domain::session::history::HistoryBatch {
-                    entries: Vec::new(),
-                    leaf_id: None,
-                    usage: None,
-                    hooks: vec![],
-                    hook_retention: None,
-                },
-            )),
+            payload: ResponsePayload::History(Some(HistoryBatch {
+                entries: Vec::new(),
+                leaf_id: None,
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
+            })),
             selection_metadata: None,
             output: None,
         };
@@ -501,7 +499,6 @@ fn agent_without_reasoning_completes_settings_and_history_without_thinking_reads
 
 #[test]
 fn unsupported_mutations_refuse_before_startup_draft_or_settings_changes() {
-    use octarium_api::commands::{PromptMode, SettingsIntent, ThinkingChoice};
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
     let key = h.session_key("unsupported-mutations");
@@ -643,10 +640,7 @@ fn normalized_commandless_selection_adopts_once_and_preserves_missing_activity_f
         .state
         .services
         .runtime
-        .send_command(
-            &key.session,
-            octarium_agent_protocol::SessionIntent::ReadSelection,
-        )
+        .send_command(&key.session, SessionIntent::ReadSelection)
         .unwrap();
     h.worker
         .state
@@ -654,7 +648,7 @@ fn normalized_commandless_selection_adopts_once_and_preserves_missing_activity_f
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .set_runtime_state(crate::domain::RuntimeState::Starting);
+        .set_runtime_state(RuntimeState::Starting);
     let response = selection(request.clone(), &key.session.0);
     let before = h.command_count("get_available_thinking_levels");
     deliver_neutral(
@@ -684,7 +678,7 @@ fn normalized_commandless_selection_adopts_once_and_preserves_missing_activity_f
     );
     assert_eq!(
         resource.runtime_state(),
-        &crate::domain::RuntimeState::Starting,
+        &RuntimeState::Starting,
         "missing flag cannot prove idleness"
     );
     assert!(
@@ -722,10 +716,7 @@ fn normalized_foreign_identity_quarantines_stale_context_but_stale_generation_ca
             .state
             .services
             .runtime
-            .send_command(
-                &key.session,
-                octarium_agent_protocol::SessionIntent::ReadSelection,
-            )
+            .send_command(&key.session, SessionIntent::ReadSelection)
             .unwrap();
         let settings = &mut h
             .worker
@@ -761,7 +752,7 @@ fn normalized_foreign_identity_quarantines_stale_context_but_stale_generation_ca
         );
         assert!(!matches!(
             h.worker.state.sessions.sessions[&key.session].runtime_state(),
-            crate::domain::RuntimeState::Crashed { .. }
+            RuntimeState::Crashed { .. }
         ));
         deliver_neutral(
             &mut h,
@@ -773,7 +764,7 @@ fn normalized_foreign_identity_quarantines_stale_context_but_stale_generation_ca
         );
         assert!(matches!(
             h.worker.state.sessions.sessions[&key.session].runtime_state(),
-            crate::domain::RuntimeState::Crashed { .. }
+            RuntimeState::Crashed { .. }
         ));
         assert!(
             !h.worker.state.sessions.sessions[&key.session]
@@ -839,7 +830,7 @@ fn normalized_malformed_unknown_and_foreign_events_respect_original_generation_a
             envelope(
                 &key,
                 generation,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::Unknown {
+                AgentEvent::Session(SessionEvent::Unknown {
                     event_type: Some("future".into()),
                     raw: json!({"type":"future","payload":"retained"}),
                 }),
@@ -867,10 +858,7 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .state
         .services
         .runtime
-        .send_command(
-            &key.session,
-            octarium_agent_protocol::SessionIntent::ReadSelection,
-        )
+        .send_command(&key.session, SessionIntent::ReadSelection)
         .unwrap();
     let mut response = selection(request.clone(), &key.session.0);
     response.selection_metadata = None;
@@ -948,10 +936,7 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .state
         .services
         .runtime
-        .send_command(
-            &key.session,
-            octarium_agent_protocol::SessionIntent::ReadSelection,
-        )
+        .send_command(&key.session, SessionIntent::ReadSelection)
         .unwrap();
     response.id = Some(request);
     deliver_neutral(
@@ -981,10 +966,7 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .state
         .services
         .runtime
-        .send_command(
-            &key.session,
-            octarium_agent_protocol::SessionIntent::ReadSelection,
-        )
+        .send_command(&key.session, SessionIntent::ReadSelection)
         .unwrap();
     response.id = Some(request);
     let ResponsePayload::Selection(Ok(snapshot)) = &mut response.payload else {

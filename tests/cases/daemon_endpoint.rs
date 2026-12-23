@@ -2,7 +2,7 @@
 use std::{
     io::Write,
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -14,6 +14,7 @@ use octarium_protocol::{
     encode, encode_payload,
 };
 use octarium_transport::{Transport, UnixTransport};
+use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -45,7 +46,7 @@ fn connect(socket: &Path, daemon: &mut Daemon) -> UnixStream {
     }
 }
 
-fn isolated_daemon() -> (tempfile::TempDir, std::path::PathBuf, Daemon) {
+fn isolated_daemon() -> (tempfile::TempDir, PathBuf, Daemon) {
     let dir = tempfile::Builder::new()
         .prefix("octarium-unix-")
         .tempdir_in("/tmp")
@@ -75,8 +76,8 @@ fn hello_frame(socket: &Path, limits: Limits) -> Vec<u8> {
         ChannelId::CONTROL,
         &Hello {
             version: PROTOCOL_VERSION,
-            wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-            wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
+            wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
+            wire_schema_max: WIRE_SCHEMA_VERSION,
             client: ClientIdentity {
                 name: "unix-connections-test".into(),
                 version: "1".into(),

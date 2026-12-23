@@ -1,10 +1,14 @@
 //! Typed command catalog and domain payloads.
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use octarium_domain::{
     files::{FileFingerprint, LineEnding},
-    session::prompt::PromptImage,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition},
+    session::{
+        permission::PermissionDecision,
+        prompt::PromptImage,
+        subagents::observation::{ObservationInspectRequest, ObservationSteerRequest},
+    },
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceNaming},
 };
 
 use crate::{
@@ -14,6 +18,7 @@ use crate::{
         BackendId, ExtensionRequestVersion, FileKey, PreparationToken, QueueItemId, RequestId,
         RuntimeLease, ServiceId, SessionKey, WorkspaceKey,
     },
+    queries::SessionCommand,
     session::MessageKey,
 };
 
@@ -138,7 +143,7 @@ pub enum Command {
     DecidePermission {
         lease: RuntimeLease,
         request: String,
-        decision: octarium_domain::session::permission::PermissionDecision,
+        decision: PermissionDecision,
     },
     ClearQueue {
         lease: RuntimeLease,
@@ -154,7 +159,7 @@ pub enum Command {
     },
     InspectSubagentObservation {
         lease: RuntimeLease,
-        request: octarium_domain::session::subagents::observation::ObservationInspectRequest,
+        request: ObservationInspectRequest,
     },
     /// Explicit read-only rediscovery on an already running exact lease.
     /// Completes after dispatch AND adoption of a current-owner observation
@@ -164,7 +169,7 @@ pub enum Command {
     },
     SteerSubagentObservation {
         lease: RuntimeLease,
-        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        request: ObservationSteerRequest,
     },
     CancelSubagentInspection {
         lease: RuntimeLease,
@@ -189,7 +194,7 @@ pub enum Command {
         session: SessionKey,
         incarnation: u64,
         lease: Option<RuntimeLease>,
-        admission_deadline: std::time::Instant,
+        admission_deadline: Instant,
     },
     CancelSessionClose {
         token: PreparationToken,
@@ -262,7 +267,7 @@ pub enum Command {
     },
     PrepareWorkspaceReleaseBy {
         workspace: WorkspaceKey,
-        admission_deadline: std::time::Instant,
+        admission_deadline: Instant,
     },
     ApproveWorkspaceRelease {
         token: PreparationToken,
@@ -312,18 +317,18 @@ pub enum CommandResult {
     },
     SessionCommandsDiscovered {
         lease: RuntimeLease,
-        commands: Vec<crate::queries::SessionCommand>,
+        commands: Vec<SessionCommand>,
     },
     Delivered(DeliveryReceipt),
     QueueControlled(QueueControlReceipt),
     QueueItemChanged(QueueItemReceipt),
     ObservationInspectionDispatched {
         lease: RuntimeLease,
-        request: octarium_domain::session::subagents::observation::ObservationInspectRequest,
+        request: ObservationInspectRequest,
     },
     ChildSteeringDispatched {
         lease: RuntimeLease,
-        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        request: ObservationSteerRequest,
     },
     Released {
         lease: RuntimeLease,
@@ -345,7 +350,7 @@ pub enum CommandResult {
     WorkspaceRenamed {
         workspace: WorkspaceKey,
         name: String,
-        naming: octarium_domain::workspace::WorkspaceNaming,
+        naming: WorkspaceNaming,
         /// Global registry revision; distinct from `naming.revision`.
         revision: u64,
     },

@@ -1,5 +1,7 @@
 //! Command routing, request identity, pending ownership and admission errors.
 
+use octarium_agent_protocol::AgentObservation;
+
 use super::*;
 
 #[test]
@@ -174,7 +176,7 @@ fn responses_resolve_pending_requests_for_the_live_generation_only() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: 1,
             kind: response_record(&request_id),
@@ -189,7 +191,7 @@ fn responses_resolve_pending_requests_for_the_live_generation_only() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: 2,
             kind: response_record(&request_id),

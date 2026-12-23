@@ -14,7 +14,13 @@ use octarium_api::{
     events::{BackendEvent, EventHub, Subscription, Wake},
 };
 use octarium_protocol::{FrameHeader, FrameKind, HEADER_BYTES, Limits};
-use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionResource};
+use octarium_wire::{
+    ids::{
+        WireBackendId, WireFileKey, WireResourceKey, WireSessionKey, WireWorkspaceFileId,
+        WireWorkspaceKey,
+    },
+    lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionResource},
+};
 use tokio::sync::Notify;
 
 use super::{codec::diagnostic_requested, patch::SubscriptionPatchState, run_poller_for_test};
@@ -287,77 +293,77 @@ fn an_idle_subscription_is_woken_by_its_source_instead_of_sampling_it() {
 
 #[test]
 fn a_diagnostic_reaches_only_subscriptions_whose_scope_contains_its_resource() {
-    let workspace = octarium_wire::ids::WireWorkspaceKey {
+    let workspace = WireWorkspaceKey {
         backend: "test".into(),
         workspace: "workspace".into(),
     };
-    let other_workspace = octarium_wire::ids::WireWorkspaceKey {
+    let other_workspace = WireWorkspaceKey {
         backend: "test".into(),
         workspace: "other".into(),
     };
-    let session = octarium_wire::ids::WireSessionKey {
+    let session = WireSessionKey {
         workspace: workspace.clone(),
         session: "session".into(),
     };
-    let other_session = octarium_wire::ids::WireSessionKey {
+    let other_session = WireSessionKey {
         workspace: other_workspace.clone(),
         session: "other".into(),
     };
-    let file = octarium_wire::ids::WireFileKey {
+    let file = WireFileKey {
         workspace: workspace.clone(),
-        file: octarium_wire::ids::WireWorkspaceFileId::new("notes.txt").expect("a file id"),
+        file: WireWorkspaceFileId::new("notes.txt").expect("a file id"),
     };
-    let other_file = octarium_wire::ids::WireFileKey {
+    let other_file = WireFileKey {
         workspace: other_workspace.clone(),
-        file: octarium_wire::ids::WireWorkspaceFileId::new("notes.txt").expect("a file id"),
+        file: WireWorkspaceFileId::new("notes.txt").expect("a file id"),
     };
 
     let workspace_sub = [WireSubscriptionResource::Workspace(workspace.clone())];
     let session_sub = [WireSubscriptionResource::Session(session.clone())];
     assert!(diagnostic_requested(
         &workspace_sub,
-        &octarium_wire::ids::WireResourceKey::Workspace {
+        &WireResourceKey::Workspace {
             workspace: workspace.clone(),
         }
     ));
     assert!(diagnostic_requested(
         &session_sub,
-        &octarium_wire::ids::WireResourceKey::Workspace {
+        &WireResourceKey::Workspace {
             workspace: workspace.clone(),
         }
     ));
     assert!(!diagnostic_requested(
         &session_sub,
-        &octarium_wire::ids::WireResourceKey::Workspace {
+        &WireResourceKey::Workspace {
             workspace: other_workspace.clone(),
         }
     ));
     assert!(diagnostic_requested(
         &session_sub,
-        &octarium_wire::ids::WireResourceKey::Session {
+        &WireResourceKey::Session {
             session: session.clone(),
         }
     ));
     assert!(!diagnostic_requested(
         &workspace_sub,
-        &octarium_wire::ids::WireResourceKey::Session {
+        &WireResourceKey::Session {
             session: other_session.clone(),
         }
     ));
     assert!(diagnostic_requested(
         &workspace_sub,
-        &octarium_wire::ids::WireResourceKey::File { file: file.clone() }
+        &WireResourceKey::File { file: file.clone() }
     ));
     assert!(!diagnostic_requested(
         &workspace_sub,
-        &octarium_wire::ids::WireResourceKey::File {
+        &WireResourceKey::File {
             file: other_file.clone(),
         }
     ));
     assert!(diagnostic_requested(
         &workspace_sub,
-        &octarium_wire::ids::WireResourceKey::Backend {
-            backend: octarium_wire::ids::WireBackendId {
+        &WireResourceKey::Backend {
+            backend: WireBackendId {
                 value: "test".into(),
             },
         }

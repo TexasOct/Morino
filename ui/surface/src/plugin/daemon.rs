@@ -12,12 +12,15 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    error::Error,
     fmt,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use nsh_core::prelude::{ReadSignal, SignalEquals, signal_with};
+use serde::Serialize;
+use serde_json::Value;
 
 static NEXT_RPC_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -52,17 +55,17 @@ impl fmt::Display for RpcError {
     }
 }
 
-impl std::error::Error for RpcError {}
+impl Error for RpcError {}
 
 /// One fact delivered on a subscription.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RpcEvent {
     pub topic: String,
-    pub payload: serde_json::Value,
+    pub payload: Value,
 }
 
 impl RpcEvent {
-    pub fn new(topic: impl Into<String>, payload: serde_json::Value) -> Self {
+    pub fn new(topic: impl Into<String>, payload: Value) -> Self {
         Self {
             topic: topic.into(),
             payload,
@@ -80,31 +83,28 @@ pub trait BinaryStream: 'static {
 /// The only backend channel a client implements.
 pub trait DaemonTransport: 'static {
     /// Request/response, for example `"fs.read"` or `"git.status"`.
-    fn call(&self, method: &str, params: serde_json::Value) -> PendingRpc;
+    fn call(&self, method: &str, params: Value) -> PendingRpc;
 
     /// Streaming facts, for example `"session.transcript"`.
-    fn subscribe(&self, topic: &str, params: serde_json::Value) -> RpcSubscription;
+    fn subscribe(&self, topic: &str, params: Value) -> RpcSubscription;
 
     /// Raw bytes, for example `"pty.io"`.
-    fn open_stream(
-        &self,
-        endpoint: &str,
-        params: serde_json::Value,
-    ) -> Result<Box<dyn BinaryStream>, RpcError>;
+    fn open_stream(&self, endpoint: &str, params: Value)
+    -> Result<Box<dyn BinaryStream>, RpcError>;
 }
 
 /// A control-plane reply that settles later.
 #[derive(Clone)]
 pub struct PendingRpc {
     pub id: u64,
-    result: ReadSignal<Option<Result<serde_json::Value, RpcError>>>,
+    result: ReadSignal<Option<Result<Value, RpcError>>>,
     cancel: Rc<dyn Fn()>,
 }
 
 impl PendingRpc {
     pub fn new(
         id: u64,
-        result: ReadSignal<Option<Result<serde_json::Value, RpcError>>>,
+        result: ReadSignal<Option<Result<Value, RpcError>>>,
         cancel: Rc<dyn Fn()>,
     ) -> Self {
         Self { id, result, cancel }
@@ -120,7 +120,7 @@ impl PendingRpc {
         }
     }
 
-    pub fn settle(&self) -> Option<Result<serde_json::Value, RpcError>> {
+    pub fn settle(&self) -> Option<Result<Value, RpcError>> {
         self.result.get()
     }
 
@@ -298,25 +298,25 @@ impl DaemonBridge {
             .unwrap_or(self.available)
     }
 
-    pub fn call(&self, method: &str, params: serde_json::Value) -> PendingRpc {
+    pub fn call(&self, method: &str, params: Value) -> PendingRpc {
         self.transport.call(method, params)
     }
 
     /// Call with a typed request body; a plugin's private RPC client wraps
     /// this with its own method names and reply types.
-    pub fn call_with<T: serde::Serialize>(&self, method: &str, params: &T) -> PendingRpc {
-        let value = serde_json::to_value(params).unwrap_or(serde_json::Value::Null);
+    pub fn call_with<T: Serialize>(&self, method: &str, params: &T) -> PendingRpc {
+        let value = serde_json::to_value(params).unwrap_or(Value::Null);
         self.call(method, value)
     }
 
-    pub fn subscribe(&self, topic: &str, params: serde_json::Value) -> RpcSubscription {
+    pub fn subscribe(&self, topic: &str, params: Value) -> RpcSubscription {
         self.transport.subscribe(topic, params)
     }
 
     pub fn open_stream(
         &self,
         endpoint: &str,
-        params: serde_json::Value,
+        params: Value,
     ) -> Result<Box<dyn BinaryStream>, RpcError> {
         self.transport.open_stream(endpoint, params)
     }
@@ -329,7 +329,7 @@ impl Default for DaemonBridge {
 }
 
 /// One method handler registered on [`RpcRouter`].
-pub type RpcCallHandler = Rc<dyn Fn(serde_json::Value) -> PendingRpc>;
+pub type RpcCallHandler = Rc<dyn Fn(Value) -> PendingRpc>;
 
 /// Business-agnostic method router implementing [`DaemonTransport`].
 #[derive(Clone, Default)]
@@ -345,7 +345,7 @@ impl RpcRouter {
     pub fn register_call(
         &self,
         method: &'static str,
-        handler: impl Fn(serde_json::Value) -> PendingRpc + 'static,
+        handler: impl Fn(Value) -> PendingRpc + 'static,
     ) {
         self.calls.borrow_mut().insert(method, Rc::new(handler));
     }
@@ -356,7 +356,7 @@ impl RpcRouter {
 }
 
 impl DaemonTransport for RpcRouter {
-    fn call(&self, method: &str, params: serde_json::Value) -> PendingRpc {
+    fn call(&self, method: &str, params: Value) -> PendingRpc {
         let handler = self.calls.borrow().get(method).cloned();
         match handler {
             Some(handler) => handler(params),
@@ -367,7 +367,7 @@ impl DaemonTransport for RpcRouter {
         }
     }
 
-    fn subscribe(&self, topic: &str, _params: serde_json::Value) -> RpcSubscription {
+    fn subscribe(&self, topic: &str, _params: Value) -> RpcSubscription {
         let events = signal_with(Vec::new(), SignalEquals::Never);
         RpcSubscription::new(0, topic, events.read_only(), Rc::new(|| {}))
     }
@@ -375,7 +375,7 @@ impl DaemonTransport for RpcRouter {
     fn open_stream(
         &self,
         endpoint: &str,
-        _params: serde_json::Value,
+        _params: Value,
     ) -> Result<Box<dyn BinaryStream>, RpcError> {
         Err(RpcError::new(
             "unsupported",
@@ -386,11 +386,11 @@ impl DaemonTransport for RpcRouter {
 
 struct Unavailable;
 impl DaemonTransport for Unavailable {
-    fn call(&self, _method: &str, _params: serde_json::Value) -> PendingRpc {
+    fn call(&self, _method: &str, _params: Value) -> PendingRpc {
         PendingRpc::failed(RpcError::unavailable())
     }
 
-    fn subscribe(&self, topic: &str, _params: serde_json::Value) -> RpcSubscription {
+    fn subscribe(&self, topic: &str, _params: Value) -> RpcSubscription {
         let events = signal_with(Vec::new(), SignalEquals::Never);
         RpcSubscription::new(0, topic, events.read_only(), Rc::new(|| {}))
     }
@@ -398,7 +398,7 @@ impl DaemonTransport for Unavailable {
     fn open_stream(
         &self,
         _endpoint: &str,
-        _params: serde_json::Value,
+        _params: Value,
     ) -> Result<Box<dyn BinaryStream>, RpcError> {
         Err(RpcError::unavailable())
     }

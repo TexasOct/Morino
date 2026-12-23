@@ -1,6 +1,25 @@
 //! Workspace sidebar container: hosts filter, mode switcher, project/activity rows,
 //! drag-to-reorder targets, footer actions, and resize edge grip.
 
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+use octarium_api::BackendId;
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_settings::surface::SETTINGS_KIND;
+use octarium_ui_workspace::{
+    hosts::HostConnectionPhase,
+    snapshot::{ProjectRow, WorkspaceRow},
+};
+
+use crate::nsh::{
+    app::Locale,
+    projects::{naming, registration},
+    shell::{ShellState, SidebarPresentation},
+};
 pub(in crate::nsh) mod footer;
 pub(in crate::nsh) mod menu;
 pub(in crate::nsh) mod model;
@@ -10,13 +29,11 @@ pub(in crate::nsh) mod rows;
 pub(in crate::nsh) mod search;
 pub(in crate::nsh) mod updates;
 
-use std::{cell::RefCell, rc::Rc};
-
 use nsh_base::button;
 use nsh_core::{AccessibilityState, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::button::toolbar_icon_button;
 use octarium_ui_kit::{
+    button::toolbar_icon_button,
     occlusion::region,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
@@ -27,14 +44,9 @@ use octarium_ui_kit::{
 use self::{
     footer::{footer, view_switcher},
     menu::{row_action_menu, row_has_actions, row_menu},
-    model::{Mode, Row, RowFacts, SidebarProjection, Target},
+    model::{NavigatorMode, NavigatorTarget, Row, RowFacts, SidebarProjection},
     resize::{resize_edge_grip, sessions_resize_grip},
     rows::{directory_empty, row_content, row_label, section_heading},
-};
-use crate::nsh::{
-    app::Locale,
-    projects::{naming, registration as projects},
-    shell::ShellState,
 };
 
 pub(super) fn tr(copy: Locale, id: MessageId) -> String {
@@ -107,7 +119,7 @@ pub(in crate::nsh) fn navigation(
         if let Some(handle) = fs_close_timer.borrow_mut().take() {
             handle.cancel();
         }
-        if mode != crate::nsh::shell::SidebarPresentation::FullScreen {
+        if mode != SidebarPresentation::FullScreen {
             fs_mounted.set(false);
             fs_closing.set(false);
             fs_animating.set(false);
@@ -152,9 +164,8 @@ pub(in crate::nsh) fn navigation(
                     opacity: 0.0,
                     entering: true,
                 });
-                *fs_enter_timer.borrow_mut() = Some(set_timeout(
-                    std::time::Duration::from_millis(16),
-                    move || {
+                *fs_enter_timer.borrow_mut() =
+                    Some(set_timeout(Duration::from_millis(16), move || {
                         fs_animating.set(true);
                         fs_offset_x.set(0.0);
                         fs_scrim.set(FullScreenSidebarScrim {
@@ -162,8 +173,7 @@ pub(in crate::nsh) fn navigation(
                             opacity: 1.0,
                             entering: true,
                         });
-                    },
-                ));
+                    }));
             }
         } else {
             if !fs_mounted.get_untracked() {
@@ -186,17 +196,15 @@ pub(in crate::nsh) fn navigation(
                     entering: false,
                 });
                 let finish_ms = motion::DRAWER_EXIT_MS as u64 + 16;
-                *fs_close_timer.borrow_mut() = Some(set_timeout(
-                    std::time::Duration::from_millis(finish_ms),
-                    move || {
+                *fs_close_timer.borrow_mut() =
+                    Some(set_timeout(Duration::from_millis(finish_ms), move || {
                         if fs_closing.get_untracked() {
                             fs_closing.set(false);
                             fs_animating.set(false);
                             fs_mounted.set(false);
                             fs_scrim.set(FullScreenSidebarScrim::default());
                         }
-                    },
-                ));
+                    }));
             }
         }
     });
@@ -205,12 +213,12 @@ pub(in crate::nsh) fn navigation(
     let active_page = computed(move || {
         page_check.read(|s| {
             s.main_page()
-                .filter(|k| k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND)
+                .filter(|k| k.resource.kind == SETTINGS_KIND)
                 .cloned()
         })
     });
 
-    let mode = signal(Mode::Projects);
+    let mode = signal(NavigatorMode::Projects);
     let nav_naming = use_context::<naming::NamingState>().expect("naming state");
     let host_filter = state.host_filter;
 
@@ -255,9 +263,7 @@ pub(in crate::nsh) fn navigation(
     });
     let search_state = state.clone();
     let search_proj = projection.clone();
-    let on_pick_project: Rc<
-        dyn Fn(Option<octarium_api::BackendId>, octarium_domain::workspace::ProjectId),
-    > = Rc::new(move |backend, id| {
+    let on_pick_project: Rc<dyn Fn(Option<BackendId>, ProjectId)> = Rc::new(move |backend, id| {
         let mut proj = search_proj.borrow_mut();
         proj.expand(backend.as_ref(), &id);
         disclosure_revision.update(|rev| *rev += 1);
@@ -313,11 +319,9 @@ pub(in crate::nsh) fn navigation(
     let has_projects = computed(move || {
         let filter = host_filter.get();
         model.with(|m| {
-            let has_in =
-                |projects: &[octarium_ui_workspace::snapshot::ProjectRow],
-                 workspaces: &[octarium_ui_workspace::snapshot::WorkspaceRow]| {
-                    projects.iter().any(|p| !p.archived) || !workspaces.is_empty()
-                };
+            let has_in = |registration: &[ProjectRow], workspaces: &[WorkspaceRow]| {
+                registration.iter().any(|p| !p.archived) || !workspaces.is_empty()
+            };
             if m.daemons.is_empty() {
                 return has_in(&m.projects, &m.workspaces);
             }
@@ -415,7 +419,7 @@ pub(in crate::nsh) fn navigation(
         .flex_col()
         .flex_none()
         .w(move || {
-            if sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen {
+            if sidebar_mode.get() == SidebarPresentation::FullScreen {
                 Length::from(relative(1.0))
             } else if visible.get() || floating.get() {
                 Length::from(px(nav_width.get()))
@@ -427,14 +431,14 @@ pub(in crate::nsh) fn navigation(
         .overflow_hidden()
         .style_when(
             move || match sidebar_mode.get() {
-                crate::nsh::shell::SidebarPresentation::FullScreen => !fs_mounted.get(),
-                crate::nsh::shell::SidebarPresentation::Overlay => !overlay.get(),
-                crate::nsh::shell::SidebarPresentation::Docked => !navigation.get(),
+                SidebarPresentation::FullScreen => !fs_mounted.get(),
+                SidebarPresentation::Overlay => !overlay.get(),
+                SidebarPresentation::Docked => !navigation.get(),
             },
             |s| s.hidden(),
         )
         .style_when(
-            move || sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Docked,
+            move || sidebar_mode.get() == SidebarPresentation::Docked,
             |s| {
                 s.mt(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
                     .ml(move || safe_area().left)
@@ -450,7 +454,7 @@ pub(in crate::nsh) fn navigation(
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Overlay
+                sidebar_mode.get() == SidebarPresentation::Overlay
             },
             |s| {
                 s.absolute()
@@ -473,14 +477,14 @@ pub(in crate::nsh) fn navigation(
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Overlay
+                sidebar_mode.get() == SidebarPresentation::Overlay
                     && dark()
             },
             |s| s.shadow(style::popover_shadows_for(true)),
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
             },
             |s| {
                 s.absolute()
@@ -500,13 +504,13 @@ pub(in crate::nsh) fn navigation(
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
                     && dark()
             },
             |s| s.shadow(style::canvas_shadows_for(true)),
         )
         .translate_x(move || {
-            if sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen {
+            if sidebar_mode.get() == SidebarPresentation::FullScreen {
                 px(fs_offset_x.get() + fs_drag_x.get())
             } else {
                 px(0.0)
@@ -514,14 +518,14 @@ pub(in crate::nsh) fn navigation(
         })
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
                     && fs_closing.get()
             },
             |s| s.pointer_events(PointerEvents::None),
         )
         .style_when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
                     && !reduce_motion()
                     && !fs_dragging.get()
                     && fs_animating.get()
@@ -561,7 +565,7 @@ pub(in crate::nsh) fn navigation(
                 .style_when(move || active_page.get().is_some(), |s| s.hidden())
                 .child(when(
                     move || {
-                        sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                        sidebar_mode.get() == SidebarPresentation::FullScreen
                             && fs_mounted.get()
                             && active_page.get().is_none()
                     },
@@ -655,11 +659,11 @@ pub(in crate::nsh) fn navigation(
                         )
                         .child(view_switcher(mode, compact, copy))
                         .child(view().flex_1().min_w(px(0.0)))
-                        .child(projects::add_project_button(
+                        .child(registration::add_project_button(
                             state.clone(),
                             host_filter.read_only(),
                             copy,
-                            Rc::new(move || mode.set(Mode::Projects)),
+                            Rc::new(move || mode.set(NavigatorMode::Projects)),
                         )),
                 )
                 .child(
@@ -699,12 +703,12 @@ pub(in crate::nsh) fn navigation(
                                     octarium_ui_workspace::hosts::selected_link_phase(m)
                                 });
                                 let (icon, heading, detail) = match phase {
-                                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => (
+                                    HostConnectionPhase::Reconnecting => (
                                         "refresh-cw",
                                         tr(copy, MessageId::ShellReconnecting),
                                         String::new(),
                                     ),
-                                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => (
+                                    HostConnectionPhase::Connecting => (
                                         "loader",
                                         tr(copy, MessageId::NavigatorHostConnecting),
                                         String::new(),
@@ -769,12 +773,12 @@ pub(in crate::nsh) fn navigation(
                                 let each_state = state.clone();
                                 move |row: ReadSignal<Row>, index| {
                                     let captured = row.get_untracked();
-                                    let add_ws = if matches!(captured.target, Target::Project(_)) {
+                                    let add_ws = if matches!(captured.target, NavigatorTarget::Project(_)) {
                                         let backend =
                                             captured.service.as_ref().map(|s| s.backend.clone());
-                                        if let Target::Project(project_id) = &captured.target {
+                                        if let NavigatorTarget::Project(project_id) = &captured.target {
                                             Some(
-                                                projects::create(
+                                                registration::create(
                                                     each_state.clone(),
                                                     copy,
                                                     backend,
@@ -788,7 +792,7 @@ pub(in crate::nsh) fn navigation(
                                     } else {
                                         None
                                     };
-                                    let is_project = matches!(captured.target, Target::Project(_));
+                                    let is_project = matches!(captured.target, NavigatorTarget::Project(_));
                                     let select = each_state.clone();
                                     let guarded = each_state.clone();
                                     let proj_toggle = projection.clone();
@@ -946,7 +950,7 @@ pub(in crate::nsh) fn navigation(
                                             if m.daemons.is_empty() {
                                                 return m.connected;
                                             }
-                                            if matches!(current.target, Target::Project(_)) {
+                                            if matches!(current.target, NavigatorTarget::Project(_)) {
                                                 return m.connected
                                                     || m.daemons.iter().any(|d| d.connected);
                                             }
@@ -955,8 +959,8 @@ pub(in crate::nsh) fn navigation(
                                                 .as_ref()
                                                 .map(|s| &s.backend)
                                                 .or(match &current.target {
-                                                    Target::Workspace(_, key) => Some(&key.backend),
-                                                    Target::Project(_) => None,
+                                                    NavigatorTarget::Workspace(_, key) => Some(&key.backend),
+                                                    NavigatorTarget::Project(_) => None,
                                                 });
                                             if let Some(backend) = backend
                                                 && let Some(daemon) = m.daemons.iter().find(|d| {
@@ -979,7 +983,7 @@ pub(in crate::nsh) fn navigation(
                                             return;
                                         }
                                         match &captured.target {
-                                            Target::Project(id) => {
+                                            NavigatorTarget::Project(id) => {
                                                 style::animate_disclosure();
                                                 proj_toggle.borrow_mut().toggle(
                                                     captured.service.as_ref().map(|s| &s.backend),
@@ -987,7 +991,7 @@ pub(in crate::nsh) fn navigation(
                                                 );
                                                 disclosure_revision.update(|rev| *rev += 1);
                                             }
-                                            Target::Workspace(_, key) => {
+                                            NavigatorTarget::Workspace(_, key) => {
                                                 select.select_workspace(key.clone());
                                             }
                                         }
@@ -1025,7 +1029,7 @@ pub(in crate::nsh) fn navigation(
                                 let reorder_state = each_state.clone();
                                 let can_reorder = computed(move || {
                                     compact.get()
-                                        && mode.get() == Mode::Projects
+                                        && mode.get() == NavigatorMode::Projects
                                         && reorder::can_reorder(
                                             &reorder_state,
                                             &row.get(),
@@ -1233,7 +1237,7 @@ pub(in crate::nsh) fn navigation(
                         .child(when(
                             move || {
                                 sidebar_mode.get()
-                                    != crate::nsh::shell::SidebarPresentation::FullScreen
+                                    != SidebarPresentation::FullScreen
                             },
                             {
                                 let grip_state = state.clone();
@@ -1269,7 +1273,7 @@ pub(in crate::nsh) fn navigation(
         )
         .child(when(
             move || {
-                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                sidebar_mode.get() == SidebarPresentation::FullScreen
                     && fs_mounted.get()
             },
             move || {
@@ -1297,7 +1301,7 @@ fn attach_left_drawer_drag(
     dragging: Signal<bool>,
     overlay: Signal<bool>,
 ) -> View {
-    let start_x = Rc::new(std::cell::Cell::new(0.0_f32));
+    let start_x = Rc::new(Cell::new(0.0_f32));
     let grant_start = start_x.clone();
     let move_start = start_x.clone();
     view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {

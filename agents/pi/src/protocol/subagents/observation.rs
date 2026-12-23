@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use octarium_domain::session::subagents::{
-    MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent,
+    InspectionMessageKind, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent,
     observation::{
         InspectProducer, MAX_STEER_TEXT_BYTES, OBSERVATION_CONTROL_KIND,
         OBSERVATION_INSPECTION_KIND, OBSERVATION_KIND, ObservationControlReceipt, ObservationEvent,
@@ -187,7 +187,7 @@ pub(super) fn original_evidence(
     event: Option<&Value>,
     role: &str,
     tool_id: Option<&str>,
-    kind: octarium_domain::session::subagents::InspectionMessageKind,
+    kind: InspectionMessageKind,
     phase: Option<ObservationStreamPhase>,
 ) -> Result<(), String> {
     if raw.is_some() && event.is_some() {
@@ -211,7 +211,7 @@ pub(super) fn original_evidence(
             event["type"].as_str(),
             Some("tool_execution_update" | "tool_execution_end")
         ) || role != "toolResult"
-            || kind != octarium_domain::session::subagents::InspectionMessageKind::ToolResult
+            || kind != InspectionMessageKind::ToolResult
             || tool_id.is_none()
             || event["toolCallId"].as_str() != tool_id
             || phase

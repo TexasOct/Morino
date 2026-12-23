@@ -1,4 +1,5 @@
 use octarium_api::{ServiceId, identity::RuntimeLease, queries::SessionCommand};
+use octarium_domain::session::DraftMode;
 
 use super::*;
 use crate::composer::{
@@ -388,14 +389,20 @@ fn utf16_query_bounds_reject_surrogates_selection_and_unselected_token_suffix() 
 fn file_mention_trigger_supports_nested_paths_ignores_emails_and_needs_no_agent_runtime() {
     let email = EditorSnapshot {
         text: "mail user@example.com".into(),
-        selection: Selection { anchor: 21, head: 21 },
+        selection: Selection {
+            anchor: 21,
+            head: 21,
+        },
         editable: true,
     };
     assert!(query::Query::capture(&email).is_none());
 
     let snapshot = EditorSnapshot {
         text: "Inspect @crates/store/src".into(),
-        selection: Selection { anchor: 25, head: 25 },
+        selection: Selection {
+            anchor: 25,
+            head: 25,
+        },
         editable: true,
     };
     let captured = query::Query::capture(&snapshot).expect("file mention captured");
@@ -408,7 +415,7 @@ fn file_mention_trigger_supports_nested_paths_ignores_emails_and_needs_no_agent_
         request: 7,
         source: Source {
             key: None,
-            slot: octarium_domain::session::DraftMode::Prompt,
+            slot: DraftMode::Prompt,
             binding: 1,
             restoration: 1,
         },
@@ -437,8 +444,7 @@ fn file_mention_trigger_supports_nested_paths_ignores_emails_and_needs_no_agent_
         ]),
         error: None,
     };
-    let ready =
-        completion.sync_with_files(Some(scope), &CompletionView::default(), Some(&files));
+    let ready = completion.sync_with_files(Some(scope), &CompletionView::default(), Some(&files));
     assert!(!ready.discover_commands);
     assert!(ready.search_files.is_none());
     assert_eq!(completion.rows().len(), 2);

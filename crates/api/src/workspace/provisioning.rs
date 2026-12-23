@@ -7,7 +7,7 @@ use crate::{
     identity::SessionKey,
     workspace::drafts::{
         WorkspaceDraftAgent, WorkspaceDraftIntent, WorkspaceDraftPayload, WorkspaceDraftSettings,
-        WorkspaceDraftTarget, validate_payload, validate_target,
+        WorkspaceDraftTarget, WorkspaceProvisioningId, validate_payload, validate_target,
     },
 };
 
@@ -154,7 +154,7 @@ impl WorkspaceReservationRecord {
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceDispatchArmed {
     pub client: WorkspaceProvisioningClient,
-    pub operation: crate::workspace::drafts::WorkspaceProvisioningId,
+    pub operation: WorkspaceProvisioningId,
     pub reservation_revision: u64,
     pub revision: u64,
 }

@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::{Display, Formatter},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -131,8 +132,8 @@ pub enum TreeModelError {
     InvalidChildPath,
 }
 
-impl std::fmt::Display for TreeModelError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for TreeModelError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }

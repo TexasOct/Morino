@@ -1,12 +1,17 @@
 use std::{ffi::OsString, path::PathBuf};
 
+use crate::{
+    daemon::{ProfileId, ProfileStore},
+    management::LocalProfile,
+};
+
 pub(super) mod daemons;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Launch {
     Help,
     Normal { socket: Option<PathBuf> },
-    Registered(crate::daemon::ProfileId),
+    Registered(ProfileId),
     Daemons(daemons::Command),
 }
 
@@ -16,10 +21,8 @@ pub(super) fn help() -> &'static str {
 
 pub(super) const DAEMON_HELP: &str = "\nDaemon registrations (offline; no remote daemon required):\n  daemons list\n  daemons add-local ID LABEL /absolute/daemon.sock\n  daemons edit-local ID LABEL /absolute/daemon.sock\n  daemons add-url ID LABEL tcp://HOST:PORT\n  daemons edit-url ID LABEL tcp://HOST:PORT\n  daemons add-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons edit-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons remove ID\n  daemons check ID        Verify daemon identity, then disconnect\n  --daemon ID             Open a previously verified local registration\n\nURL profiles (tcp:// or morino://) connect over TCP without auth for now; pinned QUIC profiles remain unavailable until QUIC pairing lands. Local registrations are attach-only. Removal never stops a daemon or deletes its data.";
 
-pub(super) fn registered_profile(
-    id: &crate::daemon::ProfileId,
-) -> Result<crate::management::LocalProfile, String> {
-    crate::daemon::ProfileStore::new(crate::persistence::preferences::client_directory())
+pub(super) fn registered_profile(id: &ProfileId) -> Result<LocalProfile, String> {
+    ProfileStore::new(crate::persistence::preferences::client_directory())
         .and_then(|store| store.local_profile(id))
         .map_err(|e| e.to_string())
 }
@@ -79,7 +82,7 @@ pub(super) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Lau
                 .ok_or("--daemon requires a profile ID")?
                 .into_string()
                 .map_err(|_| "profile ID must be UTF-8")?;
-            registered = Some(crate::daemon::ProfileId::parse(value).map_err(|e| e.to_string())?);
+            registered = Some(ProfileId::parse(value).map_err(|e| e.to_string())?);
         } else if argument == "--socket" {
             if socket.is_some() {
                 return Err("Duplicate argument: --socket".into());

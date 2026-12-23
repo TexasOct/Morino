@@ -86,8 +86,10 @@ fn platform_sample() -> ClockSample {
 
 #[cfg(not(any(unix, windows)))]
 fn platform_sample() -> ClockSample {
-    use std::sync::OnceLock;
-    use std::time::{Instant, SystemTime};
+    use std::{
+        sync::OnceLock,
+        time::{Instant, SystemTime},
+    };
 
     static ORIGIN: OnceLock<(Instant, SystemTime)> = OnceLock::new();
     let (origin_instant, origin_wall) = *ORIGIN.get_or_init(|| (Instant::now(), SystemTime::now()));

@@ -10,7 +10,8 @@ use nsh_core::prelude::{
     Memo, Signal, SignalEquals, Stored, batch, cleanup, computed, effect, signal, signal_with,
     stored,
 };
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
+use octarium_i18n::I18n;
 use octarium_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
@@ -19,12 +20,17 @@ use octarium_ui_kit::{brand::AgentMark, style::StatusLight};
 use octarium_ui_surface::{
     frame::activity::Ledger,
     plugin::{
-        DemandKey, DemandLedger, HandedOffWorker, SearchEntry, Worker, WorkerCx, WorkerHandle,
-        WorkerRegistry,
+        DemandKey, DemandLedger, HandedOffWorker, PlacementHint, SearchEntry, Worker, WorkerCx,
+        WorkerHandle, WorkerRegistry,
     },
 };
+use tokio::runtime::Handle;
 
+use super::{
+    SessionsPlugin, WorkspaceAgents, WorkspaceInitialSession, draft::Drafts, naming::SessionNaming,
+};
 use crate::{
+    controller::mailbox::SessionMailbox,
     reading::row::SessionRow,
     runtime::{SessionsHandle, SessionsWorkspaceOwner},
     window::{
@@ -32,8 +38,6 @@ use crate::{
         tab::{SessionActivityTracker, SessionTab},
     },
 };
-
-use super::SessionsPlugin;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<SessionBinding>>>;
 type SessionLedger = Ledger<SessionKey, (ServiceId, Option<u64>)>;
@@ -51,19 +55,19 @@ pub(super) struct CachedSessionSummary {
 }
 
 pub(super) struct SessionBinding {
-    pub drafts: super::draft::Drafts,
+    pub drafts: Drafts,
     pub window: SessionsWindowState,
     pub handle: Option<SessionsHandle>,
     pub scope: Signal<ScopeStamp>,
     pub agents: Signal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
     pub awaiting_create: Signal<Option<u64>>,
-    pub awaiting_placement: Signal<Option<octarium_ui_surface::plugin::PlacementHint>>,
+    pub awaiting_placement: Signal<Option<PlacementHint>>,
     pub creating_initial: Signal<Option<(WorkspaceKey, u64)>>,
     pub activity: Stored<Signal<SessionLedger>>,
-    pub naming: super::naming::SessionNaming,
-    pub locale: RefCell<Option<nsh_core::prelude::ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>>>,
+    pub naming: SessionNaming,
+    pub locale: RefCell<Option<nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>>>,
     visited_sessions: RefCell<HashMap<WorkspaceKey, Vec<CachedSessionSummary>>>,
-    visited_services: RefCell<HashMap<octarium_api::BackendId, ServiceId>>,
+    visited_services: RefCell<HashMap<BackendId, ServiceId>>,
     pending_initial: RefCell<Option<PendingInitialSession>>,
     activity_tracker: RefCell<SessionActivityTracker>,
     reading_sessions: RefCell<HashSet<SessionKey>>,
@@ -74,7 +78,7 @@ impl SessionBinding {
     pub(super) fn new(handle: Option<SessionsHandle>) -> Rc<Self> {
         let window = SessionsWindowState::new(handle.as_ref());
         let binding = Rc::new(Self {
-            drafts: super::draft::Drafts::new(),
+            drafts: Drafts::new(),
             window,
             handle,
             scope: signal(ScopeStamp::default()),
@@ -83,7 +87,7 @@ impl SessionBinding {
             awaiting_placement: signal(None),
             creating_initial: signal(None),
             activity: stored(signal_with(Ledger::default(), SignalEquals::Never)),
-            naming: super::naming::SessionNaming::new(),
+            naming: SessionNaming::new(),
             locale: RefCell::new(None),
             visited_sessions: RefCell::new(HashMap::new()),
             visited_services: RefCell::new(HashMap::new()),
@@ -129,17 +133,17 @@ impl SessionBinding {
                 &store.rows,
                 &store.session_tabs,
                 |(_, resource)| match resource {
-                    octarium_api::identity::ResourceKey::Session(key) => reading.contains(key),
+                    ResourceKey::Session(key) => reading.contains(key),
                     _ => false,
                 },
                 |service, incarnation| (service, incarnation),
                 |(_, resource), obs| {
-                    if let octarium_api::identity::ResourceKey::Session(key) = resource {
+                    if let ResourceKey::Session(key) = resource {
                         observed.push((key, obs));
                     }
                 },
                 |(_, resource)| {
-                    if let octarium_api::identity::ResourceKey::Session(key) = resource {
+                    if let ResourceKey::Session(key) = resource {
                         retired.push(key);
                     }
                 },
@@ -223,10 +227,7 @@ impl SessionBinding {
         })
     }
 
-    pub(super) fn set_locale(
-        &self,
-        locale: nsh_core::prelude::ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    ) {
+    pub(super) fn set_locale(&self, locale: nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>) {
         *self.locale.borrow_mut() = Some(locale);
     }
 
@@ -384,11 +385,7 @@ impl SessionBinding {
         self.creating_initial.set(None);
     }
 
-    fn poll_initial_session(
-        &self,
-        scope: &ScopeStamp,
-        mailbox: &crate::controller::mailbox::SessionMailbox,
-    ) {
+    fn poll_initial_session(&self, scope: &ScopeStamp, mailbox: &SessionMailbox) {
         let action = {
             let pending = self.pending_initial.borrow();
             if let Some(entry) = pending.as_ref() {
@@ -540,14 +537,13 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
             .services
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
-        let (handle, worker) =
-            crate::plugin::build::<O>(env, tokio::runtime::Handle::current(), None);
+        let (handle, worker) = crate::plugin::build::<O>(env, Handle::current(), None);
         let state = SessionBinding::new(Some(handle.clone()));
         cx.services
-            .register(Rc::new(super::WorkspaceAgents(state.agents.read_only())));
+            .register(Rc::new(WorkspaceAgents(state.agents.read_only())));
         let weak = Rc::downgrade(&state);
         cx.services
-            .register(Rc::new(super::WorkspaceInitialSession::new(Rc::new(
+            .register(Rc::new(WorkspaceInitialSession::new(Rc::new(
                 move |workspace, select_request| {
                     if let Some(binding) = weak.upgrade() {
                         binding.queue_initial_session(workspace, select_request);
@@ -610,14 +606,19 @@ fn reading_demand(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use octarium_api::ServiceId;
+    use octarium_domain::{RuntimeState, workspace::WorkspaceId};
+
     use super::*;
+    use crate::reading::row::{RowRecord, SessionRow};
 
     #[test]
     fn reading_and_inspection_only_reach_the_attached_workspace() {
         let session = super::super::tests::key();
         let mut other = session.clone();
-        other.workspace.workspace =
-            octarium_domain::workspace::WorkspaceId::parse("elsewhere").unwrap();
+        other.workspace.workspace = WorkspaceId::parse("elsewhere").unwrap();
         let session_json = serde_json::to_string(&session).unwrap();
         let keys = HashSet::from([
             DemandKey::new("session_reading", session_json.clone()),
@@ -631,7 +632,7 @@ mod tests {
             service: None,
         };
         assert_eq!(reading_demand(&scope, &keys), (HashSet::new(), None));
-        scope.service = Some(octarium_api::ServiceId {
+        scope.service = Some(ServiceId {
             backend: session.workspace.backend.clone(),
             epoch: 4,
         });
@@ -649,7 +650,7 @@ mod tests {
         let (mailbox, inbox) = crate::controller::mailbox::channel();
         let session = super::super::tests::key();
         let workspace = session.workspace.clone();
-        let service = octarium_api::ServiceId {
+        let service = ServiceId {
             backend: workspace.backend.clone(),
             epoch: 2,
         };
@@ -700,30 +701,28 @@ mod tests {
         // Once the session row lands, creating_initial clears.
         binding.window.store.update(|s| {
             s.created = Some((created_cmd.submission, session.clone()));
-            s.rows.push(crate::reading::row::SessionRow::from_record(
-                crate::reading::row::RowRecord {
-                    key: session.clone(),
-                    title: "New session".into(),
-                    state: octarium_domain::RuntimeState::default(),
-                    revision: 1,
-                    generation: None,
-                    incarnation: None,
-                    transcript: std::sync::Arc::new(Vec::new()),
-                    reading_namespace: 1,
-                    composer: Default::default(),
-                    completion: Default::default(),
-                    agent: Default::default(),
-                    session_settings: Default::default(),
-                    subagents: Default::default(),
-                    stop: Default::default(),
-                    queue: Default::default(),
-                    recovery_status: String::new(),
-                    permissions: Vec::new(),
-                    extension: None,
-                    permission_timeout: None,
-                    history_error: None,
-                },
-            ));
+            s.rows.push(SessionRow::from_record(RowRecord {
+                key: session.clone(),
+                title: "New session".into(),
+                state: RuntimeState::default(),
+                revision: 1,
+                generation: None,
+                incarnation: None,
+                transcript: Arc::new(Vec::new()),
+                reading_namespace: 1,
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: Vec::new(),
+                extension: None,
+                permission_timeout: None,
+                history_error: None,
+            }));
         });
         binding.poll_initial_session(&observed, &mailbox);
         assert!(binding.creating_initial.get_untracked().is_none());
@@ -738,8 +737,8 @@ mod tests {
         let session = super::super::tests::key();
         let workspace = session.workspace.clone();
         let mut other = workspace.clone();
-        other.workspace = octarium_domain::workspace::WorkspaceId::parse("other-ws").unwrap();
-        let service = octarium_api::ServiceId {
+        other.workspace = WorkspaceId::parse("other-ws").unwrap();
+        let service = ServiceId {
             backend: workspace.backend.clone(),
             epoch: 2,
         };

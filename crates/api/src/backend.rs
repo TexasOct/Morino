@@ -1,4 +1,15 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use octarium_domain::session::{
+    permission::PermissionConsumerGuard,
+    subagents::{
+        SubagentInspectionRequest, SubagentInspectionTarget,
+        observation::{ObservationSteerRequest, ObservationTarget},
+    },
+};
 
 use crate::{
     capabilities::Capabilities,
@@ -6,6 +17,7 @@ use crate::{
     error::{BackendError, ErrorCode},
     events::Wake,
     identity::{RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey},
+    observe::summary::ResidentSubscription,
     permission::{PermissionConsumerRequest, PermissionDecisionOwner},
     queries::{Query, QueryResult},
     requests::{Cancellation, RequestHandle},
@@ -16,7 +28,7 @@ use crate::{
 pub type BackendHandle = Arc<dyn Backend>;
 /// Host-local history browsing custody. Never encoded in a wire request.
 #[derive(Clone, Default)]
-pub struct HistoryPageOwner(Arc<std::sync::atomic::AtomicBool>);
+pub struct HistoryPageOwner(Arc<AtomicBool>);
 
 impl HistoryPageOwner {
     pub fn same_owner(&self, other: &Self) -> bool {
@@ -24,11 +36,11 @@ impl HistoryPageOwner {
     }
 
     pub fn is_open(&self) -> bool {
-        !self.0.load(std::sync::atomic::Ordering::Acquire)
+        !self.0.load(Ordering::Acquire)
     }
 
     pub fn revoke(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0.store(true, Ordering::Release);
     }
 }
 
@@ -48,7 +60,7 @@ pub trait Backend: Send + Sync {
     fn permission_consumer(
         &self,
         _workspace: &WorkspaceKey,
-    ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
+    ) -> Result<PermissionConsumerGuard, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "permission response consumer unavailable",
@@ -71,9 +83,9 @@ pub trait Backend: Send + Sync {
     /// clients never encode Pi commands. Remote adapters may refuse this seam.
     fn new_subagent_inspection(
         &self,
-        _target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        _target: SubagentInspectionTarget,
         _lines: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<SubagentInspectionRequest, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "inspection request producer unavailable",
@@ -81,12 +93,9 @@ pub trait Backend: Send + Sync {
     }
     fn new_subagent_steering(
         &self,
-        _target: octarium_domain::session::subagents::observation::ObservationTarget,
+        _target: ObservationTarget,
         _text: String,
-    ) -> Result<
-        octarium_domain::session::subagents::observation::ObservationSteerRequest,
-        BackendError,
-    > {
+    ) -> Result<ObservationSteerRequest, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "steering request producer unavailable",
@@ -96,20 +105,17 @@ pub trait Backend: Send + Sync {
     fn new_subagent_inspection_for(
         &self,
         _owner: &SessionKey,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<SubagentInspectionRequest, BackendError> {
         self.new_subagent_inspection(target, lines)
     }
     fn new_subagent_steering_for(
         &self,
         _owner: &SessionKey,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<
-        octarium_domain::session::subagents::observation::ObservationSteerRequest,
-        BackendError,
-    > {
+    ) -> Result<ObservationSteerRequest, BackendError> {
         self.new_subagent_steering(target, text)
     }
     /// Admit one command before observing it.
@@ -198,7 +204,7 @@ pub trait Backend: Send + Sync {
     fn resident_summaries(
         &self,
         _wake: Option<Wake>,
-    ) -> Result<crate::observe::summary::ResidentSubscription, BackendError> {
+    ) -> Result<ResidentSubscription, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "resident summaries unavailable",

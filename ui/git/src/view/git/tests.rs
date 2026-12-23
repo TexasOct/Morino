@@ -1,7 +1,9 @@
 use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview};
+use octarium_api::{
+    self as api, BackendId, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview,
+};
 use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
 use octarium_ui_surface::plugin::LinkPhase;
 
@@ -53,7 +55,7 @@ fn model() -> GitView {
                 path("conflict.rs", GitChange::Unmerged, GitChange::Unmerged),
             ],
         },
-        log: vec![octarium_api::git::GitCommit {
+        log: vec![api::git::GitCommit {
             oid: "abcdef1234567890".into(),
             parents: Vec::new(),
             author: "Ada Lovelace".into(),
@@ -1309,7 +1311,7 @@ fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
         request
     });
     assert_eq!(request.path, target_path);
-    assert_eq!(request.side, octarium_api::git::GitDiffSide::Unstaged);
+    assert_eq!(request.side, api::git::GitDiffSide::Unstaged);
     assert_eq!(request.status_version, status_version);
     assert!(!request.ignore_whitespace);
     ui.update({
@@ -1323,7 +1325,7 @@ fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
                         workspace: workspace.clone(),
                         repository: repository.clone(),
                         path: path.clone(),
-                        side: octarium_api::git::GitDiffSide::Unstaged,
+                        side: api::git::GitDiffSide::Unstaged,
                         status_version,
                         ignore_whitespace: false,
                         content: GitDiffContent::Sides {

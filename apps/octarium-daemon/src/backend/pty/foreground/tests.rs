@@ -22,17 +22,22 @@ fn target(sample: Sample) -> Option<Target> {
 
 #[test]
 fn recognizes_only_product_executables_or_known_script_entries() {
-    use TerminalAgentKind as Kind;
-    assert_eq!(identify("/bin/claude", &[]), Some(Kind::ClaudeCode));
-    assert_eq!(identify("/bin/codex", &[]), Some(Kind::Codex));
-    assert_eq!(identify("/bin/opencode", &[]), Some(Kind::OpenCode));
-    assert_eq!(identify("/bin/pi", &[]), Some(Kind::Pi));
+    assert_eq!(
+        identify("/bin/claude", &[]),
+        Some(TerminalAgentKind::ClaudeCode)
+    );
+    assert_eq!(identify("/bin/codex", &[]), Some(TerminalAgentKind::Codex));
+    assert_eq!(
+        identify("/bin/opencode", &[]),
+        Some(TerminalAgentKind::OpenCode)
+    );
+    assert_eq!(identify("/bin/pi", &[]), Some(TerminalAgentKind::Pi));
     for (binary, kind) in [
-        ("agy", Kind::Antigravity),
-        ("kilo", Kind::Kilo),
-        ("cursor-agent", Kind::Cursor),
-        ("copilot", Kind::Copilot),
-        ("droid", Kind::Droid),
+        ("agy", TerminalAgentKind::Antigravity),
+        ("kilo", TerminalAgentKind::Kilo),
+        ("cursor-agent", TerminalAgentKind::Cursor),
+        ("copilot", TerminalAgentKind::Copilot),
+        ("droid", TerminalAgentKind::Droid),
     ] {
         assert_eq!(identify(&format!("/bin/{binary}"), &[]), Some(kind));
         assert_eq!(
@@ -59,7 +64,7 @@ fn recognizes_only_product_executables_or_known_script_entries() {
     ] {
         assert_eq!(
             identify("/bin/node", &["node".into(), entry.into()]),
-            Some(Kind::Pi)
+            Some(TerminalAgentKind::Pi)
         );
     }
     for args in [

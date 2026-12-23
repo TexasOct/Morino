@@ -1,10 +1,11 @@
 //! Shared wire outcome constructors for IPC dispatch and backend domain handlers.
 use octarium_protocol::{ErrorBody, Outcome};
 use octarium_wire::error::WireBackendError;
+use serde::Serialize;
 
 /// Serialize `value` into a completed operation outcome, reporting an encode failure if
 /// serialization fails.
-pub(crate) fn completed<T: serde::Serialize>(value: &T) -> Outcome {
+pub(crate) fn completed<T: Serialize>(value: &T) -> Outcome {
     match serde_json::to_value(value) {
         Ok(body) => Outcome::completed(body),
         Err(error) => Outcome::failed(ErrorBody::new(

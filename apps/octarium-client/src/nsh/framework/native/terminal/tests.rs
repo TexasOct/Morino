@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use alacritty_terminal::term::cell::Flags;
 use objc2_app_kit::{
     NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
@@ -12,7 +14,7 @@ use super::{
 
 #[test]
 fn host_events_preserve_names_payloads_and_order() {
-    let received = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = Rc::new(RefCell::new(Vec::new()));
     let sink = received.clone();
     let events = Events(Box::new(move |name, value| {
         sink.borrow_mut().push((name.to_owned(), value));
@@ -112,7 +114,6 @@ fn terminal_background_reveals_workspace_without_fading_explicit_fills() {
 #[test]
 fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
     use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
-
     use octarium_ui_terminal::view::{
         paint,
         presentation::Theme,

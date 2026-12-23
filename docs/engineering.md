@@ -9,7 +9,10 @@
 - `#[path]` 只用于测试专用模块（`tests/` 下的分组）。
 - 移动代码就是移动文件。不要为了保留旧路径写 shim；改完后同步 owner README 的入口说明。
 - 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
-- `use` / `pub use` 遵循最小导出：禁止 `pub use ...::*` / `pub(crate) use ...::*`；模块只显式导出其边界需要的项，crate 内调用方直接导入定义模块，不经过多层 re-export 桶。跨模块通配导入同样禁止；同一测试模块直接 `use super::*` 取被测父模块的私有项可保留。
+- 同一作用域内，每个定义只用一种写法。名称唯一时优先直接导入。多个函数重复使用的导入放到共同模块。路径反复出现、类型名重复领域前缀或发生重名时可用 `as`，避免单字母缩写。匿名引入 trait 可用 `as _`。
+- 工作区 crate 的别名去掉 `octarium_`，保留完整模块名，如 `octarium_agent_protocol as agent_protocol`。同时导入成员时合写为 `use octarium_api::{self as api, Command};`。类型别名沿用大驼峰，例如终端代理模块内用 `TerminalAgentObservation as Observation`。
+- 同源、同可见性、同编译条件的导入用 `{…}` 聚合。需要同时引用模块和成员时用 `{self, …}`。若还需要同名函数，保留 `{text_view, text_view::{Block, Document}}` 这类写法，因为 `self` 只引入类型命名空间中的名称。允许显式聚合转发。第三方和工作区依赖都可以在 crate 内经模块传递，跨 crate 直接依赖提供定义的 crate。
+- 禁止通配转发。跨模块通配导入同样禁止；同一测试模块直接 `use super::*` 取被测父模块的私有项可保留。
 - `patches/` 只放两类东西：上游缺陷的最小修复，和为了让宿主实现上游已声明的能力而必须暴露的通用接缝。
   Morino 自己的启动、菜单栏、退出策略等业务代码一律留在 `apps/`，不写进补丁。
 

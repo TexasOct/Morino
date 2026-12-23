@@ -1,5 +1,6 @@
 //! PTY control exchanges on the authenticated lane that owns the workspace lease.
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
@@ -12,8 +13,8 @@ use octarium_wire::{
         WirePtySize, WirePtyStageImage, WirePtyStagedImage, WirePtyTarget,
     },
 };
-
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use serde::Serialize;
+use serde_json::Value;
 
 pub fn stage_image(
     requests: &Requests,
@@ -158,7 +159,7 @@ impl Control {
     }
 }
 
-fn encode(value: impl serde::Serialize) -> Result<serde_json::Value, RequestError> {
+fn encode(value: impl Serialize) -> Result<Value, RequestError> {
     serde_json::to_value(value).map_err(|error| {
         RequestError::Operation(BackendError::new(
             ErrorCode::InvalidInput,

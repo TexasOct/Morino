@@ -1,15 +1,22 @@
-use octarium_domain::files::FileFingerprint;
-use octarium_domain::workspace::WorkspaceFileId;
+use std::{path::PathBuf, sync::Arc};
+
+use octarium_domain::{
+    files::FileFingerprint,
+    session::history::HistoryBatch,
+    workspace::{ProjectId, WorkspaceFileId},
+};
 
 use crate::{
     commands::ReleasePreparation,
-    files::{DirectoryEntry, EditableText, Preview},
+    files::{DirectoryEntry, EditableText, Preview, WorkspaceFileMatch},
     identity::{FileKey, PreparationToken, RequestId, SessionKey, WorkspaceKey},
+    requests::RetainedOutcome,
     session::MessageKey,
     snapshots::{
         AgentOption, ProjectAgentSettings, RegistrySnapshot, ReleaseProgress, SessionRecord,
         SessionSnapshot, SettingsSnapshot,
     },
+    terminal_agents::TerminalAgentStates,
 };
 
 #[derive(Clone, Debug)]
@@ -20,7 +27,7 @@ pub enum Query {
     Registry,
     Agents,
     ProjectAgentSettings {
-        project: octarium_domain::workspace::ProjectId,
+        project: ProjectId,
         agent: Option<String>,
     },
     SessionCommandCatalog {
@@ -59,7 +66,7 @@ pub enum Query {
     /// unchanged. The Backend validates the source and owns the read lifecycle.
     PreviewSessionHistory {
         session: SessionKey,
-        source: std::path::PathBuf,
+        source: PathBuf,
     },
     Settings {
         session: SessionKey,
@@ -104,7 +111,7 @@ pub enum Query {
 #[derive(Clone, Debug)]
 pub enum QueryResult {
     WorkspaceArchiveReady,
-    TerminalAgents(crate::terminal_agents::TerminalAgentStates),
+    TerminalAgents(TerminalAgentStates),
     Registry(RegistrySnapshot),
     Agents(Vec<AgentOption>),
     ProjectAgentSettings(Box<ProjectAgentSettings>),
@@ -112,14 +119,14 @@ pub enum QueryResult {
     SessionCommandCatalog(Vec<SessionCommand>),
     Sessions(Vec<SessionRecord>),
     Session(Box<SessionSnapshot>),
-    History(octarium_domain::session::history::HistoryBatch),
-    SessionHistoryPage(std::sync::Arc<crate::session::history_page::SessionHistoryPage>),
+    History(HistoryBatch),
+    SessionHistoryPage(Arc<crate::session::history_page::SessionHistoryPage>),
     /// Polls and retained receipts share the worker-projected immutable history.
-    SessionHistoryPreview(std::sync::Arc<crate::session::history_preview::SessionHistoryPreview>),
+    SessionHistoryPreview(Arc<crate::session::history_preview::SessionHistoryPreview>),
     Settings(Box<SettingsSnapshot>),
     FileResolved(FileKey),
     Directory(Vec<DirectoryEntry>),
-    WorkspaceFiles(Vec<crate::files::WorkspaceFileMatch>),
+    WorkspaceFiles(Vec<WorkspaceFileMatch>),
     Preview(Preview),
     FileLoaded {
         generation: u64,
@@ -132,7 +139,7 @@ pub enum QueryResult {
     },
     ReleaseValidated(ReleasePreparation),
     ReleaseProgress(ReleaseProgress),
-    RequestOutcome(crate::requests::RetainedOutcome),
+    RequestOutcome(RetainedOutcome),
 }
 
 /// Actual resource command metadata reported by Pi, without native UI actions.

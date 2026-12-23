@@ -1,7 +1,6 @@
 //! Text-only projection of daemon evidence. No screen or elapsed-time guesses.
 use octarium_api::terminal_agents::{
-    TerminalAgentCoverage as Coverage, TerminalAgentLifecycle as Lifecycle, TerminalAgentSnapshot,
-    TerminalAgentWork as Work,
+    TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentSnapshot, TerminalAgentWork,
 };
 
 use crate::controller::TerminalState;
@@ -36,27 +35,27 @@ pub(super) fn state(
         return super::state_label(state, exit);
     };
     match agent.lifecycle {
-        Lifecycle::Starting => return "Agent starting".into(),
-        Lifecycle::Stopping => return "Agent stopping".into(),
-        Lifecycle::Exited => return "Agent exited".into(),
-        Lifecycle::StartFailed => return "Agent failed to start".into(),
-        Lifecycle::Alive => {}
+        TerminalAgentLifecycle::Starting => return "Agent starting".into(),
+        TerminalAgentLifecycle::Stopping => return "Agent stopping".into(),
+        TerminalAgentLifecycle::Exited => return "Agent exited".into(),
+        TerminalAgentLifecycle::StartFailed => return "Agent failed to start".into(),
+        TerminalAgentLifecycle::Alive => {}
     }
     // Disconnected evidence cannot keep presenting an old Working/Ready claim.
     if matches!(
         agent.coverage,
-        Coverage::Disconnected | Coverage::Unsupported
+        TerminalAgentCoverage::Disconnected | TerminalAgentCoverage::Unsupported
     ) {
         return "Activity unknown · no native events".into();
     }
     let work = match agent.work {
-        Work::Unknown => "Activity unknown",
-        Work::Ready => "Ready",
-        Work::Working => "Working",
-        Work::WaitingForInput => "Waiting for input",
-        Work::WaitingForPermission => "Waiting for permission",
+        TerminalAgentWork::Unknown => "Activity unknown",
+        TerminalAgentWork::Ready => "Ready",
+        TerminalAgentWork::Working => "Working",
+        TerminalAgentWork::WaitingForInput => "Waiting for input",
+        TerminalAgentWork::WaitingForPermission => "Waiting for permission",
     };
-    if agent.coverage == Coverage::Partial {
+    if agent.coverage == TerminalAgentCoverage::Partial {
         format!("{work} · partial coverage")
     } else {
         work.into()
@@ -65,12 +64,8 @@ pub(super) fn state(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_api::ServiceId;
-    use octarium_api::WorkspaceKey;
-    use octarium_api::terminal_agents::TerminalAgentRunId;
-    use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
 
     use super::*;
 
@@ -91,7 +86,7 @@ mod tests {
             },
             TerminalAgentKind::ClaudeCode,
         );
-        agent.lifecycle = Lifecycle::Alive;
+        agent.lifecycle = TerminalAgentLifecycle::Alive;
         agent
     }
 
@@ -106,7 +101,7 @@ mod tests {
             state(TerminalState::Running, Some(&agent), None),
             "Activity unknown · no native events"
         );
-        agent.work = Work::Ready;
+        agent.work = TerminalAgentWork::Ready;
         assert_eq!(
             state(TerminalState::Running, Some(&agent), None),
             "Activity unknown · no native events"
@@ -117,8 +112,8 @@ mod tests {
     fn native_rename_wait_and_clear_are_independent_of_terminal_title() {
         let mut agent = snapshot();
         agent.session_name = Some("Review changes".into());
-        agent.coverage = Coverage::Healthy;
-        agent.work = Work::WaitingForPermission;
+        agent.coverage = TerminalAgentCoverage::Healthy;
+        agent.work = TerminalAgentWork::WaitingForPermission;
         assert_eq!(
             title(TerminalState::Running, Some(&agent), "shell"),
             "Claude Code · Review changes"
@@ -128,8 +123,8 @@ mod tests {
             "Waiting for permission"
         );
         agent.session_name = None;
-        agent.coverage = Coverage::Partial;
-        agent.work = Work::Working;
+        agent.coverage = TerminalAgentCoverage::Partial;
+        agent.work = TerminalAgentWork::Working;
         assert_eq!(
             title(TerminalState::Running, Some(&agent), "shell"),
             "Claude Code"

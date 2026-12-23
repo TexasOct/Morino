@@ -1,10 +1,10 @@
 //! Fresh reserved startup owns Pathless selection through attachment and ACK.
-use super::*;
+use octarium_api::commands::{SettingsIntent, ThinkingChoice};
+use octarium_sessions::resource::SessionResource;
 
-fn start(
-    h: &mut Harness,
-    record: &WorkspaceReservationRecord,
-) -> super::super::super::ReservedPromptAcceptance {
+use super::{super::super::ReservedPromptAcceptance, *};
+
+fn start(h: &mut Harness, record: &WorkspaceReservationRecord) -> ReservedPromptAcceptance {
     let service = h.backend.inner.identity.service.clone();
     let original = h
         .backend
@@ -96,11 +96,9 @@ fn reserved_fresh_start_rejects_competing_settings_and_runtime_intents() {
     let key = record.destination.clone();
     let original = start(&mut h, &record);
     let intents = [
-        octarium_api::commands::SettingsIntent::Refresh,
-        octarium_api::commands::SettingsIntent::Retry,
-        octarium_api::commands::SettingsIntent::Thinking(octarium_api::commands::ThinkingChoice(
-            "low".into(),
-        )),
+        SettingsIntent::Refresh,
+        SettingsIntent::Retry,
+        SettingsIntent::Thinking(ThinkingChoice("low".into())),
     ];
     for intent in intents {
         assert_eq!(
@@ -192,10 +190,10 @@ fn reserved_fresh_cancellation_never_stops_a_replacement_owner() {
     let summary = h.worker.state.sessions.sessions[&key.session]
         .summary()
         .clone();
-    h.worker.state.sessions.insert(
-        key.session.clone(),
-        crate::sessions::resource::SessionResource::new(summary),
-    );
+    h.worker
+        .state
+        .sessions
+        .insert(key.session.clone(), SessionResource::new(summary));
     h.worker.inner.expire_reserved_intake_for_test();
     h.worker.inner.pump();
     assert!(original.try_poll().unwrap().unwrap().is_err());

@@ -2,13 +2,17 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
+use octarium_api::{WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
+use octarium_ui_kit::brand::AgentMark;
 use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
-use crate::{controller::TerminalController, pty::ProgramStatus};
+use crate::{controller::TerminalController, perf::Counter, pty::ProgramStatus};
 
 /// What a tab needs from one retained terminal binding. The host builds it from
 /// the connection; the Dock reads it without owning the binding.
@@ -16,7 +20,7 @@ use crate::{controller::TerminalController, pty::ProgramStatus};
 pub struct TabProjection {
     pub request: u64,
     /// The workspace this binding belongs to; the Dock aggregates its lights.
-    pub workspace: octarium_api::WorkspaceKey,
+    pub workspace: WorkspaceKey,
     pub actions: TerminalActions,
     pub state: Memo<TerminalTabState>,
     pub agent_kind: Option<TerminalAgentKind>,
@@ -32,7 +36,7 @@ pub struct TerminalTab {
     /// Owned so the Dock can project a tab without borrowing the observation map.
     pub projection: Option<TabProjection>,
     /// The intent the host already knows, for tabs without an observation.
-    pub agent_kind: Option<octarium_domain::workspace::TerminalAgentKind>,
+    pub agent_kind: Option<TerminalAgentKind>,
     /// The activity light, absent when the host only projects labels.
     /// Localized copy, absent when the host only asks for close policy.
     pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
@@ -71,7 +75,7 @@ impl TerminalTab {
                 )
             }),
             None => {
-                let mut i18n = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
+                let mut i18n = I18n::new(SupportedLocale::EnUs);
                 label_with_program_and_title(
                     &mut i18n,
                     state,
@@ -85,7 +89,7 @@ impl TerminalTab {
     }
 
     /// The identity mark this tab shows: the observed agent, else its intent.
-    pub fn agent(&self) -> Option<&'static octarium_ui_kit::brand::AgentMark> {
+    pub fn agent(&self) -> Option<&'static AgentMark> {
         self.label().agent.map(octarium_ui_kit::brand::adapted_mark)
     }
 
@@ -256,7 +260,7 @@ pub fn observe_terminal_tab(
     // animation: a slow rate is enough and keeps the engine out of 60 Hz.
     let period = Duration::from_millis(200);
     let polling = set_interval(period, move || {
-        crate::perf::count(crate::perf::Counter::AgentTick);
+        crate::perf::count(Counter::AgentTick);
         if let Some(view) = controller.latest() {
             if title.get_untracked() != view.title {
                 title.set(view.title.clone());
@@ -403,7 +407,7 @@ pub fn agent_product_name(kind: TerminalAgentKind) -> &'static str {
 
 fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, String) {
     use octarium_api::terminal_agents::{
-        TerminalAgentCoverage as C, TerminalAgentLifecycle as L, TerminalAgentWork as W,
+        TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentWork,
     };
     let title = agent
         .session_name
@@ -411,56 +415,59 @@ fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, Strin
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| agent_product_name(agent.kind).into());
     let work = match agent.lifecycle {
-        L::Starting => MessageId::TerminalAgentStarting,
-        L::Stopping => MessageId::TerminalAgentStopping,
-        L::Exited => MessageId::TerminalAgentExited,
-        L::StartFailed => MessageId::TerminalAgentStartFailed,
-        L::Alive => {
-            if matches!(agent.coverage, C::Disconnected | C::Unsupported) {
+        TerminalAgentLifecycle::Starting => MessageId::TerminalAgentStarting,
+        TerminalAgentLifecycle::Stopping => MessageId::TerminalAgentStopping,
+        TerminalAgentLifecycle::Exited => MessageId::TerminalAgentExited,
+        TerminalAgentLifecycle::StartFailed => MessageId::TerminalAgentStartFailed,
+        TerminalAgentLifecycle::Alive => {
+            if matches!(
+                agent.coverage,
+                TerminalAgentCoverage::Disconnected | TerminalAgentCoverage::Unsupported
+            ) {
                 MessageId::TerminalAgentUnknown
             } else {
                 match agent.work {
-                    W::Unknown => MessageId::TerminalAgentUnknown,
-                    W::Ready => MessageId::TerminalAgentReady,
-                    W::Working => MessageId::TerminalAgentWorking,
-                    W::WaitingForInput => MessageId::TerminalAgentWaitingForInput,
-                    W::WaitingForPermission => MessageId::TerminalAgentWaitingForPermission,
+                    TerminalAgentWork::Unknown => MessageId::TerminalAgentUnknown,
+                    TerminalAgentWork::Ready => MessageId::TerminalAgentReady,
+                    TerminalAgentWork::Working => MessageId::TerminalAgentWorking,
+                    TerminalAgentWork::WaitingForInput => MessageId::TerminalAgentWaitingForInput,
+                    TerminalAgentWork::WaitingForPermission => {
+                        MessageId::TerminalAgentWaitingForPermission
+                    }
                 }
             }
         }
     };
     let coverage = match agent.coverage {
-        C::Healthy => None,
-        C::Partial => Some(MessageId::TerminalAgentPartial),
-        C::Disconnected => Some(MessageId::TerminalAgentDisconnected),
-        C::Unsupported => Some(MessageId::TerminalAgentUnsupported),
+        TerminalAgentCoverage::Healthy => None,
+        TerminalAgentCoverage::Partial => Some(MessageId::TerminalAgentPartial),
+        TerminalAgentCoverage::Disconnected => Some(MessageId::TerminalAgentDisconnected),
+        TerminalAgentCoverage::Unsupported => Some(MessageId::TerminalAgentUnsupported),
     };
     let work = copy.tr(work, &[]);
     let status = match coverage {
         Some(id) => format!("{work} · {}", copy.tr(id, &[])),
         None => work,
     };
-    use octarium_api::terminal_agents::TerminalAgentTurn as T;
+    use octarium_api::terminal_agents::TerminalAgentTurn;
     let turn = match agent.last_turn {
-        T::Unknown => MessageId::TerminalAgentTurnUnknown,
-        T::InProgress => MessageId::TerminalAgentTurnInProgress,
-        T::Ended => MessageId::TerminalAgentTurnEnded,
-        T::Failed => MessageId::TerminalAgentTurnFailed,
-        T::Interrupted => MessageId::TerminalAgentTurnInterrupted,
+        TerminalAgentTurn::Unknown => MessageId::TerminalAgentTurnUnknown,
+        TerminalAgentTurn::InProgress => MessageId::TerminalAgentTurnInProgress,
+        TerminalAgentTurn::Ended => MessageId::TerminalAgentTurnEnded,
+        TerminalAgentTurn::Failed => MessageId::TerminalAgentTurnFailed,
+        TerminalAgentTurn::Interrupted => MessageId::TerminalAgentTurnInterrupted,
     };
     (title, format!("{status} · {}", copy.tr(turn, &[])))
 }
 
 fn state_copy(state: TerminalTabState) -> TerminalPageText {
-    use TerminalPageText as P;
-    use TerminalTabState as T;
     match state {
-        T::NotStarted => P::NotStarted,
-        T::Starting => P::Starting,
-        T::Running => P::Running,
-        T::Closing => P::Closing,
-        T::Exited => P::Exited(None),
-        T::Failed => P::Failed,
+        TerminalTabState::NotStarted => TerminalPageText::NotStarted,
+        TerminalTabState::Starting => TerminalPageText::Starting,
+        TerminalTabState::Running => TerminalPageText::Running,
+        TerminalTabState::Closing => TerminalPageText::Closing,
+        TerminalTabState::Exited => TerminalPageText::Exited(None),
+        TerminalTabState::Failed => TerminalPageText::Failed,
     }
 }
 

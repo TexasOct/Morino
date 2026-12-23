@@ -5,7 +5,13 @@
 //! lineage; they do not carry the operation's own arguments, which belong to the
 //! schema that owns the operation (see `octarium-client`).
 
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::handshake::Epoch;
 
@@ -68,8 +74,8 @@ impl OperationName {
     }
 }
 
-impl std::fmt::Display for OperationName {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for OperationName {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
     }
 }
@@ -83,8 +89,8 @@ pub enum NameError {
     InvalidCharacter(char),
 }
 
-impl std::fmt::Display for NameError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for NameError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Empty => formatter.write_str("an operation name is empty"),
             Self::TooLong(length) => write!(
@@ -99,7 +105,7 @@ impl std::fmt::Display for NameError {
     }
 }
 
-impl std::error::Error for NameError {}
+impl Error for NameError {}
 
 /// Structured failure a host reports instead of a bare string.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -128,7 +134,7 @@ impl ErrorBody {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
     /// The host completed the operation; `body` is the operation's result.
-    Completed { body: serde_json::Value },
+    Completed { body: Value },
     /// The host refused or failed the operation.
     Failed { error: ErrorBody },
     /// The operation ended without running to completion.
@@ -139,7 +145,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn completed(body: serde_json::Value) -> Self {
+    pub fn completed(body: Value) -> Self {
         Self::Completed { body }
     }
 
@@ -182,17 +188,17 @@ pub struct OperationRequest {
     pub id: RequestId,
     pub name: OperationName,
     #[serde(default)]
-    pub arguments: serde_json::Value,
+    pub arguments: Value,
 }
 impl OperationRequest {
     pub fn new(id: RequestId, name: OperationName) -> Self {
         Self {
             id,
             name,
-            arguments: serde_json::Value::Null,
+            arguments: Value::Null,
         }
     }
-    pub fn with_arguments(mut self, arguments: serde_json::Value) -> Self {
+    pub fn with_arguments(mut self, arguments: Value) -> Self {
         self.arguments = arguments;
         self
     }

@@ -4,14 +4,17 @@ use std::collections::BTreeMap;
 use octarium_domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, StreamingMessage, TimelineItem,
     session::{
+        event::SessionEvent,
+        history::{EntryMeta, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
-        projection::StreamingBlock,
+        projection::{ConversationState, StreamingBlock},
         provenance::StreamEpoch,
+        tool::{ToolCategory, ToolPresentation},
     },
 };
 use serde_json::json;
 
-use super::read;
+use super::{super::DisplayKey, read};
 use crate::{
     input::{TranscriptRead, TranscriptRevision},
     presentation::{DisplayBody, Presentation, SectionKind},
@@ -82,7 +85,6 @@ const PROSE_EPOCH: StreamEpoch = StreamEpoch {
 
 #[test]
 fn activity_invocation_with_conflicting_name_remains_visible() {
-    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     for source in ["call", "result", "stream"] {
         let mut state = ConversationState::default();
         match source {
@@ -149,7 +151,6 @@ fn activity_invocation_with_conflicting_name_remains_visible() {
 
 #[test]
 fn new_tool_start_replaces_arguments_and_disclosure_even_for_equal_names_and_args() {
-    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     for (end_first, next_path) in [(false, "new.rs"), (true, "new.rs"), (false, "old.rs")] {
         let mut state = ConversationState::default();
         let start = |path: &str| SessionEvent::ToolStart {
@@ -556,7 +557,6 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
 }
 #[test]
 fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes() {
-    use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
     for state in [ActivityState::Succeeded, ActivityState::Failed] {
         let mut activity = activity("live", state, Some("observed final"));
         activity.output_final = true;
@@ -648,11 +648,6 @@ fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
 /// Real reducer events reach the shared presenter without a fake tool message stream.
 #[test]
 fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
-    use octarium_domain::session::{
-        event::SessionEvent,
-        projection::ConversationState,
-        tool::{ToolCategory, ToolPresentation},
-    };
     fn sync(p: &mut Presentation, state: &ConversationState, revision: u64) -> bool {
         let mut input = read(&state.timeline, &state.activities);
         input.streaming = state.streaming.as_ref();
@@ -661,7 +656,7 @@ fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
         input.stream = TranscriptRevision::Canonical(revision);
         p.update_read(input, |_, _| true)
     }
-    fn tool_key(p: &Presentation, id: &str) -> super::super::DisplayKey {
+    fn tool_key(p: &Presentation, id: &str) -> DisplayKey {
         let index = p
             .tool_rows
             .iter()
@@ -771,14 +766,9 @@ fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
                 unreachable!()
             };
             state.apply(SessionEvent::EntryAppended {
-                entry: octarium_domain::session::history::SessionEntry {
-                    meta: octarium_domain::session::history::EntryMeta::new(
-                        Some(format!("{id}:{part}")),
-                        None,
-                        None,
-                        json!({}),
-                    ),
-                    kind: octarium_domain::session::history::SessionEntryKind::Message(message),
+                entry: SessionEntry {
+                    meta: EntryMeta::new(Some(format!("{id}:{part}")), None, None, json!({})),
+                    kind: SessionEntryKind::Message(message),
                 },
             });
         }

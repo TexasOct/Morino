@@ -1,6 +1,17 @@
-use octarium_api::CommandResult;
+use std::{panic::AssertUnwindSafe, time::Instant};
+
+use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use octarium_api::{
+    CommandResult, QueryResult,
+    events::{BackendEvent, SubscriptionPoll},
+    identity::ResourceKey,
+    requests::RetainedOutcome,
+};
+use octarium_pi::process::RuntimeEventKind;
+use octarium_sessions::service::STOP_TIMEOUT;
 
 use super::*;
+use crate::OUTCOME_CAPACITY;
 
 #[test]
 fn exact_release_deadline_failure_survives_silent_worker_late_ack_and_cancel() {
@@ -19,11 +30,9 @@ fn exact_release_deadline_failure_survives_silent_worker_late_ack_and_cancel() {
         h.backend.cancel(release.id()).unwrap(),
         Cancellation::TooLate
     );
-    h.worker.inner.advance_releases(
-        std::time::Instant::now()
-            + crate::sessions::service::STOP_TIMEOUT
-            + Duration::from_millis(1),
-    );
+    h.worker
+        .inner
+        .advance_releases(Instant::now() + STOP_TIMEOUT + Duration::from_millis(1));
     assert!(
         matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
@@ -33,7 +42,7 @@ fn exact_release_deadline_failure_survives_silent_worker_late_ack_and_cancel() {
         matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(prompt_outcome(&mut h, release.id()), RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     let stops = h
         .worker
@@ -48,7 +57,7 @@ fn exact_release_deadline_failure_survives_silent_worker_late_ack_and_cancel() {
     assert_eq!(stops, 1);
     h.worker
         .inner
-        .advance_releases(std::time::Instant::now() + Duration::from_secs(10));
+        .advance_releases(Instant::now() + Duration::from_secs(10));
     h.run_jobs();
     assert_eq!(
         h.worker
@@ -87,7 +96,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(octarium_agent_protocol::AgentLaunchRequest {
+            .start(AgentLaunchRequest {
                 fresh_membership_epoch: None,
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
@@ -112,7 +121,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
             matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleGeneration)
         );
         assert!(
-            matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::StaleGeneration)
+            matches!(prompt_outcome(&mut h, release.id()), RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::StaleGeneration)
         );
         assert_eq!(h.worker.attached_generation(&key), Some(replacement));
         assert_eq!(
@@ -131,19 +140,15 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
             .unwrap();
         h.worker.inner.run_once();
         assert!(
-            matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(snapshot))) if snapshot.generation == Some(replacement))
+            matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) if snapshot.generation == Some(replacement))
         );
         let mut latest = None;
-        while let octarium_api::events::SubscriptionPoll::Event(event) =
-            bootstrap.subscription.try_poll().unwrap()
-        {
+        while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
             match event.value {
-                octarium_api::events::BackendEvent::SessionReleased(_) => {
+                BackendEvent::SessionReleased(_) => {
                     panic!("replacement falsely released")
                 }
-                octarium_api::events::BackendEvent::SessionChanged(snapshot) => {
-                    latest = snapshot.generation
-                }
+                BackendEvent::SessionChanged(snapshot) => latest = snapshot.generation,
                 _ => {}
             }
         }
@@ -178,7 +183,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             0 => {
                 runtime.lock().unwrap().stop_outcomes.insert(
                     key.session.clone(),
-                    RuntimeStopOutcome::Stopped {
+                    AgentStopOutcome::Stopped {
                         session_id: foreign.session.session.clone(),
                         generation: foreign.generation,
                         code: None,
@@ -189,7 +194,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             1 => {
                 runtime.lock().unwrap().stop_outcomes.insert(
                     key.session.clone(),
-                    RuntimeStopOutcome::Stopped {
+                    AgentStopOutcome::Stopped {
                         session_id: key.session.clone(),
                         generation: foreign.generation,
                         code: None,
@@ -200,7 +205,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             2 => {
                 runtime.lock().unwrap().stop_outcomes.insert(
                     key.session.clone(),
-                    RuntimeStopOutcome::TimedOut {
+                    AgentStopOutcome::TimedOut {
                         session_id: key.session.clone(),
                         generation: lease.generation,
                     },
@@ -214,7 +219,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             4 => {
                 runtime.lock().unwrap().stop_outcomes.insert(
                     key.session.clone(),
-                    RuntimeStopOutcome::Stopped {
+                    AgentStopOutcome::Stopped {
                         session_id: key.session.clone(),
                         generation: lease.generation,
                         code: None,
@@ -223,7 +228,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
                 ErrorCode::UnknownOutcome
             }
             _ => {
-                let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let poisoned = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     let _guard = runtime.lock().unwrap();
                     panic!("poisoned test runtime");
                 }));
@@ -237,21 +242,16 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
         );
         assert!(
-            matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected && error.resource == Some(Box::new(octarium_api::identity::ResourceKey::Session(key.clone()))))
+            matches!(prompt_outcome(&mut h, release.id()), RetainedOutcome::Command(Err(error)) if error.code == expected && error.resource == Some(Box::new(ResourceKey::Session(key.clone()))))
         );
         let mut diagnosed = false;
-        while let octarium_api::events::SubscriptionPoll::Event(event) =
-            bootstrap.subscription.try_poll().unwrap()
-        {
+        while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
             match event.value {
-                octarium_api::events::BackendEvent::SessionReleased(_) => {
+                BackendEvent::SessionReleased(_) => {
                     panic!("failed stop published Released")
                 }
-                octarium_api::events::BackendEvent::Diagnostic { resource, error } => {
-                    assert_eq!(
-                        resource,
-                        octarium_api::identity::ResourceKey::Session(key.clone())
-                    );
+                BackendEvent::Diagnostic { resource, error } => {
+                    assert_eq!(resource, ResourceKey::Session(key.clone()));
                     assert_eq!(error.code, expected);
                     diagnosed = true;
                 }
@@ -266,7 +266,7 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
         );
         h.worker
             .inner
-            .advance_releases(std::time::Instant::now() + Duration::from_secs(10));
+            .advance_releases(Instant::now() + Duration::from_secs(10));
         assert!(
             matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
         );
@@ -297,10 +297,10 @@ fn exact_release_natural_exit_after_commit_is_evidence_before_commit_is_stale() 
             None
         };
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(0) },
+            kind: RuntimeEventKind::Exited { code: Some(0) },
         });
         h.worker.state.services.runtime.request_poll();
         h.run_jobs();
@@ -398,7 +398,7 @@ fn exact_workspace_partial_teardown_retains_progress_authority_and_observers() {
         .stop_outcomes
         .insert(
             b.session.clone(),
-            RuntimeStopOutcome::TimedOut {
+            AgentStopOutcome::TimedOut {
                 session_id: b.session.clone(),
                 generation: b_lease.generation,
             },
@@ -409,7 +409,7 @@ fn exact_workspace_partial_teardown_retains_progress_authority_and_observers() {
         matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, &request), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::PartialTeardown)
+        matches!(prompt_outcome(&mut h, &request), RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     for _ in 0..2 {
         let progress = exact_progress(&mut h, &preparation.token);
@@ -419,9 +419,7 @@ fn exact_workspace_partial_teardown_retains_progress_authority_and_observers() {
         assert_eq!(progress.failures[0].code, ErrorCode::DeadlineExceeded);
         assert_eq!(
             progress.failures[0].resource,
-            Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                b.clone()
-            )))
+            Some(Box::new(ResourceKey::Session(b.clone())))
         );
     }
     assert!(!h.worker.state.sessions.contains(&a.session));
@@ -473,7 +471,7 @@ fn exact_failed_workspace_authority_survives_real_preparation_pressure() {
         .stop_outcomes
         .insert(
             live.session.clone(),
-            RuntimeStopOutcome::TimedOut {
+            AgentStopOutcome::TimedOut {
                 session_id: live.session.clone(),
                 generation: lease.generation,
             },
@@ -484,7 +482,7 @@ fn exact_failed_workspace_authority_survives_real_preparation_pressure() {
         matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     assert!(!h.worker.state.sessions.contains(&dormant.session));
-    for _ in 1..crate::OUTCOME_CAPACITY {
+    for _ in 1..OUTCOME_CAPACITY {
         let prepare = h
             .backend
             .command(Command::PrepareSessionClose {
@@ -494,7 +492,7 @@ fn exact_failed_workspace_authority_survives_real_preparation_pressure() {
         h.worker.inner.run_once();
         assert!(matches!(
             prepare.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { .. }))
+            RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { .. }))
         ));
     }
     let overflow = h
@@ -528,9 +526,8 @@ fn exact_close_tokens_reject_dormant_reopen_revision_and_start_changes_without_c
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
-            token, ..
-        })) = prepare.try_poll().unwrap()
+        let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
+            prepare.try_poll().unwrap()
         else {
             panic!("close token");
         };
@@ -543,7 +540,7 @@ fn exact_close_tokens_reject_dormant_reopen_revision_and_start_changes_without_c
                     })
                     .unwrap();
                 h.worker.inner.run_once();
-                let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
+                let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared {
                     token: second,
                     ..
                 })) = second.try_poll().unwrap()
@@ -646,10 +643,8 @@ fn exact_workspace_complete_preflight_precedes_every_effect_and_retains_cancel()
                 })
                 .unwrap();
             h.worker.inner.run_once();
-            let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
-                token,
-                ..
-            })) = close.try_poll().unwrap()
+            let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
+                close.try_poll().unwrap()
             else {
                 panic!("dormant close");
             };
@@ -749,17 +744,17 @@ fn exact_release_controls_hold_original_completion_until_terminal_ack() {
     ));
     assert!(matches!(
         prompt_outcome(&mut h, release.id()),
-        octarium_api::requests::RetainedOutcome::Pending(_)
+        RetainedOutcome::Pending(_)
     ));
     let request = release.id().clone();
     drop(release);
     h.run_jobs();
     h.worker.inner.pump();
     assert!(
-        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: actual })) if actual == lease)
+        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::Released { lease: actual })) if actual == lease)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, &request), octarium_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(&*value, octarium_api::CommandResult::Released { lease: actual } if actual == &lease))
+        matches!(prompt_outcome(&mut h, &request), RetainedOutcome::Command(Ok(value)) if matches!(&*value, CommandResult::Released { lease: actual } if actual == &lease))
     );
     assert_eq!(
         h.worker
@@ -788,7 +783,7 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -808,7 +803,7 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
         assert!(matches!(observer.try_poll().unwrap(), RequestPoll::Pending));
         assert!(matches!(
             prompt_outcome(&mut h, observer.id()),
-            octarium_api::requests::RetainedOutcome::Pending(_)
+            RetainedOutcome::Pending(_)
         ));
         assert_eq!(
             h.backend.cancel(observer.id()).unwrap(),
@@ -821,11 +816,11 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
     h.run_jobs();
     h.worker.inner.pump();
     assert!(
-        matches!(second.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: actual })) if actual == lease)
+        matches!(second.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::Released { lease: actual })) if actual == lease)
     );
     for request in [&original, second.id()] {
         assert!(
-            matches!(prompt_outcome(&mut h, request), octarium_api::requests::RetainedOutcome::Command(Ok(result)) if matches!(&*result, octarium_api::CommandResult::Released { lease: actual } if actual == &lease))
+            matches!(prompt_outcome(&mut h, request), RetainedOutcome::Command(Ok(result)) if matches!(&*result, CommandResult::Released { lease: actual } if actual == &lease))
         );
     }
     assert!(!h.worker.state.sessions.contains(&key.session));
@@ -886,7 +881,7 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     h.worker.inner.pump();
     assert!(matches!(
         commit.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     for _ in 0..2 {
         let progress = exact_progress(&mut h, &preparation.token);
@@ -901,12 +896,10 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     assert!(!h.worker.state.sessions.contains(&b.session));
     let mut released = Vec::new();
     let mut workspace_events = 0;
-    while let octarium_api::events::SubscriptionPoll::Event(event) =
-        bootstrap.subscription.try_poll().unwrap()
-    {
+    while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
         match event.value {
-            octarium_api::events::BackendEvent::SessionReleased(lease) => released.push(lease),
-            octarium_api::events::BackendEvent::WorkspaceReleased(workspace) => {
+            BackendEvent::SessionReleased(lease) => released.push(lease),
+            BackendEvent::WorkspaceReleased(workspace) => {
                 assert_eq!(workspace, h.workspace);
                 workspace_events += 1;
             }
@@ -920,7 +913,7 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     }
     assert!(matches!(
         prompt_outcome(&mut h, commit.id()),
-        octarium_api::requests::RetainedOutcome::Command(Ok(_))
+        RetainedOutcome::Command(Ok(_))
     ));
 }
 
@@ -936,8 +929,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
-        prepare.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) = prepare.try_poll().unwrap()
     else {
         panic!("preparation");
     };
@@ -974,7 +966,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
     h.worker.inner.run_once();
     assert!(matches!(
         commit.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     assert!(!h.worker.state.sessions.contains(&key.session));
     for _ in 0..2 {
@@ -986,7 +978,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
             .unwrap();
         h.worker.inner.run_once();
         assert!(
-            matches!(progress.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) if progress.pending.is_empty() && progress.released.is_empty() && progress.failures.is_empty())
+            matches!(progress.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::ReleaseProgress(progress))) if progress.pending.is_empty() && progress.released.is_empty() && progress.failures.is_empty())
         );
     }
 }

@@ -1,20 +1,18 @@
 //! Physical PTY → foreground observer → backend reducer → replay metadata.
-use octarium_api::terminal_agents::TerminalAgentCoverage as Coverage;
-use octarium_api::terminal_agents::TerminalAgentLifecycle as Lifecycle;
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_api::terminal_agents::TerminalAgentTurn as Turn;
-use octarium_api::terminal_agents::TerminalAgentWork as Work;
-use octarium_domain::workspace::TerminalAgentKind as Kind;
-use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+use std::path::Path;
+
+use octarium_api::terminal_agents::{
+    TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentSnapshot, TerminalAgentTurn,
+    TerminalAgentWork,
+};
+use octarium_domain::workspace::{ProjectId, TerminalAgentKind, WorkspaceDefinition, WorkspaceId};
+use octarium_host::LocalBackendHost;
 use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 use octarium_sync::PoisonExt;
 
 use super::*;
 
-fn init_workspace(
-    dir: &std::path::Path,
-    root: &std::path::Path,
-) -> (SplitStorePaths, WorkspaceKey) {
+fn init_workspace(dir: &Path, root: &Path) -> (SplitStorePaths, WorkspaceKey) {
     let project = ProjectId::from_persisted_path(root).unwrap();
     let workspace_id = WorkspaceId::parse("ws-terminal-tracking").unwrap();
     let paths = SplitStorePaths::new(dir);
@@ -81,7 +79,7 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     let root = root.canonicalize().unwrap();
     super::super::fixture::install(&root);
     let (paths, workspace) = init_workspace(directory.path(), &root);
-    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+    let host = LocalBackendHost::open_with_session_root_override(
         &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),
@@ -125,13 +123,14 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     .unwrap();
     let first = wait_for(&pty, &workspace, &service, id, &mut cursor, |output| {
         agent(output).is_some_and(|agent| {
-            agent.kind == Kind::ClaudeCode && agent.lifecycle == Lifecycle::Alive
+            agent.kind == TerminalAgentKind::ClaudeCode
+                && agent.lifecycle == TerminalAgentLifecycle::Alive
         })
     });
     let first = agent(&first).unwrap();
-    assert_eq!(first.work, Work::Unknown);
-    assert_eq!(first.coverage, Coverage::Disconnected);
-    assert_eq!(first.last_turn, Turn::Unknown);
+    assert_eq!(first.work, TerminalAgentWork::Unknown);
+    assert_eq!(first.coverage, TerminalAgentCoverage::Disconnected);
+    assert_eq!(first.last_turn, TerminalAgentTurn::Unknown);
     assert_eq!(first.run.terminal.as_str(), "term-tracking");
     let old = pty
         .get(&workspace, &service, id)
@@ -147,7 +146,7 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
         output.agent.is_none()
     });
     let deadline = Instant::now() + Duration::from_secs(3);
-    while old.snapshot().lifecycle != Lifecycle::Exited {
+    while old.snapshot().lifecycle != TerminalAgentLifecycle::Exited {
         assert!(Instant::now() < deadline, "old run never settled");
         thread::sleep(Duration::from_millis(20));
     }
@@ -170,8 +169,8 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
         let terminal = pty.get(&workspace, &service, id).unwrap();
         let reporter = terminal.agent.lock_or_recover().clone();
         if reporter.is_some_and(|reporter| {
-            reporter.snapshot().kind == Kind::Codex
-                && reporter.snapshot().lifecycle == Lifecycle::Alive
+            reporter.snapshot().kind == TerminalAgentKind::Codex
+                && reporter.snapshot().lifecycle == TerminalAgentLifecycle::Alive
         }) {
             break;
         }
@@ -194,13 +193,13 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     assert_eq!(attached, id);
     let mapping = pty.mapping(&workspace, &service, attached).unwrap();
     let current = agent(&pty.read(&workspace, &service, id, mapping.next).unwrap()).unwrap();
-    assert_eq!(current.kind, Kind::Codex);
+    assert_eq!(current.kind, TerminalAgentKind::Codex);
     assert_ne!(current.run, first.run);
     assert_eq!(current.run.terminal, first.run.terminal);
     // Stale old evidence cannot re-open or rename the newly admitted target.
-    old.observe(Observation::Started);
-    old.observe(Observation::Working);
-    old.observe(Observation::SessionName {
+    old.observe(TerminalAgentObservation::Started);
+    old.observe(TerminalAgentObservation::Working);
+    old.observe(TerminalAgentObservation::SessionName {
         name: Some("obsolete".into()),
     });
     assert_ne!(old.snapshot().run, current.run);
@@ -219,7 +218,7 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
         matches!(output.status, WirePtyStatus::Exited { .. })
     });
     wait_for(&pty, &workspace, &service, id, &mut cursor, |output| {
-        agent(output).is_some_and(|agent| agent.lifecycle == Lifecycle::Exited)
+        agent(output).is_some_and(|agent| agent.lifecycle == TerminalAgentLifecycle::Exited)
     });
     pty.drain(Instant::now() + Duration::from_secs(3)).unwrap();
 }
@@ -234,7 +233,7 @@ async fn terminal_owner_is_a_runtime_task_when_a_runtime_is_current() {
     let root = root.canonicalize().unwrap();
     super::super::fixture::install(&root);
     let (paths, workspace) = init_workspace(directory.path(), &root);
-    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+    let host = LocalBackendHost::open_with_session_root_override(
         &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),
@@ -291,7 +290,7 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let (paths, workspace) = init_workspace(directory.path(), &root);
-    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+    let host = LocalBackendHost::open_with_session_root_override(
         &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),

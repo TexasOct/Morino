@@ -1,7 +1,9 @@
 //! Operation names, closed query/command catalogs, and wire request envelopes.
 
+use serde::{Deserialize, Serialize};
+
 use super::{WireCommand, WireQuery};
-use crate::error::WireBackendError;
+use crate::{WIRE_SCHEMA_VERSION, error::WireBackendError, ids::WireWorkspaceKey};
 
 /// Operation names a client sends. Names stay in one place so both halves of
 /// the socket agree without the protocol crate knowing the business catalog.
@@ -23,7 +25,7 @@ pub const OPERATION_REGISTRY_COMMAND: &str = "registry.command";
 
 /// Registry mutation before any workspace has been selected. The daemon
 /// safelists non-runtime commands; no synthetic workspace identity is needed.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireRegistryCommandRequest {
     pub schema: u32,
     pub command: WireCommand,
@@ -31,18 +33,18 @@ pub struct WireRegistryCommandRequest {
 
 /// A query request: the schema travels with the payload so a peer refuses a
 /// version it cannot interpret instead of mis-decoding it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireQueryRequest {
     pub schema: u32,
-    pub workspace: crate::ids::WireWorkspaceKey,
+    pub workspace: WireWorkspaceKey,
     pub query: WireQuery,
 }
 
 /// A command request. Same schema discipline as [`WireQueryRequest`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireCommandRequest {
     pub schema: u32,
-    pub workspace: crate::ids::WireWorkspaceKey,
+    pub workspace: WireWorkspaceKey,
     pub command: WireCommand,
     /// Exact connection-owned responding epoch captured when a decision is
     /// submitted, not when an asynchronous command worker sends it.
@@ -54,9 +56,9 @@ pub struct WireCommandRequest {
 }
 
 impl WireQueryRequest {
-    pub fn new(workspace: crate::ids::WireWorkspaceKey, query: WireQuery) -> Self {
+    pub fn new(workspace: WireWorkspaceKey, query: WireQuery) -> Self {
         Self {
-            schema: crate::WIRE_SCHEMA_VERSION,
+            schema: WIRE_SCHEMA_VERSION,
             workspace,
             query,
         }
@@ -64,9 +66,9 @@ impl WireQueryRequest {
 }
 
 impl WireCommandRequest {
-    pub fn new(workspace: crate::ids::WireWorkspaceKey, command: WireCommand) -> Self {
+    pub fn new(workspace: WireWorkspaceKey, command: WireCommand) -> Self {
         Self {
-            schema: crate::WIRE_SCHEMA_VERSION,
+            schema: WIRE_SCHEMA_VERSION,
             workspace,
             command,
             permission_grant: None,

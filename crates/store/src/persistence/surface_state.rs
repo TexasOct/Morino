@@ -182,9 +182,12 @@ pub fn seed_surface_state(backend_state: &BackendState) -> SurfaceStateDocument 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_api::BackendId;
-    use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    use octarium_domain::workspace::{
+        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId,
+    };
+
+    use super::*;
 
     #[test]
     fn load_missing_save_atomic_and_validate_guards() {
@@ -228,10 +231,7 @@ mod tests {
         let backend = BackendId::parse("seed-backend").unwrap();
         let mut state = BackendState::new("gen-1".into(), backend);
         let project = ProjectMetadata {
-            id: octarium_domain::workspace::ProjectId::from_persisted_path(Path::new(
-                "/tmp/project",
-            ))
-            .unwrap(),
+            id: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
             display_name: "Project".into(),
             description: None,
         };

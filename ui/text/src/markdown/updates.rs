@@ -1,4 +1,9 @@
 //! Retained cumulative source and exact document-definition freshness.
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+};
+
 use nsh_core::element::SharedString;
 use octarium_sync::PoisonExt;
 
@@ -9,7 +14,7 @@ pub struct DocumentUpdates {
     pub(super) definitions: Definitions,
     pub definition_revision: u64,
     /// Contiguous top-level source ranges; native NSH owns mounted layout.
-    pub chunks: Vec<std::ops::Range<usize>>,
+    pub chunks: Vec<Range<usize>>,
     #[cfg(test)]
     pub definition_parses: usize,
     #[cfg(test)]
@@ -33,7 +38,7 @@ impl DocumentUpdates {
 
     pub fn new(source: SharedString) -> Self {
         let (definitions, chunks) = document_plan(&source);
-        let definitions = std::sync::Arc::new(std::sync::Mutex::new(definitions));
+        let definitions = Arc::new(Mutex::new(definitions));
         Self {
             definitions,
             source,

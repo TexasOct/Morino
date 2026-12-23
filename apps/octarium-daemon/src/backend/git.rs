@@ -2,14 +2,19 @@
 //! Reserving a job does not execute it. Cancellation names that exact reservation;
 //! neither a disconnected observer nor a failed follow-up read replays a mutation.
 use std::{
-    collections::HashMap,
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_git::{GitCancellation, GitController, GitOptions};
+use octarium_api::{
+    BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey,
+    git::{GitObservation, GitSnapshot},
+};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_git::{DEFAULT_LOG, GitCancellation, GitController, GitOptions};
+use octarium_protocol::{OperationRequest, Outcome};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -22,6 +27,9 @@ use octarium_wire::{
     },
     ids::{WirePath, WireWorkspaceKey},
 };
+use serde_json::Value;
+
+use super::state::DaemonState;
 
 pub(super) mod managed_worktree;
 pub(crate) mod overview;
@@ -175,7 +183,7 @@ impl GitService {
     pub fn drain_workspace(
         &self,
         workspace: &WorkspaceKey,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<(), WireBackendError> {
         self.retire(workspace);
         loop {
@@ -189,13 +197,13 @@ impl GitService {
             if !running && !self.overviews.has_holds(workspace) {
                 return Ok(());
             }
-            if std::time::Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 return Err(WireBackendError::new(
                     WireErrorCode::DeadlineExceeded,
                     "workspace Git reads or observations have not physically settled",
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
     pub fn release_origin(&self, origin: u64) {
@@ -208,7 +216,7 @@ impl GitService {
     }
     pub fn run(
         &self,
-        daemon: &super::state::DaemonState,
+        daemon: &DaemonState,
         origin: u64,
         id: u64,
         operation: WireGitOperation,
@@ -318,7 +326,7 @@ impl GitService {
                     (skip, log) => controller.observe_log_range(
                         &cancel,
                         skip,
-                        log.map_or(octarium_git::DEFAULT_LOG, |n| n as usize),
+                        log.map_or(DEFAULT_LOG, |n| n as usize),
                     ),
                 }),
             }),
@@ -410,7 +418,7 @@ pub(super) fn options() -> GitOptions {
 }
 
 fn observation(
-    value: Result<octarium_api::git::GitObservation<octarium_api::git::GitSnapshot>, BackendError>,
+    value: Result<GitObservation<GitSnapshot>, BackendError>,
 ) -> Result<WireGitObservation<WireGitSnapshot>, WireBackendError> {
     value
         .map_err(|e| WireBackendError::from(&e))
@@ -426,12 +434,8 @@ impl Drop for Completion<'_> {
     }
 }
 
-pub fn answer(
-    state: &super::state::DaemonState,
-    origin: u64,
-    request: &octarium_protocol::OperationRequest,
-) -> octarium_protocol::Outcome {
-    let result = (|| -> Result<serde_json::Value, WireBackendError> {
+pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    let result = (|| -> Result<Value, WireBackendError> {
         // Cancellation remains an out-of-band memory flag during deletion.
         let _admission = if request.name.as_str() == OPERATION_GIT_CANCEL {
             None
@@ -490,7 +494,7 @@ pub fn answer(
                 let body: WireGitJob = serde_json::from_value(request.arguments.clone())
                     .map_err(|e| WireBackendError::invalid(e.to_string()))?;
                 schema(body.schema)?;
-                Ok(serde_json::Value::Bool(state.git.cancel(origin, body.job)?))
+                Ok(Value::Bool(state.git.cancel(origin, body.job)?))
             }
             OPERATION_GIT_RUN => {
                 let body: WireGitRequest = serde_json::from_value(request.arguments.clone())
@@ -519,7 +523,7 @@ fn schema(value: u32) -> Result<(), WireBackendError> {
 }
 
 fn git_summaries(
-    state: &super::state::DaemonState,
+    state: &DaemonState,
     request: &WireGitSummariesRequest,
 ) -> Result<WireGitSummariesReply, WireBackendError> {
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -535,7 +539,7 @@ fn git_summaries(
         }
     };
     let backend = state.info().backend_id.as_str();
-    let requested: std::collections::HashSet<octarium_domain::workspace::WorkspaceId> = request
+    let requested: HashSet<WorkspaceId> = request
         .workspaces
         .iter()
         .filter_map(|wire| wire.to_api().ok())
@@ -561,8 +565,7 @@ fn git_summaries(
             .or_insert_with(|| probe_summary(&root));
         if let Some((branch, worktree, linked_worktree)) = probed {
             let key = WorkspaceKey {
-                backend: octarium_api::BackendId::parse(backend.to_owned())
-                    .map_err(WireBackendError::invalid)?,
+                backend: BackendId::parse(backend.to_owned()).map_err(WireBackendError::invalid)?,
                 workspace: workspace.id,
             };
             summaries.push(WireGitSummaryEntry {
@@ -580,7 +583,7 @@ fn git_summaries(
     })
 }
 
-fn probe_summary(path: &std::path::Path) -> Option<(Option<String>, PathBuf, bool)> {
+fn probe_summary(path: &Path) -> Option<(Option<String>, PathBuf, bool)> {
     let rev = run_bounded_git(
         path,
         &[
@@ -601,9 +604,11 @@ fn probe_summary(path: &std::path::Path) -> Option<(Option<String>, PathBuf, boo
     Some((branch, worktree, git_dir != common_dir))
 }
 
-fn run_bounded_git(path: &std::path::Path, args: &[&str]) -> Option<String> {
-    use std::io::Read as _;
-    use std::process::{Command, Stdio};
+fn run_bounded_git(path: &Path, args: &[&str]) -> Option<String> {
+    use std::{
+        io::Read as _,
+        process::{Command, Stdio},
+    };
     let mut child = Command::new("git")
         .arg("-C")
         .arg(path)

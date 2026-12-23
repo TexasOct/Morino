@@ -3,13 +3,20 @@
 use std::time::{Duration, Instant};
 
 use octarium_agent_protocol::{
-    AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, ModelIdentity,
+    AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor, ModelIdentity,
     RecordedSelection, ResponsePayload, SessionIntent, intent::PromptDelivery,
 };
 use octarium_claude::{ClaudeConfig, ClaudeHost};
 use octarium_domain::{
     SessionId,
-    session::{event::SessionEvent, message::MessageRole},
+    session::{
+        event::SessionEvent,
+        message::MessageRole,
+        subagents::{
+            SubagentEvent, SubagentInspectionRequest, SubagentState,
+            observation::{ControlDeliveryState, ObservationEvent, ObservationTarget},
+        },
+    },
 };
 
 fn wait(host: &mut ClaudeHost, done: impl Fn(&[AgentEvent]) -> bool) -> Vec<AgentEvent> {
@@ -114,7 +121,7 @@ fn installed_claude_streams_a_turn_and_reads_its_own_transcript() {
         .send(
             &local,
             SessionIntent::ReadHistory {
-                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                anchor: HistoryAnchor::Head,
             },
         )
         .expect("history accepted");
@@ -229,11 +236,6 @@ fn installed_claude_delegates_a_permission_request_to_its_host() {
 #[test]
 #[ignore = "explicit installed Claude Code; one short subagent turn"]
 fn installed_claude_publishes_a_native_subagent_snapshot_and_its_child_transcript() {
-    use octarium_domain::session::subagents::{
-        SubagentEvent, SubagentInspectionRequest, SubagentState,
-        observation::{ObservationEvent, ObservationTarget},
-    };
-
     let root = tempfile::tempdir().expect("root");
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -365,11 +367,6 @@ fn installed_claude_publishes_a_native_subagent_snapshot_and_its_child_transcrip
 #[test]
 #[ignore = "explicit installed Claude Code; one short subagent turn and a steered tool boundary"]
 fn installed_claude_delivers_a_steer_at_the_childs_tool_boundary() {
-    use octarium_domain::session::subagents::{
-        SubagentEvent,
-        observation::{ControlDeliveryState, ObservationEvent},
-    };
-
     let root = tempfile::tempdir().expect("root");
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -425,7 +422,7 @@ fn installed_claude_delivers_a_steer_at_the_childs_tool_boundary() {
         Some(true),
         "the steering callback is registered"
     );
-    let target = octarium_domain::session::subagents::observation::ObservationTarget {
+    let target = ObservationTarget {
         identity: node.identity.clone(),
         epoch: snapshot.epoch.clone(),
     };

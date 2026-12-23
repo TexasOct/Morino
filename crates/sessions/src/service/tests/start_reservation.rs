@@ -1,6 +1,12 @@
 //! Start reservation, attachment, retry and exact recovery.
 
-use super::*;
+use std::time::Instant;
+
+use octarium_agent_protocol::{
+    AgentStartResult, ModelIdentity, NativeSessionIdentity, NativeSessionRef, ThinkingLevel,
+};
+
+use super::{super::MAX_START_RETRIES, *};
 
 #[test]
 fn retired_generation_attach_refusal_settles_attempt_and_preserves_recovery() {
@@ -142,15 +148,15 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
         h.service.ensure_runtime(&id, RecordedSelection::default()),
         Err(ExecutionFeedback::Starting)
     );
-    for _ in 0..=super::super::MAX_START_RETRIES {
-        h.service.tick_startups(std::time::Instant::now());
+    for _ in 0..=MAX_START_RETRIES {
+        h.service.tick_startups(Instant::now());
     }
     assert!(h.jobs.lock().unwrap().is_empty());
     assert_eq!(h.service.test_start_retry(&id), None);
     assert!(h.service.delivered_prompt(&id).is_none());
     h.service.authorize_prompt(&id, first);
     let selection = RecordedSelection {
-        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+        thinking: Some(ThinkingLevel::High),
         ..Default::default()
     };
     assert_eq!(
@@ -190,17 +196,17 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
 fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_requests() {
     let mut harness = Harness::new();
     let id = SessionId::new("selected-retry");
-    let native = octarium_agent_protocol::NativeSessionRef::opaque("memory", "exact/雪/thread:1");
+    let native = NativeSessionRef::opaque("memory", "exact/雪/thread:1");
     harness
         .service
         .open_with_native(workspace_key(), summary(&id.0), Some(native.clone()));
     let selection = RecordedSelection {
-        model: Some(octarium_agent_protocol::ModelIdentity {
+        model: Some(ModelIdentity {
             provider: "provider with spaces".into(),
             id: "model/one".into(),
         }),
-        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
-        preceding_model_change: Some(octarium_agent_protocol::ModelIdentity {
+        thinking: Some(ThinkingLevel::High),
+        preceding_model_change: Some(ModelIdentity {
             provider: "virtual-provider".into(),
             id: "registered-route".into(),
         }),
@@ -220,11 +226,11 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
         Err(ExecutionFeedback::Busy)
     );
     for _ in 0..3 {
-        harness.service.tick_startups(std::time::Instant::now());
+        harness.service.tick_startups(Instant::now());
     }
     assert!(harness.jobs.lock().unwrap().is_empty());
     drop(guard);
-    harness.service.tick_startups(std::time::Instant::now());
+    harness.service.tick_startups(Instant::now());
     assert!(harness.service.is_starting(&id));
     assert_eq!(
         harness
@@ -280,7 +286,7 @@ fn deferred_attached_delivery_retries_busy_and_records_the_real_version_and_leas
         version
     );
     drop(guard);
-    harness.service.tick_startups(std::time::Instant::now());
+    harness.service.tick_startups(Instant::now());
     let (delivered, lease) = harness.service.delivered_prompt(&id).unwrap();
     assert_eq!(delivered, version);
     assert_eq!(lease.generation, generation);
@@ -299,8 +305,6 @@ fn deferred_attached_delivery_retries_busy_and_records_the_real_version_and_leas
 /// second intent cannot replace its original token or schedule another start.
 #[test]
 fn controller_start_reservation_invariant_has_canonical_owner() {
-    use std::time::Instant;
-
     use super::super::START_TIMEOUT;
     let mut h = Harness::new();
     let id = SessionId::new("controller-reservation-owner");
@@ -369,12 +373,9 @@ fn stale_start_completion_is_stopped_not_attached() {
     harness.service.apply_start_outcome(StartOutcome {
         session_id: id.clone(),
         token: 99,
-        result: Ok(octarium_agent_protocol::AgentStartResult::new(
+        result: Ok(AgentStartResult::new(
             5,
-            octarium_agent_protocol::NativeSessionIdentity::new(
-                id.clone(),
-                octarium_agent_protocol::NativeSessionRef::opaque("fixture", "a"),
-            ),
+            NativeSessionIdentity::new(id.clone(), NativeSessionRef::opaque("fixture", "a")),
         )),
     });
     assert_eq!(harness.service.generation(&id), None);
@@ -498,7 +499,7 @@ fn busy_runtime_arms_start_retry() {
     drop(guard);
 
     // The next startup tick retries and schedules the start.
-    harness.service.tick_startups(std::time::Instant::now());
+    harness.service.tick_startups(Instant::now());
     assert!(harness.service.is_starting(&id));
     harness.run_jobs();
     harness.service.drain(Duration::from_millis(20));

@@ -10,6 +10,7 @@ use octarium_api::{
 };
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     brand::AgentMark,
     occlusion::TooltipContent,
     style::{
@@ -506,7 +507,7 @@ fn selector(
                 .filter(|choice| choice.selected)
                 .find_map(|choice| match &choice.action {
                     SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
-                        octarium_ui_kit::brand::agent_mark(agent)
+                        ui_kit::brand::agent_mark(agent)
                     }
                     _ => None,
                 })
@@ -522,7 +523,7 @@ fn selector(
                         brand().map_or_else(
                             || view().into_element(),
                             |mark| {
-                                octarium_ui_kit::brand::composer_mark(mark)
+                                ui_kit::brand::composer_mark(mark)
                                     .text_color(style::color(ColorRole::Body))
                                     .into_element()
                             },
@@ -694,7 +695,7 @@ impl ComposerPickerOption {
 fn choice_mark(choice: &SettingChoice) -> Option<&'static AgentMark> {
     match &choice.action {
         SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
-            octarium_ui_kit::brand::agent_mark(agent)
+            ui_kit::brand::agent_mark(agent)
         }
         _ => None,
     }
@@ -1236,7 +1237,7 @@ fn picker_menu_at(
     placement: Placement,
     align: Align,
 ) -> MenuElement {
-    octarium_ui_kit::occlusion::menu()
+    ui_kit::occlusion::menu()
         .placement(placement)
         .align(align)
         .offset(Points(space::XS))
@@ -1277,7 +1278,7 @@ fn picker_popup_width(kind: ComposerPickerKind) -> f32 {
 
 /// A row's own agent mark: monochrome artwork follows the row's foreground.
 fn row_mark(mark: &'static AgentMark) -> Svg {
-    octarium_ui_kit::brand::mark_icon(mark)
+    ui_kit::brand::mark_icon(mark)
         .w(px(dimension::MENU_ICON))
         .h(px(dimension::MENU_ICON))
         .text_color(style::color(ColorRole::Body))

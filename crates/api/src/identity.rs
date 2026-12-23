@@ -1,4 +1,5 @@
 use std::{
+    num::NonZeroU64,
     sync::{
         OnceLock,
         atomic::{AtomicU64, Ordering},
@@ -180,26 +181,26 @@ pub struct RuntimeLease {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueueItemId {
     lease: RuntimeLease,
-    sequence: std::num::NonZeroU64,
+    sequence: NonZeroU64,
 }
 impl QueueItemId {
-    pub fn new(lease: RuntimeLease, sequence: std::num::NonZeroU64) -> Self {
+    pub fn new(lease: RuntimeLease, sequence: NonZeroU64) -> Self {
         Self { lease, sequence }
     }
     pub fn lease(&self) -> &RuntimeLease {
         &self.lease
     }
-    pub fn sequence(&self) -> std::num::NonZeroU64 {
+    pub fn sequence(&self) -> NonZeroU64 {
         self.sequence
     }
 }
 /// One Backend-owned blocking dialog incarnation within a service lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ExtensionRequestVersion(std::num::NonZeroU64);
+pub struct ExtensionRequestVersion(NonZeroU64);
 
 impl ExtensionRequestVersion {
-    pub fn new(sequence: std::num::NonZeroU64) -> Self {
+    pub fn new(sequence: NonZeroU64) -> Self {
         Self(sequence)
     }
 
@@ -211,10 +212,10 @@ impl ExtensionRequestVersion {
 /// One accepted editor-text intent within a Backend service lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct EditorTextVersion(std::num::NonZeroU64);
+pub struct EditorTextVersion(NonZeroU64);
 
 impl EditorTextVersion {
-    pub fn new(sequence: std::num::NonZeroU64) -> Self {
+    pub fn new(sequence: NonZeroU64) -> Self {
         Self(sequence)
     }
 

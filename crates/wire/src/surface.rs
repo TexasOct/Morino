@@ -87,9 +87,9 @@ pub struct WireSurfaceMutateReply {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use octarium_api::BackendId;
+    use octarium_api::{BackendId, WorkspaceKey};
 
+    use super::*;
     use crate::WIRE_SCHEMA_VERSION;
 
     #[test]
@@ -118,7 +118,7 @@ mod tests {
         let req = WireSurfaceMutateRequest {
             schema: WIRE_SCHEMA_VERSION,
             mutation: WireSurfaceMutation::SetFocus {
-                workspace: WireWorkspaceKey::from(&octarium_api::WorkspaceKey {
+                workspace: WireWorkspaceKey::from(&WorkspaceKey {
                     backend: backend_id,
                     workspace: ws,
                 }),

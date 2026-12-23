@@ -1,5 +1,8 @@
 use std::{sync::atomic::AtomicUsize, thread};
 
+use octarium_api::BackendId;
+use octarium_domain::workspace::WorkspaceId;
+
 use super::*;
 use crate::pty::{Pty, PtyOpen};
 
@@ -23,8 +26,8 @@ fn repeated_concurrent_open_retains_first_admission_even_after_failed_publicatio
     let opener = Arc::new(RejectedOpen(AtomicUsize::new(0)));
     let scope = TerminalScope::new(
         WorkspaceKey {
-            backend: octarium_api::BackendId::parse("local").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
         },
         std::env::temp_dir(),
         WorkspaceTerminalId::new(),

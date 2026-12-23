@@ -7,18 +7,22 @@ use octarium_domain::{
     SessionId,
     session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
 };
+use serde_json::Value;
 
-use crate::{process::RuntimeSupervisor, protocol::subagents as wire};
+use crate::{
+    process::{RuntimeStatus, RuntimeSupervisor},
+    protocol::subagents,
+};
 
-pub fn encode_action(action: &SubagentAction) -> Result<serde_json::Value, AgentCommandError> {
+pub fn encode_action(action: &SubagentAction) -> Result<Value, AgentCommandError> {
     match action {
         SubagentAction::Refresh => {
             Ok(serde_json::json!({"type":"prompt","message":"/octarium-subagents-observe"}))
         }
         SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
-            wire::observation::inspection_command(request)
+            subagents::observation::inspection_command(request)
         }
-        SubagentAction::Steer(request) => wire::observation::steer_command(request),
+        SubagentAction::Steer(request) => subagents::observation::steer_command(request),
     }
     .map_err(|_| AgentCommandError::InvalidCommand)
 }
@@ -28,7 +32,7 @@ fn dispatch(
     action: SubagentAction,
 ) -> Result<Receipt, AgentCommandError> {
     let native = match host.status(id) {
-        crate::process::RuntimeStatus::Running { generation } => host
+        RuntimeStatus::Running { generation } => host
             .native_sessions
             .get(&(id.clone(), generation))
             .map(|native| native.session_id.0.as_str()),
@@ -50,7 +54,7 @@ fn dispatch(
     // Native extension command is prompt-shaped, but its receipt is tracked by
     // the active-child owner, never as a parent prompt/queue mutation.
     let receipt = host.send_command(id, command)?;
-    if let crate::process::RuntimeStatus::Running { generation } = host.status(id) {
+    if let RuntimeStatus::Running { generation } = host.status(id) {
         host.agent_pending
             .insert((id.clone(), generation, receipt.clone()), "prompt".into());
     }
@@ -86,29 +90,27 @@ impl SubagentObserver for RuntimeSupervisor {
     }
 }
 
-pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, String> {
+pub fn command_inventory(data: &Value) -> Result<CommandInventory, String> {
     let commands = data
         .get("commands")
-        .and_then(serde_json::Value::as_array)
+        .and_then(Value::as_array)
         .filter(|v| v.len() <= 4096)
         .ok_or("invalid command inventory")?;
     let mut inventory = CommandInventory::default();
-    let active_valid = commands.iter().all(|c| {
-        c.get("source")
-            .and_then(serde_json::Value::as_str)
-            .is_some()
-    });
+    let active_valid = commands
+        .iter()
+        .all(|c| c.get("source").and_then(Value::as_str).is_some());
     for command in commands {
         let name = command
             .get("name")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .filter(|name| {
                 !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_whitespace)
             })
             .ok_or("invalid command name")?;
         let source = command
             .get("source")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .unwrap_or("extension");
         if active_valid && source == "extension" {
             match name {
@@ -123,7 +125,7 @@ pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, S
             input_hint: None,
             description: command
                 .get("description")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .map(str::to_owned),
             source: source.into(),
         });
@@ -133,11 +135,12 @@ pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, S
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::session::subagents::observation::ObservationTarget;
     use serde_json::json;
 
     use super::*;
 
-    fn target() -> octarium_domain::session::subagents::observation::ObservationTarget {
+    fn target() -> ObservationTarget {
         serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"opaque run / 空格","nodeId":"node:0","epoch":"epoch-2"})).unwrap()
     }
     #[test]
@@ -173,8 +176,8 @@ mod tests {
             message: String::new(),
             receipt_only: true,
         };
-        let wire = encode_action(&SubagentAction::Steer(request.clone())).unwrap();
-        let encoded = wire["message"]
+        let subagents = encode_action(&SubagentAction::Steer(request.clone())).unwrap();
+        let encoded = subagents["message"]
             .as_str()
             .unwrap()
             .strip_prefix("/octarium-subagents-steer ")

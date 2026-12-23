@@ -1,4 +1,6 @@
 //! View-boundary clones must retain immutable records, not copy row trees.
+use octarium_i18n::format::SentAt;
+
 use super::*;
 
 #[test]
@@ -77,7 +79,7 @@ fn full_value_reuse_preserves_unchanged_group_children_but_not_same_text_metadat
 
     // This deliberately changes no text and no stream revision. Tool facts
     // and timestamps are still part of the immutable value's identity.
-    canonical[1].sent_at = octarium_i18n::format::SentAt::parse("2026-11-14T12:00:00Z");
+    canonical[1].sent_at = SentAt::parse("2026-11-14T12:00:00Z");
     let DisplayBody::Information(info) = &mut canonical[1].body else {
         unreachable!()
     };

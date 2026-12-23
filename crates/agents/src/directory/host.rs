@@ -9,9 +9,17 @@ use octarium_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentKey,
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, AgentWake, BoundedPoll, BoundedPollBatch, Capability, ExtensionReply,
-    PreparedStart, QueueCustody, Receipt, SessionIntent, SubagentAction, SubagentObserver,
+    PreparedStart, QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy,
+    Receipt, SessionIntent, SubagentAction, SubagentObserver,
 };
-use octarium_domain::SessionId;
+use octarium_domain::{
+    SessionId,
+    session::{
+        permission::PermissionConsumer,
+        subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
+    },
+};
+use octarium_logging::{LogContext, Logger};
 
 use super::AgentDirectory;
 
@@ -41,10 +49,10 @@ impl AgentDirectory {
 struct DirectoryHost {
     directory: AgentDirectory,
     hosts: HashMap<AgentKey, Box<dyn AgentRuntimeHost>>,
-    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    permission_consumer: PermissionConsumer,
     wake: Option<AgentWake>,
-    logger: Option<octarium_logging::Logger>,
-    identities: HashMap<SessionId, octarium_logging::LogContext>,
+    logger: Option<Logger>,
+    identities: HashMap<SessionId, LogContext>,
     bounded_keys: Vec<AgentKey>,
     bounded_multiplier: usize,
     bounded_cursor: usize,
@@ -243,22 +251,19 @@ impl AgentRuntimeHost for DirectoryHost {
                 .values()
                 .any(|host| host.has_pending_exit(id, generation))
     }
-    fn set_permission_consumer(
-        &mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
+    fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
         self.permission_consumer = consumer.clone();
         for host in self.hosts.values_mut() {
             host.set_permission_consumer(consumer.clone());
         }
     }
-    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
+    fn set_logger(&mut self, logger: Option<Logger>) {
         self.logger = logger.clone();
         for host in self.hosts.values_mut() {
             host.set_logger(logger.clone());
         }
     }
-    fn bind_session_identity(&mut self, id: &SessionId, identity: octarium_logging::LogContext) {
+    fn bind_session_identity(&mut self, id: &SessionId, identity: LogContext) {
         self.identities.insert(id.clone(), identity);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
@@ -514,34 +519,21 @@ impl AccountedPoll for DirectoryHost {
     }
 }
 impl QueueCustody for DirectoryHost {
-    fn dispatch_policy(
-        &mut self,
-        id: &SessionId,
-        generation: u64,
-    ) -> octarium_agent_protocol::QueueDispatchPolicy {
+    fn dispatch_policy(&mut self, id: &SessionId, generation: u64) -> QueueDispatchPolicy {
         self.selected(id)
             .ok()
             .and_then(|host| host.queue_custody())
-            .map_or(
-                octarium_agent_protocol::QueueDispatchPolicy::HostManaged,
-                |port| port.dispatch_policy(id, generation),
-            )
+            .map_or(QueueDispatchPolicy::HostManaged, |port| {
+                port.dispatch_policy(id, generation)
+            })
     }
-    fn hold_dispatch(
-        &mut self,
-        id: &SessionId,
-        generation: u64,
-    ) -> Option<octarium_agent_protocol::QueueDispatchHold> {
+    fn hold_dispatch(&mut self, id: &SessionId, generation: u64) -> Option<QueueDispatchHold> {
         self.selected(id)
             .ok()?
             .queue_custody()?
             .hold_dispatch(id, generation)
     }
-    fn dispatch_gate(
-        &mut self,
-        id: &SessionId,
-        generation: u64,
-    ) -> Option<octarium_agent_protocol::QueueDispatchGate> {
+    fn dispatch_gate(&mut self, id: &SessionId, generation: u64) -> Option<QueueDispatchGate> {
         self.selected(id)
             .ok()?
             .queue_custody()?
@@ -620,7 +612,7 @@ impl SubagentObserver for DirectoryHost {
     fn inspect(
         &mut self,
         id: &SessionId,
-        request: octarium_domain::session::subagents::SubagentInspectionRequest,
+        request: SubagentInspectionRequest,
     ) -> Result<Receipt, AgentCommandError> {
         self.selected(id)?
             .subagents()
@@ -632,7 +624,7 @@ impl SubagentObserver for DirectoryHost {
     fn steer(
         &mut self,
         id: &SessionId,
-        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        request: ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError> {
         self.selected(id)?
             .subagents()

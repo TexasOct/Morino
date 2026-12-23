@@ -1,3 +1,11 @@
+use std::path::Path;
+
+use octarium_api::{BackendId, identity::allocate_service_id_or_panic};
+use octarium_domain::workspace::{
+    ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceTerminalId,
+};
+use octarium_host::{LocalBackendHost, TerminalAgentAdmission};
+use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 mod tracking;
 
 use super::*;
@@ -37,13 +45,13 @@ fn terminal(workspace: WorkspaceKey, service: ServiceId) -> Terminal {
 
 #[test]
 fn saved_identity_lookup_never_spawns_and_fences_product_service_and_exit() {
-    let backend = octarium_api::BackendId::parse("lookup").unwrap();
-    let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("lookup").unwrap();
+    let service = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend: backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
-    let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let identity = WorkspaceTerminalId::new();
     let pty = PtyService::default();
     for _ in 0..3 {
         assert_eq!(
@@ -97,7 +105,7 @@ fn saved_identity_lookup_never_spawns_and_fences_product_service_and_exit() {
             .code,
         WireErrorCode::Rejected
     );
-    let other = octarium_api::identity::allocate_service_id_or_panic(backend);
+    let other = allocate_service_id_or_panic(backend);
     assert_eq!(
         pty.lookup(
             &workspace,
@@ -138,11 +146,11 @@ fn saved_identity_lookup_never_spawns_and_fences_product_service_and_exit() {
 
 #[test]
 fn mapping_starts_new_observers_inside_the_retained_window() {
-    let backend = octarium_api::BackendId::parse("pty-mapping").unwrap();
-    let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("pty-mapping").unwrap();
+    let service = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+        workspace: WorkspaceId::parse("workspace").unwrap(),
     };
     let pty = PtyService::default();
     let terminal = Arc::new(terminal(workspace.clone(), service.clone()));
@@ -165,13 +173,13 @@ fn mapping_starts_new_observers_inside_the_retained_window() {
 
 #[test]
 fn matches_launch_falls_back_to_initial_intent_before_resume_is_observed() {
-    let backend = octarium_api::BackendId::parse("match-launch").unwrap();
-    let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("match-launch").unwrap();
+    let service = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
-    let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let identity = WorkspaceTerminalId::new();
     let initial = WirePtyAgent {
         terminal: identity.as_str().into(),
         kind: WirePtyAgentKind::Pi,
@@ -205,13 +213,13 @@ fn matches_launch_falls_back_to_initial_intent_before_resume_is_observed() {
 
 #[test]
 fn lookup_returns_live_agent_terminal_even_when_reporter_is_absent_after_exit_to_shell() {
-    let backend = octarium_api::BackendId::parse("lookup-exited-agent").unwrap();
-    let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("lookup-exited-agent").unwrap();
+    let service = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
-    let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let identity = WorkspaceTerminalId::new();
     let pty = PtyService::default();
     let mut live = terminal(workspace.clone(), service.clone());
     live.identity = Some(identity.as_str().into());
@@ -307,14 +315,14 @@ async fn supervised_pty_survives_daemon_handoff_and_reattaches_without_reset() {
         serve(&srv_sock, listener, srv_reg, control, shutdown_rx).await;
     });
 
-    let backend = octarium_api::BackendId::parse("sup-handoff").unwrap();
-    let service_v1 = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
-    let service_v2 = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("sup-handoff").unwrap();
+    let service_v1 = allocate_service_id_or_panic(backend.clone());
+    let service_v2 = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-handoff").unwrap(),
+        workspace: WorkspaceId::parse("ws-handoff").unwrap(),
     };
-    let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let identity = WorkspaceTerminalId::new();
     let root = dir.path().join("work");
     std::fs::create_dir(&root).unwrap();
     let client = ContainerClient::connect(&sock);
@@ -474,14 +482,14 @@ async fn supervised_pty_preserves_replay_prelude_and_program_status_across_hando
         serve(&srv_sock, listener, srv_reg, control, shutdown_rx).await;
     });
 
-    let backend = octarium_api::BackendId::parse("sup-status").unwrap();
-    let service_v1 = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
-    let service_v2 = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("sup-status").unwrap();
+    let service_v1 = allocate_service_id_or_panic(backend.clone());
+    let service_v2 = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-status").unwrap(),
+        workspace: WorkspaceId::parse("ws-status").unwrap(),
     };
-    let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let identity = WorkspaceTerminalId::new();
     let root = dir.path().join("work");
     std::fs::create_dir(&root).unwrap();
     let client = ContainerClient::connect(&sock);
@@ -574,21 +582,20 @@ async fn supervised_pty_preserves_replay_prelude_and_program_status_across_hando
 }
 
 fn tracking_admission_fixture(
-    root: &std::path::Path,
+    root: &Path,
 ) -> (
-    octarium_host::TerminalAgentAdmission,
-    (tempfile::TempDir, octarium_host::LocalBackendHost),
+    TerminalAgentAdmission,
+    (tempfile::TempDir, LocalBackendHost),
 ) {
     let dir = tempfile::tempdir().unwrap();
     let project_root = root.join("proj");
     let _ = std::fs::create_dir_all(&project_root);
     let project_root = project_root.canonicalize().unwrap();
-    let project =
-        octarium_domain::workspace::ProjectId::from_persisted_path(&project_root).unwrap();
-    let workspace_id = octarium_domain::workspace::WorkspaceId::parse("ws-fixture").unwrap();
-    let paths = octarium_store::persistence::SplitStorePaths::new(dir.path());
+    let project = ProjectId::from_persisted_path(&project_root).unwrap();
+    let workspace_id = WorkspaceId::parse("ws-fixture").unwrap();
+    let paths = SplitStorePaths::new(dir.path());
     let adopted = octarium_host::activate(&paths).unwrap();
-    let registry = octarium_store::workspaces::WorkspaceRegistryAdapter::open_published(
+    let registry = WorkspaceRegistryAdapter::open_published(
         paths.clone(),
         adopted.generation,
         adopted.backend_id.clone(),
@@ -598,7 +605,7 @@ fn tracking_admission_fixture(
         .register_project(project_root.clone(), "Sup fixture".into(), None)
         .unwrap();
     registry
-        .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
+        .register_workspace(WorkspaceDefinition {
             id: workspace_id.clone(),
             project_id: project,
             checkout: None,
@@ -610,7 +617,7 @@ fn tracking_admission_fixture(
         backend: adopted.backend_id,
         workspace: workspace_id,
     };
-    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+    let host = LocalBackendHost::open_with_session_root_override(
         &paths,
         Some(workspace),
         Some(dir.path().join("sessions")),
@@ -644,15 +651,15 @@ fn stage_image_writes_prunes_and_rejects_bad_mime_or_payload() {
 
 #[test]
 fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
-    let backend = octarium_api::BackendId::parse("pty-arb").unwrap();
-    let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+    let backend = BackendId::parse("pty-arb").unwrap();
+    let service = allocate_service_id_or_panic(backend.clone());
     let workspace = WorkspaceKey {
         backend: backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
     let other_workspace = WorkspaceKey {
         backend,
-        workspace: octarium_domain::workspace::WorkspaceId::new(),
+        workspace: WorkspaceId::new(),
     };
     let pty = PtyService::default();
     let term_a = Arc::new(terminal(workspace.clone(), service.clone()));

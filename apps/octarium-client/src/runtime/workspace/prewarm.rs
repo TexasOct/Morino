@@ -1,13 +1,15 @@
 use std::{
+    any::Any,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::tasks;
+use octarium_ui_core::runtime::{scope::PrewarmTarget, tasks};
 use octarium_ui_workspace::prewarm::{Completion, PrewarmResources};
 
+use super::super::lifecycle::WorkerTurn;
 use crate::{
     ipc::backend::RemoteWorkspace,
     runtime::{Observation, TaskOutcome, Worker, connection::Connection, failure::Failure},
@@ -78,7 +80,7 @@ impl Worker {
                 {
                     return None;
                 }
-                let mut turn = super::super::lifecycle::WorkerTurn {
+                let mut turn = WorkerTurn {
                     stop,
                     request,
                     active_request: model.request,
@@ -87,9 +89,8 @@ impl Worker {
                     ui_wake,
                 };
                 if ready.resources.is_none() {
-                    let owner: Arc<dyn std::any::Any + Send + Sync> =
-                        ready.observation.workspace.clone();
-                    let target = octarium_ui_core::runtime::scope::PrewarmTarget {
+                    let owner: Arc<dyn Any + Send + Sync> = ready.observation.workspace.clone();
+                    let target = PrewarmTarget {
                         service: &ready.observation.service,
                         workspace: ready.observation.workspace.key(),
                         root: ready.observation.workspace.workspace_root(),
@@ -116,7 +117,7 @@ impl Worker {
             },
         );
         if evicted.iter().any(|ready| ready.resources.is_some()) {
-            let mut turn = super::super::lifecycle::WorkerTurn {
+            let mut turn = WorkerTurn {
                 stop,
                 request,
                 active_request: model.request,

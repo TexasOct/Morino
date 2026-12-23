@@ -5,8 +5,13 @@ use std::{
 };
 
 use octarium_api::{
-    BackendError, BackendHandle, Command, CommandResult, Query, QueryResult, RequestPoll,
-    SessionKey, WorkspaceKey, commands::PromptMode, snapshots::SettingsSnapshot,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
+    RequestPoll, SessionKey, WorkspaceKey,
+    commands::{
+        ModelChoice, PromptMode, SessionSettingsFence, SettingsChange, SettingsIntent,
+        ThinkingChoice,
+    },
+    snapshots::SettingsSnapshot,
 };
 #[path = "backend_registration/exit_window.rs"]
 mod exit_window;
@@ -60,7 +65,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                 );
             } else {
                 assert!(
-                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
+                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
                     "unsupported image: {result:?}"
                 );
                 let query = retry(|| {
@@ -111,7 +116,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
             });
             let result = oversized.wait_timeout(Duration::from_secs(5)).unwrap();
             assert!(
-                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
+                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
                 "oversized prompt: {result:?}"
             );
         });
@@ -185,7 +190,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let reply = retry(|| {
                 handle.command(Command::DecidePermission {
@@ -210,7 +215,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             loop {
                 let query = retry(|| {
@@ -434,9 +439,6 @@ fn await_settings(
 
 #[test]
 fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_mutation() {
-    use octarium_api::commands::{
-        ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
-    };
     let config = AcpAgentConfig::new("python3").args([
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "config-settings".into(),
@@ -487,7 +489,7 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
             })
         });
         assert!(
-            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
         );
         let changed = retry(|| {
             handle.command(Command::Settings {
@@ -531,7 +533,7 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
             })
         });
         assert!(
-            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
         );
         let fence = SessionSettingsFence::new(
             after.confirmed_lease.clone().unwrap(),
@@ -568,7 +570,6 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
 
 #[test]
 fn additional_session_options_are_live_fenced_mutations_not_offline_preferences() {
-    use octarium_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
     use octarium_domain::session::settings::SessionOptionChange;
     for (mode, id, value) in [
         ("options", "config:fast-key", "true"),
@@ -603,7 +604,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let invalid = retry(|| {
                 handle.command(Command::Settings {
@@ -618,7 +619,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let changed = retry(|| {
                 handle.command(Command::Settings {
@@ -658,7 +659,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
+                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
             );
             let query = retry(|| {
                 handle.query(Query::Session {
@@ -680,7 +681,7 @@ fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy => {
                 assert!(Instant::now() < until, "Backend admission remained busy");
                 std::thread::sleep(Duration::from_millis(2));
             }

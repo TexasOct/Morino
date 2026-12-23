@@ -3,6 +3,7 @@
 
 use std::{
     future::Future,
+    path::PathBuf,
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -19,15 +20,23 @@ use octarium_ui_core::runtime::{
     scope::WorkspaceCatalog,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost},
 };
+use octarium_wire::{
+    host_paths::{
+        WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,
+        WireHostCreateDirectoryResult,
+    },
+    pairing::{WirePairingAck, WirePairingRevokeResult, WirePairingSession, WirePairingStatus},
+};
 use tokio::sync::Notify;
 
 use self::rename::{AppliedRename, OriginalObservation, PreparedRename, Publication};
 pub use self::rename::{
-    NameError, Phase as RenamePhase, ProjectCapture, RegistryCapture, RenameQueue, RenameTicket,
-    WorkspaceCapture, WorkspaceRenames, validate_name, validate_registry_name,
+    NameError, Phase, ProjectCapture, RegistryCapture, RenameQueue, RenameTicket, WorkspaceCapture,
+    WorkspaceRenames, validate_name, validate_registry_name,
 };
 pub use crate::registry::{DraftSettings, DraftSettingsReceipt, WorktreeBranch, WorktreeSource};
 use crate::{
+    registry::rename::Capture,
     snapshot::{HostChange, RemoveProject, Snapshot},
     workers::WorkspaceWorkers,
 };
@@ -65,25 +74,24 @@ pub struct PairingAction {
 }
 
 pub enum PairingRequest {
-    Begin(SyncSender<Result<octarium_wire::pairing::WirePairingSession, String>>),
-    Status(SyncSender<Result<octarium_wire::pairing::WirePairingStatus, String>>),
+    Begin(SyncSender<Result<WirePairingSession, String>>),
+    Status(SyncSender<Result<WirePairingStatus, String>>),
     Decide {
         request_id: String,
         approve: bool,
-        reply: SyncSender<Result<octarium_wire::pairing::WirePairingAck, String>>,
+        reply: SyncSender<Result<WirePairingAck, String>>,
     },
-    Cancel(SyncSender<Result<octarium_wire::pairing::WirePairingAck, String>>),
+    Cancel(SyncSender<Result<WirePairingAck, String>>),
     Revoke {
         device_id: String,
-        reply: SyncSender<Result<octarium_wire::pairing::WirePairingRevokeResult, String>>,
+        reply: SyncSender<Result<WirePairingRevokeResult, String>>,
     },
 }
 
-pub type PairingBeginReply = Receiver<Result<octarium_wire::pairing::WirePairingSession, String>>;
-pub type PairingStatusReply = Receiver<Result<octarium_wire::pairing::WirePairingStatus, String>>;
-pub type PairingAckReply = Receiver<Result<octarium_wire::pairing::WirePairingAck, String>>;
-pub type PairingRevokeReply =
-    Receiver<Result<octarium_wire::pairing::WirePairingRevokeResult, String>>;
+pub type PairingBeginReply = Receiver<Result<WirePairingSession, String>>;
+pub type PairingStatusReply = Receiver<Result<WirePairingStatus, String>>;
+pub type PairingAckReply = Receiver<Result<WirePairingAck, String>>;
+pub type PairingRevokeReply = Receiver<Result<WirePairingRevokeResult, String>>;
 
 pub struct HostPathsAction {
     pub service: ServiceId,
@@ -94,28 +102,24 @@ pub enum HostPathsRequest {
     Browse {
         query: String,
         limit: u32,
-        reply:
-            SyncSender<Result<octarium_wire::host_paths::WireHostBrowseDirectoriesResult, String>>,
+        reply: SyncSender<Result<WireHostBrowseDirectoriesResult, String>>,
     },
     CreateDirectory {
         parent: String,
         name: String,
-        reply: SyncSender<Result<octarium_wire::host_paths::WireHostCreateDirectoryResult, String>>,
+        reply: SyncSender<Result<WireHostCreateDirectoryResult, String>>,
     },
     CloneRepository {
         url: String,
         parent: String,
         folder_name: Option<String>,
-        reply: SyncSender<Result<octarium_wire::host_paths::WireHostCloneRepositoryResult, String>>,
+        reply: SyncSender<Result<WireHostCloneRepositoryResult, String>>,
     },
 }
 
-pub type HostBrowseReply =
-    Receiver<Result<octarium_wire::host_paths::WireHostBrowseDirectoriesResult, String>>;
-pub type HostCreateDirReply =
-    Receiver<Result<octarium_wire::host_paths::WireHostCreateDirectoryResult, String>>;
-pub type HostCloneRepoReply =
-    Receiver<Result<octarium_wire::host_paths::WireHostCloneRepositoryResult, String>>;
+pub type HostBrowseReply = Receiver<Result<WireHostBrowseDirectoriesResult, String>>;
+pub type HostCreateDirReply = Receiver<Result<WireHostCreateDirectoryResult, String>>;
+pub type HostCloneRepoReply = Receiver<Result<WireHostCloneRepositoryResult, String>>;
 
 pub struct DraftWorktreeJob {
     pub source: WorktreeSource,
@@ -391,8 +395,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         name: String,
     ) -> Result<RenameTicket<Obs>, String> {
         if self.stop.load(Ordering::Acquire)
-            || self.request.load(Ordering::Acquire)
-                != crate::registry::rename::Capture::scope(&capture).0
+            || self.request.load(Ordering::Acquire) != Capture::scope(&capture).0
         {
             return Err("The captured registry observation changed".into());
         }
@@ -432,7 +435,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         backend: BackendId,
         service: ServiceId,
         request: u64,
-        project: std::path::PathBuf,
+        project: PathBuf,
         agent: Option<String>,
     ) -> Result<DraftSettingsResult, String> {
         let result = Arc::new(Mutex::new(None));

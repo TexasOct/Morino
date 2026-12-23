@@ -1,9 +1,11 @@
 //! Multi-daemon connection pool: primary/secondary coordination, dial admission, and health polling.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
+    path::Path,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll, Waker},
     time::Instant,
 };
@@ -13,14 +15,16 @@ use octarium_api::{
     snapshots::RegistrySnapshot,
 };
 use octarium_ui_core::{
-    ipc::outbound::LinkHealthSnapshot,
+    ipc::{outbound::LinkHealthSnapshot, request::Requests},
     runtime::{
         activity::{ClientActivityMode, PlatformSyncPolicy},
         clock,
-        reconnect::ReconnectState,
+        reconnect::{ReconnectSnapshot, ReconnectState},
+        scope::BackendRequests,
     },
 };
 use octarium_ui_workspace::snapshot::{self, Snapshot};
+use octarium_wire::surface::WireSurfaceSnapshot;
 
 use super::{
     commands::{Command, DialReply, ProfileChange},
@@ -30,10 +34,11 @@ use super::{
 };
 use crate::{
     daemon::{
-        ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId, ProfileRecord,
-        ProfileStore,
+        DaemonTarget, ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId,
+        ProfileRecord, ProfileStore,
     },
     ipc::ClientControl,
+    management::LocalProfile,
     runtime::{DAEMON_DISCONNECTED, workspace::backend::BackendOwner},
 };
 
@@ -49,15 +54,13 @@ pub(in crate::runtime) struct DaemonPool {
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
-    primary_reconnect: octarium_ui_core::runtime::reconnect::ReconnectSnapshot,
+    primary_reconnect: ReconnectSnapshot,
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
-    member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
-    populated_workspaces: std::sync::Arc<std::collections::HashSet<WorkspaceKey>>,
-    surface_snapshots: std::sync::Arc<
-        HashMap<BackendId, std::sync::Arc<octarium_wire::surface::WireSurfaceSnapshot>>,
-    >,
-    surface_sync_backends: std::sync::Arc<std::collections::HashSet<BackendId>>,
+    member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    populated_workspaces: Arc<HashSet<WorkspaceKey>>,
+    surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
+    surface_sync_backends: Arc<HashSet<BackendId>>,
     stopping: bool,
     dirty: bool,
 }
@@ -72,12 +75,12 @@ impl DaemonPool {
 
     pub(in crate::runtime) fn detach_startup_profile(&mut self, primary: &mut BackendOwner) {
         let id = self.startup_profile.take();
-        let socket = primary.local_socket().map(std::path::Path::to_path_buf);
+        let socket = primary.local_socket().map(Path::to_path_buf);
         let client_directory = primary.client_directory().to_path_buf();
         primary.disconnect();
         // An explicit launch remains attach-only, including its local fallback.
         *primary = BackendOwner::new(
-            crate::management::LocalProfile::attach(crate::default_socket_path()),
+            LocalProfile::attach(crate::default_socket_path()),
             client_directory.clone(),
         );
         let cached = std::mem::take(&mut self.primary_cached);
@@ -491,12 +494,12 @@ impl DaemonPool {
             .map_err(|e| e.to_string())?;
         let catalog = store.load().map_err(|e| e.to_string())?;
         let edit = if catalog.get(id).is_some() {
-            crate::daemon::ProfileEdit::Update {
+            ProfileEdit::Update {
                 id: id.clone(),
                 configuration: draft,
             }
         } else {
-            crate::daemon::ProfileEdit::Add {
+            ProfileEdit::Add {
                 id: id.clone(),
                 configuration: draft,
             }
@@ -616,18 +619,16 @@ impl DaemonPool {
                     .into(),
             );
         }
-        let target = match crate::daemon::DaemonTarget::from_profile_record_in(
-            &attempted,
-            primary.client_directory(),
-        ) {
-            Ok(target) => target,
-            Err(error) => {
-                let message = error.to_string();
-                self.secondary[index].error = Some(message.clone());
-                self.dirty = true;
-                return Err(message);
-            }
-        };
+        let target =
+            match DaemonTarget::from_profile_record_in(&attempted, primary.client_directory()) {
+                Ok(target) => target,
+                Err(error) => {
+                    let message = error.to_string();
+                    self.secondary[index].error = Some(message.clone());
+                    self.dirty = true;
+                    return Err(message);
+                }
+            };
         if let Some(socket) = target.local_socket()
             && primary.local_socket().is_some_and(|p| p == socket)
         {
@@ -1039,9 +1040,9 @@ impl DaemonPool {
                 })
                 .collect();
             if *self.member_activity != activity {
-                self.member_activity = std::sync::Arc::new(activity);
+                self.member_activity = Arc::new(activity);
             }
-            let populated: std::collections::HashSet<WorkspaceKey> = primary_connected
+            let populated: HashSet<WorkspaceKey> = primary_connected
                 .then_some(&self.primary_cached)
                 .into_iter()
                 .chain(
@@ -1053,10 +1054,10 @@ impl DaemonPool {
                 .flat_map(|cached| cached.populated_workspaces.iter().cloned())
                 .collect();
             if *self.populated_workspaces != populated {
-                self.populated_workspaces = std::sync::Arc::new(populated);
+                self.populated_workspaces = Arc::new(populated);
             }
             let mut next_surface_snapshots = HashMap::new();
-            let mut next_surface_backends = std::collections::HashSet::new();
+            let mut next_surface_backends = HashSet::new();
             if primary_connected
                 && self.primary_cached.surface_supported
                 && let Some(service) = &self.primary_cached.service
@@ -1077,28 +1078,28 @@ impl DaemonPool {
                 }
             }
             if *self.surface_snapshots != next_surface_snapshots {
-                self.surface_snapshots = std::sync::Arc::new(next_surface_snapshots);
+                self.surface_snapshots = Arc::new(next_surface_snapshots);
             }
             if *self.surface_sync_backends != next_surface_backends {
-                self.surface_sync_backends = std::sync::Arc::new(next_surface_backends);
+                self.surface_sync_backends = Arc::new(next_surface_backends);
             }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.member_activity, &model.member_activity) {
+        if !Arc::ptr_eq(&self.member_activity, &model.member_activity) {
             model.member_activity = self.member_activity.clone();
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
+        if !Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
             model.populated_workspaces = self.populated_workspaces.clone();
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.surface_snapshots, &model.surface_snapshots) {
+        if !Arc::ptr_eq(&self.surface_snapshots, &model.surface_snapshots) {
             model.surface_snapshots = self.surface_snapshots.clone();
             report.changed = true;
         }
-        if !std::sync::Arc::ptr_eq(&self.surface_sync_backends, &model.surface_sync_backends) {
+        if !Arc::ptr_eq(&self.surface_sync_backends, &model.surface_sync_backends) {
             model.surface_sync_backends = self.surface_sync_backends.clone();
             report.changed = true;
         }
@@ -1352,13 +1353,13 @@ impl DaemonPool {
     pub(in crate::runtime) fn connected_requests(
         &self,
         primary: &BackendOwner,
-    ) -> Vec<octarium_ui_core::runtime::scope::BackendRequests> {
+    ) -> Vec<BackendRequests> {
         let mut entries = Vec::new();
         if let Some(service) = &self.primary_cached.service
             && let Ok(control) = primary.control()
             && control.client().closed_reason().is_none()
         {
-            entries.push(octarium_ui_core::runtime::scope::BackendRequests {
+            entries.push(BackendRequests {
                 backend: service.backend.clone(),
                 requests: control.client().requests().clone(),
             });
@@ -1371,7 +1372,7 @@ impl DaemonPool {
                 && control.client().closed_reason().is_none()
                 && !entries.iter().any(|entry| entry.backend == service.backend)
             {
-                entries.push(octarium_ui_core::runtime::scope::BackendRequests {
+                entries.push(BackendRequests {
                     backend: service.backend.clone(),
                     requests: control.client().requests().clone(),
                 });
@@ -1383,10 +1384,7 @@ impl DaemonPool {
     pub(in crate::runtime) fn surface_capable_requests(
         &self,
         primary: &BackendOwner,
-    ) -> Vec<(
-        BackendId,
-        std::sync::Arc<octarium_ui_core::ipc::request::Requests>,
-    )> {
+    ) -> Vec<(BackendId, Arc<Requests>)> {
         let mut entries = Vec::new();
         if primary.supports_surface_sync()
             && let Some(service) = &self.primary_cached.service

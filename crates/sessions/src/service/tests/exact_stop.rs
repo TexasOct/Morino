@@ -1,5 +1,7 @@
 //! Exact-generation stop ownership, deadline and terminal outcomes.
 
+use octarium_api::ErrorCode;
+
 use super::*;
 
 #[test]
@@ -52,7 +54,7 @@ fn exact_stop_waits_up_to_ten_seconds_without_renewing_the_deadline() {
     );
     h.service.tick_releases(deadline);
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     assert_eq!(h.service.generation(&id), Some(generation));
 }
@@ -63,7 +65,7 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
     let id = SessionId::new("timeout-stop");
     h.open(&id.0);
     let generation = h.run_start(&id);
-    h.service.test_runtime().lock().unwrap().stop_outcome = Some(RuntimeStopOutcome::TimedOut {
+    h.service.test_runtime().lock().unwrap().stop_outcome = Some(AgentStopOutcome::TimedOut {
         session_id: id.clone(),
         generation,
     });
@@ -71,7 +73,7 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
     h.run_jobs();
     h.service.drain(Duration::from_millis(20));
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     let count = h.service.test_runtime().lock().unwrap().stop_calls.len();
     h.service.stop_generation(id.clone(), generation);
@@ -80,13 +82,13 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
         h.service.test_runtime().lock().unwrap().stop_calls.len(),
         count
     );
-    assert!(!h.service.apply_stop_outcome(RuntimeStopOutcome::Stopped {
+    assert!(!h.service.apply_stop_outcome(AgentStopOutcome::Stopped {
         session_id: id.clone(),
         generation,
         code: None
     }));
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     assert_eq!(h.service.generation(&id), Some(generation));
 }

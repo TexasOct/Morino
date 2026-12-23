@@ -5,19 +5,27 @@
 //! then reference the returned identities without racing an unflushed registry
 //! change.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, TryLockError},
+    time::Instant,
+};
 
 use arc_swap::ArcSwapOption;
 use octarium_api::{
+    BackendId,
+    commands::CapturedRegistryAuthority,
     error::{BackendError, ErrorCode},
     identity::ResourceKey,
-    snapshots::RegistrySnapshot,
+    snapshots::{RegistrySnapshot, RegistryVersion},
 };
+use octarium_client_store::coordinator::WriteFence;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use octarium_sync::PoisonExt;
 
 use crate::persistence::{
-    BackendState, BackendStateError, MigrationError, SplitStorePaths, initialize_generation,
+    BackendState, BackendStateError, DurableHistoryStore, MigrationError, SPLIT_STORE_WRITE_LOCK,
+    SplitStorePaths, initialize_generation,
 };
 
 mod provisioning;
@@ -64,15 +72,15 @@ pub enum RegistryAccess<T> {
 /// been retired; this call never rebases authority or expands project members.
 #[derive(Clone, Debug)]
 pub struct CapturedRegistryRemoval {
-    pub authority: octarium_api::commands::CapturedRegistryAuthority,
+    pub authority: CapturedRegistryAuthority,
     pub workspaces: Vec<WorkspaceId>,
     pub project: Option<ProjectId>,
-    pub deadline: std::time::Instant,
+    pub deadline: Instant,
 }
 
 #[derive(Clone, Debug)]
 pub struct RegistryRemovalReceipt {
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
     pub generation: String,
     pub original_revision: u64,
     pub revision: u64,
@@ -91,7 +99,7 @@ pub struct RegistryRemovalFailure {
 #[derive(Clone, Debug)]
 pub struct WorkspaceRegistryKey {
     pub generation: String,
-    pub backend_id: octarium_api::BackendId,
+    pub backend_id: BackendId,
 }
 
 impl WorkspaceRegistryAdapter {
@@ -99,7 +107,7 @@ impl WorkspaceRegistryAdapter {
     pub fn open_or_init(
         paths: SplitStorePaths,
         generation: impl Into<String>,
-        backend_id: octarium_api::BackendId,
+        backend_id: BackendId,
     ) -> Result<Self, BackendError> {
         let published =
             initialize_generation(&paths, generation, backend_id).map_err(migration_error)?;
@@ -110,7 +118,7 @@ impl WorkspaceRegistryAdapter {
     pub fn open_published(
         paths: SplitStorePaths,
         generation: impl Into<String>,
-        backend_id: octarium_api::BackendId,
+        backend_id: BackendId,
     ) -> Result<Self, BackendError> {
         let generation = generation.into();
         let activation = crate::persistence::load_activation(&paths)
@@ -127,8 +135,8 @@ impl WorkspaceRegistryAdapter {
         Ok(Self::from_committed(paths, published.backend_state))
     }
 
-    pub fn durable_history(&self) -> crate::persistence::DurableHistoryStore {
-        crate::persistence::DurableHistoryStore::for_split_store(&self.paths)
+    pub fn durable_history(&self) -> DurableHistoryStore {
+        DurableHistoryStore::for_split_store(&self.paths)
     }
 
     fn from_committed(paths: SplitStorePaths, state: BackendState) -> Self {
@@ -193,11 +201,9 @@ impl WorkspaceRegistryAdapter {
     pub fn flush(&self) -> Result<u64, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         let current = self.read_current(generation)?;
         self.write_committed(generation, &current)
             .map_err(|error| {
@@ -218,7 +224,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         paths: &SplitStorePaths,
         generation: &str,
-        backend: &octarium_api::BackendId,
+        backend: &BackendId,
     ) -> bool {
         self.paths.root() == paths.root()
             && self.backend_key.generation == generation
@@ -232,7 +238,7 @@ impl WorkspaceRegistryAdapter {
     pub fn snapshot(&self) -> RegistrySnapshot {
         let state = self.state.lock_or_recover();
         RegistrySnapshot {
-            version: Some(octarium_api::snapshots::RegistryVersion {
+            version: Some(RegistryVersion {
                 generation: state.generation.clone(),
                 revision: state.state.revision,
             }),
@@ -269,8 +275,8 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<RegistryAccess<(u64, RegistrySnapshot)>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -280,7 +286,7 @@ impl WorkspaceRegistryAdapter {
         Ok(RegistryAccess::Ready((
             state.state.revision,
             RegistrySnapshot {
-                version: Some(octarium_api::snapshots::RegistryVersion {
+                version: Some(RegistryVersion {
                     generation: state.generation.clone(),
                     revision: state.state.revision,
                 }),
@@ -311,8 +317,8 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<RegistryAccess<Option<(WorkspaceDefinition, ProjectMetadata)>>, BackendError> {
         let state = match self.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "registry ownership is poisoned",
@@ -350,7 +356,7 @@ impl WorkspaceRegistryAdapter {
     pub fn committed_workspace_root(
         &self,
         id: &WorkspaceId,
-    ) -> Result<Option<std::path::PathBuf>, BackendError> {
+    ) -> Result<Option<PathBuf>, BackendError> {
         let state = self.committed_state()?;
         if state.archived_workspaces.contains(id) {
             return Ok(None);
@@ -365,7 +371,7 @@ impl WorkspaceRegistryAdapter {
     pub fn require_active_workspace_project(
         &self,
         id: &WorkspaceId,
-        reserved_root: &std::path::Path,
+        reserved_root: &Path,
     ) -> Result<(), BackendError> {
         let state = self.committed_state()?;
         let workspace = state
@@ -446,11 +452,9 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         // The client snapshot writer may have admitted dormant membership
         // since this adapter was opened. Start from the current durable owner.
         let mut candidate = self.read_current(generation)?;
@@ -532,10 +536,8 @@ fn write_document(
     Ok(())
 }
 
-impl octarium_client_store::coordinator::WriteFence for WorkspaceRegistryAdapter {
-    fn capture_current_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, String> {
+impl WriteFence for WorkspaceRegistryAdapter {
+    fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, String> {
         WorkspaceRegistryAdapter::capture_current_authority(self).map_err(|e| e.to_string())
     }
 

@@ -182,14 +182,13 @@ mod tests {
         time::Instant,
     };
 
+    use tokio::runtime::Builder;
+
     use super::*;
 
     #[test]
     fn concurrent_tasks_progress_on_single_thread_tokio_runtime() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
             let mut runner = TaskRunner::default();
             let a_done = Arc::new(AtomicBool::new(false));
@@ -217,10 +216,7 @@ mod tests {
 
     #[test]
     fn cancelling_group_aborts_pending_tasks() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
             let mut runner = TaskRunner::default();
             let ran = Arc::new(AtomicBool::new(false));
@@ -239,10 +235,7 @@ mod tests {
 
     #[test]
     fn dropping_the_owner_aborts_background_tasks() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
             let ran = Arc::new(AtomicBool::new(false));
             {
@@ -261,10 +254,7 @@ mod tests {
 
     #[test]
     fn cancelling_owner_aborts_only_matching_owner_tasks() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
             let mut runner = TaskRunner::default();
             let tasks: &mut dyn FeatureTasks = &mut runner;

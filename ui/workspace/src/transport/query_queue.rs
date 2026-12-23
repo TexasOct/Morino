@@ -5,11 +5,9 @@ use std::{
     future::Future,
     num::NonZeroUsize,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, mpsc::TryRecvError},
     time::{Duration, Instant},
 };
-
-use tokio::sync::Notify;
 
 use octarium_api::{
     BackendError, ErrorCode, Query, QueryResult, RequestHandle, WorkspaceKey,
@@ -19,6 +17,7 @@ use octarium_ui_core::ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };
+use tokio::{sync::Notify, task::JoinSet};
 
 use super::exchange::{self, ExchangeError};
 
@@ -138,7 +137,7 @@ async fn run_async(
     notify: Arc<Notify>,
     execute: AsyncQueryExecutor,
 ) {
-    let mut in_flight = tokio::task::JoinSet::new();
+    let mut in_flight = JoinSet::new();
     let mut disconnected = false;
     loop {
         while !disconnected {
@@ -154,8 +153,8 @@ async fn run_async(
                         let _ = request.completion.complete(result);
                     });
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => disconnected = true,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => disconnected = true,
             }
         }
         if disconnected && in_flight.is_empty() {

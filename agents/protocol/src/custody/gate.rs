@@ -1,6 +1,8 @@
 //! Generation-local authorization for automatic, known-unsent queue dispatch.
 use std::sync::{Arc, Mutex};
 
+use crate::AgentWake;
+
 /// Backend retains a clone so revocation does not need the runtime mutex.
 /// The short dispatch commitment and revocation share one linearization point;
 /// revocation cannot recall a prompt already committed before it returned.
@@ -11,12 +13,12 @@ pub struct QueueDispatchGate(Arc<Mutex<Authority>>);
 struct Authority {
     revision: Option<u64>,
     ready: bool,
-    wake: Option<crate::AgentWake>,
+    wake: Option<AgentWake>,
 }
 
 impl QueueDispatchGate {
     /// Wake only schedules work; it must not synchronously acquire a runtime.
-    pub fn set_wake(&self, wake: Option<crate::AgentWake>) {
+    pub fn set_wake(&self, wake: Option<AgentWake>) {
         self.0
             .lock()
             .unwrap_or_else(|error| error.into_inner())

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use nsh_core::clipboard::{ClipboardBackend, MemoryClipboard};
+use octarium_ui_kit::occlusion::Lease;
 
 use super::*;
+use crate::{FilesTreePath, TreeProjectionKey};
 
 impl Mounted {
     fn context(&mut self, label: &str) {
@@ -75,8 +77,8 @@ fn row_removal_releases_original_and_another_row_opens_with_its_own_witness() {
     ui.update(|model| {
         model.update(|model| {
             let row = &mut model.files.tree.as_mut().unwrap().children[0];
-            row.path = crate::FilesTreePath::entry("other").unwrap();
-            row.key = crate::TreeProjectionKey::Node(row.path.clone());
+            row.path = FilesTreePath::entry("other").unwrap();
+            row.key = TreeProjectionKey::Node(row.path.clone());
             row.name = "other".into();
         });
     });
@@ -118,7 +120,7 @@ fn an_existing_modal_refuses_context_opening_without_clipboard_or_navigation() {
     let clipboard = Arc::new(MemoryClipboard::default());
     ui.core.set_clipboard(Some(clipboard.clone()));
     ui.update(|_| {
-        let modal = octarium_ui_kit::occlusion::Lease::new();
+        let modal = Lease::new();
         modal.set(true);
     });
     ui.context("Toggle directory src");
@@ -160,7 +162,7 @@ fn ime_and_modal_revoke_open_inventory_and_callbacks_cannot_escape() {
         let copy = ui.target("Copy relative path");
         if let Some(transient) = overlay {
             ui.update(move |_| {
-                let lease = octarium_ui_kit::occlusion::Lease::new();
+                let lease = Lease::new();
                 batch(|| {
                     lease.set(true);
                     if transient {

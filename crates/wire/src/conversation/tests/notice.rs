@@ -1,11 +1,9 @@
-use domain::{ContentBlock, MessageRole, NormalizedMessage};
-use octarium_domain::session::message as domain;
+use message::{ContentBlock, MessageRole, NormalizedMessage};
+use octarium_domain::session::message;
 use serde_json::json;
 
-use crate::conversation::WireNormalizedMessage;
-
 fn roundtrip(message: &NormalizedMessage) -> NormalizedMessage {
-    serde_json::from_value::<WireNormalizedMessage>(serde_json::to_value(message).unwrap()).unwrap()
+    serde_json::from_value::<NormalizedMessage>(serde_json::to_value(message).unwrap()).unwrap()
 }
 
 fn message() -> NormalizedMessage {
@@ -23,30 +21,30 @@ fn message() -> NormalizedMessage {
 #[test]
 fn neutral_notice_variants_and_original_sources_survive_owned_json_transport() {
     for kind in [
-        domain::MessageNoticeKind::Info,
-        domain::MessageNoticeKind::Attention,
-        domain::MessageNoticeKind::LongRunning,
-        domain::MessageNoticeKind::Result,
-        domain::MessageNoticeKind::DeliveryFailed,
-        domain::MessageNoticeKind::DeliveryPartial,
-        domain::MessageNoticeKind::DeliveryRecovered,
+        message::MessageNoticeKind::Info,
+        message::MessageNoticeKind::Attention,
+        message::MessageNoticeKind::LongRunning,
+        message::MessageNoticeKind::Result,
+        message::MessageNoticeKind::DeliveryFailed,
+        message::MessageNoticeKind::DeliveryPartial,
+        message::MessageNoticeKind::DeliveryRecovered,
     ] {
         let mut message = message();
-        message.notice = Some(domain::MessageNotice {
+        message.notice = Some(message::MessageNotice {
             kind,
             summary: vec![
-                domain::MessageNoticeFact::Text("external subject".into()),
-                domain::MessageNoticeFact::Duration(std::time::Duration::from_millis(60_123)),
+                message::MessageNoticeFact::Text("external subject".into()),
+                message::MessageNoticeFact::Duration(std::time::Duration::from_millis(60_123)),
             ]
             .into_iter()
             .chain(
                 [
-                    domain::MessageNoticeOutcome::Completed,
-                    domain::MessageNoticeOutcome::Failed,
-                    domain::MessageNoticeOutcome::Paused,
-                    domain::MessageNoticeOutcome::Stopped,
+                    message::MessageNoticeOutcome::Completed,
+                    message::MessageNoticeOutcome::Failed,
+                    message::MessageNoticeOutcome::Paused,
+                    message::MessageNoticeOutcome::Stopped,
                 ]
-                .map(|outcome| domain::MessageNoticeFact::Outcome {
+                .map(|outcome| message::MessageNoticeFact::Outcome {
                     subject: "worker".into(),
                     outcome,
                 }),
@@ -65,13 +63,13 @@ fn neutral_notice_variants_and_original_sources_survive_owned_json_transport() {
 #[test]
 fn supervisor_request_display_facts_survive_without_gaining_a_reply_capability() {
     for reason in [
-        domain::SupervisorNoticeReason::Decision,
-        domain::SupervisorNoticeReason::Interview,
-        domain::SupervisorNoticeReason::Progress,
+        message::SupervisorNoticeReason::Decision,
+        message::SupervisorNoticeReason::Interview,
+        message::SupervisorNoticeReason::Progress,
     ] {
         for expects_reply in [None, Some(false), Some(true)] {
             let mut message = message();
-            message.supervisor_notice = Some(domain::SupervisorNotice {
+            message.supervisor_notice = Some(message::SupervisorNotice {
                 reason,
                 expects_reply,
                 agent: "scout".into(),
@@ -104,9 +102,9 @@ fn absent_optional_facts_and_unknown_source_fields_preserve_the_generic_message(
 
 #[test]
 fn notice_duration_uses_existing_wire_bounds_and_unknown_tags_are_refused() {
-    let duration = domain::MessageNotice {
-        kind: domain::MessageNoticeKind::LongRunning,
-        summary: vec![domain::MessageNoticeFact::Duration(
+    let duration = message::MessageNotice {
+        kind: message::MessageNoticeKind::LongRunning,
+        summary: vec![message::MessageNoticeFact::Duration(
             std::time::Duration::from_millis(u64::MAX),
         )],
     };
@@ -117,11 +115,11 @@ fn notice_duration_uses_existing_wire_bounds_and_unknown_tags_are_refused() {
     );
     let mut invalid = encoded.clone();
     invalid["summary"][0]["elapsed_ms"] = (crate::clock::MAX_WIRE_ELAPSED_MS + 1).into();
-    assert!(serde_json::from_value::<domain::MessageNotice>(invalid).is_err());
+    assert!(serde_json::from_value::<message::MessageNotice>(invalid).is_err());
     let mut unknown = encoded.clone();
     unknown["kind"] = "future_notice_kind".into();
-    assert!(serde_json::from_value::<domain::MessageNotice>(unknown).is_err());
+    assert!(serde_json::from_value::<message::MessageNotice>(unknown).is_err());
     let mut unknown = encoded;
     unknown["summary"][0]["kind"] = "future_fact".into();
-    assert!(serde_json::from_value::<domain::MessageNotice>(unknown).is_err());
+    assert!(serde_json::from_value::<message::MessageNotice>(unknown).is_err());
 }

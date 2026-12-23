@@ -3,7 +3,10 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+use crate::assets::{BRIDGE, BRIDGE_ENTRY};
 
 /// The supervisor and each physical process worker retain this source lease.
 #[derive(Debug)]
@@ -17,8 +20,8 @@ impl LivenessBridge {
     pub(super) fn create() -> io::Result<Self> {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let tick = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let tick = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
@@ -33,7 +36,7 @@ impl LivenessBridge {
         }
         builder.create(&directory)?;
         let bridge = Self {
-            extension: directory.join(crate::assets::BRIDGE_ENTRY),
+            extension: directory.join(BRIDGE_ENTRY),
             directory,
             retained: AtomicBool::new(false),
         };
@@ -44,7 +47,7 @@ impl LivenessBridge {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        for (name, source) in crate::assets::BRIDGE {
+        for (name, source) in BRIDGE {
             options
                 .open(bridge.directory.join(name))?
                 .write_all(source)?;
@@ -72,7 +75,7 @@ impl Drop for LivenessBridge {
         if self.retained.load(Ordering::Acquire) {
             return;
         }
-        for (name, _) in crate::assets::BRIDGE {
+        for (name, _) in BRIDGE {
             let _ = std::fs::remove_file(self.directory.join(name));
         }
         let _ = std::fs::remove_dir(&self.directory);

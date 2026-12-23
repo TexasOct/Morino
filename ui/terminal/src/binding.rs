@@ -8,15 +8,11 @@ use std::{
     },
 };
 
-use octarium_api::ServiceId;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::workspace::TerminalAgentRestore;
-use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 
 use crate::{
     controller::{TerminalController, TerminalScope, TerminalState},
-    daemon::PtyOpener as DaemonPtyOpener,
     pty::PtyOpener,
 };
 
@@ -40,10 +36,11 @@ mod admission;
 mod closing;
 mod retained;
 mod saved;
-pub use crate::plugin::{TerminalHandle, build};
 pub use admission::{Admission, BindingOwner};
 pub use retained::Retained;
 pub use saved::SavedTerminal;
+
+pub use crate::plugin::{TerminalHandle, build};
 
 #[derive(Clone)]
 pub struct Binding<O> {
@@ -64,7 +61,7 @@ impl<O> Binding<O> {
     pub fn prepare(
         request: u64,
         scope: TerminalScope,
-        opener: DaemonPtyOpener,
+        opener: crate::daemon::PtyOpener,
         owner: O,
         control_service: ServiceId,
     ) -> Result<Self, String> {
@@ -254,7 +251,7 @@ impl<O: Clone> Registry<O> {
     pub fn create(
         &mut self,
         current: &mut Binding<O>,
-        opener: DaemonPtyOpener,
+        opener: crate::daemon::PtyOpener,
         agent: Option<TerminalAgentKind>,
     ) -> Result<Binding<O>, String> {
         self.allocate(
@@ -270,7 +267,7 @@ impl<O: Clone> Registry<O> {
     pub fn ensure_saved(
         &mut self,
         current: &mut Binding<O>,
-        opener: DaemonPtyOpener,
+        opener: crate::daemon::PtyOpener,
         binding_request: u64,
         saved: SavedTerminal,
         check_owner: impl Fn(&O) -> Result<(), String>,
@@ -323,7 +320,7 @@ impl<O: Clone> Registry<O> {
     fn allocate(
         &mut self,
         current: &mut Binding<O>,
-        opener: DaemonPtyOpener,
+        opener: crate::daemon::PtyOpener,
         id: WorkspaceTerminalId,
         agent: Option<(TerminalAgentKind, Option<TerminalAgentRestore>)>,
         request: Option<u64>,
@@ -423,7 +420,7 @@ impl<O: Clone> Registry<O> {
         service: &ServiceId,
         is_live: impl Fn(&O) -> bool,
         owner: &O,
-        make_opener: impl Fn() -> DaemonPtyOpener,
+        make_opener: impl Fn() -> crate::daemon::PtyOpener,
     ) -> Result<Vec<Binding<O>>, String> {
         self.prune_retired();
         let mut candidates: Vec<u64> = self

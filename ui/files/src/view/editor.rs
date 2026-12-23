@@ -17,6 +17,7 @@ use octarium_i18n::{
     message::{MessageId, UiText, UiValue},
 };
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -306,7 +307,7 @@ fn retained_document_surface(
                                     i18n.borrow_mut().tr(MessageId::FileRetryOpen, &[])
                                 })
                             };
-                            octarium_ui_kit::button::labeled_button(
+                            ui_kit::button::labeled_button(
                                 ButtonTone::Secondary,
                                 ButtonSize::Default,
                                 "refresh-cw",
@@ -652,67 +653,59 @@ fn loaded_document_surface(
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        octarium_ui_kit::button::icon_button(
-                            ButtonTone::Ghost,
-                            ButtonSize::Default,
-                            "code",
-                        )
-                        .accessibility_label(move || {
-                            Some(
-                                copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::FileShowSource, &[])
-                                })
-                                .into(),
-                            )
-                        })
-                        .selected(move || !showing_preview.get())
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!current(), 1.0))
-                        })
-                        .disabled(move || composing.get() || !current())
-                        .on_press(move || {
-                            if preview_available.get_untracked()
-                                && !composing.get_untracked()
-                                && current()
-                            {
-                                preview_open.set(false);
-                            }
-                        })
+                        ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, "code")
+                            .accessibility_label(move || {
+                                Some(
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(MessageId::FileShowSource, &[])
+                                    })
+                                    .into(),
+                                )
+                            })
+                            .selected(move || !showing_preview.get())
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(!current(), 1.0))
+                            })
+                            .disabled(move || composing.get() || !current())
+                            .on_press(move || {
+                                if preview_available.get_untracked()
+                                    && !composing.get_untracked()
+                                    && current()
+                                {
+                                    preview_open.set(false);
+                                }
+                            })
                     },
                 ))
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        octarium_ui_kit::button::icon_button(
-                            ButtonTone::Ghost,
-                            ButtonSize::Default,
-                            "eye",
-                        )
-                        .accessibility_label(move || {
-                            Some(
-                                copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])
-                                })
-                                .into(),
-                            )
-                        })
-                        .selected(move || showing_preview.get())
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!current(), 1.0))
-                        })
-                        .disabled(move || composing.get() || !current())
-                        .on_press(move || {
-                            if preview_available.get_untracked()
-                                && !composing.get_untracked()
-                                && current()
-                            {
-                                preview_kind.set(preview_for(
-                                    row.get().file.as_path(),
-                                    detected.get().is_some(),
-                                ));
-                                preview_open.set(true);
-                            }
-                        })
+                        ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, "eye")
+                            .accessibility_label(move || {
+                                Some(
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])
+                                    })
+                                    .into(),
+                                )
+                            })
+                            .selected(move || showing_preview.get())
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(!current(), 1.0))
+                            })
+                            .disabled(move || composing.get() || !current())
+                            .on_press(move || {
+                                if preview_available.get_untracked()
+                                    && !composing.get_untracked()
+                                    && current()
+                                {
+                                    preview_kind.set(preview_for(
+                                        row.get().file.as_path(),
+                                        detected.get().is_some(),
+                                    ));
+                                    preview_open.set(true);
+                                }
+                            })
                     },
                 ))
                 .child(
@@ -785,7 +778,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().conflict,
             move || {
-                octarium_ui_kit::surface::banner_strip(move || {
+                ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[]))
                 })
                 .child(button(
@@ -801,7 +794,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().deleted,
             move || {
-                octarium_ui_kit::surface::banner_strip(move || {
+                ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileDeletedPrompt, &[]))
                 })
                 .child(button(
@@ -813,7 +806,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().close_requested,
             move || {
-                octarium_ui_kit::surface::banner_strip(move || {
+                ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileClosePrompt, &[]))
                 })
                 .child(button(
@@ -858,7 +851,7 @@ fn loaded_document_surface(
                 });
             });
             let scroll_state = view_state.clone();
-            octarium_ui_kit::style::quiet_scroll()
+            ui_kit::style::quiet_scroll()
                 .element_ref(&preview_ref)
                 .on_scroll(move |event: &ScrollEvent| {
                     if ready.get() {
@@ -1212,7 +1205,7 @@ fn image_document_surface(
         .child(when(
             move || row.get().deleted,
             move || {
-                octarium_ui_kit::surface::banner_strip(move || {
+                ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[]))
                 })
             },
@@ -1337,16 +1330,11 @@ fn document_action_button(
     let accessible_label = label.clone();
     let action = dispatch(owner, snapshot, composing, copy, surface);
     let base = if with_label {
-        octarium_ui_kit::button::labeled_button(
-            ButtonTone::Secondary,
-            ButtonSize::Default,
-            icon_name,
+        ui_kit::button::labeled_button(ButtonTone::Secondary, ButtonSize::Default, icon_name).child(
+            text(move || copy.with(|i18n| i18n.borrow_mut().render(&label))),
         )
-        .child(text(move || {
-            copy.with(|i18n| i18n.borrow_mut().render(&label))
-        }))
     } else {
-        octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon_name)
+        ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon_name)
     };
     base.accessibility_label(move || {
         Some(

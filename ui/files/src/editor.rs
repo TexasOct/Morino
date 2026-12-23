@@ -6,8 +6,9 @@
 //! use the existing `FilesClientPersistence` directly.
 use std::{
     collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -16,8 +17,8 @@ use std::{
 };
 
 use octarium_api::{DraftScope, SessionKey, WorkspaceKey, files::FilesClientPersistence};
-use octarium_domain::files::FileDraft;
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{files::FileDraft, workspace::WorkspaceFileId};
+use tokio::{runtime::Handle, sync::Notify};
 
 use crate::browser::FilesScope;
 
@@ -31,9 +32,9 @@ mod drag;
 pub use drag::DragAuthority;
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{
-    ActivationTicket, FileNavigation, Intent, NavigationOrigin, OpenReceipt, OpenTicket,
-    OpenedFile, OriginObservation, WindowActivation, WindowNavigationEffect,
-    WindowNavigationRegistration, WindowTick, register_window_navigation,
+    ActivationTicket, FileNavigation, Intent, OpenReceipt, OpenTicket, OpenedFile, Origin,
+    OriginObservation, WindowActivation, WindowNavigationEffect, WindowNavigationRegistration,
+    WindowTick, register_window_navigation,
 };
 pub mod draft_scope;
 pub mod restore;
@@ -180,7 +181,7 @@ struct Shared {
     authority: Arc<AtomicU64>,
     actor: Mutex<Option<Actor>>,
     pending: Mutex<Vec<Command>>,
-    wake: Arc<tokio::sync::Notify>,
+    wake: Arc<Notify>,
     archive: Mutex<ArchiveAdmission>,
     edits: Arc<Mutex<HashMap<WorkspaceFileId, Edit>>>,
     view: Mutex<EditorView>,
@@ -198,9 +199,9 @@ impl PartialEq for Editor {
     }
 }
 impl Eq for Editor {}
-impl std::hash::Hash for Editor {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&Arc::as_ptr(&self.0), state);
+impl Hash for Editor {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Hash::hash(&Arc::as_ptr(&self.0), state);
     }
 }
 
@@ -222,7 +223,7 @@ impl Editor {
         drafts: Arc<dyn FilesClientPersistence>,
         authority: Arc<AtomicU64>,
     ) -> Result<Self, String> {
-        let wake = Arc::new(tokio::sync::Notify::new());
+        let wake = Arc::new(Notify::new());
         let shared = Arc::new(Shared {
             workspace: scope.workspace.clone(),
             authority: authority.clone(),
@@ -240,9 +241,9 @@ impl Editor {
         let load_drafts = drafts.clone();
         let load_workspace = scope.workspace.clone();
         type DraftRestoreResult = Result<(Vec<FileDraft>, Vec<String>), String>;
-        let make_actor = move |weak: std::sync::Weak<Shared>,
-                               runtime: Option<tokio::runtime::Handle>,
-                               actor_wake: Option<Arc<tokio::sync::Notify>>,
+        let make_actor = move |weak: Weak<Shared>,
+                               runtime: Option<Handle>,
+                               actor_wake: Option<Arc<Notify>>,
                                restored: Option<DraftRestoreResult>| {
             let mut actor = Actor {
                 retained_scope: scope.clone(),
@@ -318,7 +319,7 @@ impl Editor {
             actor
         };
 
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if let Ok(handle) = Handle::try_current() {
             let task_handle = handle.clone();
             let starting = shared.clone();
             handle.spawn(async move {
@@ -718,9 +719,9 @@ struct Actor {
     activation_results: Vec<(ActivationState, Result<(), String>)>,
     preparation_results: Vec<(PreparedOpen, Result<OpenedFile, String>)>,
     closes: Vec<TrackedClose>,
-    weak: std::sync::Weak<Shared>,
-    runtime: Option<tokio::runtime::Handle>,
-    wake: Option<Arc<tokio::sync::Notify>>,
+    weak: Weak<Shared>,
+    runtime: Option<Handle>,
+    wake: Option<Arc<Notify>>,
 }
 
 impl Actor {
@@ -1228,14 +1229,14 @@ impl Drop for Editor {
         let _ = thread::Builder::new()
             .name("octarium-editor-finalize".into())
             .spawn(move || {
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     let saving = {
                         let slot = shared.actor.lock_or_recover();
                         slot.as_ref()
                             .is_some_and(|actor| actor.documents.iter().any(Document::saving))
                     };
-                    if !saving || std::time::Instant::now() >= deadline {
+                    if !saving || Instant::now() >= deadline {
                         break;
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -1265,7 +1266,7 @@ impl Drop for Editor {
 /// released to a caller.
 /// Deliver a completed draft operation to the document that staged it.
 fn apply_draft_receipt(
-    weak: &std::sync::Weak<Shared>,
+    weak: &Weak<Shared>,
     file: &WorkspaceFileId,
     incarnation: u64,
     receipt: document::DraftResult,
@@ -1286,7 +1287,7 @@ fn apply_draft_receipt(
 }
 
 fn draft_completion(
-    weak: &std::sync::Weak<Shared>,
+    weak: &Weak<Shared>,
     file: WorkspaceFileId,
     incarnation: u64,
 ) -> Arc<dyn Fn(document::DraftResult) + Send + Sync> {
@@ -1314,7 +1315,7 @@ fn install(shared: &Arc<Shared>, actor: Actor) {
 }
 
 /// Apply a completed source operation. Callers must not hold the actor lock.
-fn complete_outcome(weak: &std::sync::Weak<Shared>, outcome: Outcome) {
+fn complete_outcome(weak: &Weak<Shared>, outcome: Outcome) {
     let Some(shared) = weak.upgrade() else { return };
     let mut slot = shared.actor.lock_or_recover();
     if let Some(actor) = slot.as_mut() {

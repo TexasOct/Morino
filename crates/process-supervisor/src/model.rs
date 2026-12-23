@@ -1,11 +1,5 @@
 //! Generic lifecycle types and configuration for supervising a worker process.
-use std::{
-    collections::BTreeMap,
-    ffi::OsString,
-    fmt,
-    path::PathBuf,
-    time::Duration,
-};
+use std::{collections::BTreeMap, ffi::OsString, fmt, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -198,9 +192,12 @@ impl SupervisorConfig {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
 
-    fn collect_rs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
@@ -217,10 +214,7 @@ mod tests {
         let mut files = Vec::new();
         collect_rs(&src, &mut files);
         assert!(!files.is_empty());
-        let forbidden = [
-            concat!("octar", "ium"),
-            concat!("MOR", "INO_"),
-        ];
+        let forbidden = [concat!("octar", "ium"), concat!("MOR", "INO_")];
         for file in files {
             let text = fs::read_to_string(&file).unwrap();
             let haystack = text.split("#[cfg(test)]").next().unwrap_or(&text);

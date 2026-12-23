@@ -5,18 +5,20 @@
 //! RuntimeService's existing start/send paths are not yet wired to this module.
 
 use std::{
+    fmt::{Debug, Display, Formatter},
     fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, ErrorKind, Read},
     num::{NonZeroU64, NonZeroUsize},
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use octarium_agent_protocol::{AgentCatalog, AgentCatalogError};
 use octarium_api::{
     BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
 };
-
-use crate::domain::SessionId;
+use octarium_domain::SessionId;
 
 /// Captured service and workspace identity, validated before admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,12 +61,9 @@ impl ExecutionClaim {
 }
 
 #[derive(Clone)]
-pub struct ExecutionReservations(
-    Arc<Mutex<State>>,
-    Arc<dyn octarium_agent_protocol::AgentCatalog>,
-);
-impl std::fmt::Debug for ExecutionReservations {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+pub struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn AgentCatalog>);
+impl Debug for ExecutionReservations {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecutionReservations")
             .finish_non_exhaustive()
     }
@@ -114,10 +113,7 @@ impl Default for ExecutionReservations {
 }
 
 impl ExecutionReservations {
-    pub(crate) fn with_policy(
-        mut self,
-        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
-    ) -> Self {
+    pub(crate) fn with_policy(mut self, catalog: Arc<dyn AgentCatalog>) -> Self {
         self.1 = catalog;
         self
     }
@@ -126,16 +122,13 @@ impl ExecutionReservations {
     pub fn new(capacity: NonZeroUsize) -> Self {
         Self::new_with_catalog(
             capacity,
-            Arc::new(crate::pi::agent::catalog::PiCatalog::default()),
+            Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
         )
     }
-    pub fn with_catalog(catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>) -> Self {
+    pub fn with_catalog(catalog: Arc<dyn AgentCatalog>) -> Self {
         Self::new_with_catalog(NonZeroUsize::new(128).unwrap(), catalog)
     }
-    pub fn new_with_catalog(
-        capacity: NonZeroUsize,
-        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
-    ) -> Self {
+    pub fn new_with_catalog(capacity: NonZeroUsize, catalog: Arc<dyn AgentCatalog>) -> Self {
         Self(
             Arc::new(Mutex::new(State {
                 capacity: capacity.get(),
@@ -285,7 +278,7 @@ impl ExecutionReservations {
             state.claims[index].attempt = Some(attempt);
             (attempt, current)
         };
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
             effect(
                 &current.project,
                 &current.root,
@@ -363,7 +356,7 @@ impl ExecutionReservations {
                 let header = read_header(&input, owner.session(), self.1.as_ref())?;
                 validate_header(owner, &held.plan.project, &header)?;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(read_error(error)),
         }
         // Revalidation refuses changed symlink ancestry before publication.
@@ -384,7 +377,7 @@ impl Plan {
         project: &Path,
         root: &Path,
         file: Option<&Path>,
-        catalog: &dyn octarium_agent_protocol::AgentCatalog,
+        catalog: &dyn AgentCatalog,
     ) -> Result<Self, BackendError> {
         if !project.is_absolute() {
             return Err(error(
@@ -409,7 +402,7 @@ impl Plan {
                 ));
             }
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(read_error(error)),
         }
         let file_input = file.map(|file| absolute(&canonical_project, file));
@@ -423,11 +416,8 @@ impl Plan {
             .map_err(|cause| {
                 error(
                     match cause {
-                        octarium_agent_protocol::AgentCatalogError::Conflict { .. } => {
-                            ErrorCode::Conflict
-                        }
-                        octarium_agent_protocol::AgentCatalogError::Io { .. }
-                        | octarium_agent_protocol::AgentCatalogError::Corrupt { .. } => {
+                        AgentCatalogError::Conflict { .. } => ErrorCode::Conflict,
+                        AgentCatalogError::Io { .. } | AgentCatalogError::Corrupt { .. } => {
                             ErrorCode::ReadFailed
                         }
                         _ => ErrorCode::InvalidInput,
@@ -439,7 +429,7 @@ impl Plan {
             let path = canonical_future(&file)?;
             let header = match fs::symlink_metadata(&file) {
                 Ok(_) => Some(read_header(&file, owner.session(), catalog)?),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
                 Err(error) => return Err(read_error(error)),
             };
             if let Some(header) = &header {
@@ -472,7 +462,7 @@ impl Plan {
 fn read_header(
     path: &Path,
     expected: &SessionId,
-    catalog: &dyn octarium_agent_protocol::AgentCatalog,
+    catalog: &dyn AgentCatalog,
 ) -> Result<Header, BackendError> {
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(error(
@@ -550,7 +540,7 @@ fn canonical_future(path: &Path) -> Result<PathBuf, BackendError> {
                 }
                 return Ok(canonical);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
                 let leaf = cursor.file_name().ok_or_else(|| {
                     crate::execution_reservations::error(
                         ErrorCode::InvalidInput,
@@ -573,7 +563,7 @@ fn canonical_future(path: &Path) -> Result<PathBuf, BackendError> {
 fn error(code: ErrorCode, detail: impl Into<String>) -> BackendError {
     BackendError::new(code, detail)
 }
-fn read_error(error: impl std::fmt::Display) -> BackendError {
+fn read_error(error: impl Display) -> BackendError {
     BackendError::new(ErrorCode::ReadFailed, error.to_string())
 }
 fn busy(held: &Record) -> BackendError {
@@ -599,16 +589,20 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_agent_protocol::RecordedSelection;
+    use octarium_agent_protocol::{
+        AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply,
+        NativeSessionRef, Receipt, RecordedSelection, SessionIntent,
+    };
     use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_pi as pi;
+    use serde_json::Value;
 
     use super::*;
-    use crate::RuntimeDependencies;
-    use crate::domain::workspace::WorkspaceId;
-    use crate::runtime::RuntimeCommandError;
-    use crate::runtime::RuntimeStatus;
-    use crate::runtime::RuntimeStopOutcome;
-    use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+    use crate::{
+        RuntimeDependencies,
+        runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome},
+    };
 
     mod startup {
         use std::{
@@ -620,16 +614,20 @@ mod tests {
             time::Duration,
         };
 
-        use octarium_agent_protocol::RecordedSelection;
+        use octarium_agent_protocol::{
+            AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult,
+            ExtensionReply, NativeSessionRef, Receipt, RecordedSelection,
+        };
         use octarium_api::BackendId;
+        use octarium_domain::workspace::WorkspaceId;
+        use octarium_pi as pi;
+        use serde_json::Value;
 
         use super::super::*;
-        use crate::RuntimeDependencies;
-        use crate::domain::workspace::WorkspaceId;
-        use crate::runtime::RuntimeCommandError;
-        use crate::runtime::RuntimeStatus;
-        use crate::runtime::RuntimeStopOutcome;
-        use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+        use crate::{
+            RuntimeDependencies,
+            runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome},
+        };
 
         struct Fixture {
             _dir: tempfile::TempDir,
@@ -720,7 +718,7 @@ mod tests {
             joined: Arc<AtomicUsize>,
             drops: Arc<AtomicUsize>,
             calls: usize,
-            commands: Vec<serde_json::Value>,
+            commands: Vec<Value>,
             entered: Option<Sender<()>>,
             unblock: Option<Receiver<()>>,
             stopped: bool,
@@ -757,24 +755,21 @@ mod tests {
             }
         }
 
-        impl RuntimeAdapter for Adapter {
-            fn status(&self, _: &SessionId) -> RuntimeStatus {
+        impl AgentRuntimeHost for Adapter {
+            fn status(&self, _: &SessionId) -> AgentStatus {
                 if self.stopped {
-                    RuntimeStatus::Stopping { generation: 17 }
+                    AgentStatus::Stopping { generation: 17 }
                 } else if self.producer.is_some() {
-                    RuntimeStatus::Running { generation: 17 }
+                    AgentStatus::Running { generation: 17 }
                 } else {
-                    RuntimeStatus::NotRunning
+                    AgentStatus::NotRunning
                 }
             }
 
             fn start(
                 &mut self,
-                request: octarium_agent_protocol::AgentLaunchRequest,
-            ) -> Result<
-                octarium_agent_protocol::AgentStartResult,
-                octarium_agent_protocol::AgentStartError,
-            > {
+                request: AgentLaunchRequest,
+            ) -> Result<AgentStartResult, AgentStartError> {
                 let native = crate::test_support::native_identity(&request);
                 let id = request.session;
                 let project = request.workspace.as_path();
@@ -782,16 +777,12 @@ mod tests {
                     .storage_root
                     .as_deref()
                     .expect("fixture storage authority");
-                let file = request
-                    .resume
-                    .as_ref()
-                    .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+                let file = request.resume.as_ref().and_then(NativeSessionRef::as_file);
                 (|| -> anyhow::Result<u64> {
                     self.calls += 1;
                     assert!(root.is_dir());
                     if let Some(file) = file {
-                        let header: serde_json::Value =
-                            serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                        let header: Value = serde_json::from_str(fs::read_to_string(file)?.trim())?;
                         assert_eq!(header["id"], id.0);
                         assert_eq!(header["cwd"], project.to_str().unwrap());
                     }
@@ -826,15 +817,11 @@ mod tests {
                         }
                     }
                 })()
-                .map(|generation| {
-                    octarium_agent_protocol::AgentStartResult::new(generation, native)
-                })
-                .map_err(|error| {
-                    octarium_agent_protocol::AgentStartError::Transport {
-                        detail: error.to_string(),
-                        phase: "unknown",
-                        reason: "unknown",
-                    }
+                .map(|generation| AgentStartResult::new(generation, native))
+                .map_err(|error| AgentStartError::Transport {
+                    detail: error.to_string(),
+                    phase: "unknown",
+                    reason: "unknown",
                 })
             }
 
@@ -842,31 +829,29 @@ mod tests {
                 &mut self,
                 _: &SessionId,
                 command: octarium_agent_protocol::SessionIntent,
-            ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-                let command = crate::pi::agent::commands::encode_intent(command)?;
+            ) -> Result<Receipt, AgentCommandError> {
+                let command = pi::agent::commands::encode_intent(command)?;
 
                 self.commands.push(command);
-                Ok(octarium_agent_protocol::Receipt::new(
-                    "original-retained-owner-receipt",
-                ))
+                Ok(Receipt::new("original-retained-owner-receipt"))
             }
             fn extension_response_typed(
                 &mut self,
                 _: &SessionId,
-                _: octarium_agent_protocol::ExtensionReply,
-            ) -> Result<(), RuntimeCommandError> {
+                _: ExtensionReply,
+            ) -> Result<(), AgentCommandError> {
                 Ok(())
             }
-            fn stop(&mut self, id: &SessionId, _: Duration) -> RuntimeStopOutcome {
+            fn stop(&mut self, id: &SessionId, _: Duration) -> AgentStopOutcome {
                 self.stopped = true;
-                RuntimeStopOutcome::Stopped {
+                AgentStopOutcome::Stopped {
                     session_id: id.clone(),
                     generation: 17,
                     code: Some(0),
                 }
             }
-            fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-                let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
+            fn poll(&mut self) -> Vec<AgentEnvelope> {
+                let events: Vec<pi::process::RuntimeEvent> = Vec::new();
                 events.into_iter().map(Into::into).collect()
             }
         }
@@ -921,7 +906,7 @@ mod tests {
                 .expect("caught callback unwind must not poison caller owner");
             assert_eq!(
                 retained.status(owner.session()),
-                RuntimeStatus::Running { generation: 17 }
+                AgentStatus::Running { generation: 17 }
             );
             authority.verify(&claim, &owner, None).unwrap();
             assert_eq!(
@@ -953,7 +938,7 @@ mod tests {
             assert_eq!(retained.commands, [serde_json::json!({"type":"get_state"})]);
             assert!(matches!(
                 retained.stop(owner.session(), Duration::from_millis(1)),
-                RuntimeStopOutcome::Stopped { generation: 17, .. }
+                AgentStopOutcome::Stopped { generation: 17, .. }
             ));
             assert!(live.load(Ordering::SeqCst));
             assert_eq!(
@@ -1068,7 +1053,7 @@ mod tests {
                 holder_runtime
                     .send(
                         holder.session(),
-                        crate::pi::agent::commands::intent_from_command(
+                        pi::agent::commands::intent_from_command(
                             serde_json::json!({"type":"set_session_name","name":"continuing"})
                         )
                         .unwrap()
@@ -1278,7 +1263,7 @@ mod tests {
     #[derive(Default)]
     struct Trace {
         starts: Vec<(SessionId, PathBuf, PathBuf, Option<PathBuf>)>,
-        commands: Vec<serde_json::Value>,
+        commands: Vec<Value>,
     }
 
     struct Adapter {
@@ -1286,17 +1271,14 @@ mod tests {
         marker: PathBuf,
     }
 
-    impl RuntimeAdapter for Adapter {
-        fn status(&self, _: &SessionId) -> RuntimeStatus {
-            RuntimeStatus::Running { generation: 73 }
+    impl AgentRuntimeHost for Adapter {
+        fn status(&self, _: &SessionId) -> AgentStatus {
+            AgentStatus::Running { generation: 73 }
         }
         fn start(
             &mut self,
-            request: octarium_agent_protocol::AgentLaunchRequest,
-        ) -> Result<
-            octarium_agent_protocol::AgentStartResult,
-            octarium_agent_protocol::AgentStartError,
-        > {
+            request: AgentLaunchRequest,
+        ) -> Result<AgentStartResult, AgentStartError> {
             let native = crate::test_support::native_identity(&request);
             let id = request.session;
             let project = request.workspace.as_path();
@@ -1304,14 +1286,10 @@ mod tests {
                 .storage_root
                 .as_deref()
                 .expect("fixture storage authority");
-            let file = request
-                .resume
-                .as_ref()
-                .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+            let file = request.resume.as_ref().and_then(NativeSessionRef::as_file);
             (|| -> anyhow::Result<u64> {
                 if let Some(file) = file {
-                    let raw: serde_json::Value =
-                        serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                    let raw: Value = serde_json::from_str(fs::read_to_string(file)?.trim())?;
                     anyhow::ensure!(
                         raw["id"].as_str() == Some(&id.0),
                         "captured header identity changed"
@@ -1326,43 +1304,39 @@ mod tests {
                 ));
                 Ok(73)
             })()
-            .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-            .map_err(
-                |error| octarium_agent_protocol::AgentStartError::Transport {
-                    detail: error.to_string(),
-                    phase: "unknown",
-                    reason: "unknown",
-                },
-            )
+            .map(|generation| AgentStartResult::new(generation, native))
+            .map_err(|error| AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            })
         }
         fn send(
             &mut self,
             _: &SessionId,
-            command: octarium_agent_protocol::SessionIntent,
-        ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-            let command = crate::pi::agent::commands::encode_intent(command)?;
+            command: SessionIntent,
+        ) -> Result<Receipt, AgentCommandError> {
+            let command = pi::agent::commands::encode_intent(command)?;
 
             self.trace.lock().unwrap().commands.push(command);
-            Ok(octarium_agent_protocol::Receipt::new(
-                "actual-owned-receipt",
-            ))
+            Ok(Receipt::new("actual-owned-receipt"))
         }
         fn extension_response_typed(
             &mut self,
             _: &SessionId,
-            _: octarium_agent_protocol::ExtensionReply,
-        ) -> Result<(), RuntimeCommandError> {
+            _: ExtensionReply,
+        ) -> Result<(), AgentCommandError> {
             Ok(())
         }
-        fn stop(&mut self, id: &SessionId, _: Duration) -> RuntimeStopOutcome {
-            RuntimeStopOutcome::Stopped {
+        fn stop(&mut self, id: &SessionId, _: Duration) -> AgentStopOutcome {
+            AgentStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation: 73,
                 code: Some(0),
             }
         }
-        fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-            let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
+        fn poll(&mut self) -> Vec<AgentEnvelope> {
+            let events: Vec<pi::process::RuntimeEvent> = Vec::new();
             events.into_iter().map(Into::into).collect()
         }
     }
@@ -1430,7 +1404,7 @@ mod tests {
             runtime
                 .send(
                     &SessionId::new("s"),
-                    crate::pi::agent::commands::intent_from_command(
+                    pi::agent::commands::intent_from_command(
                         serde_json::json!({"type":"prompt","message":"original"})
                     )
                     .unwrap()
@@ -1726,7 +1700,7 @@ mod tests {
             runtime
                 .send(
                     &SessionId::new("live"),
-                    crate::pi::agent::commands::intent_from_command(
+                    pi::agent::commands::intent_from_command(
                         serde_json::json!({"type":"set_session_name","name":"kept"})
                     )
                     .unwrap()

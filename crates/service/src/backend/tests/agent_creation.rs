@@ -1,8 +1,20 @@
 //! Project preference and fresh-session ownership share the registry commit.
-use octarium_agent_protocol::AgentKey;
+use std::{num::NonZeroUsize, path::PathBuf};
+
+use octarium_agent_protocol::{
+    AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, SettingsDiscovery,
+};
 use octarium_agents::{
     AgentDirectory,
     test_support::{Fixture, Trace, fixture, registry},
+};
+use octarium_api::{
+    Capabilities, CommandResult, LocalLifetimePolicy,
+    commands::{
+        PromptMode, SessionInitialState, SessionOpenSource, SettingsIntent, ThinkingChoice,
+    },
+    identity::ResourceKey,
+    snapshots::{BackendSnapshot, SessionSnapshot, SettingAction},
 };
 use octarium_store::persistence::BackendState;
 
@@ -60,16 +72,16 @@ fn harness_with_fixture(fixture: Fixture) -> AgentCreationHarness {
                 .model_catalog(workspace)
                 .map_err(|error| error.to_string())
         }),
-        capabilities: octarium_api::Capabilities {
+        capabilities: Capabilities {
             sessions: true,
             settings: true,
             extensions: true,
             files: true,
             file_save: true,
             workspace_registry: true,
-            request_capacity: std::num::NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
-            subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
-            lifetime: octarium_api::LocalLifetimePolicy::desktop(),
+            request_capacity: NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+            subscription_capacity: NonZeroUsize::new(256).unwrap(),
+            lifetime: LocalLifetimePolicy::desktop(),
         },
     };
     let (backend, inner) = LocalBackend::new(config, runtime, files, fixture.registry.clone());
@@ -84,7 +96,7 @@ fn harness_with_fixture(fixture: Fixture) -> AgentCreationHarness {
 }
 
 impl AgentCreationHarness {
-    fn registry_path(&self) -> std::path::PathBuf {
+    fn registry_path(&self) -> PathBuf {
         self.fixture
             .paths
             .backend_registry_path(&self.fixture.registry.key().generation)
@@ -99,12 +111,10 @@ impl AgentCreationHarness {
         .unwrap()
     }
 
-    fn snapshot(&self) -> octarium_api::snapshots::BackendSnapshot {
+    fn snapshot(&self) -> BackendSnapshot {
         self.backend
             .snapshot_subscribe(
-                vec![octarium_api::identity::ResourceKey::Workspace(
-                    self.fixture.workspace.clone(),
-                )],
+                vec![ResourceKey::Workspace(self.fixture.workspace.clone())],
                 None,
             )
             .unwrap()
@@ -122,9 +132,6 @@ impl AgentCreationHarness {
 
 #[test]
 fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() {
-    use octarium_api::commands::{
-        SessionInitialState, SessionOpenSource, SettingsIntent, ThinkingChoice,
-    };
     use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
 
     let mut h = agent_creation_harness();
@@ -132,7 +139,7 @@ fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() 
         options: vec![SessionOptionChange::new("mode", "plan")],
         ..Default::default()
     };
-    let octarium_api::CommandResult::SessionCreated(key) = h
+    let CommandResult::SessionCreated(key) = h
         .worker
         .create_session_initialized(h.fixture.workspace.clone(), initial)
         .unwrap()
@@ -215,7 +222,7 @@ fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() 
         Some(octarium_agent_protocol::ThinkingLevel::Off)
     );
     assert_eq!(selection.options, saved.options);
-    let octarium_api::CommandResult::SessionCreated(other) = h
+    let CommandResult::SessionCreated(other) = h
         .worker
         .create_session_initialized(h.fixture.workspace.clone(), Default::default())
         .unwrap()
@@ -235,11 +242,6 @@ fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() 
 
 #[test]
 fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() {
-    use octarium_api::{
-        commands::{PromptMode, SettingsIntent},
-        snapshots::SettingAction,
-    };
-
     let mut h = agent_creation_harness();
     let handle = h
         .backend
@@ -248,8 +250,7 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(key))) =
-        handle.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle.try_poll().unwrap()
     else {
         panic!("expected fresh session")
     };
@@ -258,7 +259,7 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
     let original = &observed.sessions[0];
     assert_eq!(original.settings.agent.as_deref(), Some("first"));
     assert_eq!(original.settings.models[0].identity.provider, "first");
-    let assert_thinking = |snapshot: &octarium_api::snapshots::SessionSnapshot, chosen: &str| {
+    let assert_thinking = |snapshot: &SessionSnapshot, chosen: &str| {
         let control = snapshot.settings.controls.thinking.as_ref().unwrap();
         let levels: Vec<_> = control
             .choices
@@ -274,7 +275,7 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
         assert_eq!(levels, [("off", false), (chosen, true)]);
     };
     assert_thinking(original, "low");
-    let advertised = |snapshot: &octarium_api::snapshots::SessionSnapshot| -> SettingsIntent {
+    let advertised = |snapshot: &SessionSnapshot| -> SettingsIntent {
         let option = snapshot
             .settings
             .controls
@@ -293,7 +294,7 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
     h.worker
         .settings(
             key.clone(),
-            SettingsIntent::Thinking(octarium_api::commands::ThinkingChoice("off".into())),
+            SettingsIntent::Thinking(ThinkingChoice("off".into())),
         )
         .unwrap();
     let previous = h.document().session_composer[&key.session].clone();
@@ -308,7 +309,7 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
     h.worker.run_once();
     assert!(matches!(
         handle.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     ));
     let committed = h.document();
     assert!(!committed.session_composer.contains_key(&key.session));
@@ -379,8 +380,7 @@ fn atomic_agent_creation_commits_default_owner_and_membership_once_without_start
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(key))) =
-        handle.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle.try_poll().unwrap()
     else {
         panic!(
             "expected the original atomic creation receipt: {:?}",
@@ -421,9 +421,7 @@ fn atomic_agent_creation_commits_default_owner_and_membership_once_without_start
     let snapshot = h
         .backend
         .snapshot_subscribe(
-            vec![octarium_api::identity::ResourceKey::Workspace(
-                h.fixture.workspace.clone(),
-            )],
+            vec![ResourceKey::Workspace(h.fixture.workspace.clone())],
             None,
         )
         .unwrap()
@@ -446,14 +444,14 @@ fn atomic_agent_creation_commits_default_owner_and_membership_once_without_start
         .backend
         .command(Command::CreateSessionInitialized {
             workspace: h.fixture.workspace.clone(),
-            initial: octarium_api::commands::SessionInitialState {
+            initial: SessionInitialState {
                 agent: Some("first".into()),
                 ..Default::default()
             },
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(ordinary))) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(ordinary))) =
         ordinary.try_poll().unwrap()
     else {
         panic!("ordinary creation");
@@ -505,9 +503,7 @@ fn atomic_agent_creation_refuses_before_any_partial_default_or_session_publicati
         assert!(
             h.backend
                 .snapshot_subscribe(
-                    vec![octarium_api::identity::ResourceKey::Workspace(
-                        h.fixture.workspace.clone()
-                    )],
+                    vec![ResourceKey::Workspace(h.fixture.workspace.clone())],
                     None
                 )
                 .unwrap()
@@ -521,19 +517,19 @@ fn atomic_agent_creation_refuses_before_any_partial_default_or_session_publicati
 }
 
 struct SessionDiscoveredProfile;
-impl octarium_agent_protocol::AgentProfile for SessionDiscoveredProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-        octarium_agent_protocol::AgentIdentity {
+impl AgentProfile for SessionDiscoveredProfile {
+    fn identity(&self) -> AgentIdentity {
+        AgentIdentity {
             key: AgentKey::new("pi"),
             display_name: "Session discovered".into(),
             version: Default::default(),
         }
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_agent_protocol::AgentCapabilities::none()
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities::none()
     }
-    fn settings_discovery(&self) -> octarium_agent_protocol::SettingsDiscovery {
-        octarium_agent_protocol::SettingsDiscovery::Session
+    fn settings_discovery(&self) -> SettingsDiscovery {
+        SettingsDiscovery::Session
     }
 }
 
@@ -548,8 +544,7 @@ fn creating_a_session_for_a_session_discovered_agent_attaches_without_a_connect_
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(_))) =
-        create.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(_))) = create.try_poll().unwrap()
     else {
         panic!("expected the creation receipt");
     };

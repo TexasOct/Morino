@@ -1,9 +1,11 @@
 //! Unified switch, slider, and segmented control track primitives.
 
-use crate::style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, state};
-use nsh_base::{SliderElement, SwitchElement, slider as raw_slider, switch as raw_switch};
-use nsh_core::{LayoutCurve, LayoutTransition, prelude::*};
 use std::rc::Rc;
+
+use nsh_base::{SliderElement, SwitchElement};
+use nsh_core::{LayoutCurve, LayoutTransition, prelude::*};
+
+use crate::style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, state};
 
 /// Styled switch with reverse label-first row layout, pill track, and thumb.
 pub fn switch(
@@ -12,7 +14,7 @@ pub fn switch(
     label: impl Fn() -> String + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> SwitchElement {
-    raw_switch()
+    nsh_base::switch()
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(move || Some(label().into()))
@@ -66,7 +68,7 @@ pub fn switch(
 
 /// Styled horizontal slider track, active range, and circular thumb.
 pub fn slider_bar() -> SliderElement {
-    raw_slider()
+    nsh_base::slider()
         .flex_1()
         .min_w(px(0.0))
         .disabled_style(|s| s.opacity(1.0_f32))

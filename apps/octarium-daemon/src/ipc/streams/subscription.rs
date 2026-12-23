@@ -12,7 +12,9 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{ErrorCode, SnapshotSubscription, SubscriptionPoll, events::BackendEvent};
+use octarium_api::{
+    ErrorCode, SnapshotSubscription, Subscription, SubscriptionPoll, events::BackendEvent,
+};
 use octarium_protocol::{FrameKind, Limits, OperationRequest, OperationResult, RequestId};
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
@@ -228,7 +230,7 @@ pub(super) fn unsubscribe(request: OperationRequest, writer: &Writer, streams: &
 /// tests that need those pass their own wake to [`run_poller_for_test`].
 #[cfg(test)]
 pub(crate) fn poll_subscription(
-    subscription: octarium_api::Subscription<BackendEvent>,
+    subscription: Subscription<BackendEvent>,
     id: u64,
     _workspace: octarium_wire::ids::WireWorkspaceKey,
     stop: Arc<AtomicBool>,
@@ -256,7 +258,7 @@ pub(crate) fn poll_subscription(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn run_poller_for_test(
-    subscription: octarium_api::Subscription<BackendEvent>,
+    subscription: Subscription<BackendEvent>,
     id: u64,
     observer: SubscriptionLog,
     stop: Arc<AtomicBool>,
@@ -298,7 +300,7 @@ enum Delivery {
 
 #[allow(clippy::too_many_arguments)]
 async fn poll_subscription_updates(
-    subscription: octarium_api::Subscription<BackendEvent>,
+    subscription: Subscription<BackendEvent>,
     id: u64,
     mut observer: SubscriptionLog,
     stop: Arc<AtomicBool>,

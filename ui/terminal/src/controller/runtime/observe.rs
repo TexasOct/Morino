@@ -13,22 +13,26 @@ use std::{
 };
 
 use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
+use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_sync::PoisonExt;
-use tokio::sync::mpsc::{self, Sender, error::TrySendError};
+use tokio::sync::mpsc::{
+    self, Sender,
+    error::{TryRecvError, TrySendError},
+};
 
 use super::{
     EXITED_TURN, INPUT_QUEUE, READ_LIMIT, ReplySink, State, TURN, TerminalEvents, WRITE_LIMIT,
     bounded, control::Input,
 };
 use crate::{
-    controller::operation::Completion,
-    controller::wait::Wait,
+    capture::Capture,
+    controller::{operation::Completion, wait::Wait},
     pty::{Pty, PtyStatus},
 };
 
 pub(super) struct Parts<'a> {
     pub(super) state: &'a Arc<State>,
-    pub(super) terminal: &'a octarium_domain::workspace::WorkspaceTerminalId,
+    pub(super) terminal: &'a WorkspaceTerminalId,
     pub(super) term: &'a Arc<Mutex<Term<TerminalEvents>>>,
     pub(super) replies: &'a Arc<Mutex<Vec<u8>>>,
     pub(super) detached: &'a Arc<AtomicBool>,
@@ -54,7 +58,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut parser: Processor = Processor::new();
     // Image protocols are consumed before the parser: sixel, kitty and iTerm2
     // payloads are not text and must never reach the grid.
-    let mut capture = crate::capture::Capture::new();
+    let mut capture = Capture::new();
     // Only live parser reservations belong in the version-specific estimate.
     struct ParserPresence<'a>(&'a State);
     impl Drop for ParserPresence<'_> {
@@ -137,8 +141,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     result?;
                 }
                 Ok(Input::Replies(_)) | Ok(Input::Barrier) => unreachable!("legacy input only"),
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Ok(()),
             }
         }
         // A full control FIFO must not suppress synchronized-update
@@ -298,7 +302,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 },
             );
             parser = Processor::new();
-            capture = crate::capture::Capture::new();
+            capture = Capture::new();
             fresh_parser = true;
             state.dirty.store(true, Ordering::Release);
         }

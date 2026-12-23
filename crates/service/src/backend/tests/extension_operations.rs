@@ -1,11 +1,24 @@
+use std::{num::NonZeroU64, time::Instant};
+
+use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use octarium_api::{
+    self as api,
+    commands::ExtensionAnswer,
+    events::{BackendEvent, SubscriptionPoll},
+    identity::RuntimeLease,
+};
+use octarium_domain::{ConversationPhase, RuntimeState, TimelineItem};
+use octarium_pi::process::RuntimeEventKind;
+
 use super::*;
+use crate::SUBSCRIPTION_CAPACITY;
 
 #[test]
 fn respond_to_extension_requires_a_current_lease() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "ext-1");
     let generation = h.worker.attached_generation(&key).unwrap();
-    let lease = octarium_api::identity::RuntimeLease {
+    let lease = RuntimeLease {
         service: h.backend.identity(),
         session: key.clone(),
         generation,
@@ -18,12 +31,11 @@ fn respond_to_extension_requires_a_current_lease() {
             lease: lease.clone(),
             request: "ext-req-1".into(),
             version,
-            answer: octarium_api::commands::ExtensionAnswer::Confirm(true),
+            answer: ExtensionAnswer::Confirm(true),
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
-        respond.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(api::CommandResult::Applied { .. })) = respond.try_poll().unwrap()
     else {
         panic!("expected an extension acknowledgement");
     };
@@ -37,7 +49,7 @@ fn respond_to_extension_requires_a_current_lease() {
             lease: wrong,
             request: "ext-req-1".into(),
             version,
-            answer: octarium_api::commands::ExtensionAnswer::Cancel,
+            answer: ExtensionAnswer::Cancel,
         })
         .unwrap();
     h.worker.run_once();
@@ -49,10 +61,6 @@ fn respond_to_extension_requires_a_current_lease() {
 
 #[test]
 fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() {
-    use octarium_api::{
-        commands::ExtensionAnswer,
-        events::{BackendEvent, SubscriptionPoll},
-    };
     for (method, answer, payload) in [
         (
             "select",
@@ -115,7 +123,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
         h.worker.inner.run_once();
         assert!(matches!(
             respond.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+            RequestPoll::Ready(Ok(api::CommandResult::Applied { .. }))
         ));
         let mut expected = payload;
         expected["type"] = "extension_ui_response".into();
@@ -136,16 +144,13 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
         assert!(after.extension_request_version.is_none());
         assert!(after.conversation.pending_extension_request.is_none());
         assert!(after.conversation.pending_extension_deadline.is_none());
-        assert_eq!(after.runtime, crate::domain::RuntimeState::Running);
-        assert_eq!(
-            after.conversation.phase,
-            crate::domain::ConversationPhase::Streaming
-        );
+        assert_eq!(after.runtime, RuntimeState::Running);
+        assert_eq!(after.conversation.phase, ConversationPhase::Streaming);
         assert!(
             after.revision > before.revision,
             "the resource invalidates mutable source access"
         );
-        let SubscriptionPoll::Event(octarium_api::events::Event {
+        let SubscriptionPoll::Event(api::events::Event {
             value: BackendEvent::SessionChanged(event),
             ..
         }) = bootstrap.subscription.try_poll().unwrap()
@@ -173,7 +178,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
         assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
         assert!(matches!(
             prompt_outcome(&mut h, respond.id()),
-            octarium_api::requests::RetainedOutcome::Command(Ok(_))
+            api::requests::RetainedOutcome::Command(Ok(_))
         ));
         assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
     }
@@ -181,7 +186,6 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
 
 #[test]
 fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_deadline() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-replacement");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -209,9 +213,7 @@ fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_dea
         ),
         (
             "same-id",
-            octarium_api::identity::ExtensionRequestVersion::new(
-                std::num::NonZeroU64::new(u64::MAX).unwrap(),
-            ),
+            api::identity::ExtensionRequestVersion::new(NonZeroU64::new(u64::MAX).unwrap()),
             ExtensionAnswer::Cancel,
             ErrorCode::StaleRevision,
         ),
@@ -248,7 +250,6 @@ fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_dea
 
 #[test]
 fn extension_matched_expiry_publishes_running_diagnostic_without_send() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-expiry");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -273,24 +274,20 @@ fn extension_matched_expiry_publishes_running_diagnostic_without_send() {
     h.worker.inner.run_once();
     assert_eq!(extension_error(&reply), ErrorCode::DeadlineExceeded);
     let snapshot = public_snapshot(&mut h, &key);
-    assert_eq!(snapshot.runtime, crate::domain::RuntimeState::Running);
-    assert_eq!(
-        snapshot.conversation.phase,
-        crate::domain::ConversationPhase::Streaming
-    );
+    assert_eq!(snapshot.runtime, RuntimeState::Running);
+    assert_eq!(snapshot.conversation.phase, ConversationPhase::Streaming);
     assert!(snapshot.extension_request_version.is_none());
     assert!(snapshot.conversation.pending_extension_request.is_none());
-    assert!(snapshot.conversation.timeline.iter().any(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message.contains("expires expired"))));
+    assert!(snapshot.conversation.timeline.iter().any(|item| matches!(item, TimelineItem::Diagnostic { message, .. } if message.contains("expires expired"))));
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        octarium_api::events::SubscriptionPoll::Event(_)
+        SubscriptionPoll::Event(_)
     ));
     assert!(h.trace.lock().unwrap().extension_responses.is_empty());
 }
 
 #[test]
 fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-refusal");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -298,15 +295,15 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     let initial = public_snapshot(&mut h, &key);
     let runtime = h.worker.state.services.runtime.test_runtime();
     for error in [
-        RuntimeCommandError::Backpressure {
+        AgentCommandError::Backpressure {
             session_id: key.session.clone(),
             capacity: 1,
         },
-        RuntimeCommandError::Disconnected {
+        AgentCommandError::Disconnected {
             session_id: key.session.clone(),
         },
     ] {
-        let expected = if matches!(error, RuntimeCommandError::Backpressure { .. }) {
+        let expected = if matches!(error, AgentCommandError::Backpressure { .. }) {
             ErrorCode::Backpressure
         } else {
             ErrorCode::NotRunning
@@ -341,12 +338,12 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     h.worker.inner.run_once();
     assert_eq!(extension_error(&cancelled), ErrorCode::Cancelled);
     let slow = h.backend.snapshot_subscribe(Vec::new(), None).unwrap();
-    for _ in 0..=crate::SUBSCRIPTION_CAPACITY {
+    for _ in 0..=SUBSCRIPTION_CAPACITY {
         h.worker.publish_session(&key.session).unwrap();
     }
     assert!(matches!(
         slow.subscription.try_poll().unwrap(),
-        octarium_api::events::SubscriptionPoll::ResyncRequired { .. }
+        SubscriptionPoll::ResyncRequired { .. }
     ));
     let fresh = h.backend.snapshot_subscribe(Vec::new(), None).unwrap();
     assert_eq!(
@@ -373,7 +370,7 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     for _ in 0..3 {
         assert!(matches!(
             prompt_outcome(&mut h, &request),
-            octarium_api::requests::RetainedOutcome::Command(Ok(_))
+            api::requests::RetainedOutcome::Command(Ok(_))
         ));
     }
     assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
@@ -386,7 +383,6 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
 
 #[test]
 fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_or_send() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-exhaustion");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -398,22 +394,20 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
         serde_json::json!(u64::MAX)
     );
     assert_eq!(
-        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(
-            serde_json::json!(u64::MAX)
-        )
+        serde_json::from_value::<api::identity::ExtensionRequestVersion>(serde_json::json!(
+            u64::MAX
+        ))
         .unwrap(),
         last
     );
     assert!(
-        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(
-            serde_json::json!(0)
-        )
-        .is_err()
+        serde_json::from_value::<api::identity::ExtensionRequestVersion>(serde_json::json!(0))
+            .is_err()
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
     });
     h.drain_runtime();
     let current = public_snapshot(&mut h, &key);
@@ -428,7 +422,6 @@ session_id: key.session.clone(), generation: lease.generation,
 
 #[test]
 fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truthful() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-lock");
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -443,7 +436,7 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
     drop(guard);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        api::SubscriptionPoll::Empty
     ));
     assert_eq!(public_snapshot(&mut h, &key).revision, original.revision);
     runtime.lock().unwrap().extension_status_delay = Duration::from_millis(10);
@@ -454,17 +447,17 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .pending_extension_deadline = Some(std::time::Instant::now() + Duration::from_millis(2));
+        .pending_extension_deadline = Some(Instant::now() + Duration::from_millis(2));
     let expired = extension_submit(&h, &lease, version, "lock", ExtensionAnswer::Confirm(true));
     h.worker.inner.run_once();
     assert_eq!(extension_error(&expired), ErrorCode::DeadlineExceeded);
     runtime.lock().unwrap().extension_status_delay = Duration::ZERO;
     let after = public_snapshot(&mut h, &key);
     assert!(after.conversation.pending_extension_request.is_none());
-    assert_eq!(after.runtime, crate::domain::RuntimeState::Running);
+    assert_eq!(after.runtime, RuntimeState::Running);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Event(_)
+        api::SubscriptionPoll::Event(_)
     ));
     assert!(h.trace.lock().unwrap().extension_responses.is_empty());
     let version = routed_extension(&mut h, &key, "poison", "confirm", None);
@@ -493,7 +486,6 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
 
 #[test]
 fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_owner() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-guards");
     let other = open_and_attach(&mut h, "extension-other");
@@ -522,10 +514,10 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
         assert_eq!(extension_error(&refused), expected);
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation + 500,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":"guarded","method":"confirm"}),
         )),
     });
@@ -552,8 +544,8 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
             panic!("actual preparation");
         };
         let token = match result {
-            octarium_api::CommandResult::SessionClosePrepared { token, .. } => token,
-            octarium_api::CommandResult::Prepared(p) => p.token,
+            api::CommandResult::SessionClosePrepared { token, .. } => token,
+            api::CommandResult::Prepared(p) => p.token,
             _ => panic!("preparation token"),
         };
         let refused = extension_submit(
@@ -613,7 +605,6 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
 
 #[test]
 fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
-    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-reopen");
     let old_lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
@@ -625,7 +616,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -671,7 +662,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
     runtime
         .lock()
         .unwrap()
-        .start(octarium_agent_protocol::AgentLaunchRequest {
+        .start(AgentLaunchRequest {
             fresh_membership_epoch: None,
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),

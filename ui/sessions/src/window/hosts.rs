@@ -3,14 +3,19 @@ use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{element::reactive::create_root, prelude::*};
 use octarium_api::SessionKey;
+use octarium_i18n::message::UiText;
 use octarium_ui_surface::frame::LeafId;
 
-use crate::{composer::state::Composer, controller::mailbox::Watermarks};
+use super::{HOST_SOFT_LIMIT, HostId, HostModel, SessionComposerHost, SessionsWindowState};
+use crate::{
+    composer::{
+        edits::EditAck,
+        state::{Composer, ComposerModel},
+    },
+    controller::mailbox::Watermarks,
+};
 
-use super::{HostId, HostModel, SessionComposerHost, SessionsWindowState};
-use crate::composer::state::ComposerModel;
-
-type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
+type ReadingRenderer = Rc<dyn Fn(&UiText) -> String>;
 type HostProjection = Rc<dyn Fn(&ComposerModel, &HostId, bool) -> HostModel>;
 
 pub struct ComposerHostContext {
@@ -71,7 +76,7 @@ impl SessionsWindowState {
         }
         collect();
         // Leave a slot for this composer when there is a reclaimable candidate.
-        self.reclaim_composers(super::HOST_SOFT_LIMIT.saturating_sub(1), required);
+        self.reclaim_composers(HOST_SOFT_LIMIT.saturating_sub(1), required);
         self.mount_composer(id, context());
         true
     }
@@ -185,7 +190,7 @@ impl SessionsWindowState {
         }
     }
 
-    pub fn acknowledge_composers(&self, acks: Vec<crate::composer::edits::EditAck>) {
+    pub fn acknowledge_composers(&self, acks: Vec<EditAck>) {
         for host in self
             .hosts
             .get_untracked()

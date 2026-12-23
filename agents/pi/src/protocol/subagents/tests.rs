@@ -1,5 +1,9 @@
-use octarium_domain::session::projection::{ConversationSnapshot, ConversationState};
-use octarium_domain::session::subagents::HostMonitorVerdict;
+use std::collections::HashSet;
+
+use octarium_domain::session::{
+    projection::{ConversationSnapshot, ConversationState},
+    subagents::HostMonitorVerdict,
+};
 use serde_json::json;
 
 use super::*;
@@ -24,7 +28,7 @@ fn inventory_requires_extension_source_and_request_ids_survive_recreation() {
             .is_err()
     );
     assert!(observation::has_inspection_command(&json!({"commands":null})).is_err());
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = HashSet::new();
     for _ in 0..512 {
         assert!(ids.insert(new_request_id().unwrap()));
     }

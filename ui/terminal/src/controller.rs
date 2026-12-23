@@ -14,14 +14,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
+use octarium_api::{BackendError, WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use crate::{
     frame::TerminalFrame,
-    pty::PtyOpener,
+    images::Store,
+    memory::{ControllerMemory, GridMemory},
+    pty::{ProgramStatus, PtyOpener},
     runtime::{TerminalRuntime, TerminalSize},
     settlement::StartSettlement,
+    termini::Stream,
 };
 
 mod control;
@@ -129,7 +132,7 @@ pub struct TerminalView {
     pub no_process: bool,
     pub title: String,
     pub agent: Option<Arc<TerminalAgentSnapshot>>,
-    pub program_status: Option<crate::pty::ProgramStatus>,
+    pub program_status: Option<ProgramStatus>,
     /// Last observed native selection, independent of live agent metadata.
     /// `None` is unobserved; `Some(None)` is an explicit clear.
     pub resume_selection: Option<Option<String>>,
@@ -209,9 +212,9 @@ struct Admission {
 }
 
 struct Inner {
-    images: Arc<crate::images::Store>,
+    images: Arc<Store>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    termini: Option<Arc<crate::termini::Stream>>,
+    termini: Option<Arc<Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Sender<Command>,
     view: Arc<Mutex<Option<Arc<TerminalView>>>>,
@@ -270,11 +273,11 @@ impl TerminalController {
         let worker_colors = colors.clone();
         let pointer = Arc::new(Mutex::new(pointer::Custody::default()));
         let worker_pointer = pointer.clone();
-        let images = Arc::new(crate::images::Store::default());
+        let images = Arc::new(Store::default());
         let worker_images = images.clone();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         // The view's byte feed, independent of the Termini projection.
-        let termini = Some(Arc::new(crate::termini::Stream::default()));
+        let termini = Some(Arc::new(Stream::default()));
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let worker_termini = termini.clone();
         let memory = crate::memory::register();
@@ -403,8 +406,7 @@ impl TerminalController {
         &self,
         mime_type: String,
         bytes: Vec<u8>,
-    ) -> Result<tokio::sync::oneshot::Receiver<Result<String, octarium_api::BackendError>>, String>
-    {
+    ) -> Result<tokio::sync::oneshot::Receiver<Result<String, BackendError>>, String> {
         let opener = self
             .inner
             .latest_opener
@@ -442,12 +444,12 @@ impl TerminalController {
 
     /// Current observation generation; input fenced by another one is refused.
     /// Decoded images shared by the parser and every retained frame.
-    pub(crate) fn images(&self) -> Arc<crate::images::Store> {
+    pub(crate) fn images(&self) -> Arc<Store> {
         self.inner.images.clone()
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(crate) fn termini(&self) -> Option<Arc<crate::termini::Stream>> {
+    pub(crate) fn termini(&self) -> Option<Arc<Stream>> {
         self.inner.termini.clone()
     }
 
@@ -660,9 +662,9 @@ impl TerminalController {
 
 /// An explicit close whose real settlement may outlive the 5 second deadline.
 struct Worker {
-    images: Arc<crate::images::Store>,
+    images: Arc<Store>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    termini: Option<Arc<crate::termini::Stream>>,
+    termini: Option<Arc<Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Receiver<Command>,
     view: Arc<Mutex<Option<Arc<TerminalView>>>>,
@@ -672,7 +674,7 @@ struct Worker {
     closed: Arc<AtomicBool>,
     display_active: Arc<AtomicBool>,
     recapture: Arc<AtomicBool>,
-    memory: Option<Arc<Mutex<crate::memory::ControllerMemory>>>,
+    memory: Option<Arc<Mutex<ControllerMemory>>>,
     capture_pending: bool,
     requested_colors: Arc<Mutex<Option<[[u8; 3]; 2]>>>,
     state: TerminalState,
@@ -681,7 +683,7 @@ struct Worker {
     title: String,
     clipboard: Option<(u64, String)>,
     agent: Option<Arc<TerminalAgentSnapshot>>,
-    program_status: Option<crate::pty::ProgramStatus>,
+    program_status: Option<ProgramStatus>,
     resume_selection: Option<Option<String>>,
     size: TerminalSize,
     exit: Option<u32>,
@@ -735,11 +737,11 @@ impl Worker {
                         .as_ref()
                         .map_or(0, |frame| frame.capacity_bytes());
                     if let Some(runtime) = &self.runtime {
-                        stats.grid = runtime.with_term(|term| crate::memory::GridMemory::of(term));
+                        stats.grid = runtime.with_term(|term| GridMemory::of(term));
                         stats.parser_sync_pending_bytes = runtime.sync_pending_bytes();
                         stats.parser_present = runtime.parser_present();
                     } else {
-                        stats.grid = crate::memory::GridMemory::default();
+                        stats.grid = GridMemory::default();
                         stats.parser_sync_pending_bytes = 0;
                         stats.parser_present = false;
                     }

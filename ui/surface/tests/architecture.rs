@@ -4,8 +4,10 @@
 //! literals and no feature crate imports in production source. Tests and doc
 //! comments are excluded because they name the features on purpose.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const FEATURES: &[&str] = &["session", "terminal", "file", "git", "subagents", "browser"];
 

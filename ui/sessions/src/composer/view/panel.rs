@@ -2,11 +2,13 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
+use octarium_api as api;
 use octarium_i18n::{
     I18n,
-    message::{MessageId, UiValue},
+    message::{MessageId, UiText, UiValue},
 };
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension};
+use serde_json::Value;
 
 #[cfg(test)]
 use super::source_editor::native_textarea_height;
@@ -81,10 +83,7 @@ pub fn panel<R: IntoElement>(
             current.as_ref().is_some_and(|row| {
                 matches!(
                     row.composer.mode,
-                    Some(
-                        octarium_api::commands::PromptMode::Steer
-                            | octarium_api::commands::PromptMode::FollowUp
-                    )
+                    Some(api::commands::PromptMode::Steer | api::commands::PromptMode::FollowUp)
                 )
             })
         })
@@ -131,8 +130,7 @@ pub fn panel<R: IntoElement>(
                     || matches!(
                         row.composer.mode,
                         Some(
-                            octarium_api::commands::PromptMode::Steer
-                                | octarium_api::commands::PromptMode::FollowUp
+                            api::commands::PromptMode::Steer | api::commands::PromptMode::FollowUp
                         )
                     )
             })
@@ -151,7 +149,7 @@ pub fn panel<R: IntoElement>(
                 }
                 status
                     .editor_failure()
-                    .map(octarium_i18n::message::UiText::verbatim)
+                    .map(UiText::verbatim)
                     .or_else(|| row.composer.notice.clone())
                     .map(|message| (row.key.clone(), message))
             });
@@ -159,7 +157,6 @@ pub fn panel<R: IntoElement>(
                 if let Some((_, message)) = &next
                     && !message.is_empty()
                 {
-                    use octarium_i18n::message::{MessageId, UiText};
                     use octarium_ui_kit::design::FeedbackLevel;
                     let level = match message {
                         UiText::Message {
@@ -326,7 +323,7 @@ pub fn panel<R: IntoElement>(
                             send_disabled.get()
                         })
                         .on_press(move || {
-                            editor_ref.command("commitComposition", serde_json::Value::Null);
+                            editor_ref.command("commitComposition", Value::Null);
                             send.send();
                         }),
                 ),
@@ -372,8 +369,8 @@ pub fn panel<R: IntoElement>(
                             .is_some_and(|row| row.composer.defer_until_idle);
                         match mode {
                             Some(
-                                octarium_api::commands::PromptMode::Steer
-                                | octarium_api::commands::PromptMode::FollowUp,
+                                api::commands::PromptMode::Steer
+                                | api::commands::PromptMode::FollowUp,
                             ) => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
@@ -382,7 +379,7 @@ pub fn panel<R: IntoElement>(
                                 ),
                                 None => super::tr(copy, MessageId::SessionQueueSubmitHint, &[]),
                             },
-                            Some(octarium_api::commands::PromptMode::Prompt) => match shortcut {
+                            Some(api::commands::PromptMode::Prompt) => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
                                     MessageId::SessionShortcutSendHint,

@@ -4,6 +4,11 @@
 //! carries a wire error string as the primary signal; unstructured detail is
 //! explicitly labelled `detail`/`message` and never parsed.
 
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
 use octarium_domain::SessionId;
 
 use crate::{Capability, Generation};
@@ -155,29 +160,29 @@ impl AgentStopOutcome {
     }
 }
 
-impl std::fmt::Display for AgentStartError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for AgentStartError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Transport { detail, .. } => f.write_str(detail),
             other => write!(f, "{other:?}"),
         }
     }
 }
-impl std::error::Error for AgentStartError {}
-impl std::fmt::Display for AgentCommandError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Error for AgentStartError {}
+impl Display for AgentCommandError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
-impl std::error::Error for AgentCommandError {}
+impl Error for AgentCommandError {}
 impl AgentStopOutcome {
     pub fn session_id(&self) -> &SessionId {
         self.session()
     }
 }
 
-impl std::fmt::Display for AgentCatalogError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for AgentCatalogError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io { detail }
             | Self::SourceMissing { detail }
@@ -191,4 +196,4 @@ impl std::fmt::Display for AgentCatalogError {
         }
     }
 }
-impl std::error::Error for AgentCatalogError {}
+impl Error for AgentCatalogError {}

@@ -8,6 +8,7 @@
 use std::{
     collections::VecDeque,
     num::NonZeroUsize,
+    panic::AssertUnwindSafe,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -16,22 +17,24 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AccountedPoll, AccountedPollBatch, AgentLaunchRequest, AgentStartError, AgentStartResult,
-    BoundedPoll, BoundedPollBatch, ExtensionReply, Receipt, SessionIntent,
+    AccountedPoll, AccountedPollBatch, AgentLaunchRequest, AgentObservation, AgentStartError,
+    AgentStartResult, BoundedPoll, BoundedPollBatch, ExtensionReply, Receipt, SessionIntent,
 };
 use octarium_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, SessionKey},
 };
+use octarium_domain::SessionId;
 
 use super::{
     super::{ProducerResult, StartDelivery},
     *,
 };
 use crate::{
-    domain::SessionId,
-    runtime::{EventReadyWake, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome},
-    service::{BoundedPollFailure, DrainResult, RuntimeAdapter},
+    runtime::{
+        AgentCommandError, AgentEnvelope, AgentEvent, AgentStatus, AgentStopOutcome, AgentWake,
+    },
+    service::{AgentRuntimeHost, BoundedPollFailure, DrainResult},
 };
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
@@ -62,7 +65,7 @@ impl BoundedPoll for BoundedScript {
         self.multiplier
     }
 
-    fn poll(&mut self, _: usize) -> Vec<RuntimeEvent> {
+    fn poll(&mut self, _: usize) -> Vec<AgentEnvelope> {
         panic!("bounded mode must never fall back to the ordinary poll seam")
     }
 
@@ -113,28 +116,24 @@ struct BoundedRuntime {
     source: Option<BoundedScript>,
     accounted: Option<AccountedScript>,
     legacy_polls: Arc<AtomicUsize>,
-    wake_slot: Arc<Mutex<Option<EventReadyWake>>>,
+    wake_slot: Arc<Mutex<Option<AgentWake>>>,
     sends: usize,
 }
 
-impl RuntimeAdapter for BoundedRuntime {
-    fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
+impl AgentRuntimeHost for BoundedRuntime {
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
         *self.wake_slot.lock().expect("wake slot") = wake;
     }
 
-    fn status(&self, _: &SessionId) -> RuntimeStatus {
-        RuntimeStatus::Running { generation: 1 }
+    fn status(&self, _: &SessionId) -> AgentStatus {
+        AgentStatus::Running { generation: 1 }
     }
 
     fn start(&mut self, _: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         unreachable!("bounded tests attach their deterministic generation directly")
     }
 
-    fn send(
-        &mut self,
-        _: &SessionId,
-        _: SessionIntent,
-    ) -> Result<Receipt, crate::runtime::RuntimeCommandError> {
+    fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         self.sends += 1;
         Ok(Receipt::new(format!("bounded-receipt-{}", self.sends)))
     }
@@ -143,17 +142,17 @@ impl RuntimeAdapter for BoundedRuntime {
         &mut self,
         _: &SessionId,
         _: ExtensionReply,
-    ) -> Result<(), crate::runtime::RuntimeCommandError> {
+    ) -> Result<(), AgentCommandError> {
         Ok(())
     }
 
-    fn stop(&mut self, session: &SessionId, _: Duration) -> RuntimeStopOutcome {
-        RuntimeStopOutcome::NotRunning {
+    fn stop(&mut self, session: &SessionId, _: Duration) -> AgentStopOutcome {
+        AgentStopOutcome::NotRunning {
             session_id: session.clone(),
         }
     }
 
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
         self.legacy_polls.fetch_add(1, Ordering::SeqCst);
         Vec::new()
     }
@@ -175,7 +174,7 @@ struct BoundedHarness {
     service: RuntimeService<BoundedRuntime>,
     jobs: JobQueue,
     legacy_polls: Arc<AtomicUsize>,
-    wake_slot: Arc<Mutex<Option<EventReadyWake>>>,
+    wake_slot: Arc<Mutex<Option<AgentWake>>>,
     _root: tempfile::TempDir,
 }
 
@@ -293,7 +292,7 @@ fn script(multiplier: usize, statuses: Vec<BoundedPollBatch>) -> BoundedScript {
     BoundedScript::new(multiplier, statuses)
 }
 
-fn status(envelopes: Vec<RuntimeEvent>, drained: bool) -> BoundedPollBatch {
+fn status(envelopes: Vec<AgentEnvelope>, drained: bool) -> BoundedPollBatch {
     BoundedPollBatch { envelopes, drained }
 }
 
@@ -302,7 +301,7 @@ fn accounted_script(multiplier: usize, batches: Vec<AccountedPollBatch>) -> Acco
 }
 
 fn accounted(
-    envelopes: Vec<RuntimeEvent>,
+    envelopes: Vec<AgentEnvelope>,
     examined_records: usize,
     examined_source_bytes: usize,
     drained: bool,
@@ -317,7 +316,7 @@ fn accounted(
 }
 
 fn accounted_with_refused_head(
-    envelopes: Vec<RuntimeEvent>,
+    envelopes: Vec<AgentEnvelope>,
     examined_records: usize,
     examined_source_bytes: usize,
     drained: bool,
@@ -334,7 +333,7 @@ fn accounted_with_refused_head(
 }
 
 fn marked(
-    envelopes: Vec<RuntimeEvent>,
+    envelopes: Vec<AgentEnvelope>,
     examined_records: usize,
     examined_source_bytes: usize,
     drained: bool,
@@ -345,23 +344,23 @@ fn marked(
     }
 }
 
-fn event(tag: &str) -> RuntimeEvent {
-    RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+fn event(tag: &str) -> AgentEnvelope {
+    AgentEnvelope {
+        observation: AgentObservation::synthetic(),
         session_id: SessionId::new("bounded-session"),
         generation: 1,
-        kind: RuntimeEventKind::Unknown {
+        kind: AgentEvent::Unknown {
             origin: tag.to_owned(),
             raw: serde_json::json!({ "tag": tag }),
         },
     }
 }
 
-fn payloads(events: &[RuntimeEvent]) -> Vec<String> {
+fn payloads(events: &[AgentEnvelope]) -> Vec<String> {
     events
         .iter()
         .map(|event| match &event.kind {
-            RuntimeEventKind::Unknown { origin, .. } => origin.clone(),
+            AgentEvent::Unknown { origin, .. } => origin.clone(),
             other => panic!("expected synthetic payload, got {other:?}"),
         })
         .collect()
@@ -605,7 +604,7 @@ fn unsupported_and_poisoned_results_are_typed_and_re_enable_retries() {
 
     let mut h = BoundedHarness::new(Some(script(2, Vec::new())));
     h.enable(5).unwrap();
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let _guard = h.service.runtime_for_test().lock().unwrap();
         panic!("poison the bounded runtime");
     }));
@@ -897,7 +896,7 @@ fn pending_extension_and_outcome_hooks_reactivate_a_quiet_bounded_source() {
     h.service
         .send_command(
             &id,
-            crate::pi::agent::commands::intent_from_command(
+            octarium_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),
@@ -965,12 +964,9 @@ fn pending_extension_and_outcome_hooks_reactivate_a_quiet_bounded_source() {
     assert!(h.claim().is_some());
     assert!(!h.drain().needs_frame);
 
-    assert!(
-        !h.service
-            .apply_stop_outcome(RuntimeStopOutcome::NotRunning {
-                session_id: id.clone(),
-            })
-    );
+    assert!(!h.service.apply_stop_outcome(AgentStopOutcome::NotRunning {
+        session_id: id.clone(),
+    }));
     assert!(h.request());
     assert_eq!(h.run_jobs(), 1);
     assert!(h.claim().is_some());

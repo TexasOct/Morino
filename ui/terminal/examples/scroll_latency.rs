@@ -19,11 +19,11 @@ use alacritty_terminal::{
 };
 use gpui_kit::{AppContext as _, HeadlessAppContext, px, size, test::TestWindowExt as _};
 use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_sync::PoisonExt;
 use octarium_ui_terminal::{
     TerminalPanel,
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize},
 };
-use octarium_sync::PoisonExt;
 
 struct Events;
 impl EventListener for Events {

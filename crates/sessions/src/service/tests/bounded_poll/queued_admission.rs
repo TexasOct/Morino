@@ -4,12 +4,13 @@
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     time::Instant,
 };
 
 use octarium_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload};
 use octarium_domain::{
-    SessionId, SessionSummary, StreamingMessage,
+    RuntimeState, SessionId, SessionSummary, StreamingMessage,
     session::{
         event::SessionEvent,
         message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
@@ -28,12 +29,12 @@ fn resource_summary(id: &SessionId) -> SessionSummary {
     SessionSummary {
         id: id.clone(),
         session_file: None,
-        workspace_root: std::path::PathBuf::from("/workspace"),
+        workspace_root: PathBuf::from("/workspace"),
         name: None,
         first_message: None,
         name_display: None,
         last_activity: 0,
-        runtime_state: crate::domain::RuntimeState::Idle,
+        runtime_state: RuntimeState::Idle,
         unread_activity: false,
     }
 }
@@ -54,16 +55,16 @@ fn message(role: MessageRole, producer: &str, body: &str) -> NormalizedMessage {
     message
 }
 
-fn envelope(id: &SessionId, kind: SessionEvent) -> RuntimeEvent {
-    RuntimeEvent {
+fn envelope(id: &SessionId, kind: SessionEvent) -> AgentEnvelope {
+    AgentEnvelope {
         observation: AgentObservation::synthetic(),
         session_id: id.clone(),
         generation: 1,
-        kind: RuntimeEventKind::Session(kind),
+        kind: AgentEvent::Session(kind),
     }
 }
 
-fn start(id: &SessionId, producer: &str, body: &str) -> RuntimeEvent {
+fn start(id: &SessionId, producer: &str, body: &str) -> AgentEnvelope {
     envelope(
         id,
         SessionEvent::MessageStart {
@@ -72,7 +73,7 @@ fn start(id: &SessionId, producer: &str, body: &str) -> RuntimeEvent {
     )
 }
 
-fn update(id: &SessionId, delta: &str) -> RuntimeEvent {
+fn update(id: &SessionId, delta: &str) -> AgentEnvelope {
     envelope(
         id,
         SessionEvent::MessageUpdate {
@@ -84,7 +85,7 @@ fn update(id: &SessionId, delta: &str) -> RuntimeEvent {
     )
 }
 
-fn sparse_end(id: &SessionId, index: usize, content: &str) -> RuntimeEvent {
+fn sparse_end(id: &SessionId, index: usize, content: &str) -> AgentEnvelope {
     envelope(
         id,
         SessionEvent::MessageUpdate {
@@ -96,7 +97,7 @@ fn sparse_end(id: &SessionId, index: usize, content: &str) -> RuntimeEvent {
     )
 }
 
-fn end(id: &SessionId, producer: &str, body: &str) -> RuntimeEvent {
+fn end(id: &SessionId, producer: &str, body: &str) -> AgentEnvelope {
     envelope(
         id,
         SessionEvent::MessageEnd {
@@ -105,7 +106,7 @@ fn end(id: &SessionId, producer: &str, body: &str) -> RuntimeEvent {
     )
 }
 
-fn end_with_sparse(id: &SessionId, producer: &str, body: &str, sparse: &str) -> RuntimeEvent {
+fn end_with_sparse(id: &SessionId, producer: &str, body: &str, sparse: &str) -> AgentEnvelope {
     let mut message = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![
@@ -120,12 +121,12 @@ fn end_with_sparse(id: &SessionId, producer: &str, body: &str, sparse: &str) -> 
     envelope(id, SessionEvent::MessageEnd { message })
 }
 
-fn response(id: &SessionId) -> RuntimeEvent {
-    RuntimeEvent {
+fn response(id: &SessionId) -> AgentEnvelope {
+    AgentEnvelope {
         observation: AgentObservation::synthetic(),
         session_id: id.clone(),
         generation: 1,
-        kind: RuntimeEventKind::Response(Box::new(AgentResponse {
+        kind: AgentEvent::Response(Box::new(AgentResponse {
             id: Some("rpc-queued-admission".into()),
             command: None,
             success: true,
@@ -137,28 +138,28 @@ fn response(id: &SessionId) -> RuntimeEvent {
     }
 }
 
-fn exit(id: &SessionId) -> RuntimeEvent {
-    RuntimeEvent {
+fn exit(id: &SessionId) -> AgentEnvelope {
+    AgentEnvelope {
         observation: AgentObservation::synthetic(),
         session_id: id.clone(),
         generation: 1,
-        kind: RuntimeEventKind::Exited { code: Some(0) },
+        kind: AgentEvent::Exited { code: Some(0) },
     }
 }
 
-fn queue_event(tag: &str) -> RuntimeEvent {
-    RuntimeEvent {
+fn queue_event(tag: &str) -> AgentEnvelope {
+    AgentEnvelope {
         observation: AgentObservation::synthetic(),
         session_id: SessionId::new("borrowed-fifo"),
         generation: 1,
-        kind: RuntimeEventKind::Unknown {
+        kind: AgentEvent::Unknown {
             origin: tag.to_owned(),
             raw: json!({ "tag": tag }),
         },
     }
 }
 
-fn queued(h: &BoundedHarness) -> Vec<RuntimeEvent> {
+fn queued(h: &BoundedHarness) -> Vec<AgentEnvelope> {
     h.service.events.iter().cloned().collect()
 }
 
@@ -232,7 +233,7 @@ fn empty_rejected_and_panicking_take_preserve_the_original_fifo() {
     let mut calls = 0;
     assert_eq!(
         h.service
-            .try_take_event(|_: &RuntimeEvent| {
+            .try_take_event(|_: &AgentEnvelope| {
                 calls += 1;
                 Ok::<(), &'static str>(())
             })
@@ -459,11 +460,11 @@ fn stale_foreign_and_closed_heads_pass_preflight_and_keep_normal_rejections() {
     let id = SessionId::new("queued-invalid");
     let mut resource = full_resource(&id);
 
-    let stale = RuntimeEvent {
+    let stale = AgentEnvelope {
         observation: AgentObservation::synthetic(),
         session_id: id.clone(),
         generation: 2,
-        kind: RuntimeEventKind::Session(SessionEvent::MessageStart {
+        kind: AgentEvent::Session(SessionEvent::MessageStart {
             message: message(MessageRole::Assistant, "stale", "would-grow"),
         }),
     };

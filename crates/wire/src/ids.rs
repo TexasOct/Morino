@@ -5,11 +5,19 @@
 
 use std::path::{Path, PathBuf};
 
-use octarium_api as api;
+use octarium_api::{
+    BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
+    identity::{PreparationToken, ResourceKey},
+    terminal_agents::{
+        TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentSnapshot, TerminalAgentTurn,
+        TerminalAgentWork,
+    },
+};
 use octarium_domain::{
     SessionId,
-    workspace::{TerminalAgentKind, WorkspaceFileId, WorkspaceId},
+    workspace::{TerminalAgentKind, WorkspaceFileId, WorkspaceId, WorkspaceTerminalId},
 };
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::WireBackendError;
 
@@ -30,27 +38,27 @@ pub(crate) mod u128_text {
 }
 
 /// One backend process, as reported by the daemon's bootstrap answer.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireBackendId {
     pub value: String,
 }
 
 impl WireBackendId {
-    pub fn from_api(value: &api::BackendId) -> Self {
+    pub fn from_api(value: &BackendId) -> Self {
         Self {
             value: value.as_str().to_owned(),
         }
     }
 
     /// Parse the bytes a peer sent, with the backend's own rules.
-    pub fn to_api(&self) -> Result<api::BackendId, WireBackendError> {
-        api::BackendId::parse(self.value.clone())
+    pub fn to_api(&self) -> Result<BackendId, WireBackendError> {
+        BackendId::parse(self.value.clone())
             .map_err(|reason| WireBackendError::invalid(format!("backend id: {reason}")))
     }
 }
 
 /// One backend incarnation. A cache keyed by an older epoch is void.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireServiceId {
     pub backend: WireBackendId,
     #[serde(with = "u128_text")]
@@ -58,16 +66,16 @@ pub struct WireServiceId {
 }
 
 impl WireServiceId {
-    pub fn to_api(&self) -> Result<api::ServiceId, WireBackendError> {
-        Ok(api::ServiceId {
+    pub fn to_api(&self) -> Result<ServiceId, WireBackendError> {
+        Ok(ServiceId {
             backend: self.backend.to_api()?,
             epoch: self.epoch,
         })
     }
 }
 
-impl From<&api::ServiceId> for WireServiceId {
-    fn from(value: &api::ServiceId) -> Self {
+impl From<&ServiceId> for WireServiceId {
+    fn from(value: &ServiceId) -> Self {
         Self {
             backend: WireBackendId::from_api(&value.backend),
             epoch: value.epoch,
@@ -76,16 +84,16 @@ impl From<&api::ServiceId> for WireServiceId {
 }
 
 /// A user-visible path, always UTF-8. The daemon owns the filesystem.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct WirePath(String);
 
-impl<'de> serde::Deserialize<'de> for WirePath {
+impl<'de> Deserialize<'de> for WirePath {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
-        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+        let value = <String as Deserialize>::deserialize(deserializer)?;
         Self::new(value).map_err(serde::de::Error::custom)
     }
 }
@@ -125,24 +133,24 @@ impl WirePath {
 }
 
 /// One registered workspace: a backend plus the workspace's local id.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireWorkspaceKey {
     pub backend: String,
     pub workspace: String,
 }
 
 impl WireWorkspaceKey {
-    pub fn to_api(&self) -> Result<api::WorkspaceKey, WireBackendError> {
-        let backend = api::BackendId::parse(self.backend.clone())
+    pub fn to_api(&self) -> Result<WorkspaceKey, WireBackendError> {
+        let backend = BackendId::parse(self.backend.clone())
             .map_err(|reason| WireBackendError::invalid(format!("backend id: {reason}")))?;
         let workspace = WorkspaceId::parse(self.workspace.clone())
             .map_err(|error| WireBackendError::invalid(format!("workspace id: {error}")))?;
-        Ok(api::WorkspaceKey { backend, workspace })
+        Ok(WorkspaceKey { backend, workspace })
     }
 }
 
-impl From<&api::WorkspaceKey> for WireWorkspaceKey {
-    fn from(value: &api::WorkspaceKey) -> Self {
+impl From<&WorkspaceKey> for WireWorkspaceKey {
+    fn from(value: &WorkspaceKey) -> Self {
         Self {
             backend: value.backend.as_str().to_owned(),
             workspace: value.workspace.as_str().to_owned(),
@@ -150,23 +158,23 @@ impl From<&api::WorkspaceKey> for WireWorkspaceKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireSessionKey {
     pub workspace: WireWorkspaceKey,
     pub session: String,
 }
 
 impl WireSessionKey {
-    pub fn to_api(&self) -> Result<api::SessionKey, WireBackendError> {
-        Ok(api::SessionKey {
+    pub fn to_api(&self) -> Result<SessionKey, WireBackendError> {
+        Ok(SessionKey {
             workspace: self.workspace.to_api()?,
             session: SessionId::new(self.session.clone()),
         })
     }
 }
 
-impl From<&api::SessionKey> for WireSessionKey {
-    fn from(value: &api::SessionKey) -> Self {
+impl From<&SessionKey> for WireSessionKey {
+    fn from(value: &SessionKey) -> Self {
         Self {
             workspace: WireWorkspaceKey::from(&value.workspace),
             session: value.session.0.clone(),
@@ -174,28 +182,28 @@ impl From<&api::SessionKey> for WireSessionKey {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub(crate) struct BorrowedBackendId<'a> {
     value: &'a str,
 }
 
-impl<'a> From<&'a api::BackendId> for BorrowedBackendId<'a> {
-    fn from(value: &'a api::BackendId) -> Self {
+impl<'a> From<&'a BackendId> for BorrowedBackendId<'a> {
+    fn from(value: &'a BackendId) -> Self {
         Self {
             value: value.as_str(),
         }
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub(crate) struct BorrowedServiceId<'a> {
     backend: BorrowedBackendId<'a>,
     #[serde(with = "u128_text")]
     epoch: u128,
 }
 
-impl<'a> From<&'a api::ServiceId> for BorrowedServiceId<'a> {
-    fn from(value: &'a api::ServiceId) -> Self {
+impl<'a> From<&'a ServiceId> for BorrowedServiceId<'a> {
+    fn from(value: &'a ServiceId) -> Self {
         Self {
             backend: (&value.backend).into(),
             epoch: value.epoch,
@@ -203,14 +211,14 @@ impl<'a> From<&'a api::ServiceId> for BorrowedServiceId<'a> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub(crate) struct BorrowedWorkspaceKey<'a> {
     backend: &'a str,
     workspace: &'a str,
 }
 
-impl<'a> From<&'a api::WorkspaceKey> for BorrowedWorkspaceKey<'a> {
-    fn from(value: &'a api::WorkspaceKey) -> Self {
+impl<'a> From<&'a WorkspaceKey> for BorrowedWorkspaceKey<'a> {
+    fn from(value: &'a WorkspaceKey) -> Self {
         Self {
             backend: value.backend.as_str(),
             workspace: value.workspace.as_str(),
@@ -218,14 +226,14 @@ impl<'a> From<&'a api::WorkspaceKey> for BorrowedWorkspaceKey<'a> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub(crate) struct BorrowedSessionKey<'a> {
     workspace: BorrowedWorkspaceKey<'a>,
     session: &'a str,
 }
 
-impl<'a> From<&'a api::SessionKey> for BorrowedSessionKey<'a> {
-    fn from(value: &'a api::SessionKey) -> Self {
+impl<'a> From<&'a SessionKey> for BorrowedSessionKey<'a> {
+    fn from(value: &'a SessionKey) -> Self {
         Self {
             workspace: (&value.workspace).into(),
             session: value.session.0.as_str(),
@@ -234,16 +242,16 @@ impl<'a> From<&'a api::SessionKey> for BorrowedSessionKey<'a> {
 }
 
 /// A workspace-relative file id. Never an absolute host path.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct WireWorkspaceFileId(String);
 
-impl<'de> serde::Deserialize<'de> for WireWorkspaceFileId {
+impl<'de> Deserialize<'de> for WireWorkspaceFileId {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
-        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+        let value = <String as Deserialize>::deserialize(deserializer)?;
         Self::new(value).map_err(serde::de::Error::custom)
     }
 }
@@ -280,23 +288,23 @@ impl WireWorkspaceFileId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireFileKey {
     pub workspace: WireWorkspaceKey,
     pub file: WireWorkspaceFileId,
 }
 
 impl WireFileKey {
-    pub fn to_api(&self) -> Result<api::FileKey, WireBackendError> {
-        Ok(api::FileKey {
+    pub fn to_api(&self) -> Result<FileKey, WireBackendError> {
+        Ok(FileKey {
             workspace: self.workspace.to_api()?,
             file: self.file.to_api()?,
         })
     }
 }
 
-impl From<&api::FileKey> for WireFileKey {
-    fn from(value: &api::FileKey) -> Self {
+impl From<&FileKey> for WireFileKey {
+    fn from(value: &FileKey) -> Self {
         Self {
             workspace: WireWorkspaceKey::from(&value.workspace),
             file: WireWorkspaceFileId::from_api(&value.file).expect("workspace file ids are UTF-8"),
@@ -305,23 +313,23 @@ impl From<&api::FileKey> for WireFileKey {
 }
 
 /// Identity of one accepted request. The daemon retains its outcome under it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WireRequestId {
     pub service: WireServiceId,
     pub sequence: u64,
 }
 
 impl WireRequestId {
-    pub fn to_api(&self) -> Result<api::RequestId, WireBackendError> {
-        Ok(api::RequestId {
+    pub fn to_api(&self) -> Result<RequestId, WireBackendError> {
+        Ok(RequestId {
             service: self.service.to_api()?,
             sequence: self.sequence,
         })
     }
 }
 
-impl From<&api::RequestId> for WireRequestId {
-    fn from(value: &api::RequestId) -> Self {
+impl From<&RequestId> for WireRequestId {
+    fn from(value: &RequestId) -> Self {
         Self {
             service: WireServiceId::from(&value.service),
             sequence: value.sequence,
@@ -330,7 +338,7 @@ impl From<&api::RequestId> for WireRequestId {
 }
 
 /// The daemon's own handle for a prepared release or close. Opaque to clients.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WirePreparationToken {
     pub service: WireServiceId,
     pub sequence: u64,
@@ -338,8 +346,8 @@ pub struct WirePreparationToken {
 }
 
 impl WirePreparationToken {
-    pub fn to_api(&self) -> Result<api::identity::PreparationToken, WireBackendError> {
-        Ok(api::identity::PreparationToken {
+    pub fn to_api(&self) -> Result<PreparationToken, WireBackendError> {
+        Ok(PreparationToken {
             service: self.service.to_api()?,
             sequence: self.sequence,
             revision: self.revision,
@@ -347,8 +355,8 @@ impl WirePreparationToken {
     }
 }
 
-impl From<&api::identity::PreparationToken> for WirePreparationToken {
-    fn from(value: &api::identity::PreparationToken) -> Self {
+impl From<&PreparationToken> for WirePreparationToken {
+    fn from(value: &PreparationToken) -> Self {
         Self {
             service: WireServiceId::from(&value.service),
             sequence: value.sequence,
@@ -358,7 +366,7 @@ impl From<&api::identity::PreparationToken> for WirePreparationToken {
 }
 
 /// A backend resource an error or subscription names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireResourceKey {
     Backend { backend: WireBackendId },
@@ -368,31 +376,29 @@ pub enum WireResourceKey {
 }
 
 impl WireResourceKey {
-    pub fn to_api(&self) -> Result<api::identity::ResourceKey, WireBackendError> {
+    pub fn to_api(&self) -> Result<ResourceKey, WireBackendError> {
         Ok(match self {
-            Self::Backend { backend } => api::identity::ResourceKey::Backend(backend.to_api()?),
-            Self::Workspace { workspace } => {
-                api::identity::ResourceKey::Workspace(workspace.to_api()?)
-            }
-            Self::Session { session } => api::identity::ResourceKey::Session(session.to_api()?),
-            Self::File { file } => api::identity::ResourceKey::File(file.to_api()?),
+            Self::Backend { backend } => ResourceKey::Backend(backend.to_api()?),
+            Self::Workspace { workspace } => ResourceKey::Workspace(workspace.to_api()?),
+            Self::Session { session } => ResourceKey::Session(session.to_api()?),
+            Self::File { file } => ResourceKey::File(file.to_api()?),
         })
     }
 }
 
-impl From<&api::identity::ResourceKey> for WireResourceKey {
-    fn from(value: &api::identity::ResourceKey) -> Self {
+impl From<&ResourceKey> for WireResourceKey {
+    fn from(value: &ResourceKey) -> Self {
         match value {
-            api::identity::ResourceKey::Backend(backend) => Self::Backend {
+            ResourceKey::Backend(backend) => Self::Backend {
                 backend: WireBackendId::from_api(backend),
             },
-            api::identity::ResourceKey::Workspace(workspace) => Self::Workspace {
+            ResourceKey::Workspace(workspace) => Self::Workspace {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::identity::ResourceKey::Session(session) => Self::Session {
+            ResourceKey::Session(session) => Self::Session {
                 session: WireSessionKey::from(session),
             },
-            api::identity::ResourceKey::File(file) => Self::File {
+            ResourceKey::File(file) => Self::File {
                 file: WireFileKey::from(file),
             },
         }
@@ -400,7 +406,7 @@ impl From<&api::identity::ResourceKey> for WireResourceKey {
 }
 
 /// Adapter-owned terminal evidence. `run` is kept as plain fields.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireTerminalAgentSnapshot {
     pub service: WireServiceId,
     pub terminal: String,
@@ -419,9 +425,7 @@ pub struct WireTerminalAgentSnapshot {
 }
 
 impl WireTerminalAgentSnapshot {
-    pub fn from_api(
-        value: &api::terminal_agents::TerminalAgentSnapshot,
-    ) -> Result<Self, WireBackendError> {
+    pub fn from_api(value: &TerminalAgentSnapshot) -> Result<Self, WireBackendError> {
         Ok(Self {
             service: WireServiceId::from(&value.run.service),
             terminal: value.run.terminal.as_str().to_owned(),
@@ -440,12 +444,12 @@ impl WireTerminalAgentSnapshot {
         })
     }
 
-    pub fn to_api(&self) -> Result<api::terminal_agents::TerminalAgentSnapshot, WireBackendError> {
-        use api::terminal_agents::TerminalAgentRunId;
-        let mut snapshot = api::terminal_agents::TerminalAgentSnapshot::starting(
+    pub fn to_api(&self) -> Result<TerminalAgentSnapshot, WireBackendError> {
+        use octarium_api::terminal_agents::TerminalAgentRunId;
+        let mut snapshot = TerminalAgentSnapshot::starting(
             TerminalAgentRunId::new(
                 self.service.to_api()?,
-                octarium_domain::workspace::WorkspaceTerminalId::parse(self.terminal.clone())
+                WorkspaceTerminalId::parse(self.terminal.clone())
                     .map_err(|error| WireBackendError::invalid(format!("terminal id: {error}")))?,
                 self.generation,
             ),
@@ -467,30 +471,26 @@ impl WireTerminalAgentSnapshot {
 
 /// Stable snake_case spellings for the non-serde domain enums. The boundary
 /// spells every variant explicitly so adding one is a compile error here.
-pub fn terminal_lifecycle_name(
-    value: &api::terminal_agents::TerminalAgentLifecycle,
-) -> Result<String, WireBackendError> {
-    use api::terminal_agents::TerminalAgentLifecycle as L;
+pub fn terminal_lifecycle_name(value: &TerminalAgentLifecycle) -> Result<String, WireBackendError> {
     Ok(match value {
-        L::Starting => "starting",
-        L::Alive => "alive",
-        L::Stopping => "stopping",
-        L::Exited => "exited",
-        L::StartFailed => "start_failed",
+        TerminalAgentLifecycle::Starting => "starting",
+        TerminalAgentLifecycle::Alive => "alive",
+        TerminalAgentLifecycle::Stopping => "stopping",
+        TerminalAgentLifecycle::Exited => "exited",
+        TerminalAgentLifecycle::StartFailed => "start_failed",
     }
     .to_owned())
 }
 
 pub fn terminal_lifecycle_from_wire(
     value: &str,
-) -> Result<api::terminal_agents::TerminalAgentLifecycle, WireBackendError> {
-    use api::terminal_agents::TerminalAgentLifecycle as L;
+) -> Result<TerminalAgentLifecycle, WireBackendError> {
     Ok(match value {
-        "starting" => L::Starting,
-        "alive" => L::Alive,
-        "stopping" => L::Stopping,
-        "exited" => L::Exited,
-        "start_failed" => L::StartFailed,
+        "starting" => TerminalAgentLifecycle::Starting,
+        "alive" => TerminalAgentLifecycle::Alive,
+        "stopping" => TerminalAgentLifecycle::Stopping,
+        "exited" => TerminalAgentLifecycle::Exited,
+        "start_failed" => TerminalAgentLifecycle::StartFailed,
         other => {
             return Err(WireBackendError::invalid(format!(
                 "terminal lifecycle {other}"
@@ -499,56 +499,44 @@ pub fn terminal_lifecycle_from_wire(
     })
 }
 
-pub fn terminal_work_name(
-    value: &api::terminal_agents::TerminalAgentWork,
-) -> Result<String, WireBackendError> {
-    use api::terminal_agents::TerminalAgentWork as W;
+pub fn terminal_work_name(value: &TerminalAgentWork) -> Result<String, WireBackendError> {
     Ok(match value {
-        W::Unknown => "unknown",
-        W::Ready => "ready",
-        W::Working => "working",
-        W::WaitingForInput => "waiting_for_input",
-        W::WaitingForPermission => "waiting_for_permission",
+        TerminalAgentWork::Unknown => "unknown",
+        TerminalAgentWork::Ready => "ready",
+        TerminalAgentWork::Working => "working",
+        TerminalAgentWork::WaitingForInput => "waiting_for_input",
+        TerminalAgentWork::WaitingForPermission => "waiting_for_permission",
     }
     .to_owned())
 }
 
-pub fn terminal_work_from_wire(
-    value: &str,
-) -> Result<api::terminal_agents::TerminalAgentWork, WireBackendError> {
-    use api::terminal_agents::TerminalAgentWork as W;
+pub fn terminal_work_from_wire(value: &str) -> Result<TerminalAgentWork, WireBackendError> {
     Ok(match value {
-        "unknown" => W::Unknown,
-        "ready" => W::Ready,
-        "working" => W::Working,
-        "waiting_for_input" => W::WaitingForInput,
-        "waiting_for_permission" => W::WaitingForPermission,
+        "unknown" => TerminalAgentWork::Unknown,
+        "ready" => TerminalAgentWork::Ready,
+        "working" => TerminalAgentWork::Working,
+        "waiting_for_input" => TerminalAgentWork::WaitingForInput,
+        "waiting_for_permission" => TerminalAgentWork::WaitingForPermission,
         other => return Err(WireBackendError::invalid(format!("terminal work {other}"))),
     })
 }
 
-pub fn terminal_coverage_name(
-    value: &api::terminal_agents::TerminalAgentCoverage,
-) -> Result<String, WireBackendError> {
-    use api::terminal_agents::TerminalAgentCoverage as C;
+pub fn terminal_coverage_name(value: &TerminalAgentCoverage) -> Result<String, WireBackendError> {
     Ok(match value {
-        C::Healthy => "healthy",
-        C::Partial => "partial",
-        C::Disconnected => "disconnected",
-        C::Unsupported => "unsupported",
+        TerminalAgentCoverage::Healthy => "healthy",
+        TerminalAgentCoverage::Partial => "partial",
+        TerminalAgentCoverage::Disconnected => "disconnected",
+        TerminalAgentCoverage::Unsupported => "unsupported",
     }
     .to_owned())
 }
 
-pub fn terminal_coverage_from_wire(
-    value: &str,
-) -> Result<api::terminal_agents::TerminalAgentCoverage, WireBackendError> {
-    use api::terminal_agents::TerminalAgentCoverage as C;
+pub fn terminal_coverage_from_wire(value: &str) -> Result<TerminalAgentCoverage, WireBackendError> {
     Ok(match value {
-        "healthy" => C::Healthy,
-        "partial" => C::Partial,
-        "disconnected" => C::Disconnected,
-        "unsupported" => C::Unsupported,
+        "healthy" => TerminalAgentCoverage::Healthy,
+        "partial" => TerminalAgentCoverage::Partial,
+        "disconnected" => TerminalAgentCoverage::Disconnected,
+        "unsupported" => TerminalAgentCoverage::Unsupported,
         other => {
             return Err(WireBackendError::invalid(format!(
                 "terminal coverage {other}"
@@ -557,30 +545,24 @@ pub fn terminal_coverage_from_wire(
     })
 }
 
-pub fn terminal_turn_name(
-    value: &api::terminal_agents::TerminalAgentTurn,
-) -> Result<String, WireBackendError> {
-    use api::terminal_agents::TerminalAgentTurn as T;
+pub fn terminal_turn_name(value: &TerminalAgentTurn) -> Result<String, WireBackendError> {
     Ok(match value {
-        T::Unknown => "unknown",
-        T::InProgress => "in_progress",
-        T::Ended => "ended",
-        T::Failed => "failed",
-        T::Interrupted => "interrupted",
+        TerminalAgentTurn::Unknown => "unknown",
+        TerminalAgentTurn::InProgress => "in_progress",
+        TerminalAgentTurn::Ended => "ended",
+        TerminalAgentTurn::Failed => "failed",
+        TerminalAgentTurn::Interrupted => "interrupted",
     }
     .to_owned())
 }
 
-pub fn terminal_turn_from_wire(
-    value: &str,
-) -> Result<api::terminal_agents::TerminalAgentTurn, WireBackendError> {
-    use api::terminal_agents::TerminalAgentTurn as T;
+pub fn terminal_turn_from_wire(value: &str) -> Result<TerminalAgentTurn, WireBackendError> {
     Ok(match value {
-        "unknown" => T::Unknown,
-        "in_progress" => T::InProgress,
-        "ended" => T::Ended,
-        "failed" => T::Failed,
-        "interrupted" => T::Interrupted,
+        "unknown" => TerminalAgentTurn::Unknown,
+        "in_progress" => TerminalAgentTurn::InProgress,
+        "ended" => TerminalAgentTurn::Ended,
+        "failed" => TerminalAgentTurn::Failed,
+        "interrupted" => TerminalAgentTurn::Interrupted,
         other => return Err(WireBackendError::invalid(format!("terminal turn {other}"))),
     })
 }

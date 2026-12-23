@@ -1,11 +1,16 @@
-use super::*;
-use crate::domain::{
-    HistoryApplyMode,
+use octarium_agent_protocol::{
+    AgentEnvelope, AgentEvent, AgentObservation,
+    response::{AgentCommand, CommandInventory},
+};
+use octarium_domain::{
+    HistoryApplyMode, TimelineItem,
     session::{
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
 };
+
+use super::*;
 
 fn user_end(text: &str) -> PiEvent {
     PiEvent::MessageEnd {
@@ -42,8 +47,7 @@ fn user_commands(resource: &SessionResource) -> Vec<Option<String>> {
         .timeline
         .iter()
         .filter_map(|item| match item {
-            crate::domain::TimelineItem::Message(message)
-            | crate::domain::TimelineItem::HistoryMessage(message)
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message)
                 if message.role == MessageRole::User =>
             {
                 Some(message.command.clone())
@@ -197,10 +201,6 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
 
 #[test]
 fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
-    use octarium_agent_protocol::{
-        AgentEnvelope, AgentEvent, AgentObservation,
-        response::{AgentCommand, CommandInventory},
-    };
     fn inventory(revision: u64, names: &[&str]) -> CommandInventory {
         CommandInventory {
             revision: Some(revision),
@@ -289,10 +289,10 @@ fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
 impl SessionResource {
     /// Fixture-only prompt inventory uses the same canonical owner as discovery.
     fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
-        let inventory = octarium_agent_protocol::response::CommandInventory {
+        let inventory = CommandInventory {
             commands: names
                 .into_iter()
-                .map(|name| octarium_agent_protocol::response::AgentCommand {
+                .map(|name| AgentCommand {
                     name,
                     description: None,
                     input_hint: None,

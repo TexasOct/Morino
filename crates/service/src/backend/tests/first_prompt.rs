@@ -1,4 +1,18 @@
+use std::time::Instant;
+
+use octarium_agent_protocol::{self as agent_protocol, AgentLaunchRequest, AgentObservation};
+use octarium_api::{
+    CommandResult,
+    commands::{ModelChoice, SettingsIntent},
+    identity::ResourceKey,
+    requests::{RequestPhase, RetainedOutcome},
+    snapshots::SessionSnapshot,
+};
+use octarium_pi::{self as pi, process::RuntimeEventKind};
+use octarium_sessions::service::{MAX_START_RETRIES, START_TIMEOUT};
+
 use super::*;
+use crate::OUTCOME_CAPACITY;
 
 #[test]
 fn first_prompt_rename_cannot_authorize_held_reads() {
@@ -46,7 +60,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                octarium_api::requests::RetainedOutcome::Pending(_)
+                RetainedOutcome::Pending(_)
             ));
             assert_eq!(h.trace.lock().unwrap().start_calls, 0);
             assert_eq!(h.command_count("prompt"), 0);
@@ -76,7 +90,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             }
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                octarium_api::requests::RetainedOutcome::Command(Ok(_))
+                RetainedOutcome::Command(Ok(_))
             ));
             h.drain_runtime();
             let trace = h.trace.lock().unwrap();
@@ -85,7 +99,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
             assert_eq!(
                 trace.starts[0].4.thinking,
-                Some(octarium_agent_protocol::ThinkingLevel::High)
+                Some(agent_protocol::ThinkingLevel::High)
             );
             drop(trace);
             assert_eq!(h.command_count("prompt"), 1);
@@ -113,10 +127,8 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         .worker
         .send_history_read(
             &key.session,
-            crate::pi::agent::commands::intent_from_command(
-                serde_json::json!({"type":"get_entries"}),
-            )
-            .unwrap(),
+            pi::agent::commands::intent_from_command(serde_json::json!({"type":"get_entries"}))
+                .unwrap(),
         )
         .unwrap()
         .expect("accepted history read");
@@ -124,10 +136,10 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         "entries":[{"type":"message","id":"advanced","parentId":null,
         "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
     });
     h.worker.state.services.runtime.request_poll();
     h.run_jobs(); // completed correlated batch awaiting actual projection
@@ -147,7 +159,7 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         if error.code == ErrorCode::StaleRevision)
     );
     assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-        octarium_api::requests::RetainedOutcome::Command(Err(error))
+        RetainedOutcome::Command(Err(error))
             if error.code == ErrorCode::StaleRevision));
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before);
@@ -196,7 +208,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
             assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                octarium_api::requests::RetainedOutcome::Pending(_)
+                RetainedOutcome::Pending(_)
             ));
             reads.remove(if history_first { 0 } else { 1 }).unwrap()();
             h.worker.inner.pump();
@@ -208,7 +220,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
                 if error.code == ErrorCode::ReadFailed)
             );
             assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-                octarium_api::requests::RetainedOutcome::Command(Err(error))
+                RetainedOutcome::Command(Err(error))
                     if error.code == ErrorCode::ReadFailed));
             h.drain_runtime();
             assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -224,7 +236,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: octarium_api::commands::SettingsIntent::Retry,
+                    intent: SettingsIntent::Retry,
                 })
                 .unwrap();
             h.worker.run_once();
@@ -278,7 +290,7 @@ fn first_prompt_rejects_an_incidental_pre_read_runtime_instead_of_adopting_it() 
         if error.code == ErrorCode::Rejected)
     );
     assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-        octarium_api::requests::RetainedOutcome::Command(Err(error))
+        RetainedOutcome::Command(Err(error))
             if error.code == ErrorCode::Rejected));
     while let Some(read) = reads.pop_front() {
         read();
@@ -308,7 +320,7 @@ fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
             .services
             .runtime
             .ensure_runtime(&key.session, Default::default()),
-        Err(crate::sessions::service::ExecutionFeedback::Busy)
+        Err(octarium_sessions::service::ExecutionFeedback::Busy)
     ));
     assert_eq!(
         h.worker
@@ -320,7 +332,7 @@ fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
     );
     let prompt = admit_test_prompt(&mut h, &key, "capture after reads");
     drop(guard);
-    for _ in 0..=crate::sessions::service::MAX_START_RETRIES + 2 {
+    for _ in 0..=MAX_START_RETRIES + 2 {
         h.worker.inner.pump();
     }
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
@@ -344,7 +356,7 @@ fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(octarium_agent_protocol::ThinkingLevel::High)
+        Some(agent_protocol::ThinkingLevel::High)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -361,15 +373,13 @@ fn first_prompt_pending_observers_survive_retention_pressure_and_share_one_start
     let first = admit_test_prompt(&mut h, &key, "one pending start");
     let version = h.worker.deferred_prompt_version(&key).unwrap();
     let mut observers = Vec::new();
-    for _ in 0..=crate::OUTCOME_CAPACITY {
+    for _ in 0..=OUTCOME_CAPACITY {
         observers.push(admit_test_prompt(&mut h, &key, "one pending start"));
     }
     assert!(matches!(first.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        octarium_api::requests::RetainedOutcome::Pending(
-            octarium_api::requests::RequestPhase::Executing
-        )
+        RetainedOutcome::Pending(RequestPhase::Executing)
     ));
     assert_eq!(h.worker.deferred_prompt_version(&key), Some(version));
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -384,7 +394,7 @@ fn first_prompt_pending_observers_survive_retention_pressure_and_share_one_start
     assert_eq!(h.command_count("prompt"), 1);
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        octarium_api::requests::RetainedOutcome::Expired
+        RetainedOutcome::Expired
     ));
 }
 
@@ -398,16 +408,14 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
         let mut guard = runtime.lock().unwrap();
         let prompt = admit_test_prompt(&mut h, &key, "guarded unsent");
         if deadline {
-            h.worker.inner.advance_prompts(
-                std::time::Instant::now()
-                    + crate::sessions::service::START_TIMEOUT
-                    + Duration::from_secs(1),
-            );
+            h.worker
+                .inner
+                .advance_prompts(Instant::now() + START_TIMEOUT + Duration::from_secs(1));
         } else {
             // The adapter creates a replacement generation; the service still
             // owns its original lease and must refuse the actual send.
             guard
-                .start(octarium_agent_protocol::AgentLaunchRequest {
+                .start(AgentLaunchRequest {
                     fresh_membership_epoch: None,
                     session: key.session.clone(),
                     workspace: h.project_root.to_path_buf(),
@@ -432,7 +440,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         h.drain_runtime();
         assert_eq!(h.command_count("prompt"), before);
@@ -459,7 +467,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 .worker
                 .send_history_read(
                     &key.session,
-                    crate::pi::agent::commands::intent_from_command(
+                    pi::agent::commands::intent_from_command(
                         serde_json::json!({"type":"get_entries"}),
                     )
                     .unwrap(),
@@ -470,12 +478,10 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 "entries":[{"type":"message","id":"advanced","parentId":null,
                     "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: crate::pi::process::RuntimeEventKind::Record(
-                    crate::pi::protocol::decode_record(raw),
-                ),
+                kind: RuntimeEventKind::Record(pi::protocol::decode_record(raw)),
             });
             h.worker.state.services.runtime.request_poll();
             h.run_jobs(); // actual poll outcome held before projection
@@ -487,7 +493,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: octarium_api::commands::SettingsIntent::Refresh,
+                    intent: SettingsIntent::Refresh,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -507,7 +513,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         drop(guard);
         h.drain_runtime();
@@ -531,7 +537,7 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         let version = h.worker.deferred_prompt_version(&key).unwrap();
         let duplicate = admit_test_prompt(&mut h, &key, "submitted\n");
         assert_eq!(h.worker.deferred_prompt_version(&key), Some(version));
-        for _ in 0..=crate::sessions::service::MAX_START_RETRIES + 2 {
+        for _ in 0..=MAX_START_RETRIES + 2 {
             h.worker.inner.pump();
         }
         assert!(matches!(first.try_poll().unwrap(), RequestPoll::Pending));
@@ -541,9 +547,7 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         ));
         assert!(matches!(
             prompt_outcome(&mut h, first.id()),
-            octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
-            )
+            RetainedOutcome::Pending(RequestPhase::Executing)
         ));
         assert_eq!(h.trace.lock().unwrap().start_calls, 0);
         assert_eq!(
@@ -572,11 +576,11 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         assert_eq!(h.worker.deferred_prompt_version(&key), None);
         assert!(matches!(
             prompt_outcome(&mut h, first.id()),
-            octarium_api::requests::RetainedOutcome::Command(Ok(_))
+            RetainedOutcome::Command(Ok(_))
         ));
         assert!(matches!(
             prompt_outcome(&mut h, duplicate.id()),
-            octarium_api::requests::RetainedOutcome::Command(Ok(_))
+            RetainedOutcome::Command(Ok(_))
         ));
         h.drain_runtime();
         let trace = h.trace.lock().unwrap();
@@ -593,7 +597,7 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
         assert_eq!(
             trace.starts[0].4.thinking,
-            Some(octarium_agent_protocol::ThinkingLevel::High)
+            Some(agent_protocol::ThinkingLevel::High)
         );
         drop(trace);
         assert_eq!(h.command_count("set_session_name"), 0);
@@ -620,12 +624,10 @@ fn first_prompt_captures_a_late_explicit_choice_after_catalog_before_history() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Model(
-                octarium_api::commands::ModelChoice {
-                    provider: "p".into(),
-                    id: "b".into(),
-                },
-            ),
+            intent: SettingsIntent::Model(ModelChoice {
+                provider: "p".into(),
+                id: "b".into(),
+            }),
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -643,7 +645,7 @@ fn first_prompt_captures_a_late_explicit_choice_after_catalog_before_history() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "b");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(octarium_agent_protocol::ThinkingLevel::Off)
+        Some(agent_protocol::ThinkingLevel::Off)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -671,13 +673,11 @@ fn first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_sele
         assert_eq!(error.code, ErrorCode::Cancelled);
         assert_eq!(
             error.resource,
-            Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                key.clone()
-            )))
+            Some(Box::new(ResourceKey::Session(key.clone())))
         );
         assert!(matches!(
             prompt_outcome(&mut h, handle.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
     }
     for _ in 0..3 {
@@ -695,7 +695,7 @@ fn first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_sele
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(octarium_agent_protocol::ThinkingLevel::High)
+        Some(agent_protocol::ThinkingLevel::High)
     );
     assert_eq!(trace.commands.last().unwrap().2["message"], "same");
     drop(trace);
@@ -719,7 +719,7 @@ fn first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance() 
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, prompt.id()),
-        octarium_api::requests::RetainedOutcome::Pending(_)
+        RetainedOutcome::Pending(_)
     ));
     drop(guard);
     h.drain_runtime();
@@ -735,7 +735,7 @@ fn first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance() 
     assert_eq!(h.command_count("prompt"), before + 1);
     assert!(matches!(
         prompt_outcome(&mut h, prompt.id()),
-        octarium_api::requests::RetainedOutcome::Command(Ok(_))
+        RetainedOutcome::Command(Ok(_))
     ));
 }
 
@@ -747,12 +747,12 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
         let before = h.command_count("prompt");
         let runtime = h.worker.state.services.runtime.test_runtime();
         runtime.lock().unwrap().send_error = Some(if code == ErrorCode::Backpressure {
-            RuntimeCommandError::Backpressure {
+            AgentCommandError::Backpressure {
                 session_id: key.session.clone(),
                 capacity: 1,
             }
         } else {
-            RuntimeCommandError::Disconnected {
+            AgentCommandError::Disconnected {
                 session_id: key.session.clone(),
             }
         });
@@ -761,9 +761,9 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
             panic!("terminal refusal");
         };
         assert_eq!(error.code, code);
-        let diagnostics = |snapshot: &octarium_api::snapshots::SessionSnapshot| {
+        let diagnostics = |snapshot: &SessionSnapshot| {
             snapshot.conversation.timeline.iter()
-            .filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
+            .filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
         };
         let snapshot = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
         assert_eq!(
@@ -772,7 +772,7 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         runtime.lock().unwrap().send_error = None;
         h.drain_runtime();
@@ -799,11 +799,11 @@ fn first_prompt_start_failure_and_timeout_settle_original_handle_and_retire_late
         let prompt = admit_test_prompt(&mut h, &key, "unsent");
         assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
         if timeout {
-            h.worker.state.services.runtime.tick_startups(
-                std::time::Instant::now()
-                    + crate::sessions::service::START_TIMEOUT
-                    + Duration::from_secs(1),
-            );
+            h.worker
+                .state
+                .services
+                .runtime
+                .tick_startups(Instant::now() + START_TIMEOUT + Duration::from_secs(1));
             h.worker.inner.pump();
         } else {
             h.run_jobs();
@@ -822,7 +822,7 @@ fn first_prompt_start_failure_and_timeout_settle_original_handle_and_retire_late
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         h.drain_runtime();
         assert_eq!(h.worker.attached_generation(&key), None);
@@ -849,7 +849,7 @@ fn first_prompt_start_contention_and_attached_delivery_contention_are_bounded() 
         let runtime = h.worker.state.services.runtime.test_runtime();
         let guard = runtime.lock().unwrap();
         let prompt = admit_test_prompt(&mut h, &key, "busy");
-        for _ in 0..=crate::sessions::service::MAX_START_RETRIES + 2 {
+        for _ in 0..=MAX_START_RETRIES + 2 {
             h.worker.inner.pump();
         }
         let RequestPoll::Ready(Err(error)) = prompt.try_poll().unwrap() else {
@@ -858,7 +858,7 @@ fn first_prompt_start_contention_and_attached_delivery_contention_are_bounded() 
         assert_eq!(error.code, ErrorCode::WorkerFailed);
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         drop(guard);
         h.drain_runtime();
@@ -885,7 +885,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: octarium_api::commands::SettingsIntent::Refresh,
+                    intent: SettingsIntent::Refresh,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -907,7 +907,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: octarium_api::commands::SettingsIntent::Retry,
+                intent: SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.run_once();
@@ -921,7 +921,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
         delivered_test_prompt(&fresh);
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         assert_eq!(h.command_count("prompt"), 1);
         assert_eq!(fs::read(path).unwrap(), bytes);
@@ -948,7 +948,7 @@ fn first_prompt_actual_prepare_cancel_retires_held_reads_and_started_workers() {
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
+        let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) =
             prepare.try_poll().unwrap()
         else {
             panic!("actual preparation");
@@ -975,7 +975,7 @@ fn first_prompt_actual_prepare_cancel_retires_held_reads_and_started_workers() {
         assert_eq!(h.trace.lock().unwrap().start_calls, usize::from(started));
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            octarium_api::requests::RetainedOutcome::Command(Err(_))
+            RetainedOutcome::Command(Err(_))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
@@ -994,7 +994,7 @@ fn first_prompt_close_reopen_does_not_adopt_or_send_a_retired_start() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -1046,12 +1046,10 @@ fn first_prompt_dropped_handle_and_subscription_preserve_owned_delivery_and_quer
     drop(prompt);
     drop(bootstrap);
     h.settle_start(&key.session);
-    let octarium_api::requests::RetainedOutcome::Command(Ok(result)) =
-        prompt_outcome(&mut h, &request)
-    else {
+    let RetainedOutcome::Command(Ok(result)) = prompt_outcome(&mut h, &request) else {
         panic!("retained unobserved acceptance");
     };
-    let octarium_api::CommandResult::Delivered(receipt) = *result else {
+    let CommandResult::Delivered(receipt) = *result else {
         panic!("delivery receipt");
     };
     assert_eq!(receipt.request, request);
@@ -1074,7 +1072,7 @@ fn runtime_command_rejection_preserves_rejected_code_and_detail_without_worker_f
         .test_runtime()
         .lock()
         .unwrap()
-        .send_error = Some(octarium_agent_protocol::AgentCommandError::Rejected {
+        .send_error = Some(agent_protocol::AgentCommandError::Rejected {
         code: Some("command_not_available".into()),
         message: detail.into(),
     });
@@ -1089,7 +1087,7 @@ fn runtime_command_rejection_preserves_rejected_code_and_detail_without_worker_f
     assert!(!error.detail.contains("invalid runtime command"));
     assert_eq!(
         h.worker.state.services.runtime.last_feedback(&key.session),
-        Some(&crate::sessions::service::ExecutionFeedback::Rejected(
+        Some(&octarium_sessions::service::ExecutionFeedback::Rejected(
             detail.into()
         ))
     );

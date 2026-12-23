@@ -1,6 +1,10 @@
 //! Cached client state enters the real dormant-opening authority before reads.
-use octarium_api::commands::{
-    InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice,
+use octarium_api::{
+    SessionKey,
+    commands::{
+        InitialModel, ModelChoice, PromptMode, SessionInitialState, SessionOpenSource,
+        SettingsIntent, ThinkingChoice,
+    },
 };
 use serde_json::json;
 
@@ -106,7 +110,7 @@ fn initial(model: &str, thinking: &str) -> SessionInitialState {
 
 fn open_initialized(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     source: SessionOpenSource,
     initial: SessionInitialState,
 ) {
@@ -259,7 +263,7 @@ fn repeated_initialization_cannot_replace_a_retained_current_choice_or_opening()
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Model(ModelChoice {
+            intent: SettingsIntent::Model(ModelChoice {
                 provider: "p".into(),
                 id: "b".into(),
             }),
@@ -408,7 +412,7 @@ fn first_prompt_captures_initialized_selection_without_an_opening_rpc() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "First real prompt".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();

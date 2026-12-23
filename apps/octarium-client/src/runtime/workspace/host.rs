@@ -1,35 +1,41 @@
 //! Daemon-control and client-store host bridge for `octarium_ui_workspace::runtime::WorkspaceRuntime`.
 
-use crate::runtime::lifecycle::WorkerTurn;
-use std::{future::Future, pin::Pin, sync::atomic::Ordering, time::Duration};
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
+use std::{fmt::Display, future::Future, pin::Pin, sync::atomic::Ordering, time::Duration};
 
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_domain::workspace::ProjectId;
+#[cfg(test)]
+use octarium_api::workspace::drafts::WorkspaceProvisioningId;
+use octarium_api::{Command, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+#[cfg(test)]
+use octarium_sync::PoisonExt;
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{scope::DetachReason, worker::WorkerEvent},
+};
 use octarium_ui_workspace::{
     registry::{
-        self as workspace_registry, DraftSettings, DraftSettingsReceipt,
-        archive::{self as registry_archive, ProjectRemoval},
+        self, DraftSettings, DraftSettingsReceipt,
+        archive::{self, ProjectRemoval},
+        rename::Capture,
     },
     runtime::{
         ArchiveAction, CreateWorkspaceAction, DraftSettingsResult, DraftWorktreeJob, HostAction,
         HostPathsAction, HostPathsRequest, LocalTlsAction, PairingAction, PairingRequest,
         RegistryCapture, WorkspaceRuntimeHost,
     },
-    snapshot::{HostChange, RemoveProject, Snapshot, Status},
-};
-
-use crate::{
-    async_runtime,
-    ipc::{PreparedRegistryCommand, RegistryCommandObservation},
-    runtime::Worker,
+    snapshot::{HostArchive, HostChange, RemoveProject, Snapshot, Status},
+    workers::WorkspaceWorkers,
 };
 
 #[cfg(test)]
 use crate::runtime::{Connection, PaneIntent};
-#[cfg(test)]
-use octarium_sync::PoisonExt;
-#[cfg(test)]
-use std::sync::{Arc, Mutex};
+use crate::{
+    RemoteWorkspace, async_runtime,
+    ipc::{PreparedRegistryCommand, RegistryCommandObservation},
+    runtime::{Worker, lifecycle::WorkerTurn},
+};
 
 #[cfg(test)]
 #[derive(Default)]
@@ -40,7 +46,7 @@ pub(in crate::runtime) struct Refreshes(Arc<Mutex<std::collections::HashSet<Refr
 struct RefreshKey {
     request: u64,
     service: ServiceId,
-    operation: octarium_api::workspace::drafts::WorkspaceProvisioningId,
+    operation: WorkspaceProvisioningId,
 }
 
 #[cfg(test)]
@@ -76,7 +82,7 @@ impl Connection {
         &self,
         request: u64,
         service: ServiceId,
-        operation: octarium_api::workspace::drafts::WorkspaceProvisioningId,
+        operation: WorkspaceProvisioningId,
     ) {
         if !self.stop.load(Ordering::Acquire)
             && self.request.load(Ordering::Acquire) == request
@@ -97,7 +103,7 @@ impl Connection {
 
 impl Worker {
     pub(in crate::runtime) fn current_registry(&self, request: u64, service: &ServiceId) -> bool {
-        workspace_registry::current(
+        registry::current(
             request,
             self.request.load(Ordering::Acquire),
             self.model.matches_registry(request, service),
@@ -132,7 +138,7 @@ impl Worker {
         service: &ServiceId,
         project: &ProjectId,
         version: RegistryVersion,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
+        workers: &mut WorkspaceWorkers,
     ) -> Result<(), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
@@ -160,7 +166,7 @@ impl Worker {
             guards.extend(workers.prepare_archive(key, &mut turn)?);
         }
         if let Some(store) = self.presentation.get() {
-            registry_archive::flush_before_project_removal(store)?;
+            archive::flush_before_project_removal(store)?;
         }
         let (keys, selected) = removal.commit(
             &self.workspace_lanes,
@@ -173,10 +179,7 @@ impl Worker {
         for key in &keys {
             self.workspace_lanes.forget(key);
             let mut turn = self.worker_turn();
-            workers.event(
-                octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
-                &mut turn,
-            );
+            workers.event(WorkerEvent::Archived { key }, &mut turn);
         }
         if let Some(key) = selected {
             self.clear_archived_selection(&key, workers);
@@ -184,7 +187,7 @@ impl Worker {
         if let Some(store) = self.presentation.get() {
             let mut first_error = None;
             for key in keys {
-                if let Err(error) = registry_archive::sync_archived_layout(store, key, true)
+                if let Err(error) = archive::sync_archived_layout(store, key, true)
                     && first_error.is_none()
                 {
                     first_error = Some(error);
@@ -200,16 +203,10 @@ impl Worker {
     fn read_workspace_archives(
         &self,
         service: &ServiceId,
-    ) -> Result<
-        (
-            RegistryVersion,
-            Vec<octarium_domain::workspace::WorkspaceDefinition>,
-        ),
-        String,
-    > {
+    ) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
-        registry_archive::ArchiveLane::archives(lane.requests().as_ref())
+        archive::ArchiveLane::archives(lane.requests().as_ref())
     }
 
     fn change_workspace_archive(
@@ -218,7 +215,7 @@ impl Worker {
         key: &WorkspaceKey,
         version: RegistryVersion,
         archived: bool,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
+        workers: &mut WorkspaceWorkers,
     ) -> Result<(), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
@@ -236,7 +233,7 @@ impl Worker {
         } else {
             Vec::new()
         };
-        registry_archive::change_archive(
+        archive::change_archive(
             &self.workspace_lanes,
             lane.requests().as_ref(),
             service,
@@ -250,16 +247,13 @@ impl Worker {
         if archived {
             self.workspace_lanes.forget(key);
             let mut turn = self.worker_turn();
-            workers.event(
-                octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
-                &mut turn,
-            );
+            workers.event(WorkerEvent::Archived { key }, &mut turn);
         }
         if archived && self.model.selected.as_ref() == Some(key) {
             self.clear_archived_selection(key, workers);
         }
         if let Some(store) = self.presentation.get() {
-            registry_archive::sync_archived_layout(store, key.clone(), archived).map_err(|e| {
+            archive::sync_archived_layout(store, key.clone(), archived).map_err(|e| {
                 format!("Registry change completed; local layout update failed: {e}")
             })?;
         }
@@ -267,15 +261,8 @@ impl Worker {
         Ok(())
     }
 
-    fn clear_archived_selection(
-        &mut self,
-        key: &WorkspaceKey,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-    ) {
-        let _ = self.withdraw_workspace_bindings_with(
-            workers,
-            octarium_ui_core::runtime::scope::DetachReason::Navigate,
-        );
+    fn clear_archived_selection(&mut self, key: &WorkspaceKey, workers: &mut WorkspaceWorkers) {
+        let _ = self.withdraw_workspace_bindings_with(workers, DetachReason::Navigate);
         if let Some(mut observation) = self.observation.take() {
             observation.observer.withdraw();
         }
@@ -291,8 +278,8 @@ impl Worker {
     }
 }
 
-impl registry_archive::ArchiveLease for crate::RemoteWorkspace {
-    type Lane = octarium_ui_core::ipc::request::Requests;
+impl archive::ArchiveLease for RemoteWorkspace {
+    type Lane = Requests;
 
     fn archive_lane(&self) -> &Self::Lane {
         self.client().requests().as_ref()
@@ -330,11 +317,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         Worker::refresh_registry(self, request, service)
     }
 
-    fn remove_project(
-        &mut self,
-        action: RemoveProject,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-    ) {
+    fn remove_project(&mut self, action: RemoveProject, workers: &mut WorkspaceWorkers) {
         let RemoveProject {
             request,
             service,
@@ -378,11 +361,11 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             let lane = control.registry_client_at(&service).map_err(detail)?;
             let mutation = match change {
                 HostChange::Name(name) => {
-                    workspace_registry::set_host_name(lane.requests(), &service, version, name)
+                    registry::set_host_name(lane.requests(), &service, version, name)
                         .map_err(|error| error.to_string())
                 }
                 HostChange::ProjectArchived { project, archived } => {
-                    workspace_registry::set_project_archived(
+                    registry::set_project_archived(
                         lane.requests(),
                         &service,
                         project.as_path(),
@@ -392,7 +375,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     .map_err(|error| error.to_string())
                 }
                 HostChange::ProjectName { project, name } => lane
-                    .registry_command(&octarium_api::Command::RenameProject {
+                    .registry_command(&Command::RenameProject {
                         backend: service.backend.clone(),
                         project,
                         expected_generation: version.generation,
@@ -416,7 +399,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             };
             let mut registry = control.registry_snapshot_at(&service);
             for _ in 0..4 {
-                if !matches!(&registry, Err(crate::ipc::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Busy)
+                if !matches!(&registry, Err(crate::ipc::RemoteError::Operation(error)) if error.code == ErrorCode::Busy)
                     || self.stop.load(Ordering::Acquire)
                 {
                     break;
@@ -558,11 +541,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         });
     }
 
-    fn workspace_archive(
-        &mut self,
-        action: ArchiveAction,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-    ) {
+    fn workspace_archive(&mut self, action: ArchiveAction, workers: &mut WorkspaceWorkers) {
         let ArchiveAction {
             request,
             service,
@@ -584,7 +563,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             Ok(control) => {
                 let mut result = control.registry_snapshot_at(&service);
                 for _ in 0..4 {
-                    if !matches!(&result, Err(crate::ipc::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Busy)
+                    if !matches!(&result, Err(crate::ipc::RemoteError::Operation(error)) if error.code == ErrorCode::Busy)
                         || !self.current_registry(request, &service)
                         || self.stop.load(Ordering::Acquire)
                     {
@@ -638,7 +617,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     if target_service == service {
                         primary_result = Some((version.clone(), rows.clone()));
                     }
-                    hosts.push(octarium_ui_workspace::snapshot::HostArchive {
+                    hosts.push(HostArchive {
                         service: target_service,
                         version,
                         rows,
@@ -687,7 +666,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             .daemons
             .workspaces_for_backend(&action.service.backend, &self.model.workspaces);
 
-        let result = workspace_registry::DraftCreation {
+        let result = registry::DraftCreation {
             service: &action.service,
             project: action.project.clone(),
             title: &action.title,
@@ -765,7 +744,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         capture: &RegistryCapture,
         name: &str,
     ) -> Result<Self::PreparedRename, String> {
-        let (request, service) = octarium_ui_workspace::registry::rename::Capture::scope(capture);
+        let (request, service) = Capture::scope(capture);
         if !self.current_registry(request, service) {
             return Err("The captured registry authority changed".into());
         }
@@ -780,6 +759,6 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
     }
 }
 
-fn detail(error: impl std::fmt::Display) -> String {
+fn detail(error: impl Display) -> String {
     error.to_string()
 }

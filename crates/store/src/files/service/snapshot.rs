@@ -5,9 +5,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use sha2::{Digest as _, Sha256};
-
 use octarium_domain::files::FileFingerprint;
+use sha2::{Digest as _, Sha256};
 
 pub(super) fn fingerprint(metadata: &fs::Metadata, bytes: &[u8]) -> FileFingerprint {
     FileFingerprint {

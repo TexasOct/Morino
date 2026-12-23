@@ -3,11 +3,16 @@
 //! Sixel is counted by [`crate::capture`] but not decoded here. A store keeps
 //! the most recent images under one byte budget and answers the small
 //! placements a frame carries, so frames never serialize pixels.
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use base64::Engine as _;
 use octarium_sync::PoisonExt;
 use serde::{Deserialize, Serialize};
+
+use crate::capture::ImageKind;
 
 /// One image on the grid, in Alacritty coordinates: add the frame's display
 /// offset for a viewport row.
@@ -106,14 +111,11 @@ impl Store {
 }
 
 /// Decode one captured image sequence into RGBA pixels.
-pub(crate) fn decode(
-    kind: crate::capture::ImageKind,
-    payload: &[u8],
-) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn decode(kind: ImageKind, payload: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     match kind {
-        crate::capture::ImageKind::Iterm2 => iterm2(payload),
-        crate::capture::ImageKind::Kitty => kitty(payload),
-        crate::capture::ImageKind::Sixel => None,
+        ImageKind::Iterm2 => iterm2(payload),
+        ImageKind::Kitty => kitty(payload),
+        ImageKind::Sixel => None,
     }
 }
 
@@ -133,7 +135,7 @@ fn iterm2(payload: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 fn kitty(payload: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let body = payload.strip_prefix(b"G")?;
     let control_end = body.iter().position(|byte| *byte == b';')?;
-    let mut fields = std::collections::HashMap::new();
+    let mut fields = HashMap::new();
     for pair in body[..control_end].split(|byte| *byte == b',') {
         let Some(equal) = pair.iter().position(|byte| *byte == b'=') else {
             continue;

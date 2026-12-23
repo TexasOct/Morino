@@ -1,14 +1,16 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::{DirectoryReplica, DirectoryUpdate};
 
 struct Source {
-    interest: mpsc::Sender<Vec<(std::path::PathBuf, u64)>>,
+    interest: mpsc::Sender<Vec<(PathBuf, u64)>>,
     updates: mpsc::Receiver<DirectoryUpdate>,
     wake: mpsc::Sender<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DirectoryReplica for Source {
-    fn set_interest(&mut self, directories: Vec<(std::path::PathBuf, u64)>) {
+    fn set_interest(&mut self, directories: Vec<(PathBuf, u64)>) {
         self.interest.send(directories).unwrap();
     }
 
@@ -134,13 +136,13 @@ fn disclosure_and_cached_children_publish_before_the_daemon_answers() {
 #[test]
 fn replica_stream_auto_reopens_and_resends_expanded_interest_after_falling_behind() {
     struct FallBehindSource {
-        interest: mpsc::Sender<Vec<(std::path::PathBuf, u64)>>,
+        interest: mpsc::Sender<Vec<(PathBuf, u64)>>,
         updates: mpsc::Receiver<Result<Vec<DirectoryUpdate>, String>>,
         wake: mpsc::Sender<Arc<dyn Fn() + Send + Sync>>,
     }
 
     impl DirectoryReplica for FallBehindSource {
-        fn set_interest(&mut self, directories: Vec<(std::path::PathBuf, u64)>) {
+        fn set_interest(&mut self, directories: Vec<(PathBuf, u64)>) {
             let _ = self.interest.send(directories);
         }
 

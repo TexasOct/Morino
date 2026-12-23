@@ -1,18 +1,25 @@
 //! Worker-owned publication facts. Native display state and presentation-only
 //! errors never enter the mailbox or the worker's authority checks.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
+    observe::summary::WorkspaceActivity,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_core::ipc::outbound::LinkHealthSnapshot;
-
-use octarium_ui_core::runtime::profile::ProfileId;
 pub(crate) use octarium_ui_core::runtime::reconnect::ReconnectSnapshot;
+use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
+use octarium_wire::surface::WireSurfaceSnapshot;
+use tokio::sync::Notify;
+
+pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 
 #[derive(Clone, PartialEq)]
 pub struct HostArchive {
@@ -42,13 +49,13 @@ pub enum HostChange {
     Name(String),
     ProjectArchived { project: ProjectId, archived: bool },
     ProjectName { project: ProjectId, name: String },
-    RegisterProject(std::path::PathBuf),
+    RegisterProject(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DaemonEndpointSummary {
     Unix {
-        socket: std::path::PathBuf,
+        socket: PathBuf,
     },
     Remote {
         host: String,
@@ -124,11 +131,8 @@ pub struct DaemonRow {
     pub workspaces: Vec<WorkspaceRow>,
 }
 
-pub fn workspace_activity_rank(
-    activity: Option<&octarium_api::observe::summary::WorkspaceActivity>,
-) -> (u8, std::cmp::Reverse<usize>) {
+pub fn workspace_activity_rank(activity: Option<&WorkspaceActivity>) -> (u8, Reverse<usize>) {
     use octarium_api::observe::summary::Activity;
-    use std::cmp::Reverse;
     match activity {
         Some(row) => match row.activity {
             Activity::NeedsAttention => (0, Reverse(row.running)),
@@ -160,12 +164,10 @@ pub struct Snapshot {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub registry_service: Option<ServiceId>,
     pub registry_request: Option<u64>,
-    pub member_activity:
-        Arc<HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>>,
-    pub populated_workspaces: Arc<std::collections::HashSet<WorkspaceKey>>,
-    pub surface_snapshots:
-        Arc<HashMap<BackendId, Arc<octarium_wire::surface::WireSurfaceSnapshot>>>,
-    pub surface_sync_backends: Arc<std::collections::HashSet<BackendId>>,
+    pub member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    pub populated_workspaces: Arc<HashSet<WorkspaceKey>>,
+    pub surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
+    pub surface_sync_backends: Arc<HashSet<BackendId>>,
     pub revalidate_seq: u64,
     pub archive: ArchiveView,
     pub registry_version: Option<RegistryVersion>,
@@ -354,7 +356,7 @@ impl Snapshot {
     }
 
     fn pick_preferred_workspace(&self, backend: Option<&BackendId>) -> Option<WorkspaceKey> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let mut candidates = Vec::new();
         for row in self.all_connected_workspaces() {
             if backend.is_some_and(|target| &row.key.backend != target) {
@@ -394,11 +396,8 @@ impl Snapshot {
             .map(|(_, row)| row.key.clone())
     }
 
-    pub fn unique_workspace_for_project_path(
-        &self,
-        path: &std::path::Path,
-    ) -> Option<WorkspaceKey> {
-        let mut seen = std::collections::HashSet::new();
+    pub fn unique_workspace_for_project_path(&self, path: &Path) -> Option<WorkspaceKey> {
+        let mut seen = HashSet::new();
         let all: Vec<&WorkspaceRow> = self
             .all_connected_workspaces()
             .filter(|row| seen.insert(row.key.clone()))
@@ -583,7 +582,7 @@ impl Snapshot {
 /// blocks the UI thread.
 #[derive(Default)]
 pub struct Latest {
-    pub model_wake: Arc<tokio::sync::Notify>,
+    pub model_wake: Arc<Notify>,
     pub model: Option<Snapshot>,
 }
 
@@ -600,6 +599,7 @@ impl Latest {
 #[cfg(test)]
 mod tests {
     use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
 
@@ -632,7 +632,7 @@ mod tests {
         let backend = BackendId::parse("registry-test").unwrap();
         let selected = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("selected").unwrap(),
+            workspace: WorkspaceId::parse("selected").unwrap(),
         };
         let mut model = Snapshot::connecting(42);
         model.selected = Some(selected.clone());
@@ -653,7 +653,7 @@ mod tests {
         WorkspaceRow {
             key: WorkspaceKey {
                 backend: service.backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse(id).unwrap(),
+                workspace: WorkspaceId::parse(id).unwrap(),
             },
             title: id.to_owned(),
             project: "Project".into(),
@@ -1085,7 +1085,7 @@ mod tests {
         let secondary = BackendId::parse("secondary").unwrap();
         let sec_key = WorkspaceKey {
             backend: secondary.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-sec").unwrap(),
+            workspace: WorkspaceId::parse("ws-sec").unwrap(),
         };
         let target_path = std::path::Path::new("/remote/only");
         let project_id = ProjectId::from_persisted_path(target_path).unwrap();
@@ -1093,7 +1093,7 @@ mod tests {
         model.workspaces = vec![WorkspaceRow {
             key: WorkspaceKey {
                 backend: primary,
-                workspace: octarium_domain::workspace::WorkspaceId::parse("ws-pri").unwrap(),
+                workspace: WorkspaceId::parse("ws-pri").unwrap(),
             },
             title: "Primary".into(),
             project: "Local".into(),

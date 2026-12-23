@@ -18,18 +18,23 @@ use octarium_api::{
     identity::EventCursor,
     snapshots::{BackendSnapshot, SessionSnapshot},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_domain::{
+    ConversationState, RuntimeState, SessionId, SessionSummary, TimelineItem,
+    workspace::WorkspaceId,
+};
 use octarium_logging::{LoggingGuard, LoggingOptions};
 use octarium_protocol::{
     Epoch, FrameHeader, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome, RequestId,
 };
 use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
     ids::{WireSessionKey, WireWorkspaceKey},
     lifecycle::{
         WireResync, WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult,
         WireSubscriptionEvent, WireSubscriptionEventBody, WireSubscriptionMode,
         WireSubscriptionResource,
     },
+    session::WireSessionSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -109,7 +114,7 @@ fn session(id: &str) -> SessionSnapshot {
         session: SessionId::new(id),
     };
     SessionSnapshot {
-        summary: octarium_domain::SessionSummary {
+        summary: SessionSummary {
             id: key.session.clone(),
             session_file: None,
             workspace_root: "/tmp/subscription-test".into(),
@@ -117,7 +122,7 @@ fn session(id: &str) -> SessionSnapshot {
             name_display: None,
             first_message: Some(Arc::from("preview".repeat(1024))),
             last_activity: 0,
-            runtime_state: octarium_domain::RuntimeState::Idle,
+            runtime_state: RuntimeState::Idle,
             unread_activity: false,
         },
         key,
@@ -132,11 +137,11 @@ fn session(id: &str) -> SessionSnapshot {
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&octarium_domain::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         reading_window: None,
         read_state: Default::default(),
         settings: Default::default(),
-        runtime: octarium_domain::RuntimeState::Idle,
+        runtime: RuntimeState::Idle,
         queue: vec![],
         queue_state: None,
     }
@@ -186,7 +191,7 @@ fn bootstrap(
 
 fn control_request(key: &SessionKey) -> WireSubscribeRequest {
     WireSubscribeRequest {
-        schema: octarium_wire::WIRE_SCHEMA_VERSION,
+        schema: WIRE_SCHEMA_VERSION,
         workspace: WireWorkspaceKey::from(&key.workspace),
         subscription: 9,
         resources: vec![WireSubscriptionResource::Session(WireSessionKey::from(key))],
@@ -200,7 +205,7 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
     let mut target = session("target");
     target.conversation.timeline = (0..301)
         .map(|_| {
-            octarium_domain::TimelineItem::HistoryMessage(NormalizedMessage::new(
+            TimelineItem::HistoryMessage(NormalizedMessage::new(
                 MessageRole::User,
                 vec![ContentBlock::Text("entry".into())],
                 Value::Null,
@@ -272,11 +277,10 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
         panic!("first patch")
     };
     assert_eq!(update.base_revision, snapshot.revision);
-    let expected: SessionSnapshot =
-        octarium_wire::session::WireSessionSnapshot::try_from(&target.workspace_control())
-            .unwrap()
-            .try_into()
-            .unwrap();
+    let expected: SessionSnapshot = WireSessionSnapshot::try_from(&target.workspace_control())
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(update.apply(&baseline).unwrap(), expected);
     subscriptions.shutdown();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -558,7 +562,7 @@ fn delivered_update_is_logged_without_a_resync() {
     assert_eq!(event.revision, 1);
     assert!(matches!(
         event.event,
-        octarium_wire::lifecycle::WireSubscriptionEventBody::QueueRecoveriesChanged
+        WireSubscriptionEventBody::QueueRecoveriesChanged
     ));
 
     assert_eq!(logger.health().invalid_fields(), 0);

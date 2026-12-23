@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::{
     collections::HashMap,
+    marker::PhantomData,
     sync::{Arc, atomic::Ordering, mpsc::SyncSender},
 };
 
@@ -13,22 +14,29 @@ use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::files::FileOperationError;
 #[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
-use octarium_ui_core::runtime::worker::RuntimeEnv;
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        scope::{ScopeStamp, Scoped},
+        worker::RuntimeEnv,
+    },
+};
+use tokio::{sync::oneshot::Sender, task::JoinHandle};
 
 use super::publication::{FilesPublication, Publisher};
 #[cfg(any(test, feature = "test-support"))]
 use super::runtime::refused;
-#[cfg(any(test, feature = "test-support"))]
-use crate::browser::{FileBrowser, FilesAction, FilesScope};
-#[cfg(any(test, feature = "test-support"))]
-use crate::create::coordinator::{self, Admission, Coordinator};
 use crate::{
     browser::FilesIntent,
     create::coordinator::{Admissions, QueuedPreparation, RootTicket},
     editor::Editor,
     mutate::{MutationLease, MutationTarget, TreeMutation},
     runtime::{FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner},
+};
+#[cfg(any(test, feature = "test-support"))]
+use crate::{
+    browser::{FileBrowser, FilesAction, FilesScope},
+    create::coordinator::{self, Admission, Coordinator},
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -71,12 +79,12 @@ pub(super) struct QueuedTestCreate<O: FilesWorkspaceOwner>(
 );
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) struct PhantomOwner<O>(std::marker::PhantomData<fn() -> O>);
+pub(super) struct PhantomOwner<O>(PhantomData<fn() -> O>);
 
 #[cfg(any(test, feature = "test-support"))]
 impl<O> Default for PhantomOwner<O> {
     fn default() -> Self {
-        Self(std::marker::PhantomData)
+        Self(PhantomData)
     }
 }
 
@@ -100,9 +108,7 @@ pub(super) enum FilesCommand<O: FilesWorkspaceOwner> {
         service: ServiceId,
         mutation: TreeMutation,
         refresh: Box<dyn FnOnce(FilesIntent) + Send + 'static>,
-        reply: tokio::sync::oneshot::Sender<
-            Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>,
-        >,
+        reply: Sender<Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError>>,
     },
     #[cfg(any(test, feature = "test-support"))]
     CreateForTest(QueuedTestCreate<O>),
@@ -113,7 +119,7 @@ pub(super) enum FilesCommand<O: FilesWorkspaceOwner> {
     #[cfg(any(test, feature = "test-support"))]
     SeedTreeForTest(crate::TreeProjectionItem),
     #[doc(hidden)]
-    _Phantom(std::marker::PhantomData<fn() -> O>),
+    _Phantom(PhantomData<fn() -> O>),
 }
 
 /// UI-facing handle for the Files runtime plugin.
@@ -121,8 +127,7 @@ pub struct FilesHandle<O: FilesWorkspaceOwner> {
     pub(super) env: RuntimeEnv,
     pub(super) commands: SyncSender<FilesCommand<O>>,
     pub(super) editors: Arc<std::sync::Mutex<HashMap<WorkspaceKey, Editor>>>,
-    pub(super) requests:
-        Arc<std::sync::Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
+    pub(super) requests: Arc<std::sync::Mutex<HashMap<WorkspaceKey, Arc<Requests>>>>,
     pub(super) file_create_ingress: Admissions,
     pub(super) preferences: Arc<std::sync::Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
@@ -242,10 +247,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         self.editors.try_lock().ok()?.get(workspace).cloned()
     }
 
-    pub fn image_requests(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+    pub fn image_requests(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>> {
         self.requests.try_lock().ok()?.get(workspace).cloned()
     }
 
@@ -260,7 +262,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         target: MutationTarget,
         service: &ServiceId,
         mutation: TreeMutation,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+    ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
         let workspace_key = owner.key().clone();
         let editor = self.editor(&target.scope.workspace);
         let commands = self.commands.clone();
@@ -304,7 +306,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         target: MutationTarget,
         service: ServiceId,
         mutation: TreeMutation,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+    ) -> Result<JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
         if self.env.stop.load(Ordering::Acquire)
             || self.env.request.load(Ordering::Acquire) != target.scope.request
         {

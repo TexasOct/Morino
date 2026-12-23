@@ -42,7 +42,7 @@ fn an_image_prompt_enables_large_records_in_the_real_pipe_reader() {
             for event in supervisor.poll() {
                 assert_eq!(event.generation, generation);
                 if let RuntimeEventKind::Record(DecodedRecord::Event(event)) = event.kind
-                    && let crate::pi::protocol::PiEvent::MessageStart { message } = event.as_ref()
+                    && let crate::protocol::PiEvent::MessageStart { message } = event.as_ref()
                 {
                     assert_eq!(
                         message.raw.value()["content"][0]["data"]

@@ -1,6 +1,8 @@
 //! Event-driven parser tests: no network or UI event loop is involved.
 use std::{collections::VecDeque, sync::Condvar};
 
+use octarium_domain::workspace::WorkspaceTerminalId;
+
 use super::*;
 use crate::pty::{PtyRead, PtyStatus};
 
@@ -99,7 +101,7 @@ fn synchronized_credit_and_deadline_survive_a_saturated_control_fifo() {
     *shared.blocked.lock().unwrap() = true;
     let runtime = Runtime::observe(
         Box::new(EventPty(shared.clone())),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        WorkspaceTerminalId::new(),
     )
     .unwrap();
     runtime.write(b"blocked".to_vec()).unwrap();
@@ -152,7 +154,7 @@ fn snapshot_request_compacts_the_live_replay_journal() {
     let stream = Arc::new(crate::termini::Stream::default());
     let runtime = Runtime::observe_with(
         Box::new(EventPty(shared.clone())),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        WorkspaceTerminalId::new(),
         Arc::new(crate::images::Store::default()),
         Some(stream.clone()),
     )
@@ -179,7 +181,7 @@ fn gap_discards_old_sync_bytes_without_acknowledging_them_as_parsed() {
     let shared = Arc::new(Shared::default());
     let runtime = Runtime::observe(
         Box::new(EventPty(shared.clone())),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        WorkspaceTerminalId::new(),
     )
     .unwrap();
     let bytes = b"\x1b[?2026hbuffered";
@@ -214,7 +216,7 @@ fn an_osc_prefix_held_across_pulls_never_credits_more_than_the_parser_took() {
     let shared = Arc::new(Shared::default());
     let runtime = Runtime::observe(
         Box::new(EventPty(shared.clone())),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        WorkspaceTerminalId::new(),
     )
     .unwrap();
     // 1: an OSC that still matches only iTerm2's introducer. Everything after
@@ -332,11 +334,7 @@ fn try_pull_error_reattaches_at_cursor_resizes_and_never_replays_input() {
         reattached: reattached.clone(),
         resizes: resizes.clone(),
     };
-    let runtime = Runtime::observe(
-        Box::new(pty),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
-    )
-    .unwrap();
+    let runtime = Runtime::observe(Box::new(pty), WorkspaceTerminalId::new()).unwrap();
     shared.push(b"ok", 102, PtyStatus::Running, false);
     shared.push(b"", 102, PtyStatus::Exited { code: 0 }, false);
     until(|| runtime.exited());
@@ -351,7 +349,7 @@ fn output_gap_preserves_existing_terminal_title() {
     let shared = Arc::new(Shared::default());
     let runtime = Runtime::observe(
         Box::new(EventPty(shared.clone())),
-        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        WorkspaceTerminalId::new(),
     )
     .unwrap();
     let title = b"\x1b]0;keep-my-title\x07";

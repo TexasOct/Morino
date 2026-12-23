@@ -8,13 +8,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use octarium_paths::UserPaths;
+
 use crate::{delivery::Delivery, options::Retention, record::BoundedBuffer, runtime::Shared};
 
 const MANIFEST_RESERVE: u64 = 16 * 1024;
 const OWNER_MARKER: &[u8] = b"octarium-logging-v1\n";
 
 pub(crate) fn default_root() -> Option<PathBuf> {
-    let path = octarium_paths::UserPaths::discover().logs();
+    let path = UserPaths::discover().logs();
     path.is_absolute().then_some(path)
 }
 

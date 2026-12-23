@@ -1,6 +1,7 @@
 //! What the composer offers for settings ACP only names on a live session.
-use octarium_api::commands::{
-    ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
+use octarium_api::{
+    commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
+    snapshots::SettingAction,
 };
 use octarium_domain::session::settings::SessionOptionChange;
 
@@ -35,7 +36,7 @@ fn the_composer_offers_the_mode_the_agent_advertises_and_applies_it() {
             .iter()
             .find(|choice| choice.label == "Automatic")
             .expect("advertised mode");
-        let octarium_api::snapshots::SettingAction::Settings(intent) = &automatic.action else {
+        let SettingAction::Settings(intent) = &automatic.action else {
             panic!("mode choices are settings intents")
         };
         let SettingsIntent::Fenced { change, .. } = intent else {
@@ -153,7 +154,6 @@ fn a_model_switch_republishes_the_thinking_choices_and_their_value() {
 
 #[test]
 fn dormant_session_selects_permission_before_first_prompt_and_applies_it() {
-    use octarium_api::commands::SettingsIntent;
     with_session_registration(
         agent::registration_offline(config("options-launch")),
         |handle, session| {
@@ -173,7 +173,7 @@ fn dormant_session_selects_permission_before_first_prompt_and_applies_it() {
                 .iter()
                 .find(|choice| choice.label == "Automatic")
                 .expect("advertised permission choice");
-            let octarium_api::snapshots::SettingAction::Settings(intent) = &automatic.action else {
+            let SettingAction::Settings(intent) = &automatic.action else {
                 panic!("offline choices carry the option intent")
             };
             assert!(

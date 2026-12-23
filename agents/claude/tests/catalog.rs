@@ -1,23 +1,36 @@
 #![cfg(unix)]
 //! Read-only discovery and history over a real native transcript shape.
+use std::{
+    fs::OpenOptions,
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{
+    AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
+    HistoryOpenLimits, HistoryPageError, HistoryPageLimits, NativeSessionRef, SessionIntent,
+    catalog::ExecutionSource, intent::PromptDelivery,
+};
+use octarium_claude::{ClaudeCatalog, ClaudeHost};
+use octarium_domain::{
+    SessionId,
+    session::{history::SessionEntryKind, message::MessageRole},
+};
 #[path = "support/fixture.rs"]
 mod fixture;
-
-use std::time::Duration;
 
 use fixture::{Fixture, SESSION};
 
 /// Run one turn through the real host so a native transcript exists.
 fn transcript(mode: &str, prompt: &str) -> Fixture {
     let fixture = Fixture::new(mode);
-    let mut host = octarium_claude::ClaudeHost::new(fixture.config.clone());
+    let mut host = ClaudeHost::new(fixture.config.clone());
     host.start(fixture.request()).expect("started");
     host.send(
         &SessionId::new(SESSION),
         SessionIntent::Prompt {
             text: prompt.into(),
             images: Vec::new(),
-            delivery: octarium_agent_protocol::intent::PromptDelivery::Now,
+            delivery: PromptDelivery::Now,
         },
     )
     .expect("prompt accepted");
@@ -26,21 +39,13 @@ fn transcript(mode: &str, prompt: &str) -> Fixture {
         |event| {
             matches!(
                 event,
-                octarium_agent_protocol::AgentEvent::Session(
-                    octarium_domain::session::event::SessionEvent::AgentSettled
-                )
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
             )
         },
         "settled turn",
     );
     fixture
 }
-use octarium_agent_protocol::{
-    AgentCatalog, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor, HistoryOpenLimits,
-    HistoryPageLimits, NativeSessionRef, SessionIntent,
-};
-use octarium_claude::ClaudeCatalog;
-use octarium_domain::SessionId;
 
 #[test]
 fn saved_sessions_are_scoped_to_the_recorded_workspace() {
@@ -192,7 +197,7 @@ fn history_pages_walk_backwards_with_stable_continuations() {
     );
     assert!(matches!(
         pages.read_tail_before("missing-anchor", HistoryPageLimits::default()),
-        Err(octarium_agent_protocol::HistoryPageError::AnchorNotFound)
+        Err(HistoryPageError::AnchorNotFound)
     ));
 
     // When a page starts on a tool_result whose tool_use lives in an older page,
@@ -220,9 +225,7 @@ fn history_pages_walk_backwards_with_stable_continuations() {
     let tool_result = all_paged
         .iter()
         .find_map(|entry| match &entry.kind {
-            octarium_domain::session::history::SessionEntryKind::Message(message)
-                if message.role == octarium_domain::session::message::MessageRole::ToolResult =>
-            {
+            SessionEntryKind::Message(message) if message.role == MessageRole::ToolResult => {
                 Some(message)
             }
             _ => None,
@@ -239,7 +242,7 @@ fn history_pages_walk_backwards_with_stable_continuations() {
 
     // Appending to the pinned transcript invalidates anchored reads and exact reads.
     let path = saved.summary.session_file.expect("session file");
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = OpenOptions::new()
         .append(true)
         .open(&path)
         .expect("open transcript for append");
@@ -252,11 +255,11 @@ fn history_pages_walk_backwards_with_stable_continuations() {
     drop(file);
     assert!(matches!(
         pages.read_tail_before(anchor, HistoryPageLimits::default()),
-        Err(octarium_agent_protocol::HistoryPageError::ResetRequired)
+        Err(HistoryPageError::ResetRequired)
     ));
     assert!(matches!(
         pages.read_exact_history(None),
-        Err(octarium_agent_protocol::HistoryPageError::ResetRequired)
+        Err(HistoryPageError::ResetRequired)
     ));
 }
 
@@ -307,7 +310,7 @@ fn resume_locators_are_interpreted_without_launching() {
         .expect("resume source");
     assert!(matches!(
         source,
-        octarium_agent_protocol::catalog::ExecutionSource::Opaque { ref namespace, .. }
+        ExecutionSource::Opaque { ref namespace, .. }
             if namespace == "claude-code"
     ));
     let mismatch = AgentLaunchRequest::new(SessionId::new("other"), &fixture.workspace).resuming(
@@ -366,7 +369,7 @@ fn the_offline_catalog_reads_models_and_confirmed_effort_without_a_turn() {
 #[test]
 fn read_history_intent_is_available_through_the_live_host() {
     let fixture = transcript("rich", "hello");
-    let mut host = octarium_claude::ClaudeHost::new(fixture.config.clone());
+    let mut host = ClaudeHost::new(fixture.config.clone());
     host.start(fixture.request()).expect("started");
     let receipt = host
         .send(
@@ -376,11 +379,11 @@ fn read_history_intent_is_available_through_the_live_host() {
             },
         )
         .expect("history intent accepted");
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut failed = false;
-    while std::time::Instant::now() < deadline {
+    while Instant::now() < deadline {
         for envelope in host.poll() {
-            if let octarium_agent_protocol::AgentEvent::Response(response) = envelope.kind
+            if let AgentEvent::Response(response) = envelope.kind
                 && response.id.as_deref() == Some(receipt.as_str())
             {
                 failed = !response.success;

@@ -26,22 +26,31 @@ fn maps_hook_lifecycle_and_interrupt() {
         None,
         "Codex must not accept OpenCode event names"
     );
-    assert_eq!(adapter.observation("UserPromptSubmit"), Some(O::Working));
+    assert_eq!(
+        adapter.observation("UserPromptSubmit"),
+        Some(Observation::Working)
+    );
     assert_eq!(
         adapter.observation("PermissionRequest"),
-        Some(O::WaitingForPermission {
+        Some(Observation::WaitingForPermission {
             request: String::new()
         })
     );
     assert_eq!(
         adapter.observation("PostToolUse"),
-        Some(O::RequestResolved {
+        Some(Observation::RequestResolved {
             request: String::new()
         })
     );
-    assert_eq!(adapter.observation("Stop"), Some(O::StopAttempt));
-    assert_eq!(adapter.observation("Interrupt"), Some(O::Interrupted));
-    assert_eq!(adapter.observation("SessionEnd"), Some(O::SessionEnded));
+    assert_eq!(adapter.observation("Stop"), Some(Observation::StopAttempt));
+    assert_eq!(
+        adapter.observation("Interrupt"),
+        Some(Observation::Interrupted)
+    );
+    assert_eq!(
+        adapter.observation("SessionEnd"),
+        Some(Observation::SessionEnded)
+    );
     assert!(adapter.adopts_session("SessionStart"));
     assert!(!adapter.adopts_session("Stop"));
 }

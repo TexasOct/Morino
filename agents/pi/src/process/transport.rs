@@ -8,7 +8,7 @@ use std::{
 use std::{io::Write, thread};
 
 use super::supervisor::{EventSender, RuntimeEvent};
-use crate::pi::protocol::JsonlDecoder;
+use crate::protocol::JsonlDecoder;
 
 #[cfg(unix)]
 pub(super) fn set_nonblocking(pipe: &impl AsFd) -> io::Result<()> {

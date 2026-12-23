@@ -1,17 +1,19 @@
-use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v1::schema::{self, ToolCallUpdate, ToolKind};
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},
     tool::{ToolCategory, ToolPresentation},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{StreamError, StreamProjection, content};
+use super::{StreamError, StreamProjection, content, terminal::Terminals};
+use crate::connection::EVENT_BYTES;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Tool {
-    call: acp::ToolCall,
+    call: schema::ToolCall,
     id: String,
     #[serde(default)]
     turn_id: String,
@@ -22,13 +24,13 @@ pub(super) struct Tool {
     pub ended: bool,
     pub imported: bool,
     pub bytes: usize,
-    terminals: super::terminal::Terminals,
+    terminals: Terminals,
 }
 
 impl StreamProjection {
     pub(super) fn tool_call(
         &mut self,
-        call: acp::ToolCall,
+        call: schema::ToolCall,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let source_id = call.tool_call_id.to_string();
         if source_id.trim().is_empty() {
@@ -64,15 +66,15 @@ impl StreamProjection {
                 return "GuardianReview".into();
             }
             match call.kind {
-                acp::ToolKind::Read => "read",
-                acp::ToolKind::Edit => "edit",
-                acp::ToolKind::Delete => "delete",
-                acp::ToolKind::Move => "move",
-                acp::ToolKind::Search => "search",
-                acp::ToolKind::Execute => "execute",
-                acp::ToolKind::Think => "think",
-                acp::ToolKind::Fetch => "fetch",
-                acp::ToolKind::SwitchMode => "switch_mode",
+                ToolKind::Read => "read",
+                ToolKind::Edit => "edit",
+                ToolKind::Delete => "delete",
+                ToolKind::Move => "move",
+                ToolKind::Search => "search",
+                ToolKind::Execute => "execute",
+                ToolKind::Think => "think",
+                ToolKind::Fetch => "fetch",
+                ToolKind::SwitchMode => "switch_mode",
                 _ => "acp_tool",
             }
             .into()
@@ -101,7 +103,7 @@ impl StreamProjection {
 
     pub(super) fn tool_update(
         &mut self,
-        update: &acp::ToolCallUpdate,
+        update: &ToolCallUpdate,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let id = update.tool_call_id.to_string();
         let previous = self.tool(&id)?.ok_or(StreamError::OrphanTool)?;
@@ -123,7 +125,7 @@ impl StreamProjection {
     pub(super) fn tool_snapshot(
         &mut self,
         source_id: String,
-        call: acp::ToolCall,
+        call: schema::ToolCall,
         initial: bool,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let mut tool = self.tool(&source_id)?.ok_or(StreamError::OrphanTool)?;
@@ -143,11 +145,11 @@ impl StreamProjection {
         let state = crate::tool_state(call.status);
         let ended = matches!(
             call.status,
-            acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+            schema::ToolCallStatus::Completed | schema::ToolCallStatus::Failed
         );
         let mut blocks = Vec::new();
         for value in &call.content {
-            if let acp::ToolCallContent::Terminal(terminal) = value
+            if let schema::ToolCallContent::Terminal(terminal) = value
                 && let Some(output) = terminals.output(&terminal.terminal_id)
             {
                 if !output.is_empty() {
@@ -156,7 +158,7 @@ impl StreamProjection {
                 continue;
             }
             blocks.push(match value {
-                acp::ToolCallContent::Content(value) => content::block(&value.content)?,
+                schema::ToolCallContent::Content(value) => content::block(&value.content)?,
                 _ => ContentBlock::Unknown(
                     serde_json::to_value(value)
                         .map_err(|_| StreamError::InvalidContent)?
@@ -167,7 +169,7 @@ impl StreamProjection {
         if !call
             .content
             .iter()
-            .any(|content| matches!(content, acp::ToolCallContent::Terminal(_)))
+            .any(|content| matches!(content, schema::ToolCallContent::Terminal(_)))
         {
             blocks.extend(
                 terminals
@@ -202,12 +204,12 @@ impl StreamProjection {
             ToolCategory::Review
         } else {
             match call.kind {
-                acp::ToolKind::Read => ToolCategory::Read,
-                acp::ToolKind::Edit => ToolCategory::Edit,
-                acp::ToolKind::Delete | acp::ToolKind::Move => ToolCategory::Write,
-                acp::ToolKind::Search => ToolCategory::Search,
-                acp::ToolKind::Execute => ToolCategory::Execute,
-                acp::ToolKind::Fetch => ToolCategory::Network,
+                ToolKind::Read => ToolCategory::Read,
+                ToolKind::Edit => ToolCategory::Edit,
+                ToolKind::Delete | ToolKind::Move => ToolCategory::Write,
+                ToolKind::Search => ToolCategory::Search,
+                ToolKind::Execute => ToolCategory::Execute,
+                ToolKind::Fetch => ToolCategory::Network,
                 _ => ToolCategory::Generic,
             }
         };
@@ -291,7 +293,7 @@ impl StreamProjection {
             + serde_json::to_vec(&call)
                 .map_err(|_| StreamError::InvalidContent)?
                 .len();
-        if tool.bytes > crate::connection::EVENT_BYTES {
+        if tool.bytes > EVENT_BYTES {
             return Err(StreamError::Capacity);
         }
         tool.call = call;
@@ -302,7 +304,7 @@ impl StreamProjection {
     }
 }
 
-fn compact_tool_metadata(call: &acp::ToolCall) -> Value {
+fn compact_tool_metadata(call: &schema::ToolCall) -> Value {
     json!({
         "protocol": "acp",
         "toolCallId": call.tool_call_id,
@@ -313,7 +315,7 @@ fn compact_tool_metadata(call: &acp::ToolCall) -> Value {
     })
 }
 
-fn compact_tool_result_raw(call: &acp::ToolCall) -> Value {
+fn compact_tool_result_raw(call: &schema::ToolCall) -> Value {
     let mut value = compact_tool_metadata(call);
     if let Some(output) = &call.raw_output
         && serde_json::to_vec(output).is_ok_and(|bytes| bytes.len() <= 4096)
@@ -327,8 +329,8 @@ fn compact_tool_result_raw(call: &acp::ToolCall) -> Value {
 /// Codex ACP's synthetic review identity, not a title or approval heuristic.
 /// AIR only includes `action` in raw input; standard payloads additionally carry
 /// the review identity. Keep the admitted classification through partial updates.
-fn is_guardian_review(call: &acp::ToolCall) -> bool {
-    if call.name.is_some() || call.kind != acp::ToolKind::Think {
+fn is_guardian_review(call: &schema::ToolCall) -> bool {
+    if call.name.is_some() || call.kind != ToolKind::Think {
         return false;
     }
     let source_id = call.tool_call_id.to_string();

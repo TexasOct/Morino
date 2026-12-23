@@ -14,29 +14,29 @@ mod conversion_fixture {
 
 #[test]
 fn static_keys_work_in_const_context_and_preserve_acronyms_and_digits() {
-    use conversion_fixture::MessageId as Fixture;
+    use conversion_fixture::MessageId;
     const KEY: &str = MessageId::FileFilenameNotUtf8.key();
     const KEYS: [&str; 4] = [
-        Fixture::HttpURLValue.key(),
-        Fixture::URL2Value.key(),
-        Fixture::Utf8.key(),
-        Fixture::FileFilenameNotUtf8.key(),
+        MessageId::HttpURLValue.key(),
+        MessageId::URL2Value.key(),
+        MessageId::Utf8.key(),
+        MessageId::FileFilenameNotUtf8.key(),
     ];
     assert_eq!(KEY, "file-filename-not-utf8");
     assert_eq!(KEYS, ["http-url-value", "url2-value", "utf8", KEY]);
     assert_eq!(
-        Fixture::ALL,
+        MessageId::ALL,
         &[
-            Fixture::HttpURLValue,
-            Fixture::URL2Value,
-            Fixture::Utf8,
-            Fixture::FileFilenameNotUtf8,
-            Fixture::Http,
-            Fixture::HTTP,
+            MessageId::HttpURLValue,
+            MessageId::URL2Value,
+            MessageId::Utf8,
+            MessageId::FileFilenameNotUtf8,
+            MessageId::Http,
+            MessageId::HTTP,
         ]
     );
     assert!(
-        validate_keys(&[Fixture::Http.key(), Fixture::HTTP.key()])
+        validate_keys(&[MessageId::Http.key(), MessageId::HTTP.key()])
             .unwrap_err()
             .contains("duplicate registry key: http")
     );

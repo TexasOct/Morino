@@ -5,20 +5,12 @@
 //! handle, its unknown-outcome tombstone and its retained child `Reader`; the
 //! scope/intent/view records, the reader projection and the bounded evidence
 //! belong to `crate::subagents`. Views reach it through [`SessionHandle`].
-use octarium_ui_core::runtime::clock::AwakeDeadline;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Instant,
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
 };
 
-use crate::subagents::{
-    evidence::{self, ChildEvidence},
-    model::inventory_rows,
-    reading::Reader,
-    stream::coherent_inspection,
-    view_model::{InspectionIntent, InspectionScope, InspectionView},
-};
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, snapshots::SessionSnapshot,
@@ -30,9 +22,17 @@ use octarium_domain::{
     },
     settings::locale::SupportedLocale,
 };
+use octarium_ui_core::runtime::clock::AwakeDeadline;
 use octarium_ui_message::locale::SessionLocale;
 
 use super::custody::SessionHandle;
+use crate::subagents::{
+    evidence::{self, ChildEvidence},
+    model::inventory_rows,
+    reading::Reader,
+    stream::coherent_inspection,
+    view_model::{InspectionIntent, InspectionScope, InspectionView},
+};
 
 struct Original {
     scope: InspectionScope,
@@ -53,7 +53,7 @@ struct Original {
     reading_retired: bool,
     /// Snapshot revision already searched for a correlated reply.
     observed_revision: Option<u64>,
-    observed_snapshot: Option<std::sync::Weak<SessionSnapshot>>,
+    observed_snapshot: Option<Weak<SessionSnapshot>>,
     observe_until: AwakeDeadline,
 }
 
@@ -287,7 +287,7 @@ impl Inspections {
             reading_retired: false,
             observed_revision: None,
             observed_snapshot: None,
-            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
+            observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         Ok(())
     }
@@ -328,7 +328,7 @@ impl Inspections {
             if original
                 .observed_snapshot
                 .as_ref()
-                .and_then(std::sync::Weak::upgrade)
+                .and_then(Weak::upgrade)
                 .is_some_and(|prev| Arc::ptr_eq(&prev, snapshot))
                 && original.observed_revision == Some(snapshot.revision)
             {
@@ -552,8 +552,12 @@ fn contains(snapshot: &SessionSnapshot, target: &ObservationTarget) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{
+        SessionId, session::subagents::observation::ObservationTarget, workspace::WorkspaceId,
+    };
     use serde_json::json;
 
     use super::*;
@@ -628,7 +632,7 @@ mod tests {
             reading_retired: false,
             observed_revision: None,
             observed_snapshot: None,
-            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
+            observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         let mut snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
         owner.reconcile(3, Some(&service), &snapshots, &snapshots);
@@ -783,7 +787,7 @@ mod tests {
             reading_retired: false,
             observed_revision: None,
             observed_snapshot: None,
-            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
+            observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         owner.errors.insert(
             snapshot.key.clone(),
@@ -850,7 +854,7 @@ mod tests {
             reading_retired: false,
             observed_revision: None,
             observed_snapshot: None,
-            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
+            observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         let baseline = Arc::new(snapshot.clone());
         let map = HashMap::from([(snapshot.key.clone(), baseline)]);
@@ -889,7 +893,7 @@ mod tests {
                 "kind":"agent","label":"child","state":"running","children":[]}],
             "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
         })).unwrap());
-        let target: octarium_domain::session::subagents::observation::ObservationTarget =
+        let target: ObservationTarget =
             serde_json::from_value(json!({
             "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"
         })).unwrap();

@@ -169,8 +169,9 @@ pub fn quote_remote(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::Duration;
+
+    use super::*;
 
     fn stamp(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)

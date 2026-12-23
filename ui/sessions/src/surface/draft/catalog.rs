@@ -1,23 +1,25 @@
 //! Read the selected project's advertised settings through the workspace worker.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use nsh_core::prelude::*;
-use octarium_api::{
-    WorkspaceKey, commands::SessionInitialState, snapshots::ProjectAgentSettings,
-    workspace::drafts::WorkspaceDraftTarget,
-};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{design::FeedbackLevel, style};
-use octarium_ui_surface::plugin::{HostBridge, HostCommand};
-
-use super::super::worker::SessionBinding;
-use crate::composer::view::{
-    ComposerPickerKind, ComposerPickerSearch, composer_pill_picker, settings_picker,
-};
-use crate::window::draft::{self, agent_label, thinking_levels};
 use choices::{
     SettingsRequest, agent_choices, model_choices, model_value, options_choices, options_value,
     thinking_choices,
+};
+use nsh_core::prelude::*;
+use octarium_api::{
+    WorkspaceKey,
+    commands::{SessionInitialState, ThinkingChoice},
+    snapshots::ProjectAgentSettings,
+    workspace::drafts::WorkspaceDraftTarget,
+};
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_kit::{self as ui_kit, design::FeedbackLevel, style};
+use octarium_ui_surface::plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind};
+
+use super::super::worker::SessionBinding;
+use crate::{
+    composer::view::{ComposerPickerKind, PickerSearch, composer_pill_picker, settings_picker},
+    window::draft::{self, agent_label, thinking_levels},
 };
 
 mod choices;
@@ -34,7 +36,7 @@ pub struct DraftCatalog {
     pub origin: Memo<Option<DraftOrigin>>,
     pub discover: Rc<Discover>,
 }
-type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 fn tr(copy: Locale, id: MessageId) -> String {
     copy.with(|i| i.borrow_mut().tr(id, &[]))
 }
@@ -190,7 +192,7 @@ impl Controls {
                         }
                         return;
                     }
-                    nsh_core::element::timer(std::time::Duration::from_millis(30)).await;
+                    nsh_core::element::timer(Duration::from_millis(30)).await;
                 }
             });
         });
@@ -206,22 +208,22 @@ impl Controls {
                 if let Some(reason) = &next {
                     let phase = notify.snapshot.link_phase.get_untracked();
                     match octarium_ui_surface::plugin::evaluate_error_text(
-                        octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                        RequestKind::BackgroundRead,
                         reason,
                         phase,
                     ) {
-                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                        FailureDisposition::Silent => {}
+                        FailureDisposition::WakeSilently => {
                             notify.dispatch(HostCommand::RequestReconnect);
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                        FailureDisposition::WakeAndNotify(message) => {
                             notify.dispatch(HostCommand::RequestReconnect);
                             notify.dispatch(HostCommand::ShowToast {
                                 message,
                                 level: FeedbackLevel::Error,
                             });
                         }
-                        octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                        FailureDisposition::Notify(message) => {
                             notify.dispatch(HostCommand::ShowToast {
                                 message,
                                 level: FeedbackLevel::Error,
@@ -271,7 +273,7 @@ impl Controls {
         when(
             move || note.get().is_some(),
             move || {
-                octarium_ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
+                ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
                     note.get().unwrap_or_default()
                 })
             },
@@ -318,12 +320,12 @@ impl Controls {
             let agent_mark = computed(move || {
                 target
                     .get()
-                    .and_then(|t| octarium_ui_kit::brand::agent_mark(&agent_label(&t.agent)))
+                    .and_then(|t| ui_kit::brand::agent_mark(&agent_label(&t.agent)))
             });
             return composer_pill_picker(
                 || ComposerPickerKind::Agent,
                 copy,
-                ComposerPickerSearch::new(),
+                PickerSearch::new(),
                 move || loading() || unavailable(),
                 move || tr(copy, MessageId::WorkspaceDraftAgent),
                 move || {
@@ -340,7 +342,7 @@ impl Controls {
                 move || agent_mark.get().is_some(),
                 move || {
                     dynamic(move || match agent_mark.get() {
-                        Some(mark) => octarium_ui_kit::brand::composer_mark(mark)
+                        Some(mark) => ui_kit::brand::composer_mark(mark)
                             .text_color(style::color(style::ColorRole::Body))
                             .into_element(),
                         None => view().into_element(),
@@ -353,7 +355,7 @@ impl Controls {
         settings_picker(
             kind,
             copy,
-            ComposerPickerSearch::new(),
+            PickerSearch::new(),
             loading,
             unavailable,
             move || match kind {
@@ -370,11 +372,7 @@ impl Controls {
                 _ => target
                     .get()
                     .and_then(|t| t.settings.thinking)
-                    .map(|s| {
-                        octarium_api::commands::ThinkingChoice(s)
-                            .display_label()
-                            .to_owned()
-                    })
+                    .map(|s| ThinkingChoice(s).display_label().to_owned())
                     .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftThinking)),
             },
             move || match kind {

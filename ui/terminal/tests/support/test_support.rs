@@ -2,9 +2,9 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{
@@ -13,6 +13,7 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::Rgb,
 };
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_sync::PoisonExt;
 
 use crate::runtime::{TerminalRuntime, TerminalSize};
@@ -28,11 +29,11 @@ pub struct Fixture {
     reaped: AtomicBool,
     requests: AtomicUsize,
     changed: AtomicBool,
-    term_time: std::sync::atomic::AtomicU64,
+    term_time: AtomicU64,
     shutdown_deadlines: Mutex<Vec<Instant>>,
     shutdown_failure: Mutex<Option<String>>,
     writes: Mutex<Vec<Vec<u8>>>,
-    agent: Mutex<Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
+    agent: Mutex<Option<Arc<TerminalAgentSnapshot>>>,
 }
 impl Default for Fixture {
     fn default() -> Self {
@@ -53,7 +54,7 @@ impl Fixture {
             reaped: AtomicBool::new(false),
             requests: AtomicUsize::new(0),
             changed: AtomicBool::new(false),
-            term_time: std::sync::atomic::AtomicU64::new(0),
+            term_time: AtomicU64::new(0),
             shutdown_deadlines: Mutex::new(Vec::new()),
             shutdown_failure: Mutex::new(None),
             writes: Mutex::new(Vec::new()),
@@ -72,8 +73,8 @@ impl Fixture {
     pub fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
-    pub fn take_term_time(&self) -> std::time::Duration {
-        std::time::Duration::from_nanos(self.term_time.swap(0, Ordering::SeqCst))
+    pub fn take_term_time(&self) -> Duration {
+        Duration::from_nanos(self.term_time.swap(0, Ordering::SeqCst))
     }
     pub fn mark_changed(&self) {
         self.changed.store(true, Ordering::SeqCst);
@@ -84,10 +85,7 @@ impl Fixture {
     pub fn writes(&self) -> Vec<Vec<u8>> {
         self.writes.lock_or_recover().clone()
     }
-    pub fn set_agent_snapshot(
-        &self,
-        snapshot: octarium_api::terminal_agents::TerminalAgentSnapshot,
-    ) {
+    pub fn set_agent_snapshot(&self, snapshot: TerminalAgentSnapshot) {
         *self.agent.lock_or_recover() = Some(Arc::new(snapshot));
     }
     pub fn fail_shutdown(&self, failure: &str) {
@@ -123,7 +121,7 @@ impl TerminalRuntime for Fixture {
     fn cleanup_finished(&self) -> bool {
         self.reaped.load(Ordering::SeqCst)
     }
-    fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
+    fn agent_snapshot(&self) -> Option<Arc<TerminalAgentSnapshot>> {
         self.agent.lock_or_recover().clone()
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {

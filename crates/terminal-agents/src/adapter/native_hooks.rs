@@ -1,8 +1,8 @@
 //! Invocation-scoped observation via native TUI status and hook interfaces.
-use std::{ffi::OsString, fs, path::Path};
+use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
 
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
-use serde_json::json;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use serde_json::{Value, json};
 
 use super::{LaunchContext, NO_RESUME, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume};
 use crate::{
@@ -125,11 +125,11 @@ impl TerminalAgentAdapter for Profile {
         Err(NO_RESUME.into())
     }
 
-    fn observation(&self, event: &str) -> Option<O> {
+    fn observation(&self, event: &str) -> Option<Observation> {
         match event {
-            "NativeWorking" => Some(O::Working),
-            "NativeStop" => Some(O::StopAttempt),
-            "NativeInterrupted" => Some(O::Interrupted),
+            "NativeWorking" => Some(Observation::Working),
+            "NativeStop" => Some(Observation::StopAttempt),
+            "NativeInterrupted" => Some(Observation::Interrupted),
             _ => None,
         }
     }
@@ -203,7 +203,7 @@ fn configure_droid(launch: &mut LaunchContext<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn write_json(path: &Path, value: serde_json::Value) -> Result<(), String> {
+fn write_json(path: &Path, value: Value) -> Result<(), String> {
     fs::write(path, value.to_string()).map_err(|err| err.to_string())
 }
 
@@ -222,28 +222,32 @@ fn agy_default_status_line(home: &Path) -> bool {
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024) =>
         {
-            serde_json::from_reader::<_, serde_json::Map<String, serde_json::Value>>(
-                file.take(256 * 1024),
-            )
-            .is_ok_and(|settings| !settings.contains_key("statusLine"))
+            serde_json::from_reader::<_, serde_json::Map<String, Value>>(file.take(256 * 1024))
+                .is_ok_and(|settings| !settings.contains_key("statusLine"))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) if e.kind() == ErrorKind::NotFound => true,
         _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::Value;
+
     use super::*;
+    use crate::PreparedAgent;
 
     #[test]
     fn cursor_and_droid_prepare_only_launch_scoped_hook_configuration() {
-        use octarium_domain::workspace::TerminalAgentKind as Kind;
         use std::os::unix::fs::PermissionsExt as _;
 
+        use octarium_domain::workspace::TerminalAgentKind;
+
         for (kind, version) in [
-            (Kind::Cursor, "2026.12.02-5c6ebdc"),
-            (Kind::Droid, "1.25.0"),
+            (TerminalAgentKind::Cursor, "2026.12.02-5c6ebdc"),
+            (TerminalAgentKind::Droid, "1.25.0"),
         ] {
             let directory = tempfile::tempdir().unwrap();
             let executable = directory.path().join("native-cli");
@@ -253,22 +257,18 @@ mod tests {
             )
             .unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-            let prepared = crate::PreparedAgent::prepare_program(
-                kind,
-                executable,
-                Path::new("/fixture/helper"),
-            )
-            .unwrap();
+            let prepared =
+                PreparedAgent::prepare_program(kind, executable, Path::new("/fixture/helper"))
+                    .unwrap();
             assert!(prepared.supported());
             assert!(prepared.environment().is_empty());
             let [flag, location] = prepared.arguments() else {
                 panic!("expected one scoped configuration argument")
             };
-            let path = std::path::PathBuf::from(location);
-            let read_json = |path: &Path| {
-                serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
-            };
-            if kind == Kind::Cursor {
+            let path = PathBuf::from(location);
+            let read_json =
+                |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+            if kind == TerminalAgentKind::Cursor {
                 assert_eq!(flag, "--plugin-dir");
                 let manifest = read_json(&path.join(".cursor-plugin/plugin.json"));
                 assert_eq!(manifest["name"], "octarium-terminal-observer");

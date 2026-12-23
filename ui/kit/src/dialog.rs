@@ -1,6 +1,12 @@
 //! Shared modal overlay, scrim, card, header, action bar, and confirmation dialog primitives.
 
+use std::{cell::Cell, rc::Rc};
+
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
+
 use crate::{
+    button::{ButtonSize, ButtonTone, icon_button, reactive_button},
     design::breakpoint,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
@@ -8,10 +14,6 @@ use crate::{
     },
     viewport,
 };
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-
-use crate::button::{ButtonSize, ButtonTone, icon_button, reactive_button};
 
 #[cfg(test)]
 mod tests {
@@ -81,7 +83,11 @@ mod tests {
 
     #[component]
     fn LoaderNoticeFixture() -> impl IntoElement {
-        card(360.0).child(notice("loader-circle", || "Loading".into(), ColorRole::Muted))
+        card(360.0).child(notice(
+            "loader-circle",
+            || "Loading".into(),
+            ColorRole::Muted,
+        ))
     }
 
     #[test]
@@ -443,7 +449,7 @@ pub fn confirm_dialog(
     on_cancel: impl Fn() + 'static,
     on_confirm: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let on_cancel = std::rc::Rc::new(on_cancel);
+    let on_cancel = Rc::new(on_cancel);
     let backdrop_cancel = on_cancel.clone();
     let back_cancel = on_cancel.clone();
     on_back_press(move || {
@@ -453,7 +459,7 @@ pub fn confirm_dialog(
         true
     });
     let cancel_ref = element_ref();
-    let focused = std::cell::Cell::new(false);
+    let focused = Cell::new(false);
     let mut card_view = card(460.0)
         .p(px(dimension::DIALOG_INSET))
         .gap(px(space::MD))

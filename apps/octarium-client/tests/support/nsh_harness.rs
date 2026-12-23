@@ -1,9 +1,13 @@
 //! Exercise the client shell and native presentation without a desktop window.
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
 use nsh_core::{
     ApproxTextEngine, Bounds, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
     element::{JsEvent, Root},
 };
-use std::collections::{HashMap, HashSet};
 
 pub struct Harness {
     keys: nsh_core::keymap::Keymap,
@@ -32,7 +36,7 @@ impl Harness {
         root: &Root,
         width: f32,
         height: f32,
-        storage: std::sync::Arc<dyn nsh_core::storage::StorageBackend>,
+        storage: Arc<dyn nsh_core::storage::StorageBackend>,
     ) -> Self {
         Self::with_motion_and_storage(root, width, height, false, Some(storage))
     }
@@ -95,11 +99,9 @@ impl Harness {
     }
 
     pub fn back_press(&mut self) -> bool {
-        let handled = self.core.component_event(
-            nsh_core::ROOT_ID,
-            EventKind::BackPress,
-            &EventPayload::None,
-        );
+        let handled =
+            self.core
+                .component_event(nsh_core::ROOT_ID, EventKind::BackPress, &EventPayload::None);
         self.settle();
         handled
     }
@@ -113,7 +115,7 @@ impl Harness {
         width: f32,
         height: f32,
         reduce_motion: bool,
-        storage: Option<std::sync::Arc<dyn nsh_core::storage::StorageBackend>>,
+        storage: Option<Arc<dyn nsh_core::storage::StorageBackend>>,
     ) -> Self {
         let size = Size::new(Points(width), Points(height));
         let mut core = Core::new(ApproxTextEngine, size);

@@ -3,38 +3,58 @@
 //! Reads run on a dedicated thread so results for concurrent operations arrive
 //! even while another caller is waiting; every request is keyed by its protocol
 //! id and only the matching result releases the waiter.
-use std::{sync::Arc, thread, time::Duration};
+#[cfg(test)]
+use std::time::Instant;
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+    fmt::{Display, Formatter},
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 
-use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey, requests::RequestCounter};
+use octarium_domain::workspace::ClientFormFactor;
 use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
 #[cfg(test)]
 use octarium_transport::Transport;
-use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, TransportError};
-use octarium_ui_core::ipc::LaneHandshakeError;
-use octarium_ui_core::ipc::bootstrap::{ConnectError, ConnectedLane};
-use octarium_ui_core::ipc::control_lane::ControlLane;
-use octarium_ui_core::ipc::inbound::ReaderStartError;
+use octarium_transport::{
+    DuplexTransport, FrameLane, HandshakeError, OutputConnector, Session, TransportError,
+};
+use octarium_ui_core::{
+    ipc::{
+        LaneHandshakeError,
+        bootstrap::{ConnectError, ConnectedLane},
+        control_lane::ControlLane,
+        inbound::ReaderStartError,
+        lease::{LeaseScope, LeaseScopes},
+        outbound::{Outbound, WriteError},
+        request::{Receipt, RequestError, Requests},
+    },
+    runtime::scope::SharedResourceInit,
+};
+use octarium_ui_workspace::workspace::{Members, SubscribeError, subscribe_workspace};
 use octarium_wire::{
-    catalog::{WireBootstrap, WireWorkspaceDefinition},
+    catalog::{WireBootstrap, WireRegistrySnapshot, WireWorkspaceDefinition},
     error::WireBackendError,
     ids::WireWorkspaceKey,
-    lifecycle::{WireSubscribeReply, WireSubscriptionResource},
+    lifecycle::{WireSubscribeReply, WireSubscriptionMode, WireSubscriptionResource},
+    registry::WireCapturedRegistryAuthority,
 };
-#[cfg(test)]
-use std::time::Instant;
+use serde_json::Value;
+
+use crate::{ipc::surface::SurfaceStream, management::ManagementError};
 
 mod subscription;
-pub use octarium_ui_core::ipc::inbound::{
-    Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
-};
-use octarium_ui_core::ipc::lease::{LeaseScope, LeaseScopes};
-pub use octarium_ui_core::ipc::outbound::{LinkHealth, LinkHealthSnapshot};
-use octarium_ui_core::ipc::outbound::{Outbound, WriteError};
-pub use octarium_ui_core::ipc::request::CALL_TIMEOUT;
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
 #[cfg(all(any(test, feature = "service-tests"), unix))]
 use octarium_ui_core::ipc::subscription::LocalSubscription;
-use octarium_ui_workspace::workspace::{SubscribeError, subscribe_workspace};
+pub use octarium_ui_core::ipc::{
+    inbound::{Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+    outbound::{LinkHealth, LinkHealthSnapshot},
+    request::CALL_TIMEOUT,
+};
 pub use subscription::RemoteSubscription;
 
 #[cfg(test)]
@@ -51,7 +71,7 @@ pub enum RemoteError {
     Timeout,
     ComposeTimeout { workspace: String, seconds: u64 },
     Startup(String),
-    Management(crate::management::ManagementError),
+    Management(ManagementError),
     Unauthorized(String),
     PendingFull { limit: usize },
     Oversized { limit: u64 },
@@ -59,8 +79,8 @@ pub enum RemoteError {
     Closed(String),
 }
 
-impl std::fmt::Display for RemoteError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RemoteError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Transport(error) => write!(formatter, "the daemon lane failed: {error}"),
             Self::Protocol(error) => write!(formatter, "the daemon frame was refused: {error}"),
@@ -160,11 +180,9 @@ impl RemoteReceipt {
 pub struct RemoteClient {
     outbound: Arc<Outbound>,
     output_scopes: Arc<LeaseScopes>,
-    output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
-    shared_resources: std::sync::Mutex<
-        std::collections::HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>,
-    >,
-    session: octarium_transport::Session,
+    output_connector: Option<Arc<dyn OutputConnector>>,
+    shared_resources: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    session: Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
 }
@@ -181,7 +199,7 @@ impl RemoteClient {
     pub fn connect_with_output(
         transport: impl DuplexTransport,
         hello: &Hello,
-        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+        output_connector: Option<Arc<dyn OutputConnector>>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
         Self::connect_lane(
             transport.into_lane(Duration::from_secs(2))?,
@@ -195,7 +213,7 @@ impl RemoteClient {
     pub fn connect_lane(
         lane: FrameLane,
         hello: &Hello,
-        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+        output_connector: Option<Arc<dyn OutputConnector>>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
         Self::connect_lane_at(lane, hello, output_connector, None)
     }
@@ -203,8 +221,8 @@ impl RemoteClient {
     pub(super) fn connect_lane_at(
         lane: FrameLane,
         hello: &Hello,
-        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
-        expected: Option<&octarium_api::ServiceId>,
+        output_connector: Option<Arc<dyn OutputConnector>>,
+        expected: Option<&ServiceId>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
         let output_scopes = Arc::new(LeaseScopes::default());
         let scopes = output_scopes.clone();
@@ -226,7 +244,7 @@ impl RemoteClient {
             outbound: lane.outbound,
             output_scopes,
             output_connector,
-            shared_resources: std::sync::Mutex::new(std::collections::HashMap::new()),
+            shared_resources: Mutex::new(HashMap::new()),
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,
@@ -234,7 +252,7 @@ impl RemoteClient {
         Ok((client, bootstrap))
     }
 
-    pub fn session(&self) -> &octarium_transport::Session {
+    pub fn session(&self) -> &Session {
         &self.session
     }
 
@@ -251,7 +269,7 @@ impl RemoteClient {
     pub fn call<T: serde::de::DeserializeOwned>(
         &self,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<T, RemoteError> {
         self.requests
             .call(operation, arguments)
@@ -265,7 +283,7 @@ impl RemoteClient {
         &self,
         sequence: u64,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<T, RemoteError> {
         self.start_call_at(sequence, operation, arguments, None)?
             .wait(self)
@@ -275,7 +293,7 @@ impl RemoteClient {
     pub(crate) async fn call_async<T: serde::de::DeserializeOwned>(
         &self,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<T, RemoteError> {
         self.requests
             .call_async(operation, arguments)
@@ -284,11 +302,7 @@ impl RemoteClient {
     }
 
     /// Send one operation and return its completed body without interpreting it.
-    pub fn call_value(
-        &self,
-        operation: &str,
-        arguments: serde_json::Value,
-    ) -> Result<serde_json::Value, RemoteError> {
+    pub fn call_value(&self, operation: &str, arguments: Value) -> Result<Value, RemoteError> {
         let id = self.reserve_request()?;
         self.call_at(id.sequence, operation, arguments)
     }
@@ -305,7 +319,7 @@ impl RemoteClient {
         &self,
         sequence: u64,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
         notify: Option<thread::Thread>,
     ) -> Result<RemoteReceipt, RemoteError> {
         self.requests
@@ -314,31 +328,22 @@ impl RemoteClient {
             .map_err(RemoteError::from)
     }
 
-    pub(super) fn registry_authority(
-        &self,
-    ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, RemoteError> {
+    pub(super) fn registry_authority(&self) -> Result<WireCapturedRegistryAuthority, RemoteError> {
         octarium_ui_workspace::registry::authority(&self.requests).map_err(RemoteError::from)
     }
 
-    pub(super) fn registry(
-        &self,
-    ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
+    pub(super) fn registry(&self) -> Result<WireRegistrySnapshot, RemoteError> {
         octarium_ui_workspace::registry::snapshot(&self.requests).map_err(RemoteError::from)
     }
 
-    pub(super) async fn registry_async(
-        &self,
-    ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
+    pub(super) async fn registry_async(&self) -> Result<WireRegistrySnapshot, RemoteError> {
         octarium_ui_workspace::registry::snapshot_async(&self.requests)
             .await
             .map_err(RemoteError::from)
     }
 
     /// Resolve a registered project root to its workspace identity.
-    pub fn resolve_workspace(
-        &self,
-        root: &std::path::Path,
-    ) -> Result<WireWorkspaceDefinition, RemoteError> {
+    pub fn resolve_workspace(&self, root: &Path) -> Result<WireWorkspaceDefinition, RemoteError> {
         octarium_ui_workspace::workspace::resolve(&self.requests, root).map_err(RemoteError::from)
     }
 
@@ -347,7 +352,7 @@ impl RemoteClient {
         &self,
         workspace: &WireWorkspaceKey,
         sleep: impl FnMut(Duration) -> F,
-    ) -> Result<octarium_api::ServiceId, RemoteError> {
+    ) -> Result<ServiceId, RemoteError> {
         self.acquire_workspace_tracked(workspace, sleep, &mut false)
             .await
     }
@@ -357,7 +362,7 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
         sleep: impl FnMut(Duration) -> F,
         may_have_interest: &mut bool,
-    ) -> Result<octarium_api::ServiceId, RemoteError> {
+    ) -> Result<ServiceId, RemoteError> {
         use octarium_ui_workspace::workspace::{AcquireError, acquire};
 
         let service = acquire(
@@ -384,7 +389,7 @@ impl RemoteClient {
     pub fn acquire_workspace(
         &self,
         workspace: &WireWorkspaceKey,
-    ) -> Result<octarium_api::ServiceId, RemoteError> {
+    ) -> Result<ServiceId, RemoteError> {
         crate::async_runtime::block_on(self.acquire_workspace_async(workspace, tokio::time::sleep))
     }
 
@@ -399,11 +404,7 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        self.subscribe_mode(
-            workspace,
-            resources,
-            octarium_wire::lifecycle::WireSubscriptionMode::Full,
-        )
+        self.subscribe_mode(workspace, resources, WireSubscriptionMode::Full)
     }
 
     /// Independent observation facts, not a canonical backend snapshot, awaited asynchronously.
@@ -412,12 +413,8 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        self.subscribe_mode_async(
-            workspace,
-            resources,
-            octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl,
-        )
-        .await
+        self.subscribe_mode_async(workspace, resources, WireSubscriptionMode::WorkspaceControl)
+            .await
     }
 
     /// Independent observation facts, not a canonical backend snapshot.
@@ -426,11 +423,7 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        self.subscribe_mode(
-            workspace,
-            resources,
-            octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl,
-        )
+        self.subscribe_mode(workspace, resources, WireSubscriptionMode::WorkspaceControl)
     }
 
     pub fn requests(&self) -> &Arc<Requests> {
@@ -439,7 +432,7 @@ impl RemoteClient {
 
     /// Weak handle to the one outbound lane, for ownership-leak checks.
     #[cfg(feature = "service-tests")]
-    pub fn outbound_weak(&self) -> std::sync::Weak<dyn std::any::Any + Send + Sync> {
+    pub fn outbound_weak(&self) -> std::sync::Weak<dyn Any + Send + Sync> {
         Arc::downgrade(&self.outbound) as _
     }
 
@@ -460,9 +453,9 @@ impl RemoteClient {
 
     pub(crate) fn shared_resource_any(
         &self,
-        type_id: std::any::TypeId,
-        init: octarium_ui_core::runtime::scope::SharedResourceInit,
-    ) -> Arc<dyn std::any::Any + Send + Sync> {
+        type_id: TypeId,
+        init: SharedResourceInit,
+    ) -> Arc<dyn Any + Send + Sync> {
         {
             let guard = self
                 .shared_resources
@@ -495,7 +488,7 @@ impl RemoteClient {
         + 'static,
     ) -> T {
         let boxed = self.shared_resource_any(
-            std::any::TypeId::of::<T>(),
+            TypeId::of::<T>(),
             Box::new(move |requests, connector| Arc::new(init(requests, connector))),
         );
         (*boxed)
@@ -508,7 +501,7 @@ impl RemoteClient {
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
-        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+        mode: WireSubscriptionMode,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
         let (reply, local) = subscribe_workspace(
             &self.control_lane,
@@ -538,7 +531,7 @@ impl RemoteClient {
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
-        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+        mode: WireSubscriptionMode,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
         crate::async_runtime::block_on(self.subscribe_mode_async(workspace, resources, mode))
     }
@@ -546,7 +539,7 @@ impl RemoteClient {
     pub(crate) fn send_without_wait(
         &self,
         operation: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<(), RemoteError> {
         self.requests
             .send_without_wait(operation, arguments)
@@ -555,26 +548,17 @@ impl RemoteClient {
 
     pub fn register_members(
         self: &Arc<Self>,
-        service: &octarium_api::ServiceId,
-    ) -> Result<octarium_ui_workspace::workspace::Members, RequestError> {
-        octarium_ui_workspace::workspace::Members::open(
-            self.requests.clone(),
-            service,
-            self.clone(),
-        )
+        service: &ServiceId,
+    ) -> Result<Members, RequestError> {
+        Members::open(self.requests.clone(), service, self.clone())
     }
 
     pub(crate) fn register_surface(
         self: &Arc<Self>,
-        service: &octarium_api::ServiceId,
-        form_factor: octarium_domain::workspace::ClientFormFactor,
-    ) -> Result<crate::ipc::surface::SurfaceStream, RequestError> {
-        crate::ipc::surface::SurfaceStream::open(
-            self.requests.clone(),
-            service,
-            form_factor,
-            self.clone(),
-        )
+        service: &ServiceId,
+        form_factor: ClientFormFactor,
+    ) -> Result<SurfaceStream, RequestError> {
+        SurfaceStream::open(self.requests.clone(), service, form_factor, self.clone())
     }
 
     /// Diagnostic liveness of this physical lane.
@@ -594,7 +578,7 @@ impl RemoteClient {
         self.requests.disconnect(reason);
     }
 
-    pub fn workspace_output_scope(&self, key: &octarium_api::WorkspaceKey) -> Arc<LeaseScope> {
+    pub fn workspace_output_scope(&self, key: &WorkspaceKey) -> Arc<LeaseScope> {
         self.output_scopes.scope(key)
     }
 

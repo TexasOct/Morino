@@ -7,7 +7,16 @@ use std::sync::Arc;
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, Capability, ToolDisplayProfile,
+    AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport, ToolDisplayProfile,
+};
+use octarium_domain::session::subagents::{
+    SubagentInspectionRequest, SubagentInspectionTarget,
+    observation::{ObservationSteerRequest, ObservationTarget},
+};
+
+use crate::{
+    agent::{KEY, catalog::PiCatalog},
+    process::RuntimeSupervisor,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -15,13 +24,13 @@ pub struct FixtureProfile;
 impl AgentProfile for FixtureProfile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new(crate::agent::KEY),
+            key: AgentKey::new(KEY),
             display_name: "Pi adapter fixture".into(),
             version: AgentVersion::default(),
         }
     }
-    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
-        octarium_agent_protocol::SessionRecoverySupport {
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
             exact_native_load: true,
             history_replay: false,
             live_reattach: false,
@@ -46,12 +55,9 @@ impl AgentProfile for FixtureProfile {
     }
     fn new_subagent_inspection(
         &self,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         limit: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, String> {
-        use octarium_domain::session::subagents::{
-            SubagentInspectionRequest, SubagentInspectionTarget,
-        };
+    ) -> Result<SubagentInspectionRequest, String> {
         match target {
             SubagentInspectionTarget::Observation(target) => {
                 crate::protocol::subagents::observation::new_inspection_request(target, limit)
@@ -61,10 +67,9 @@ impl AgentProfile for FixtureProfile {
     }
     fn new_subagent_steering(
         &self,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String>
-    {
+    ) -> Result<ObservationSteerRequest, String> {
         crate::protocol::subagents::observation::new_steer_request(target, text)
     }
     fn tool_profile(&self) -> ToolDisplayProfile {
@@ -74,10 +79,10 @@ impl AgentProfile for FixtureProfile {
 struct Factory;
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(crate::process::RuntimeSupervisor::with_shared_runtime())
+        Box::new(RuntimeSupervisor::with_shared_runtime())
     }
 }
 pub fn registration() -> AgentRegistration {
     AgentRegistration::new(Arc::new(FixtureProfile), Arc::new(Factory))
-        .with_catalog(Arc::new(crate::agent::catalog::PiCatalog::default()))
+        .with_catalog(Arc::new(PiCatalog::default()))
 }

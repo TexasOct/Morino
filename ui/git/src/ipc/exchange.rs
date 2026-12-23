@@ -1,11 +1,18 @@
 //! Git jobs retain the acquired lane through reservation, execution and cancel.
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    git::{GitOperation, GitOperationResult},
+};
 use octarium_sync::PoisonExt;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
@@ -15,8 +22,6 @@ use octarium_wire::{
     },
     ids::WireWorkspaceKey,
 };
-
-use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub(super) enum GitError {
     Request(RequestError),
@@ -38,9 +43,9 @@ impl From<RequestError> for GitError {
 pub(super) fn execute(
     lane: Arc<Requests>,
     workspace: &WorkspaceKey,
-    operation: RemoteGitOperation,
+    operation: GitOperation,
     cancel: &GitCancellation,
-) -> Result<RemoteGitResult, GitError> {
+) -> Result<GitOperationResult, GitError> {
     if cancel.0.used.swap(true, Ordering::AcqRel) {
         return Err(BackendError::new(
             ErrorCode::InvalidInput,
@@ -52,39 +57,37 @@ pub(super) fn execute(
         return Err(cancelled().into());
     }
     let operation = match operation {
-        RemoteGitOperation::Observe { skip, log } => WireGitOperation::Observe {
+        GitOperation::Observe { skip, log } => WireGitOperation::Observe {
             log: log.map(|log| log.min(u32::MAX as usize) as u32),
             skip: (skip > 0).then(|| skip.min(u32::MAX as usize) as u32),
         },
-        RemoteGitOperation::Graph(query) => WireGitOperation::Graph {
+        GitOperation::Graph(query) => WireGitOperation::Graph {
             query: (&query)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::Probe => WireGitOperation::Probe,
-        RemoteGitOperation::Init(request) => WireGitOperation::Init {
+        GitOperation::Probe => WireGitOperation::Probe,
+        GitOperation::Init(request) => WireGitOperation::Init {
             request: (&request)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::Mutate(v) => WireGitOperation::Mutate {
+        GitOperation::Mutate(v) => WireGitOperation::Mutate {
             mutation: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::CommitChanges(v) => WireGitOperation::CommitChanges {
+        GitOperation::CommitChanges(v) => WireGitOperation::CommitChanges {
             target: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
         },
-        RemoteGitOperation::CommitDiff(target, file, ignore_whitespace) => {
-            WireGitOperation::CommitDiff {
-                ignore_whitespace,
-                target: (&target)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-                file: (&file)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-            }
-        }
-        RemoteGitOperation::WorktreeDiff(request) => WireGitOperation::WorktreeDiff {
+        GitOperation::CommitDiff(target, file, ignore_whitespace) => WireGitOperation::CommitDiff {
+            ignore_whitespace,
+            target: (&target)
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+            file: (&file)
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+        },
+        GitOperation::WorktreeDiff(request) => WireGitOperation::WorktreeDiff {
             request: (&request)
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
@@ -146,7 +149,7 @@ pub(super) fn execute(
                 if cancel.is_cancelled() {
                     return Err(cancelled().into());
                 }
-                std::thread::sleep(std::time::Duration::from_millis(delay));
+                std::thread::sleep(Duration::from_millis(delay));
             }
             Ok(result) => break result,
             Err(error) => return Err(error.into()),
@@ -156,7 +159,7 @@ pub(super) fn execute(
         WireGitResult::Snapshot {
             mutation,
             observation,
-        } => Ok(RemoteGitResult::Snapshot {
+        } => Ok(GitOperationResult::Snapshot {
             mutation: mutation.map(|r| {
                 r.map_err(|e| e.to_api())
                     .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api()))
@@ -165,30 +168,30 @@ pub(super) fn execute(
                 .map_err(|e| e.to_api())
                 .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api())),
         }),
-        WireGitResult::Graph { observation } => Ok(RemoteGitResult::Graph(
+        WireGitResult::Graph { observation } => Ok(GitOperationResult::Graph(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::Probe { probe } => Ok(RemoteGitResult::Probe(
+        WireGitResult::Probe { probe } => Ok(GitOperationResult::Probe(
             probe.try_into().map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::Initialized { observation } => Ok(RemoteGitResult::Initialized(
+        WireGitResult::Initialized { observation } => Ok(GitOperationResult::Initialized(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::CommitChanges { observation } => Ok(RemoteGitResult::CommitChanges(
+        WireGitResult::CommitChanges { observation } => Ok(GitOperationResult::CommitChanges(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::CommitDiff { observation } => Ok(RemoteGitResult::CommitDiff(
+        WireGitResult::CommitDiff { observation } => Ok(GitOperationResult::CommitDiff(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
-        WireGitResult::WorktreeDiff { observation } => Ok(RemoteGitResult::WorktreeDiff(
+        WireGitResult::WorktreeDiff { observation } => Ok(GitOperationResult::WorktreeDiff(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,
@@ -196,9 +199,6 @@ pub(super) fn execute(
     }
 }
 
-use octarium_api::git::{
-    GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
-};
 #[derive(Clone, Default)]
 pub struct GitCancellation(Arc<CancelState>);
 #[derive(Default)]

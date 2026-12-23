@@ -6,7 +6,7 @@
 //! memory measurement plan for exclusions and source/version evidence.
 use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{Term, event::EventListener, grid::Dimensions, term::cell::Cell};
@@ -75,7 +75,7 @@ pub(crate) fn register() -> Option<Arc<Mutex<ControllerMemory>>> {
         return None;
     }
     let stats = Arc::new(Mutex::new(ControllerMemory {
-        sampled_at: Instant::now() - std::time::Duration::from_secs(5),
+        sampled_at: Instant::now() - Duration::from_secs(5),
         display_active: true,
         grid: GridMemory::default(),
         capture_vec_capacity_bytes: 0,
@@ -184,6 +184,7 @@ mod tests {
     use alacritty_terminal::{event::VoidListener, term::Config, vte::ansi::Processor};
 
     use super::*;
+    use crate::runtime::TerminalSize;
 
     #[test]
     fn registration_and_snapshot_follow_captured_opt_in_without_mutating_environment() {
@@ -213,7 +214,7 @@ mod tests {
 
     #[test]
     fn grid_measurement_is_public_logical_size_not_heap_or_inactive_capacity() {
-        let size = crate::runtime::TerminalSize {
+        let size = TerminalSize {
             rows: 3,
             columns: 8,
             ..Default::default()

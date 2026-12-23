@@ -1,11 +1,20 @@
 //! One connected client: handshake, then bounded frame exchange.
 
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    time::Duration,
+};
+
 use octarium_protocol::{
-    ChannelId, CodecError, FrameHeader, FrameKind, Hello, Limits, OperationName, OperationRequest,
-    OperationResult, RequestId, ServerIdentity, decode_payload,
+    self as protocol, ChannelId, CodecError, FrameHeader, FrameKind, Hello, Limits, OperationName,
+    OperationRequest, OperationResult, RequestId, ServerIdentity, decode_payload,
 };
 use octarium_transport::{HandshakeError, Session, Transport, TransportError, connect_with};
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use super::unix::UnixHalf;
 
 /// Why a frame could not cross the connection.
 #[derive(Debug)]
@@ -22,8 +31,8 @@ pub enum ConnectionError {
     },
 }
 
-impl std::fmt::Display for ConnectionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ConnectionError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Transport(error) => write!(formatter, "the transport failed: {error}"),
             Self::Protocol(error) => write!(formatter, "the frame was refused: {error}"),
@@ -35,8 +44,8 @@ impl std::fmt::Display for ConnectionError {
     }
 }
 
-impl std::error::Error for ConnectionError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl Error for ConnectionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Transport(error) => Some(error),
             Self::Protocol(error) => Some(error),
@@ -106,8 +115,8 @@ impl Connection {
         self.transport.raw_fd().is_some()
     }
 
-    pub fn into_unix_reader(self) -> std::io::Result<super::unix::UnixHalf> {
-        super::unix::UnixHalf::new(self.transport)
+    pub fn into_unix_reader(self) -> std::io::Result<UnixHalf> {
+        UnixHalf::new(self.transport)
     }
 
     /// Send one typed payload under the negotiated limit for `channel`.
@@ -117,7 +126,7 @@ impl Connection {
         channel: ChannelId,
         payload: &T,
     ) -> Result<(), ConnectionError> {
-        let frame = octarium_protocol::encode(kind, channel, payload, &self.session.limits)?;
+        let frame = protocol::encode(kind, channel, payload, &self.session.limits)?;
         self.transport.send(&frame)?;
         Ok(())
     }
@@ -134,7 +143,7 @@ impl Connection {
     /// frame when the deadline wins.
     pub fn receive_timeout(
         &mut self,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<(FrameHeader, Vec<u8>), ConnectionError> {
         let frame = self.transport.receive_timeout(timeout)?;
         let (header, payload) = decode_payload(&frame, &self.session.limits)?;
@@ -153,7 +162,7 @@ impl Connection {
         &mut self,
         id: RequestId,
         name: OperationName,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> Result<OperationResult, ConnectionError> {
         let request = OperationRequest {
             id,
@@ -165,7 +174,7 @@ impl Connection {
             let (header, payload) = self.receive()?;
             match header.kind {
                 FrameKind::Result => {
-                    return octarium_protocol::deserialize(&payload).map_err(Into::into);
+                    return protocol::deserialize(&payload).map_err(Into::into);
                 }
                 FrameKind::Event | FrameKind::Snapshot | FrameKind::Pong | FrameKind::Resync => {
                     continue;
@@ -183,7 +192,7 @@ impl Connection {
     /// Receive one frame and decode its payload as `T`.
     pub fn receive_as<T: DeserializeOwned>(&mut self) -> Result<(FrameHeader, T), ConnectionError> {
         let (header, payload) = self.receive()?;
-        let value = octarium_protocol::deserialize::<T>(&payload)?;
+        let value = protocol::deserialize::<T>(&payload)?;
         Ok((header, value))
     }
 }
@@ -193,21 +202,24 @@ mod tests {
     use std::{num::NonZeroU32, thread};
 
     use octarium_protocol::{
-        ChannelId, CodecError, Epoch, FrameKind, Hello, Limits, PROTOCOL_VERSION, Refusal,
+        self as protocol, ChannelId, ClientIdentity, CodecError, Epoch, FrameKind, Hello, Limits,
+        OperationName, OperationRequest, OperationResult, PROTOCOL_VERSION, Refusal, RequestId,
         ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
     };
     use octarium_transport::{
         HandshakeError, MemoryTransport, Session, Transport, accept_with, duplex,
     };
+    use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
+    use serde_json::Value;
 
     use crate::ipc::{Connection, ConnectionError};
 
     fn hello() -> Hello {
         Hello {
             version: PROTOCOL_VERSION,
-            wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-            wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
-            client: octarium_protocol::ClientIdentity {
+            wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
+            wire_schema_max: WIRE_SCHEMA_VERSION,
+            client: ClientIdentity {
                 name: "octarium-client-tests".to_owned(),
                 version: "0.0.0".to_owned(),
             },
@@ -217,10 +229,7 @@ mod tests {
     }
 
     fn wire_schema() -> WireSchemaRange {
-        WireSchemaRange::new(
-            octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-            octarium_wire::WIRE_SCHEMA_VERSION,
-        )
+        WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION)
     }
 
     fn server() -> ServerIdentity {
@@ -241,7 +250,7 @@ mod tests {
             let (header, payload) =
                 decode_payload(&frame, &session.limits).expect("a valid request");
             assert_eq!(header.kind, FrameKind::Ping);
-            let reply = octarium_protocol::encode_payload(
+            let reply = protocol::encode_payload(
                 FrameKind::Pong,
                 ChannelId::CONTROL,
                 payload,
@@ -411,8 +420,7 @@ mod tests {
             let (header, payload) =
                 decode_payload(&frame, &session.limits).expect("a valid request");
             assert_eq!(header.kind, FrameKind::Request);
-            let request: octarium_protocol::OperationRequest =
-                deserialize(payload).expect("the request payload");
+            let request: OperationRequest = deserialize(payload).expect("the request payload");
             // Events a subscription may interleave do not belong to this exchange.
             let event = encode(
                 FrameKind::Event,
@@ -430,9 +438,9 @@ mod tests {
             )
             .expect("a resync frame");
             lane.send(&resync).expect("the resync");
-            let result = octarium_protocol::OperationResult::new(
+            let result = OperationResult::new(
                 request.id.clone(),
-                octarium_protocol::Outcome::completed(serde_json::json!({"ok": true})),
+                protocol::Outcome::completed(serde_json::json!({"ok": true})),
             );
             let reply = encode(
                 FrameKind::Result,
@@ -445,10 +453,10 @@ mod tests {
             request
         });
 
-        let id = octarium_protocol::RequestId::new("local", Epoch(7), 1);
-        let name = octarium_protocol::OperationName::new("backend.info").expect("a valid name");
+        let id = RequestId::new("local", Epoch(7), 1);
+        let name = OperationName::new("backend.info").expect("a valid name");
         let result = connection
-            .request(id.clone(), name.clone(), serde_json::Value::Null)
+            .request(id.clone(), name.clone(), Value::Null)
             .expect("the result");
         let request = answer.join().expect("the server thread");
         assert_eq!(request.id, id);
@@ -456,7 +464,7 @@ mod tests {
         assert_eq!(result.id, id);
         assert_eq!(
             result.outcome,
-            octarium_protocol::Outcome::completed(serde_json::json!({"ok": true}))
+            protocol::Outcome::completed(serde_json::json!({"ok": true}))
         );
     }
 }

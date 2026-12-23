@@ -4,7 +4,7 @@
 //! This adapter never writes into that tree and never re-encodes a transcript;
 //! it only reads the locator it can prove from the agent's own configuration root.
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     path::{Component, Path, PathBuf},
 };
 
@@ -12,13 +12,15 @@ use octarium_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
 use octarium_domain::SessionId;
 use sha2::{Digest, Sha256};
 
+use crate::ClaudeConfig;
+
 /// Locator namespace for `(configuration home, native session id)`.
 pub(crate) const NAMESPACE: &str = "claude-code";
 
 const MAX_SESSION_ID: usize = 128;
 
 /// Resolve the agent's configuration home without creating it.
-pub(crate) fn home(config: &crate::ClaudeConfig) -> Result<PathBuf, String> {
+pub(crate) fn home(config: &ClaudeConfig) -> Result<PathBuf, String> {
     let home = match &config.native_home {
         Some(home) => home.clone(),
         None => match std::env::var_os("CLAUDE_CONFIG_DIR") {
@@ -142,7 +144,7 @@ pub(crate) fn claim_key(identity: &NativeSessionIdentity) -> &[u8] {
 }
 
 /// Native `(home, session)` exclusion between Octarium runtimes.
-pub(crate) struct Claim(std::fs::File);
+pub(crate) struct Claim(File);
 
 impl Claim {
     #[cfg(unix)]

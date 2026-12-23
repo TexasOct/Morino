@@ -5,6 +5,17 @@
 //! because the client's retained AppKit grid renders and hit-tests from them.
 //! They carry no platform API: the in-tree grid reads the same modules.
 
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::OnceLock,
+};
+
+use octarium_domain::settings::fonts::TerminalLineHeight;
+use octarium_ui_kit::{
+    design::{FeedbackLevel, typography::CODE},
+    file_links::FileOpenSink,
+};
 mod body;
 mod dock;
 mod emulator;
@@ -21,10 +32,7 @@ mod retained;
 mod tab;
 
 pub mod copy;
-use crate::{
-    controller::{TerminalController, TerminalScope},
-    pty::PtyOpener,
-};
+
 pub use body::{
     TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
@@ -35,20 +43,21 @@ pub use mounts::WindowMounts;
 use nsh_core::prelude::*;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
 pub use tab::{
     ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, KIND_NAME, Kind,
-    TabProjection, TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name,
-    close_kind, close_summary, close_summary_for_count, observe_terminal_tab,
-    observe_terminal_tab_agent, terminal_close_prompt, terminal_tab_label,
+    TabProjection, TerminalTab, TerminalTabLabel, activity, agent_product_name, close_kind,
+    close_summary, close_summary_for_count, observe_terminal_tab, observe_terminal_tab_agent,
+    terminal_close_prompt, terminal_tab_label,
+};
+
+use crate::{
+    controller::{TerminalController, TerminalScope},
+    pty::PtyOpener,
 };
 
 /// Host-owned notification delivery for lifecycle and non-actionable failures.
 #[derive(Clone)]
-pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_kit::design::FeedbackLevel)>);
+pub struct TerminalFeedback(pub Rc<dyn Fn(String, FeedbackLevel)>);
 
 /// Host-resolved opacity of the workspace material, including solid fallbacks.
 #[derive(Clone, Copy)]
@@ -75,7 +84,7 @@ pub(crate) fn in_tree_grid() -> bool {
 ///
 /// The native grid publishes the answer once its bridge resolves, so the in-tree
 /// grid never claims a scrollback surface it cannot drive.
-static TERMINI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static TERMINI: OnceLock<bool> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
@@ -92,16 +101,16 @@ pub fn publish_termini(enabled: bool) {
 pub struct TerminalFont {
     pub family: Option<String>,
     pub size: Option<f64>,
-    pub line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
+    pub line_height_scale: TerminalLineHeight,
 }
 
 impl TerminalFont {
     fn effective_size(&self) -> f64 {
-        let default = f64::from(octarium_ui_kit::design::typography::CODE.size);
+        let default = f64::from(CODE.size);
         octarium_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
     }
 }
-pub use octarium_ui_surface::frame::PanelFocus as TerminalFocus;
+pub use octarium_ui_surface::frame::PanelFocus;
 
 /// Exact acquired workspace/controller custody, shared by all projections.
 #[derive(Clone)]
@@ -116,8 +125,8 @@ pub struct TerminalLeaf {
     external_input_recovery: bool,
     visible: Option<Rc<dyn Fn() -> bool>>,
     touch_keys: Option<Memo<bool>>,
-    focus: Option<TerminalFocus>,
-    file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
+    focus: Option<PanelFocus>,
+    file_open: Option<FileOpenSink>,
 }
 impl TerminalLeaf {
     pub fn new(controller: TerminalController, scope: TerminalScope, opener: PtyOpener) -> Self {
@@ -136,11 +145,11 @@ impl TerminalLeaf {
             file_open: None,
         }
     }
-    pub fn with_file_open(mut self, open: octarium_ui_kit::file_links::FileOpenSink) -> Self {
+    pub fn with_file_open(mut self, open: FileOpenSink) -> Self {
         self.file_open = Some(open);
         self
     }
-    pub fn with_focus(mut self, focus: TerminalFocus) -> Self {
+    pub fn with_focus(mut self, focus: PanelFocus) -> Self {
         self.focus = Some(focus);
         self
     }

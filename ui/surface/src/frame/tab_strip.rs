@@ -6,6 +6,7 @@ use std::{
     rc::Rc,
 };
 
+use nsh_base::{ButtonElement, MenuEvent, SheetEvent};
 use nsh_core::{
     geometry::{Bounds, Points},
     overlay::{Align, Placement},
@@ -14,19 +15,6 @@ use nsh_core::{
 use octarium_i18n::{
     I18n,
     message::{MessageId, UiValue},
-};
-
-type LocaleSignal = ReadSignal<Rc<RefCell<I18n>>>;
-use octarium_ui_kit::{
-    design::{dimension, motion, state},
-    menu::{
-        fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator,
-        reactive_menu_item,
-    },
-    occlusion::{Popup, context_menu, modal as occlusion_modal},
-    style::{
-        self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space, typography, weight,
-    },
 };
 
 use crate::{
@@ -41,7 +29,20 @@ use crate::{
     },
     plugin::{
         AddMenuIcon, AddMenuSection, DragPolicy, HostCommand, PlacementHint, ResourceKey,
-        SurfaceSlot,
+        SurfaceSlot, TabMenuEntry,
+    },
+};
+
+type LocaleSignal = ReadSignal<Rc<RefCell<I18n>>>;
+use octarium_ui_kit::{
+    design::{dimension, motion, state},
+    menu::{
+        fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator,
+        reactive_menu_item,
+    },
+    occlusion::{Popup, context_menu, modal},
+    style::{
+        self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space, typography, weight,
     },
 };
 
@@ -465,8 +466,8 @@ pub(super) fn mount_mobile_tab_controls(
                     .into(),
             )
         })
-        .on_open_change(move |event: &nsh_base::SheetEvent| {
-            if let nsh_base::SheetEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &SheetEvent| {
+            if let SheetEvent::OpenChange(next, _) = event {
                 let next = *next && !blocked.get_untracked() && !main_page_open.get_untracked();
                 sheet_open.set(next);
             }
@@ -479,7 +480,7 @@ pub(super) fn mount_mobile_tab_controls(
                 .w_full()
                 .min_h(px(0.0))
                 .pb(move || px(safe_area().bottom.0.max(space::LG)))
-                .child(when(|| true, occlusion_modal))
+                .child(when(|| true, modal))
                 .child(each(
                     move || {
                         if sheet_open.get() {
@@ -673,10 +674,7 @@ fn render_tabs_sheet_page(
                 .min_w(px(0.0))
                 .rounded(px(shape::MOBILE_ROW))
                 .border_curve(style::mobile_border_curve())
-                .style_when(
-                    move || is_active.get(),
-                    |s| s.bg(style::wash_surface()),
-                )
+                .style_when(move || is_active.get(), |s| s.bg(style::wash_surface()))
                 .child(style::press_feedback(
                     nsh_base::button()
                         .test_id("mobile-tab-item")
@@ -1306,8 +1304,7 @@ fn render_new_tab_sheet_page(
                                     Some(
                                         locale
                                             .with(|i| {
-                                                i.borrow_mut()
-                                                    .tr(MessageId::NavigatorHostBack, &[])
+                                                i.borrow_mut().tr(MessageId::NavigatorHostBack, &[])
                                             })
                                             .into(),
                                     )
@@ -2156,8 +2153,8 @@ fn split_group_menu(
     popup
         .menu()
         .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 let next = *next && !blocked.get_untracked();
                 if next && !open.get_untracked() {
                     opening.update(|n| *n = n.wrapping_add(1));
@@ -2364,8 +2361,8 @@ fn tucked_strip(
             popup
                 .menu()
                 .open(move || Some(open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(next, _) = event {
                         let next = *next && !blocked.get_untracked();
                         popup.open_change(next);
                         open.set(next);
@@ -2421,7 +2418,7 @@ fn tucked_strip(
     row.into_element()
 }
 
-fn tucked_chip_button() -> nsh_base::ButtonElement {
+fn tucked_chip_button() -> ButtonElement {
     nsh_base::button()
         .flex_row()
         .items_center()
@@ -2747,8 +2744,8 @@ fn new_tab_button(
     popup
         .menu()
         .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
                 if next && !open.get_untracked() {
                     opening.update(|n| *n = n.wrapping_add(1));
@@ -2812,7 +2809,7 @@ type TabMeta = (
     Option<Memo<String>>,
     Option<Memo<bool>>,
     Option<Rc<dyn Fn() -> AnyElement>>,
-    Vec<crate::plugin::TabMenuEntry>,
+    Vec<TabMenuEntry>,
 );
 
 fn read_tab_meta(frame_ref: &Rc<RefCell<WorkspaceFrame>>, resource: &ResourceKey) -> TabMeta {
@@ -2891,7 +2888,7 @@ fn tab_context_menu(
     resource: ResourceKey,
     leaf: LeafId,
     in_split_group: bool,
-    tab_menu_entries: Vec<crate::plugin::TabMenuEntry>,
+    tab_menu_entries: Vec<TabMenuEntry>,
     trigger_ref: ElementRef,
     blocked: Memo<bool>,
     locale: LocaleSignal,
@@ -2904,7 +2901,7 @@ fn tab_context_menu(
         .disabled(move || blocked.get())
         .popup_style(|s| s.modern_menu_card())
         .trigger(trigger)
-        .child(when(|| true, occlusion_modal))
+        .child(when(|| true, modal))
         .child(
             reactive_menu_item(Some("close"), move || {
                 locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))

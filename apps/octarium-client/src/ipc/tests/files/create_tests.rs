@@ -1,16 +1,23 @@
 //! Authenticated production-lane adaptation: frozen intent, one Execute and
 //! reconnect-capable observation without resurrecting the original grant.
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
 
 use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileObjectIdentity, FileOperationAuthority, FileOperationId,
-        FileOperationIntent, FileOperationRecord, FileOperationStatus,
+        FileOperationIntent, FileOperationKey, FileOperationRecord, FileOperationRefusal,
+        FileOperationStatus,
     },
 };
 use octarium_domain::workspace::WorkspaceId;
-use octarium_protocol::{OperationRequest, Outcome};
+use octarium_protocol::{ErrorBody, OperationRequest, Outcome};
+use octarium_ui_files::create::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
+};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
@@ -20,13 +27,11 @@ use octarium_wire::{
     },
     ids::{WireBackendId, WireServiceId},
 };
+use serde::Serialize;
 
 use crate::ipc::fixtures::ScriptedControl;
-use octarium_ui_files::create::{
-    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
-};
 
-fn completed(value: impl serde::Serialize) -> Outcome {
+fn completed(value: impl Serialize) -> Outcome {
     Outcome::Completed {
         body: serde_json::to_value(value).unwrap(),
     }
@@ -300,9 +305,7 @@ fn lost_execute_reply_never_reconnects_and_a_new_control_lane_only_inspects_the_
         .unwrap();
     let original = prepared.original();
     let executing = std::thread::spawn(move || prepared.execute());
-    received
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap();
+    received.recv_timeout(Duration::from_secs(2)).unwrap();
     peer.control
         .client()
         .disconnect("lost after original entered");
@@ -352,7 +355,7 @@ fn lost_execute_reply_never_reconnects_and_a_new_control_lane_only_inspects_the_
 #[test]
 fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_into_retry() {
     let original = FileCreateOriginal::from_intent(FileOperationIntent {
-        key: octarium_api::files::operations::FileOperationKey {
+        key: FileOperationKey {
             backend: workspace().backend,
             workspace: workspace().workspace,
             operation: FileOperationId::generate().unwrap(),
@@ -376,7 +379,7 @@ fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_in
         ),
         (
             FileOperationStatus::Refused {
-                reason: octarium_api::files::operations::FileOperationRefusal::Collision,
+                reason: FileOperationRefusal::Collision,
                 detail: "entry exists".into(),
             },
             3,
@@ -404,7 +407,7 @@ fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_in
         ),
         (
             Outcome::Failed {
-                error: octarium_protocol::ErrorBody {
+                error: ErrorBody {
                     code: "busy".into(),
                     message: "executor owns the original".into(),
                 },
@@ -425,7 +428,7 @@ fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_in
 #[test]
 fn mismatched_intent_wrong_kind_and_invalid_receipts_remain_unknown() {
     let original = FileCreateOriginal::from_intent(FileOperationIntent {
-        key: octarium_api::files::operations::FileOperationKey {
+        key: FileOperationKey {
             backend: workspace().backend,
             workspace: workspace().workspace,
             operation: FileOperationId::generate().unwrap(),

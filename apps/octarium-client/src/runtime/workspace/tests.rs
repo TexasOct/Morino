@@ -1,24 +1,27 @@
 //! Display metadata follows admitted controls, never workspace mutation authority.
 use std::{
-    sync::{Arc, atomic::Ordering},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Instant,
 };
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
 use octarium_sync::PoisonExt;
 use octarium_ui_workspace::{
     selection::{ObservedLease, SelectionRequest},
     snapshot::Status,
 };
+use serde_json::Value;
 
 use crate::{
-    ipc::backend::RemoteWorkspace,
+    ipc::{backend::RemoteWorkspace, fixtures::ScriptedControl},
     runtime::{Observation, TaskOutcome},
 };
 
-use crate::ipc::fixtures::ScriptedControl;
-
-fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey, ScriptedControl) {
+fn acquire_peer(releases: Arc<AtomicUsize>) -> (WorkspaceKey, ScriptedControl) {
     use octarium_domain::workspace::{
         ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
     };
@@ -44,18 +47,17 @@ fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey,
     let workspace_service = WireServiceId::from(&ServiceId { backend, epoch: 41 });
     let definition = WorkspaceDefinition {
         id: workspace.workspace.clone(),
-        project_id: ProjectId::from_persisted_path(std::path::Path::new("/captured-project"))
-            .unwrap(),
+        project_id: ProjectId::from_persisted_path(Path::new("/captured-project")).unwrap(),
         checkout: None,
         name: "Captured".into(),
         session_ids: vec![],
     };
-    let registry = WireRegistrySnapshot::from(&octarium_api::snapshots::RegistrySnapshot {
+    let registry = WireRegistrySnapshot::from(&RegistrySnapshot {
         workspaces: vec![definition.clone()],
         workspace_naming: [(definition.id, WorkspaceNaming::user())].into(),
         ..Default::default()
     });
-    let completed = |value: serde_json::Value| Outcome::Completed { body: value };
+    let completed = |value: Value| Outcome::Completed { body: value };
     let peer = ScriptedControl::with_registry(move |request| match request.name.as_str() {
         OPERATION_WORKSPACE_ACQUIRE => Some(completed(
             serde_json::to_value(WireWorkspacePoll::Ready {
@@ -107,7 +109,7 @@ fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey,
             .unwrap(),
         )),
         OPERATION_WORKSPACE_RELEASE => {
-            releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            releases.fetch_add(1, Ordering::SeqCst);
             Some(completed(
                 serde_json::to_value(WireRetired {
                     workspace: wire_workspace.clone(),
@@ -123,7 +125,6 @@ fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey,
 #[test]
 fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
     use octarium_ui_workspace::Acquisition;
-    use std::sync::atomic::AtomicUsize;
 
     let mut worker = crate::runtime::tests::worker();
     let releases = Arc::new(AtomicUsize::new(0));
@@ -173,7 +174,7 @@ fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
 #[test]
 fn supersession_at_commit_retains_the_observation_for_withdrawal_without_revealing_it() {
     let mut worker = crate::runtime::tests::worker();
-    let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let releases = Arc::new(AtomicUsize::new(0));
     let (key, peer) = acquire_peer(releases.clone());
     let directory = tempfile::tempdir().unwrap();
     let remote = RemoteWorkspace::acquire_for_test(

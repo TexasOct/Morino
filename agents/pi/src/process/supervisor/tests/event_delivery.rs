@@ -1,6 +1,8 @@
 //! Event delivery, response custody, full-queue backpressure and superseded exits.
 
-use octarium_agent_protocol::QueueCustody as _;
+use std::path::Path;
+
+use octarium_agent_protocol::{self as agent_protocol, QueueCustody as _};
 
 use super::*;
 
@@ -13,13 +15,13 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     let foreign = SessionId::new("foreign-custody");
     assert!(!supervisor.reserve(&foreign, 1));
     assert!(!supervisor.drained(&foreign, 1));
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
     let request = supervisor
         .send_command(&session, json!({"type":"prompt","message":"old"}))
         .unwrap();
     old_commands.recv_timeout(Duration::from_secs(1)).unwrap();
     let old_event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -57,14 +59,14 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     assert_eq!(observed, vec![expected]);
     assert!(supervisor.drained(&session, 1));
     assert!(!supervisor.drained(&foreign, 1));
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
     assert!(supervisor.drained(&session, 1));
     assert_eq!(
         supervisor.pending_command(&session, &replacement_request),
         Some("prompt")
     );
     assert!(supervisor.poll().is_empty());
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.drained(&session, 1));
 }
 
@@ -84,7 +86,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     {}
     let sender = supervisor.event_tx.clone();
     let event = RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -100,7 +102,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     });
     started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(
         supervisor.event_tx.protects_generation(&session, 1),
         "second owner must retain the reader pin"
@@ -117,7 +119,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
         !supervisor.drained(&session, 1),
         "a live runtime is not a join/drain barrier"
     );
-    octarium_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
+    agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.event_tx.protects_generation(&session, 1));
 }
 
@@ -137,7 +139,7 @@ fn full_event_queue_counts_all_buffered_stderr_records_after_reap() {
         &sender,
         &reaped,
         RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: agent_protocol::AgentObservation::synthetic(),
             session_id,
             generation: 1,
             kind: RuntimeEventKind::Stderr("first".into()),
@@ -164,7 +166,7 @@ fn full_queue_counts_buffered_stderr_records_and_orders_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: agent_protocol::AgentObservation::synthetic(),
                 session_id: SessionId::new(format!("filler-{index}")),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr("occupied".into()),
@@ -236,7 +238,7 @@ fn capacity_rejects_new_sessions_without_losing_owed_exits() {
         supervisor.completions.insert(
             session.clone(),
             vec![RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: agent_protocol::AgentObservation::synthetic(),
                 session_id: session,
                 generation: 1,
                 kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -245,12 +247,7 @@ fn capacity_rejects_new_sessions_without_losing_owed_exits() {
     }
     let new_session = SessionId::new("unrelated");
     let error = supervisor
-        .start(
-            new_session,
-            std::path::Path::new("."),
-            std::path::Path::new("."),
-            None,
-        )
+        .start(new_session, Path::new("."), Path::new("."), None)
         .unwrap_err();
     assert_eq!(
         error.downcast_ref::<super::super::RuntimeStartError>(),
@@ -375,7 +372,7 @@ fn reaped_reader_waiting_on_full_queue_preserves_record_and_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),
@@ -469,7 +466,7 @@ fn full_queue_after_reap_reserves_reader_until_records_are_delivered() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation: first,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),

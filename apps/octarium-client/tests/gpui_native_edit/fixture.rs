@@ -19,9 +19,10 @@ use objc2_app_kit::{
     NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
-use octarium_client::nsh::framework::gpui::probes::Host;
-use octarium_client::nsh::native::NativeView;
-use octarium_client::nsh::native::composer as macos;
+use octarium_client::nsh::{
+    framework::gpui::probes::Host,
+    native::{NativeView, composer},
+};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
@@ -362,7 +363,7 @@ pub(super) fn run() {
     components.register(
         "octarium/composer-probe",
         Rc::new(|context| {
-            let mut host = macos::native_host(|name, value| {
+            let mut host = composer::native_host(|name, value| {
                 EVENTS.with(|events| events.borrow_mut().push((name.into(), value)))
             });
             let root = host.view();

@@ -100,7 +100,7 @@ mod tests {
     use std::{
         sync::{
             Arc,
-            atomic::{AtomicUsize, Ordering as AtomicOrdering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         thread,
         time::{Duration, Instant},
@@ -113,7 +113,7 @@ mod tests {
     use super::*;
     use crate::{
         controller::{TerminalController, TerminalScope, TerminalState},
-        pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+        pty::{Pty, PtyOpen, PtyOpener, PtyRead, PtyStatus},
         runtime::TerminalSize,
     };
 
@@ -146,7 +146,7 @@ mod tests {
             Ok(())
         }
         fn close(&self) -> Result<(), String> {
-            self.0.fetch_add(1, AtomicOrdering::SeqCst);
+            self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
     }
@@ -180,7 +180,7 @@ mod tests {
             workspace: WorkspaceId::new(),
         };
         let scope = TerminalScope::new(workspace, std::env::temp_dir(), WorkspaceTerminalId::new());
-        let opener: crate::pty::PtyOpener = Arc::new(FakeOpen(closes));
+        let opener: PtyOpener = Arc::new(FakeOpen(closes));
         let controller = TerminalController::start().unwrap();
         controller.launch(1, scope.clone(), opener.clone()).unwrap();
         wait_for(|| {
@@ -192,7 +192,7 @@ mod tests {
             request: 1,
             incarnation: 1,
             authority_request: 1,
-            retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            retired: Arc::new(AtomicBool::new(false)),
             controller,
             scope,
             opener,
@@ -216,12 +216,12 @@ mod tests {
             "a prompt close must not admit the process close early"
         );
         assert!(observer.controller.receipts().close.is_none());
-        assert_eq!(closes.load(AtomicOrdering::SeqCst), 0);
+        assert_eq!(closes.load(Ordering::SeqCst), 0);
 
         job.cancel().unwrap();
         assert_eq!(job.poll(), CloseProgress::Cancelled);
         drop(job);
-        assert_eq!(closes.load(AtomicOrdering::SeqCst), 0);
+        assert_eq!(closes.load(Ordering::SeqCst), 0);
         assert!(
             !observer.retired.load(Ordering::Acquire),
             "cancelling a prompt close must keep the binding usable"
@@ -241,7 +241,7 @@ mod tests {
         let job = binding.close(12, true).unwrap().expect("close job");
         job.confirm().unwrap();
         wait_for(|| job.poll() == CloseProgress::Closed);
-        assert_eq!(closes.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
         assert!(observer.retired.load(Ordering::Acquire));
         assert_eq!(
             observer.controller.latest().map(|view| view.state),
@@ -256,6 +256,6 @@ mod tests {
 
         let job = binding.close(13, false).unwrap().expect("close job");
         wait_for(|| job.poll() == CloseProgress::Closed);
-        assert_eq!(closes.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
     }
 }

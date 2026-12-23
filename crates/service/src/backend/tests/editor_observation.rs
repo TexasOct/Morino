@@ -1,3 +1,10 @@
+use std::{num::NonZeroUsize, panic::AssertUnwindSafe};
+
+use octarium_agent_protocol::AgentObservation;
+use octarium_api::{CommandResult, SubscriptionPoll, commands::PromptMode, events::BackendEvent};
+use octarium_pi::{self as pi, process::RuntimeEventKind, protocol::DecodedRecord};
+use serde_json::Value;
+
 use super::*;
 
 #[test]
@@ -37,13 +44,11 @@ fn editor_observation_exact_empty_identical_and_tolerant_codec_share_public_proj
         serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":false}),
         serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":{}}),
     ] {
-        let crate::pi::protocol::DecodedRecord::Event(decoded) =
-            crate::pi::protocol::decode_record(raw.clone())
-        else {
+        let DecodedRecord::Event(decoded) = pi::protocol::decode_record(raw.clone()) else {
             panic!("known event");
         };
         assert!(
-            matches!(*decoded, crate::pi::protocol::PiEvent::ExtensionEditorText { ref text, raw: ref retained } if text.is_empty() && *retained == raw)
+            matches!(*decoded, pi::protocol::PiEvent::ExtensionEditorText { ref text, raw: ref retained } if text.is_empty() && *retained == raw)
         );
         editor_event(&mut h, &key, lease.generation, raw);
         let snapshot = projection_equivalence(&mut h, &key, &observation.subscription);
@@ -111,7 +116,7 @@ fn editor_observation_reads_overflow_and_unrelated_events_preserve_real_owners()
     }
     assert!(matches!(
         slow.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::ResyncRequired { .. }
+        SubscriptionPoll::ResyncRequired { .. }
     ));
     drop(slow);
     let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -177,9 +182,9 @@ fn editor_observation_refused_routes_and_direct_reducer_never_allocate_or_publis
         .get_mut(&key.session)
         .unwrap()
         .apply_session_event(
-            (crate::pi::protocol::PiEvent::ExtensionEditorText {
+            (pi::protocol::PiEvent::ExtensionEditorText {
                 text: "legacy-only".into(),
-                raw: serde_json::Value::Null,
+                raw: Value::Null,
             })
             .into(),
         );
@@ -190,7 +195,7 @@ fn editor_observation_refused_routes_and_direct_reducer_never_allocate_or_publis
     assert_eq!(h.worker.state.interaction.editor_text.sequence(), sequence);
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]
@@ -225,8 +230,8 @@ fn editor_observation_successful_preparations_cancel_and_multiple_owners_do_not_
                 panic!("successful preparation");
             };
             tokens.push(match result {
-                octarium_api::CommandResult::Prepared(preparation) => preparation.token,
-                octarium_api::CommandResult::SessionClosePrepared { token, .. } => token,
+                CommandResult::Prepared(preparation) => preparation.token,
+                CommandResult::SessionClosePrepared { token, .. } => token,
                 _ => panic!("preparation token"),
             });
         }
@@ -301,10 +306,8 @@ fn editor_observation_failed_actual_preparation_capture_preserves_text_and_publi
         );
         let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
         assert_eq!(fresh.snapshot.sessions[0].editor_text, before.editor_text);
-        while let octarium_api::SubscriptionPoll::Event(event) =
-            observation.subscription.try_poll().unwrap()
-        {
-            if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+        while let SubscriptionPoll::Event(event) = observation.subscription.try_poll().unwrap() {
+            if let BackendEvent::SessionChanged(snapshot) = event.value {
                 assert_eq!(snapshot.editor_text, before.editor_text);
             }
         }
@@ -331,10 +334,10 @@ fn editor_observation_lifecycle_exit_idle_quarantine_close_and_resource_refusal_
         let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
         match transition {
             "exit" => h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: crate::pi::process::RuntimeEventKind::Exited { code: None },
+                kind: RuntimeEventKind::Exited { code: None },
             }),
             "idle" => {
                 h.worker
@@ -392,7 +395,7 @@ fn editor_observation_lifecycle_exit_idle_quarantine_close_and_resource_refusal_
         );
         assert!(matches!(
             observation.subscription.try_poll().unwrap(),
-            octarium_api::SubscriptionPoll::Empty
+            SubscriptionPoll::Empty
         ));
     }
 }
@@ -410,7 +413,7 @@ fn editor_observation_close_reopen_replacement_and_retirement_keep_service_seque
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("prepare close");
@@ -475,10 +478,8 @@ fn editor_observation_close_reopen_replacement_and_retirement_keep_service_seque
             .is_none()
     );
     let mut invalidated = false;
-    while let octarium_api::SubscriptionPoll::Event(event) =
-        observation.subscription.try_poll().unwrap()
-    {
-        if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+    while let SubscriptionPoll::Event(event) = observation.subscription.try_poll().unwrap() {
+        if let BackendEvent::SessionChanged(snapshot) = event.value {
             assert!(snapshot.editor_text.is_none());
             invalidated = true;
         }
@@ -518,7 +519,7 @@ fn editor_observation_first_attachment_pump_survives_opening_token_transition() 
         .command(Command::Prompt {
             session: key.clone(),
             text: "first".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -533,8 +534,8 @@ fn editor_observation_first_attachment_pump_survives_opening_token_transition() 
         .drain(Duration::from_millis(4));
     let before = public_snapshot(&mut h, &key);
     assert!(before.generation.is_none());
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
-session_id: key.session.clone(), generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
+session_id: key.session.clone(), generation, kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
     h.run_jobs();
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
     h.worker.inner.pump();
@@ -552,7 +553,7 @@ session_id: key.session.clone(), generation, kind: crate::pi::process::RuntimeEv
     );
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
     ));
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     assert_eq!(h.command_count("prompt"), 1);
@@ -588,7 +589,7 @@ fn editor_observation_checked_exhaustion_invalidates_only_eligible_affected_owne
     assert_eq!(public_snapshot(&mut h, &second).editor_text, Some(two));
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     editor_arrival(&mut h, &second, "cannot allocate");
     assert!(
@@ -601,7 +602,7 @@ fn editor_observation_checked_exhaustion_invalidates_only_eligible_affected_owne
     }
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert_eq!(public_snapshot(&mut h, &first).editor_text, Some(one));
     assert!(public_snapshot(&mut h, &second).editor_text.is_none());
@@ -743,10 +744,10 @@ fn editor_retirement_held_admission_refuses_retained_batch_and_invalidates_once(
         })
         .unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: old.lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"retained retirement arrival"}),
         )),
     });
@@ -798,10 +799,8 @@ session_id: key.session.clone(),
         "retained retirement arrival"
     );
     let mut invalidations = 0;
-    while let octarium_api::SubscriptionPoll::Event(event) =
-        observation.subscription.try_poll().unwrap()
-    {
-        if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+    while let SubscriptionPoll::Event(event) = observation.subscription.try_poll().unwrap() {
+        if let BackendEvent::SessionChanged(snapshot) = event.value {
             assert!(snapshot.editor_text.is_none());
             invalidations += 1;
         }
@@ -811,7 +810,7 @@ session_id: key.session.clone(),
         .backend
         .inner
         .hub
-        .snapshot_subscribe(std::num::NonZeroUsize::MIN, None)
+        .snapshot_subscribe(NonZeroUsize::MIN, None)
         .unwrap();
     assert!(retained.snapshot.sessions[0].editor_text.is_none());
     h.worker.inner.pump();
@@ -821,7 +820,7 @@ session_id: key.session.clone(),
     );
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     assert_eq!(h.command_count("prompt"), 1);
@@ -842,10 +841,10 @@ fn editor_retirement_active_contention_preserves_observation_and_later_arrival_m
         .unwrap();
     let sends = h.trace.lock().unwrap().commands.clone();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: old.lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"contended arrival"}),
         )),
     });
@@ -899,7 +898,7 @@ session_id: key.session.clone(),
     );
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]
@@ -932,7 +931,7 @@ fn editor_retirement_active_poison_preserves_observation_without_allocation() {
             session: key.clone(),
         })
         .unwrap();
-    let poison = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let poison = std::panic::catch_unwind(AssertUnwindSafe(|| {
         h.backend
             .test_with_admission_held(|_| panic!("genuine active admission poison"))
             .unwrap();
@@ -959,12 +958,12 @@ fn editor_retirement_active_poison_preserves_observation_without_allocation() {
         .backend
         .inner
         .hub
-        .snapshot_subscribe(std::num::NonZeroUsize::MIN, None)
+        .snapshot_subscribe(NonZeroUsize::MIN, None)
         .unwrap();
     assert_eq!(retained.snapshot.sessions[0].editor_text, Some(old));
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]
@@ -986,7 +985,7 @@ fn editor_retirement_poison_after_real_fence_invalidates_once_without_allocation
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
     h.backend.begin_retirement().unwrap();
     h.worker.inner.begin_retirement();
-    let poison = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let poison = std::panic::catch_unwind(AssertUnwindSafe(|| {
         h.backend
             .test_with_admission_held(|_| panic!("genuine retiring admission poison"))
             .unwrap();
@@ -1007,10 +1006,8 @@ fn editor_retirement_poison_after_real_fence_invalidates_once_without_allocation
             .is_none()
     );
     let mut invalidations = 0;
-    while let octarium_api::SubscriptionPoll::Event(event) =
-        observation.subscription.try_poll().unwrap()
-    {
-        if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+    while let SubscriptionPoll::Event(event) = observation.subscription.try_poll().unwrap() {
+        if let BackendEvent::SessionChanged(snapshot) = event.value {
             assert!(snapshot.editor_text.is_none());
             invalidations += 1;
         }
@@ -1020,7 +1017,7 @@ fn editor_retirement_poison_after_real_fence_invalidates_once_without_allocation
         .backend
         .inner
         .hub
-        .snapshot_subscribe(std::num::NonZeroUsize::MIN, None)
+        .snapshot_subscribe(NonZeroUsize::MIN, None)
         .unwrap();
     assert!(retained.snapshot.sessions[0].editor_text.is_none());
     h.worker.inner.pump();
@@ -1030,7 +1027,7 @@ fn editor_retirement_poison_after_real_fence_invalidates_once_without_allocation
     );
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert!(h.backend.inner.admission.is_poisoned());
     assert_eq!(

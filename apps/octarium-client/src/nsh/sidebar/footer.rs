@@ -1,20 +1,20 @@
 //! Sidebar footer controls and Projects / Activity mode switcher.
 
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
-};
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, button as ui_button, with_availability},
+    button::{ButtonSize, ButtonTone, with_availability},
     control::segmented_track,
     menu::tooltip,
+    style::{self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography},
 };
+use octarium_ui_settings::surface::SETTINGS_KIND;
 
-use super::{model::Mode, tr};
-use crate::nsh::{app::Locale, projects::archive, shell::ShellState};
+use super::{model::NavigatorMode, tr};
+use crate::nsh::{app::Locale, preferences::ShellTheme, projects::archive, shell::ShellState};
 
-fn footer_action(icon: &str) -> nsh_base::ButtonElement {
+fn footer_action(icon: &str) -> ButtonElement {
     style::sidebar_footer_button(icon).flex_none()
 }
 
@@ -29,11 +29,11 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     let settings_active = computed(move || {
         settings_active_state.read(|s| {
             s.main_page()
-                .is_some_and(|k| k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND)
+                .is_some_and(|k| k.resource.kind == SETTINGS_KIND)
         })
     });
     let settings_blocked = state.clone();
-    let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
+    let theme = use_context::<ShellTheme>().expect("shell preferences");
     let theme_blocked = state.clone();
     let theme_press = state.clone();
     let archive_unavailable = computed(move || model.with(|m| m.archive_scope().is_none()));
@@ -148,7 +148,7 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 move || model.with(|m| !m.connected && m.error.is_some() && !m.reconnect.active),
                 move || {
                     let reconnect = reconnect.clone();
-                    ui_button(ButtonTone::Ghost, ButtonSize::Medium)
+                    octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Medium)
                         .w_full()
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::ShellReconnect).into())
@@ -183,13 +183,13 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
 }
 
 pub(super) fn view_switcher(
-    mode: Signal<Mode>,
+    mode: Signal<NavigatorMode>,
     compact: Memo<bool>,
     copy: Locale,
 ) -> impl IntoElement {
     let option = move |value, icon, label| {
         view().tooltip(tooltip(move || tr(copy, label))).child(
-            ui_button(ButtonTone::Ghost, ButtonSize::Default)
+            octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Default)
                 .px(px(0.0))
                 .border(px(0.0))
                 .min_h(px(0.0))
@@ -232,12 +232,12 @@ pub(super) fn view_switcher(
         )
         .gap(px(space::XXS))
         .child(option(
-            Mode::Projects,
+            NavigatorMode::Projects,
             "folder",
             MessageId::NavigatorViewProjects,
         ))
         .child(option(
-            Mode::Activity,
+            NavigatorMode::Activity,
             "list",
             MessageId::NavigatorViewActivity,
         ))

@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentCommandError, AgentEnvelope, AgentEvent, AgentFactory, AgentIdentity,
@@ -8,8 +11,7 @@ use octarium_agent_protocol::{
     ModelCatalog, ModelDefaults, ModelIdentity, NativeSessionRef, PromptDelivery, Receipt,
     RegistryError, SessionIntent, ThinkingLevel, ToolDisplayProfile, select_auto_approve_option,
 };
-use octarium_domain::SessionId;
-use octarium_domain::session::tool::ToolCategory;
+use octarium_domain::{SessionId, session::tool::ToolCategory};
 
 struct FakeProfile;
 
@@ -253,7 +255,7 @@ fn capabilities_are_honest_about_unsupported_intents() {
 /// Fake host used to pin the delivery obligations rather than the shape of any
 /// particular agent. The queue stands in for an implementation's own transport.
 struct WakingHost {
-    queue: Arc<std::sync::Mutex<Vec<AgentEnvelope>>>,
+    queue: Arc<Mutex<Vec<AgentEnvelope>>>,
     wake: Option<AgentWake>,
 }
 
@@ -375,8 +377,8 @@ fn command_inventory_bounds_and_compares_argument_hints() {
 
 #[test]
 fn wake_runs_only_after_the_event_is_drainable() {
-    let queue = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed = Arc::new(std::sync::Mutex::new(usize::MAX));
+    let queue = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::new(Mutex::new(usize::MAX));
     let probe = Arc::clone(&queue);
     let slot = Arc::clone(&observed);
     let mut host = WakingHost {

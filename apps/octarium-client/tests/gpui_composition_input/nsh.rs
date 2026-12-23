@@ -1,11 +1,11 @@
 mod native {
     pub use octarium_client::nsh::framework::gpui::probes::{FocusGate, Host};
     pub mod overlay {
-        pub use octarium_client::nsh::framework::gpui::probes::overlay_layer as layer;
+        pub use octarium_client::nsh::framework::gpui::probes::overlay_layer;
     }
 }
 mod presentation {
-    pub use octarium_client::nsh::framework::gpui::probes::install_presentation as install;
+    pub use octarium_client::nsh::framework::gpui::probes::install_presentation;
 }
 #[path = "native_view_composer.rs"]
 mod native_view_composer;

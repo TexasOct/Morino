@@ -2,15 +2,19 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::Error,
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
-use super::BackendOwner;
+use octarium_client::{
+    ClientControl,
+    service_tests::{LocalLaunch, LocalProfile, ensure_private_directory},
+};
+use serde_json::Value;
 
-use octarium_client::ClientControl;
-use octarium_client::service_tests::{LocalLaunch, LocalProfile, ensure_private_directory};
+use super::BackendOwner;
 
 /// Only this fixture's freshly created process group may be signalled. Keep
 /// the leader unreaped until the last group signal, so its ID cannot be reused.
@@ -89,7 +93,7 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() < 0 {
-                Err(std::io::Error::last_os_error())
+                Err(Error::last_os_error())
             } else {
                 Ok(())
             }
@@ -128,7 +132,7 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
         .connect()
         .unwrap_or_else(|error| panic!("managed reconnect failed: {}", error.detail));
     assert_eq!(rebound, service);
-    let status: serde_json::Value =
+    let status: Value =
         serde_json::from_slice(&fs::read(deployment.join("status.json")).unwrap()).unwrap();
     assert_eq!(status["starts"], 1, "reconnect must reuse the live worker");
     owner.disconnect();

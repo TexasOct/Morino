@@ -4,13 +4,13 @@
 //! a client on the same machine connects to that path. Framing and limits stay in
 //! [`super::stream::StreamTransport`] and `octarium-protocol`.
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io,
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, RawFd},
         unix::{
             fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-            net::{UnixListener as StdListener, UnixStream},
+            net::{UnixListener, UnixStream},
         },
     },
     path::{Path, PathBuf},
@@ -24,7 +24,7 @@ pub type UnixTransport = StreamTransport<UnixStream>;
 /// A listening Unix-domain socket that hands out connected lanes.
 #[derive(Debug)]
 pub struct UnixAcceptor {
-    listener: StdListener,
+    listener: UnixListener,
     path: PathBuf,
     inode: (u64, u64),
 }
@@ -55,13 +55,13 @@ fn endpoint_lock(path: &Path) -> io::Result<File> {
     }
     match file.try_lock() {
         Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
+        Err(TryLockError::WouldBlock) => {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
                 "socket bind/cleanup is already in progress",
             ));
         }
-        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        Err(TryLockError::Error(error)) => return Err(error),
     }
     let named = fs::symlink_metadata(lock)?;
     if (named.dev(), named.ino()) != (metadata.dev(), metadata.ino()) {
@@ -115,7 +115,7 @@ impl UnixAcceptor {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        let listener = StdListener::bind(&path)?;
+        let listener = UnixListener::bind(&path)?;
         let metadata = fs::symlink_metadata(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         Ok(Self {
@@ -154,7 +154,7 @@ impl UnixAcceptor {
 }
 
 impl AsRawFd for UnixAcceptor {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+    fn as_raw_fd(&self) -> RawFd {
         self.listener.as_raw_fd()
     }
 }
@@ -182,7 +182,7 @@ fn connected(stream: UnixStream) -> io::Result<UnixTransport> {
 }
 
 /// Connect to a listening lane.
-pub fn connect(path: impl AsRef<Path>) -> io::Result<UnixTransport> {
+pub fn connect_unix(path: impl AsRef<Path>) -> io::Result<UnixTransport> {
     UnixStream::connect(path).map(UnixTransport::from_stream)
 }
 
@@ -191,15 +191,18 @@ mod tests {
     use std::{
         io::{Read, Write},
         net::Shutdown,
-        os::unix::{fs::PermissionsExt, net::UnixStream},
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
         path::PathBuf,
-        sync::atomic::{AtomicU32, Ordering},
-        time::{SystemTime, UNIX_EPOCH},
+        sync::atomic::{AtomicBool, AtomicU32, Ordering},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
     use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
-    use super::{UnixAcceptor, UnixTransport, connect};
+    use super::{UnixAcceptor, UnixTransport, connect_unix};
     use crate::{
         lane::{DuplexTransport, FrameLane},
         transport::{Transport, TransportError, send_frame, send_frame_interruptible},
@@ -244,7 +247,7 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600, "the socket must stay user only");
 
-        let mut client = connect(&path).expect("the connection");
+        let mut client = connect_unix(&path).expect("the connection");
         let mut server = acceptor.accept().expect("the accepted lane");
 
         let frame = ping();
@@ -255,7 +258,7 @@ mod tests {
     #[test]
     fn a_stale_socket_file_is_replaced_and_a_live_one_is_refused() {
         let path = socket_path();
-        drop(std::os::unix::net::UnixListener::bind(&path).expect("a stale socket"));
+        drop(UnixListener::bind(&path).expect("a stale socket"));
         let acceptor = UnixAcceptor::bind(&path).expect("a stale socket is replaced");
 
         let refused = UnixAcceptor::bind(&path);
@@ -294,7 +297,7 @@ mod tests {
             path.exists(),
             "old cleanup must not remove a different inode"
         );
-        assert!(connect(&path).is_ok());
+        assert!(connect_unix(&path).is_ok());
         drop(replacement);
     }
 
@@ -340,9 +343,7 @@ mod tests {
             transport.receive_timeout(std::time::Duration::from_millis(20)),
             Err(TransportError::Timeout)
         ));
-        let mut lane = transport
-            .into_lane(std::time::Duration::from_secs(1))
-            .unwrap();
+        let mut lane = transport.into_lane(Duration::from_secs(1)).unwrap();
         lane.writer.send(&frame).unwrap();
         let mut peer = UnixTransport::from_stream(peer);
         assert_eq!(peer.receive().unwrap(), frame);
@@ -356,7 +357,7 @@ mod tests {
     fn cancellation_wakes_a_blocked_unix_reader_without_the_writer() {
         let (_peer, stream) = UnixStream::pair().unwrap();
         let mut lane = UnixTransport::from_stream(stream)
-            .into_lane(std::time::Duration::from_secs(1))
+            .into_lane(Duration::from_secs(1))
             .unwrap();
         let (done, result) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || done.send(lane.reader.receive()).unwrap());
@@ -370,7 +371,7 @@ mod tests {
         reader.join().unwrap();
     }
 
-    fn saturated_lane(timeout: std::time::Duration) -> (UnixStream, FrameLane) {
+    fn saturated_lane(timeout: Duration) -> (UnixStream, FrameLane) {
         let (mut stream, peer) = UnixStream::pair().unwrap();
         stream.set_nonblocking(true).unwrap();
         let bytes = [0_u8; 8192];
@@ -395,8 +396,8 @@ mod tests {
 
     #[test]
     fn native_splitting_installs_a_real_write_deadline() {
-        let (_peer, mut lane) = saturated_lane(std::time::Duration::from_millis(50));
-        let started = std::time::Instant::now();
+        let (_peer, mut lane) = saturated_lane(Duration::from_millis(50));
+        let started = Instant::now();
         let result = lane.writer.send(&[0_u8; 64 << 10]);
         assert!(matches!(
             result,
@@ -408,7 +409,7 @@ mod tests {
 
     #[test]
     fn independent_cancellation_wakes_both_a_blocked_reader_and_writer() {
-        let (_peer, mut lane) = saturated_lane(std::time::Duration::from_secs(5));
+        let (_peer, mut lane) = saturated_lane(Duration::from_secs(5));
         let (done, results) = std::sync::mpsc::channel();
         let read_done = done.clone();
         let reader = std::thread::spawn(move || {
@@ -441,7 +442,7 @@ mod tests {
         let mut writer = left;
         writer.write_all(&[0_u8; 4]).expect("a partial header");
 
-        let timed_out = reader.receive_timeout(std::time::Duration::from_millis(20));
+        let timed_out = reader.receive_timeout(Duration::from_millis(20));
         assert!(
             matches!(timed_out, Err(TransportError::Timeout)),
             "unexpected result: {timed_out:?}"
@@ -461,9 +462,9 @@ mod tests {
 
     #[test]
     fn nonblocking_send_reports_backpressure_without_a_timeout_error() {
-        let (_peer, mut lane) = saturated_lane(std::time::Duration::from_millis(50));
+        let (_peer, mut lane) = saturated_lane(Duration::from_millis(50));
         let frame = [0_u8; 64 << 10];
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         assert!(matches!(
             lane.writer.send_from(&frame, 0),
             Err(TransportError::Backpressure)
@@ -474,8 +475,6 @@ mod tests {
 
     #[test]
     fn send_frame_times_out_with_the_partial_write_offset() {
-        use std::time::{Duration, Instant};
-
         let (stream, mut peer) = UnixStream::pair().unwrap();
         let mut lane = UnixTransport::from_stream(stream)
             .into_lane(Duration::from_secs(5))
@@ -497,11 +496,6 @@ mod tests {
 
     #[test]
     fn interrupted_frame_stops_at_its_written_prefix() {
-        use std::{
-            sync::atomic::{AtomicBool, Ordering},
-            time::{Duration, Instant},
-        };
-
         let (stream, mut peer) = UnixStream::pair().unwrap();
         let mut lane = UnixTransport::from_stream(stream)
             .into_lane(Duration::from_secs(5))
@@ -537,22 +531,18 @@ mod tests {
     fn send_frame_resumes_a_partially_written_frame() {
         let (mut peer, stream) = UnixStream::pair().unwrap();
         let mut lane = UnixTransport::from_stream(stream)
-            .into_lane(std::time::Duration::from_secs(1))
+            .into_lane(Duration::from_secs(1))
             .unwrap();
         let frame = vec![7_u8; 256 << 10];
         let expected = frame.clone();
         let reader = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(30));
             let mut received = vec![0_u8; expected.len()];
             peer.read_exact(&mut received).unwrap();
             assert_eq!(received, expected);
         });
-        send_frame(
-            lane.writer.as_mut(),
-            &frame,
-            std::time::Duration::from_secs(2),
-        )
-        .expect("the complete frame");
+        send_frame(lane.writer.as_mut(), &frame, Duration::from_secs(2))
+            .expect("the complete frame");
         reader.join().unwrap();
         let _ = lane.cancel.shutdown();
     }

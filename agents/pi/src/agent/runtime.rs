@@ -3,20 +3,23 @@
 use std::{any::Any, time::Duration};
 
 use octarium_agent_protocol::{
-    AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse,
-    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome,
-    BoundedPollBatch, ExtensionReply, PreparedStart, ResponsePayload, SessionIntent,
-    StartPreparation, intent::ExtensionAnswer,
+    AccountedPoll, AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent,
+    AgentLaunchRequest, AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult,
+    AgentStatus, AgentStopOutcome, AgentWake, BoundedPoll, BoundedPollBatch, ExtensionReply,
+    NativeSessionRef, PreparedStart, QueueCustody, Receipt, ResponsePayload, SessionIntent,
+    SessionOperation, StartPreparation, SubagentObserver, intent::ExtensionAnswer,
+    response::SelectionMetadata,
 };
 use octarium_domain::SessionId;
+use octarium_logging::{LogContext, Logger};
 
 use super::commands::{encode_intent, operation_from_wire};
 use crate::{
     process::{
-        RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
-        RuntimeSupervisor,
+        PreparedPi, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStartError,
+        RuntimeStartPhaseError, RuntimeStatus, RuntimeStopOutcome, RuntimeSupervisor,
     },
-    protocol::{self, DecodedRecord, PiEvent},
+    protocol::{self, DecodedRecord, ExtensionUiResponse, PiEvent, RpcResponse},
 };
 
 impl From<RuntimeCommandError> for AgentCommandError {
@@ -77,28 +80,34 @@ impl From<RuntimeStopOutcome> for AgentStopOutcome {
         }
     }
 }
-impl From<protocol::ExtensionUiResponse> for ExtensionReply {
-    fn from(response: protocol::ExtensionUiResponse) -> Self {
-        use protocol::ExtensionUiResponsePayload as P;
+impl From<ExtensionUiResponse> for ExtensionReply {
+    fn from(response: ExtensionUiResponse) -> Self {
+        use protocol::ExtensionUiResponsePayload;
         Self {
             id: response.id,
             answer: match response.payload {
-                P::Value { value } => ExtensionAnswer::Value(value),
-                P::Confirm { confirmed } => ExtensionAnswer::Confirmed(confirmed),
-                P::Cancelled { .. } => ExtensionAnswer::Cancelled,
+                ExtensionUiResponsePayload::Value { value } => ExtensionAnswer::Value(value),
+                ExtensionUiResponsePayload::Confirm { confirmed } => {
+                    ExtensionAnswer::Confirmed(confirmed)
+                }
+                ExtensionUiResponsePayload::Cancelled { .. } => ExtensionAnswer::Cancelled,
             },
         }
     }
 }
-impl From<ExtensionReply> for protocol::ExtensionUiResponse {
+impl From<ExtensionReply> for ExtensionUiResponse {
     fn from(reply: ExtensionReply) -> Self {
-        use protocol::ExtensionUiResponsePayload as P;
+        use protocol::ExtensionUiResponsePayload;
         Self::new(
             reply.id,
             match reply.answer {
-                ExtensionAnswer::Value(value) => P::Value { value },
-                ExtensionAnswer::Confirmed(confirmed) => P::Confirm { confirmed },
-                ExtensionAnswer::Cancelled => P::Cancelled { cancelled: true },
+                ExtensionAnswer::Value(value) => ExtensionUiResponsePayload::Value { value },
+                ExtensionAnswer::Confirmed(confirmed) => {
+                    ExtensionUiResponsePayload::Confirm { confirmed }
+                }
+                ExtensionAnswer::Cancelled => {
+                    ExtensionUiResponsePayload::Cancelled { cancelled: true }
+                }
             },
         )
     }
@@ -106,28 +115,23 @@ impl From<ExtensionReply> for protocol::ExtensionUiResponse {
 
 /// Decode using the accepted operation when available. The peer's optional
 /// command remains intact so foreign/ambiguous answers cannot consume custody.
-pub fn normalize_response(
-    response: protocol::RpcResponse,
-    accepted: Option<&str>,
-) -> AgentResponse {
+pub fn normalize_response(response: RpcResponse, accepted: Option<&str>) -> AgentResponse {
     let data = response.data.clone().unwrap_or(serde_json::Value::Null);
     let operation = accepted.or(response.command.as_deref());
-    let selection_metadata = (operation == Some("get_state")).then(|| {
-        octarium_agent_protocol::response::SelectionMetadata {
-            session_id: data
-                .get("sessionId")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-            name: match data.get("sessionName") {
-                None | Some(serde_json::Value::Null) => Some(None),
-                Some(serde_json::Value::String(value)) => Some(Some(value.clone())),
-                _ => None,
-            },
-            file: data
-                .get("sessionFile")
-                .and_then(serde_json::Value::as_str)
-                .map(Into::into),
-        }
+    let selection_metadata = (operation == Some("get_state")).then(|| SelectionMetadata {
+        session_id: data
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        name: match data.get("sessionName") {
+            None | Some(serde_json::Value::Null) => Some(None),
+            Some(serde_json::Value::String(value)) => Some(Some(value.clone())),
+            _ => None,
+        },
+        file: data
+            .get("sessionFile")
+            .and_then(serde_json::Value::as_str)
+            .map(Into::into),
     });
     let payload = match operation {
         Some("bash") => ResponsePayload::Bash {
@@ -188,8 +192,8 @@ pub fn normalize_response(
         output,
     }
 }
-impl From<protocol::RpcResponse> for AgentResponse {
-    fn from(response: protocol::RpcResponse) -> Self {
+impl From<RpcResponse> for AgentResponse {
+    fn from(response: RpcResponse) -> Self {
         normalize_response(response, None)
     }
 }
@@ -315,13 +319,13 @@ impl RuntimeSupervisor {
 }
 
 impl AgentRuntimeHost for RuntimeSupervisor {
-    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
+    fn set_logger(&mut self, logger: Option<Logger>) {
         RuntimeSupervisor::set_logger(self, logger);
     }
-    fn bind_session_identity(&mut self, id: &SessionId, context: octarium_logging::LogContext) {
+    fn bind_session_identity(&mut self, id: &SessionId, context: LogContext) {
         RuntimeSupervisor::bind_session_identity(self, id, context);
     }
-    fn set_event_ready_wake(&mut self, wake: Option<octarium_agent_protocol::AgentWake>) {
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
         RuntimeSupervisor::set_event_ready_wake(self, wake);
     }
     fn status(&self, id: &SessionId) -> AgentStatus {
@@ -330,14 +334,8 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn has_pending_exit(&self, id: &SessionId, generation: u64) -> bool {
         RuntimeSupervisor::has_pending_exit(self, id, generation)
     }
-    fn start(
-        &mut self,
-        request: octarium_agent_protocol::AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
-        let recorded = request
-            .resume
-            .as_ref()
-            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        let recorded = request.resume.as_ref().and_then(NativeSessionRef::as_file);
         // A stored locator records the path the session was written to. Resolve
         // it against today's storage authority first, so a session whose tree
         // moved still resumes instead of silently starting a new one.
@@ -375,24 +373,22 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             &request.selection.into(),
         )
         .map_err(|error| {
-            if let Some(typed) = error.downcast_ref::<crate::process::RuntimeStartError>() {
+            if let Some(typed) = error.downcast_ref::<RuntimeStartError>() {
                 return match typed {
-                    crate::process::RuntimeStartError::Stopping {
+                    RuntimeStartError::Stopping {
                         session_id,
                         generation,
                     } => AgentStartError::Stopping {
                         session_id: session_id.clone(),
                         generation: *generation,
                     },
-                    crate::process::RuntimeStartError::Capacity { capacity } => {
-                        AgentStartError::Capacity {
-                            capacity: *capacity,
-                        }
-                    }
+                    RuntimeStartError::Capacity { capacity } => AgentStartError::Capacity {
+                        capacity: *capacity,
+                    },
                 };
             }
             let (phase, reason) = error
-                .downcast_ref::<crate::process::RuntimeStartPhaseError>()
+                .downcast_ref::<RuntimeStartPhaseError>()
                 .map(|e| (e.phase, e.reason))
                 .unwrap_or(("unknown", "unknown"));
             AgentStartError::Transport {
@@ -404,9 +400,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         self.agent_pending
             .retain(|(session, live, _), _| session != &id || *live == generation);
         match self.confirm_native_start(&id, generation, file.as_deref()) {
-            Ok(native) => Ok(octarium_agent_protocol::AgentStartResult::new(
-                generation, native,
-            )),
+            Ok(native) => Ok(AgentStartResult::new(generation, native)),
             Err(error) => {
                 RuntimeSupervisor::stop(self, &id, Duration::from_secs(1));
                 Err(AgentStartError::InvalidResume {
@@ -417,7 +411,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     }
     fn prepare_start(
         &self,
-        request: &octarium_agent_protocol::AgentLaunchRequest,
+        request: &AgentLaunchRequest,
         preparation: StartPreparation,
     ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
         let identity = preparation
@@ -425,7 +419,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             .map(|context| (request.session.clone(), context));
         let (mut temp, rebind) = self.clone_for_prepare(preparation.logger, identity);
         match AgentRuntimeHost::start(&mut temp, request.clone()) {
-            Ok(started) => Some(Ok(Box::new(crate::process::PreparedPi {
+            Ok(started) => Some(Ok(Box::new(PreparedPi {
                 session: request.session.clone(),
                 supervisor: Some(temp),
                 native: started.native,
@@ -436,12 +430,12 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     }
     fn install_start(
         &mut self,
-        request: octarium_agent_protocol::AgentLaunchRequest,
+        request: AgentLaunchRequest,
         prepared: PreparedStart,
     ) -> Result<AgentStartResult, AgentStartError> {
         let mut prepared = prepared
             .into_payload()
-            .downcast::<crate::process::PreparedPi>()
+            .downcast::<PreparedPi>()
             .map_err(|_| AgentStartError::InvalidResume {
                 detail: "Prepared Pi start belongs to another adapter".into(),
             })?;
@@ -457,13 +451,18 @@ impl AgentRuntimeHost for RuntimeSupervisor {
                 reason: "Prepared Pi connection was already consumed".into(),
                 hint: None,
             })?;
-        self.install_prepared(request.session, temp, prepared.native.clone(), &prepared.rebind)
+        self.install_prepared(
+            request.session,
+            temp,
+            prepared.native.clone(),
+            &prepared.rebind,
+        )
     }
     fn send(
         &mut self,
         id: &SessionId,
         intent: SessionIntent,
-    ) -> Result<octarium_agent_protocol::Receipt, AgentCommandError> {
+    ) -> Result<Receipt, AgentCommandError> {
         let command = encode_intent(intent)?;
         let kind = command["type"]
             .as_str()
@@ -475,7 +474,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             self.agent_pending
                 .insert((id.clone(), generation, request.clone()), kind);
         }
-        Ok(octarium_agent_protocol::Receipt(request))
+        Ok(Receipt(request))
     }
     fn extension_response_typed(
         &mut self,
@@ -504,7 +503,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         if let AgentEvent::Response(response) = &mut reply.kind {
             // The supervisor has already proved the exact accepted get_entries
             // receipt; the native command tag is optional.
-            response.command = Some(octarium_agent_protocol::SessionOperation::ReadHistory);
+            response.command = Some(SessionOperation::ReadHistory);
         }
         Some(reply)
     }
@@ -513,27 +512,27 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         let events = RuntimeSupervisor::poll(self);
         self.normalize_polled_events(events)
     }
-    fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
+    fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
         Some(self)
     }
-    fn accounted_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::AccountedPoll> {
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
         Some(self)
     }
-    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
         Some(self)
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
 }
 
-impl octarium_agent_protocol::BoundedPoll for RuntimeSupervisor {
+impl BoundedPoll for RuntimeSupervisor {
     fn max_envelopes_per_record(&self) -> usize {
         2
     }
 
     fn poll(&mut self, max_records: usize) -> Vec<AgentEnvelope> {
-        octarium_agent_protocol::BoundedPoll::poll_with_status(self, max_records).envelopes
+        BoundedPoll::poll_with_status(self, max_records).envelopes
     }
 
     fn poll_with_status(&mut self, max_records: usize) -> BoundedPollBatch {
@@ -548,9 +547,9 @@ impl octarium_agent_protocol::BoundedPoll for RuntimeSupervisor {
     }
 }
 
-impl octarium_agent_protocol::AccountedPoll for RuntimeSupervisor {
+impl AccountedPoll for RuntimeSupervisor {
     fn max_envelopes_per_record(&self) -> usize {
-        <Self as octarium_agent_protocol::BoundedPoll>::max_envelopes_per_record(self)
+        <Self as BoundedPoll>::max_envelopes_per_record(self)
     }
 
     fn poll_accounted(
@@ -577,13 +576,16 @@ impl octarium_agent_protocol::AccountedPoll for RuntimeSupervisor {
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::{AgentLaunchRequest, ThinkingLevel};
-    use serde_json::json;
+    use octarium_agent_protocol::{
+        AgentLaunchRequest, AgentObservation, NativeSessionRef, ThinkingLevel,
+    };
+    use octarium_domain as domain;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::protocol::{RpcResponse, decode_record};
 
-    fn response(raw: serde_json::Value) -> RpcResponse {
+    fn response(raw: Value) -> RpcResponse {
         match decode_record(raw) {
             DecodedRecord::Response(response) => response,
             _ => panic!("response fixture"),
@@ -593,7 +595,7 @@ mod tests {
         RuntimeEvent {
             session_id: SessionId::new("owner"),
             generation: 9,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             kind,
         }
     }
@@ -975,9 +977,8 @@ for line in sys.stdin:
         let directory = tempfile::tempdir().unwrap();
         let mut host = RuntimeSupervisor::new(directory.path().join("must-not-spawn"));
         let id = SessionId::new("opaque-owner");
-        let request = AgentLaunchRequest::new(id.clone(), directory.path()).resuming(
-            octarium_agent_protocol::NativeSessionRef::opaque("memory", "thread:雪"),
-        );
+        let request = AgentLaunchRequest::new(id.clone(), directory.path())
+            .resuming(NativeSessionRef::opaque("memory", "thread:雪"));
         let error = AgentRuntimeHost::start(&mut host, request).unwrap_err();
         assert!(
             matches!(error, AgentStartError::InvalidResume { detail } if detail == "Pi requires a file-backed resume reference")
@@ -1012,9 +1013,9 @@ for line in sys.stdin:
             RuntimeEventKind::Record(DecodedRecord::Event(_))
         ));
         assert!(matches!(AgentEnvelope::from(incoming).kind,
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::Subagents(
-                octarium_domain::session::subagents::SubagentEvent::Observation(
-                    octarium_domain::session::subagents::observation::ObservationEvent::Control(Some(receipt))
+            AgentEvent::Session(domain::session::event::SessionEvent::Subagents(
+                domain::session::subagents::SubagentEvent::Observation(
+                    domain::session::subagents::observation::ObservationEvent::Control(Some(receipt))
                 )
             )) if receipt.target.identity.owner_session_uuid == "foreign"
         ));
@@ -1028,6 +1029,7 @@ for line in sys.stdin:
             sync::{Arc, mpsc},
             time::Instant,
         };
+
         use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
         use octarium_domain::session::permission::PermissionConsumer;
 

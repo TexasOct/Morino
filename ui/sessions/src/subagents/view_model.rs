@@ -10,12 +10,13 @@ use std::sync::Arc;
 use octarium_api::{ServiceId, identity::RuntimeLease, snapshots::SessionSnapshot};
 use octarium_domain::session::subagents::{
     SubagentSnapshot,
-    observation::{ObservationSnapshot, ObservationTarget},
+    observation::{ObservationIdentity, ObservationSnapshot, ObservationTarget},
 };
+use serde::Serialize;
 
 use crate::subagents::{evidence::ChildEvidence, reading::ChildReading};
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InspectionScope {
     pub connection: u64,
     pub lease: RuntimeLease,
@@ -46,7 +47,7 @@ impl InspectionScope {
         })
     }
 }
-#[derive(Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct InspectionIntent {
     pub scope: InspectionScope,
     pub target: ObservationTarget,
@@ -79,7 +80,7 @@ pub struct SubagentsView {
 
 #[derive(Clone, PartialEq)]
 pub struct SavedEvidence {
-    pub identity: octarium_domain::session::subagents::observation::ObservationIdentity,
+    pub identity: ObservationIdentity,
     pub task: Option<String>,
     pub output: Option<String>,
     pub truncated: bool,

@@ -4,9 +4,10 @@
 //! the product keys the daemon registers. Adapted agents ([`TerminalAgentKind`])
 //! also own launch paths; every other mark is display-only, so an agent the client
 //! can name but not yet drive still shows its own artwork instead of a placeholder.
-use crate::style::dimension;
 use nsh_core::{element::ImageSrc, prelude::*};
 use octarium_domain::workspace::TerminalAgentKind;
+
+use crate::style::dimension;
 
 /// One bundled agent mark: artwork, the agent it identifies and its other keys.
 #[derive(Debug, PartialEq, Eq)]
@@ -156,7 +157,7 @@ fn sized(mark: &AgentMark, size: f32) -> Svg {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Arc};
+    use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
 
     use nsh_core::{
         ApproxTextEngine, Color, Core, MountItem, NodeId, Points, Size,
@@ -520,9 +521,9 @@ mod tests {
                     let (cx, cy, r) = (num(*x), num(*y), num(*radius));
                     let (s, mut e) = (num(*start), num(*end));
                     if *ccw && e > s {
-                        e -= std::f32::consts::TAU;
+                        e -= TAU;
                     } else if !*ccw && e < s {
-                        e += std::f32::consts::TAU;
+                        e += TAU;
                     }
                     for i in 0..=steps {
                         let a = s + (e - s) * (i as f32 / steps as f32);
@@ -552,9 +553,9 @@ mod tests {
                     let (sr, cr) = rot.sin_cos();
                     let (s, mut e) = (num(*start), num(*end));
                     if *ccw && e > s {
-                        e -= std::f32::consts::TAU;
+                        e -= TAU;
                     } else if !*ccw && e < s {
-                        e += std::f32::consts::TAU;
+                        e += TAU;
                     }
                     for i in 0..=steps {
                         let a = s + (e - s) * (i as f32 / steps as f32);

@@ -8,6 +8,7 @@ use nsh_core::prelude::*;
 use octarium_api::git::{GitChange, GitDiffContent, GitDiffSide, GitLineStats, GitWorktreeDiff};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone},
     design::dimension,
@@ -259,7 +260,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                     .items_center()
                     .gap(px(space::XS))
                     .py(px(space::LG))
-                    .child(octarium_ui_kit::badge::icon_circle(
+                    .child(ui_kit::badge::icon_circle(
                         "check",
                         BadgeTone::Success,
                         dimension::CONTROL_HEIGHT,
@@ -331,7 +332,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 .child(when(
                     move || grouped.get(),
                     move || {
-                        octarium_ui_kit::row::collapsible_header(
+                        ui_kit::row::collapsible_header(
                             move || !group_collapsed.get(),
                             move || {
                                 copy.with(|i18n| {
@@ -725,9 +726,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
         .style_when(move || has_patch.get(), |s| s.hidden())
         .child(when(
             move || loading.get(),
-            move || {
-                octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading))
-            },
+            move || ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
         ))
         .child(when(
             move || !loading.get() && !has_patch.get() && error.get().is_some(),
@@ -738,7 +737,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                     .gap(px(space::XS))
                     .child(text(move || error.get().unwrap_or_default()).modern_secondary())
                     .child(
-                        octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
+                        ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
                             .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
                             .child(
                                 text(move || tr(copy, MessageId::GitDiffRetry)).modern_secondary(),

@@ -7,11 +7,12 @@ use std::{
     },
 };
 
-use crate::{AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt};
 use octarium_domain::{
     SessionId,
     session::{PromptImage, queue::QueuePauseReason},
 };
+
+use crate::{AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt};
 
 pub const INPUTS: usize = 16;
 const BYTES: usize = 8 * 1024 * 1024;

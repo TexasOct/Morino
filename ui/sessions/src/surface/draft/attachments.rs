@@ -10,7 +10,10 @@ use octarium_api::{
     WorkspaceKey,
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftContent, validate_content},
 };
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText},
+};
 use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
 use octarium_ui_surface::plugin::{HostBridge, HostCommand};
 
@@ -22,7 +25,7 @@ use crate::{
     },
     controller::{AttachmentSource, MAX_COMPOSER_ATTACHMENTS, load_workspace_attachment},
 };
-type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
 pub(super) struct Actions {
     pub entries: Signal<Vec<DraftAttachment>>,
@@ -207,8 +210,9 @@ fn too_large() -> UiText {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use nsh_core::element::reactive::Runtime;
+
+    use super::*;
 
     fn file() -> WorkspaceDraftAttachment {
         WorkspaceDraftAttachment::TextFile {

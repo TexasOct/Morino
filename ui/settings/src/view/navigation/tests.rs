@@ -44,7 +44,7 @@ fn category_search_trims_and_matches_current_caption_case_insensitively() {
 
 #[test]
 fn groups_expose_only_existing_categories_with_stable_typed_titles() {
-    use octarium_i18n::message::MessageId as T;
+    use octarium_i18n::message::MessageId;
     let pages = Page::INTERFACE
         .into_iter()
         .chain(Page::PREFERENCES)
@@ -63,16 +63,19 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
     assert_eq!(
         pages.into_iter().map(Page::caption).collect::<Vec<_>>(),
         [
-            T::SettingsAppearance,
-            T::SettingsFonts,
-            T::SettingsCodeHighlighting,
-            T::SettingsShortcuts,
-            T::LocaleAccessibility,
-            T::SettingsAbout,
+            MessageId::SettingsAppearance,
+            MessageId::SettingsFonts,
+            MessageId::SettingsCodeHighlighting,
+            MessageId::SettingsShortcuts,
+            MessageId::LocaleAccessibility,
+            MessageId::SettingsAbout,
         ]
     );
-    assert_eq!(Page::About.caption_for(false), T::SettingsAbout);
-    assert_eq!(Page::About.caption_for(true), T::SettingsAboutMobile);
+    assert_eq!(Page::About.caption_for(false), MessageId::SettingsAbout);
+    assert_eq!(
+        Page::About.caption_for(true),
+        MessageId::SettingsAboutMobile
+    );
 }
 
 #[test]
@@ -178,7 +181,10 @@ fn mobile_settings_keeps_categories_sticky_updates_locale_and_hides_disabled_upd
         categories.page.y.0 + categories.frame.size.height.0 <= document.page.y.0 + 1.0,
         "mobile category bar must stay sticky above scroll viewport: categories={categories:?}, document={document:?}"
     );
-    assert!(saw_appearance_en && saw_about_en, "English mobile labels should render");
+    assert!(
+        saw_appearance_en && saw_about_en,
+        "English mobile labels should render"
+    );
     let visible_disabled_update = disabled_update_ids.into_iter().any(|id| {
         core.measure(id)
             .is_some_and(|m| m.frame.size.height.0 > 0.0)

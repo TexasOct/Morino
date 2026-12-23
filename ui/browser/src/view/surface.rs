@@ -1,5 +1,8 @@
 use nsh_core::{element::WebNavigation, prelude::*};
 use octarium_domain::workspace::BrowserUrl;
+use serde_json::Value;
+
+use super::{CHROMIUM_COMPONENT, ChromiumHost};
 
 #[derive(Clone, Copy)]
 pub(super) struct Surface {
@@ -9,7 +12,7 @@ pub(super) struct Surface {
 
 impl Surface {
     pub(super) fn new() -> Self {
-        let chromium = use_context::<super::ChromiumHost>().is_some_and(|host| (host.0)());
+        let chromium = use_context::<ChromiumHost>().is_some_and(|host| (host.0)());
         Self {
             element: element_ref(),
             chromium,
@@ -70,7 +73,7 @@ impl Surface {
     }
 
     fn command(self, name: &str) {
-        self.element.command(name, serde_json::Value::Null);
+        self.element.command(name, Value::Null);
     }
 
     pub(super) fn render(
@@ -83,7 +86,7 @@ impl Surface {
         loaded: impl Fn(&WebNavigation) + 'static,
     ) -> AnyElement {
         if self.chromium {
-            let native = native(super::CHROMIUM_COMPONENT)
+            let native = native(CHROMIUM_COMPONENT)
                 .prop("initialUrl", serde_json::json!(source))
                 .flex_1()
                 .min_h(px(0.0))

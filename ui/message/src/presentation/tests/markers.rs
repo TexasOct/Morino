@@ -1,5 +1,6 @@
+use octarium_domain::{MarkerKind, TimelineMarker, TimelineSource};
+
 use super::*;
-use crate::domain::{MarkerKind, TimelineMarker, TimelineSource};
 
 fn marker(kind: MarkerKind, detail: &str) -> TimelineItem {
     TimelineItem::Marker(TimelineMarker {

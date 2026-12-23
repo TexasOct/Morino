@@ -11,10 +11,13 @@ use octarium_api::{
     BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
     SessionDraftPersistence, SessionKey,
     identity::allocate_service_id,
-    requests::{AdmittedRequest, RequestQueue, RequestReceiver},
+    requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver},
 };
 use octarium_domain::ConversationDrafts;
-use tokio::{runtime::Handle, sync::Semaphore};
+use tokio::{
+    runtime::{Builder, Handle, Runtime},
+    sync::{OwnedSemaphorePermit, Semaphore},
+};
 
 use super::{Operation, SessionDraftStore, storage};
 
@@ -23,10 +26,10 @@ const PENDING_LIMIT: usize = 256;
 const CONCURRENT_DOCUMENTS: usize = 4;
 
 pub(super) fn standalone_runtime() -> Result<&'static Handle, BackendError> {
-    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
+            Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .thread_name("octarium-session-draft-tasks")
@@ -34,7 +37,7 @@ pub(super) fn standalone_runtime() -> Result<&'static Handle, BackendError> {
                 .map_err(|error| error.to_string())
         })
         .as_ref()
-        .map(tokio::runtime::Runtime::handle)
+        .map(Runtime::handle)
         .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.as_str()))
 }
 
@@ -138,7 +141,7 @@ struct Job {
     store: SessionDraftStore,
     runtime: Handle,
     request: Request,
-    slot: tokio::sync::OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
 }
 
 #[derive(Default)]
@@ -199,7 +202,7 @@ fn dispatch(turns: Vec<Turn>) {
 
 struct Turn {
     path: PathBuf,
-    completion: octarium_api::requests::Completion<SessionDraft>,
+    completion: Completion<SessionDraft>,
     job: Option<Job>,
     finished: bool,
 }

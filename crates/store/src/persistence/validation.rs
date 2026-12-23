@@ -1,5 +1,7 @@
 //! Shared scalar bounds and predicates for durable backend authority documents.
 
+use std::path::Path;
+
 use octarium_domain::{SessionId, workspace::ProjectId};
 
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
@@ -17,7 +19,7 @@ pub(in crate::persistence) fn valid_text(value: &str, max: usize) -> bool {
 }
 
 /// Registry roots are persisted project identities: absolute and normalized.
-pub(in crate::persistence) fn valid_project_root(path: &std::path::Path) -> bool {
+pub(in crate::persistence) fn valid_project_root(path: &Path) -> bool {
     ProjectId::from_persisted_path(path).is_ok()
 }
 

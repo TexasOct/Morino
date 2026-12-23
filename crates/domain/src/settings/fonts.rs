@@ -1,5 +1,6 @@
 //! Client-global font preferences. Missing families inherit without storing a fallback.
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 
 pub const MIN_TERMINAL_FONT_SIZE: u8 = 8;
 pub const MAX_TERMINAL_FONT_SIZE: u8 = 32;
@@ -47,14 +48,14 @@ impl Serialize for TerminalLineHeight {
 
 impl<'de> Deserialize<'de> for TerminalLineHeight {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(serde_json::Value::deserialize(deserializer)?
+        Ok(Value::deserialize(deserializer)?
             .as_f64()
             .map_or_else(Self::default, Self::new))
     }
 }
 
 fn deserialize_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
-    Ok(serde_json::Value::deserialize(d)?
+    Ok(Value::deserialize(d)?
         .as_f64()
         .map(|value| terminal_font_size(value, 13.0).round() as u8))
 }

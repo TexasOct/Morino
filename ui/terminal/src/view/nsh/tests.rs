@@ -224,8 +224,9 @@ fn inset_viewport_uses_every_complete_row_at_each_font_pitch() {
 fn grid_container_insets_all_four_edges_equally() {
     use std::collections::HashMap;
 
-    use super::super::presentation::GRID_INSET;
     use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
+
+    use super::super::presentation::GRID_INSET;
 
     #[component]
     fn TerminalGridHarness() -> impl IntoElement {

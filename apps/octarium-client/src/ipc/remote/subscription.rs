@@ -1,5 +1,5 @@
 //! Bind subscription RPCs to the original client and its authenticated lane.
-use std::sync::Arc;
+use std::{sync::Arc, task::Waker};
 
 use octarium_ui_core::ipc::{inbound::SubscriptionFrame, subscription::LocalSubscription};
 use octarium_wire::lifecycle::WireUnsubscribed;
@@ -31,7 +31,7 @@ impl RemoteSubscription {
         self.local.queue().wake_current_thread();
     }
 
-    pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
+    pub(crate) fn register_waker(&self, waker: &Waker) {
         self.local.queue().register_waker(waker);
     }
 

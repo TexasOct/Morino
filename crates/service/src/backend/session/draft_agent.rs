@@ -1,16 +1,16 @@
 //! The agent can change only before a newly created session acquires runtime work.
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, ErrorCode, SessionKey,
     commands::{CommandResult, SettingsIntent},
     snapshots::{SettingAction, SettingChoice, SettingControl, SettingsSnapshot},
 };
 use octarium_domain::SessionId;
+use octarium_sessions::SettingsFailureKind;
 
 use crate::backend::LocalBackendWorker;
-use crate::sessions::SettingsFailureKind;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn lock_draft_agent(&mut self, key: &SessionKey) {
         if let Some(opening) = self.state.sessions.opening.sessions.get_mut(&key.session)
             && std::mem::take(&mut opening.draft_agent_editable)

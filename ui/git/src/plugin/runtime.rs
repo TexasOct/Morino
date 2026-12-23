@@ -12,13 +12,15 @@ use std::{
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::request::Requests;
-use octarium_ui_core::runtime::{
-    activity::ClientActivityMode,
-    prewarm::{PrewarmEntry, Prewarms},
-    scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
-    tasks::TaskKey,
-    worker::{WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        activity::ClientActivityMode,
+        prewarm::{PrewarmEntry, Prewarms},
+        scope::{PrewarmTarget, ScopeAttachment, ScopeStamp, WorkspaceCatalog},
+        tasks::TaskKey,
+        worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
 };
 use tokio::sync::mpsc::{self, error::TryRecvError};
 
@@ -86,14 +88,14 @@ impl GitFeature {
         }
     }
 
-    fn current_scope(&self, active_request: u64) -> octarium_ui_core::runtime::scope::ScopeStamp {
+    fn current_scope(&self, active_request: u64) -> ScopeStamp {
         match &self.foreground {
-            Some(fg) => octarium_ui_core::runtime::scope::ScopeStamp {
+            Some(fg) => ScopeStamp {
                 request: fg.request,
                 service: Some(fg.service.clone()),
                 workspace: Some(fg.workspace.clone()),
             },
-            None => octarium_ui_core::runtime::scope::ScopeStamp {
+            None => ScopeStamp {
                 request: active_request,
                 service: None,
                 workspace: None,
@@ -210,16 +212,10 @@ impl GitFeature {
         self.publish(scope.request);
     }
 
-    fn on_scope_detached(
-        &mut self,
-        reason: octarium_ui_core::runtime::worker::DetachReason,
-        active_request: u64,
-    ) {
+    fn on_scope_detached(&mut self, reason: DetachReason, active_request: u64) {
         let retain_view = matches!(
             reason,
-            octarium_ui_core::runtime::worker::DetachReason::LinkLost
-                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
-                | octarium_ui_core::runtime::worker::DetachReason::Parked
+            DetachReason::LinkLost | DetachReason::Reconnect | DetachReason::Parked
         );
         self.withdraw_foreground(active_request, retain_view);
         self.publish(active_request);

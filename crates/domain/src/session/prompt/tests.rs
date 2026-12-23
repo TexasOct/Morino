@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{DraftMode, PromptImage};
 use crate::session::conversation::ConversationDrafts;
 
@@ -6,7 +8,7 @@ fn delivery_framing_preserves_raw_caption_escaped_files_and_duplicate_order() {
     use super::{PromptFile, prompt_delivery_text, split_prompt_files};
     let file = PromptFile {
         name: "quoted\"name".into(),
-        text: std::sync::Arc::from("line\n\u{0000}"),
+        text: Arc::from("line\n\u{0000}"),
     };
     let caption = "  caption\n";
     assert_eq!(prompt_delivery_text(caption, &[]), caption);

@@ -1,11 +1,16 @@
 //! Exact producer ownership is required across switched native message slots.
-use octarium_domain::ActivityState;
+use std::time::{Duration, Instant};
+
+use octarium_domain::{
+    ActivityState,
+    session::{
+        event::SessionEvent,
+        projection::{ConversationState, StreamingMessage},
+        provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
+    },
+};
 
 use super::*;
-use crate::domain::session::{
-    projection::StreamingMessage,
-    provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
-};
 
 fn epoch(id: &str, number: u64) -> StreamEpoch {
     StreamEpoch {
@@ -131,7 +136,6 @@ fn conflicting_producer_cannot_inherit_keys_from_an_equal_epoch_handoff() {
 
 #[test]
 fn parallel_tools_keep_first_observation_order_through_reverse_completion() {
-    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     let mut state = ConversationState::default();
     let mut p = Presentation::default();
     let mut keys = vec![];
@@ -209,7 +213,6 @@ fn parallel_tools_keep_first_observation_order_through_reverse_completion() {
 
 #[test]
 fn running_tool_stays_between_messages_instead_of_following_the_stream_tail() {
-    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     let mut state = ConversationState::default();
     let mut p = Presentation::default();
     let text = |id: &str| {
@@ -314,7 +317,7 @@ fn work_timer_hands_off_display_key_to_trailing_work_duration() {
     ))];
     let mut input = read(&timeline, &activities);
     input.sources = TranscriptRevision::Canonical(1);
-    input.work_started_at = Some(std::time::Instant::now());
+    input.work_started_at = Some(Instant::now());
     p.update_read(input, |_, _| true);
 
     assert!(matches!(
@@ -325,7 +328,7 @@ fn work_timer_hands_off_display_key_to_trailing_work_duration() {
 
     let finished_timeline = [
         timeline[0].clone(),
-        TimelineItem::WorkDuration(std::time::Duration::from_secs(2)),
+        TimelineItem::WorkDuration(Duration::from_secs(2)),
     ];
     let mut settled = read(&finished_timeline, &activities);
     settled.sources = TranscriptRevision::Canonical(2);
@@ -351,7 +354,7 @@ fn ended_work_timer_without_duration_clears_work_timer_key() {
     ))];
     let mut input = read(&timeline, &activities);
     input.sources = TranscriptRevision::Canonical(1);
-    input.work_started_at = Some(std::time::Instant::now());
+    input.work_started_at = Some(Instant::now());
     p.update_read(input, |_, _| true);
     let old_timer_key = p.rows.last().unwrap().key;
 
@@ -363,7 +366,7 @@ fn ended_work_timer_without_duration_clears_work_timer_key() {
 
     let later_timeline = [
         timeline[0].clone(),
-        TimelineItem::WorkDuration(std::time::Duration::from_secs(1)),
+        TimelineItem::WorkDuration(Duration::from_secs(1)),
     ];
     let mut later = read(&later_timeline, &activities);
     later.sources = TranscriptRevision::Canonical(3);

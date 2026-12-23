@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 
 use serde_json::json;
 
-use super::{PendingWrite, withdraw_server_reply};
+use super::{PendingWrite, StderrTail, withdraw_server_reply};
 
 #[test]
 fn server_resolution_withdraws_only_unwritten_exact_native_id() {
@@ -32,7 +32,7 @@ fn server_resolution_withdraws_only_unwritten_exact_native_id() {
 
 #[test]
 fn stderr_tail_evicts_old_bytes_across_reads() {
-    let mut tail = super::StderrTail::default();
+    let mut tail = StderrTail::default();
     for _ in 0..3 {
         tail.push(&[b'x'; 4096]);
     }

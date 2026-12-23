@@ -9,9 +9,9 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, SessionKey, SubscriptionPoll,
+    BackendHandle, ErrorCode, SessionKey, SubscriptionPoll,
     events::BackendEvent,
-    observe::{CloseReason as StreamClose, Control, Cursor, Interest, Open, ResyncReason},
+    observe::{self, Control, Cursor, Interest, Open, ResyncReason},
     snapshots::{SessionDetailSubscription, SessionSnapshot, ViewportSource},
 };
 use octarium_protocol::{FrameKind, OperationRequest};
@@ -454,7 +454,7 @@ impl Observation {
                         // canonical snapshot publishes runtime/lease changes.
                         BackendEvent::SessionReleased(_) => continue,
                         BackendEvent::SessionRemoved(_) | BackendEvent::WorkspaceReleased(_) => {
-                            return closed(revision, StreamClose::Revoked);
+                            return closed(revision, observe::CloseReason::Revoked);
                         }
                         _ => unreachable!("exact listener filter"),
                     },
@@ -462,10 +462,10 @@ impl Observation {
                         return resync(revision, ResyncReason::Overflow);
                     }
                     Ok(SubscriptionPoll::Closed) => {
-                        return closed(revision, StreamClose::Unavailable);
+                        return closed(revision, observe::CloseReason::Unavailable);
                     }
                     Ok(SubscriptionPoll::Empty) => {}
-                    Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+                    Err(error) if error.code == ErrorCode::Busy => {}
                     Err(_) => return resync(revision, ResyncReason::SourceReset),
                 }
             }
@@ -500,13 +500,13 @@ impl Observation {
                 match self.scope.with_current(&self.state, self.key(), || Ok(())) {
                     Ok(()) => {}
                     Err(error) if error.code == WireErrorCode::Busy => {}
-                    Err(_) => return closed(revision, StreamClose::Revoked),
+                    Err(_) => return closed(revision, observe::CloseReason::Revoked),
                 }
                 if !task::wait(&self.stop, &self.writer, &self.wake, Some(REVALIDATE)).await {
-                    return closed(revision, StreamClose::Released);
+                    return closed(revision, observe::CloseReason::Released);
                 }
             }
         }
-        closed(revision, StreamClose::Released)
+        closed(revision, observe::CloseReason::Released)
     }
 }

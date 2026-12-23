@@ -9,16 +9,18 @@
 //! - Native retained bodies report through their shared `focused` event; the
 //!   kit forwards it to the same boundary while the body mounts.
 
+use octarium_ui_kit::occlusion::Occlusion;
 mod manager;
-pub(super) use manager::FocusWindow;
-pub use manager::PanelFocus;
-
 use std::{cell::RefCell, rc::Rc};
 
+pub(super) use manager::FocusWindow;
+pub use manager::PanelFocus;
 use nsh_core::prelude::*;
 
-use crate::frame::navigation_blocked;
-use crate::plugin::{GuardArbitrator, HostCommand, HostSnapshot, ResourceKey};
+use crate::{
+    frame::navigation_blocked,
+    plugin::{GuardArbitrator, HostCommand, HostSnapshot, ResourceKey},
+};
 
 /// Wraps one mounted panel body in a focus boundary that activates `resource`.
 ///
@@ -34,7 +36,7 @@ pub(crate) fn boundary(
 ) -> AnyElement {
     let visible = snapshot.visible;
     let foreground = snapshot.window_foreground;
-    let cover = use_context::<octarium_ui_kit::occlusion::Occlusion>();
+    let cover = use_context::<Occlusion>();
     let target = PanelFocus::for_panel(snapshot, guards.clone());
     let observed = target.clone();
     let activate: Rc<dyn Fn()> = Rc::new(move || {

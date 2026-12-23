@@ -1,12 +1,12 @@
 //! Terminal styling and geometry shared by the grid renderers.
 use alacritty_terminal::vte::ansi::Rgb;
-use octarium_ui_kit::design::{self, ColorRole};
+use octarium_ui_kit::design::{self, ColorRole, space::SM};
 use serde::{Deserialize, Serialize};
 
 use crate::palette;
 
 /// Space between the terminal grid and each edge of its pane.
-pub const GRID_INSET: f32 = design::space::SM;
+pub const GRID_INSET: f32 = SM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

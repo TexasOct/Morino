@@ -24,6 +24,7 @@
 //! and workspace naming and provisioning in [`workspace`]. The crate root
 //! contains the envelope and schema entry points, not a flat DTO vocabulary.
 
+use serde::{Deserialize, Serialize};
 pub mod catalog;
 pub mod clock;
 pub mod conversation;
@@ -98,7 +99,7 @@ pub fn check_schema(schema: u32) -> Result<(), WireBackendError> {
 }
 
 /// A request whose schema a peer must recognize before interpreting it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireEnvelope<T> {
     pub schema: u32,
     pub request: T,

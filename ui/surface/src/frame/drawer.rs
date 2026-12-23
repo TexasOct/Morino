@@ -2,9 +2,10 @@
 //! and the docked / overlay / bottom-sheet presentation.
 
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::design::{breakpoint::DRAWER_DOCK, dimension::WORKSPACE_MIN};
 
 use crate::{
-    frame::state::DrawerState,
+    frame::state::{DIVIDER_GAP, DrawerState},
     plugin::{DrawerWidthContext, DrawerWidthRange, PluginRegistry},
 };
 
@@ -51,7 +52,7 @@ pub struct DrawerStage {
 }
 
 /// Below this width the drawer overlays instead of docking.
-pub const DOCK_THRESHOLD: f32 = octarium_ui_kit::design::breakpoint::DRAWER_DOCK;
+pub const DOCK_THRESHOLD: f32 = DRAWER_DOCK;
 
 impl DrawerStage {
     pub fn build(
@@ -65,7 +66,7 @@ impl DrawerStage {
             registry,
             state,
             viewport_width,
-            octarium_ui_kit::design::dimension::WORKSPACE_MIN,
+            WORKSPACE_MIN,
             compact,
             maximized,
         )
@@ -96,7 +97,7 @@ impl DrawerStage {
             let context = DrawerWidthContext::new(viewport_width, maximized, has_open_kind);
             spec.width(&context)
         });
-        let gap = crate::frame::state::DIVIDER_GAP;
+        let gap = DIVIDER_GAP;
         let can_fit_docked = active_range
             .is_none_or(|range| viewport_width + 0.01 >= tree_min_width + gap + range.min_width);
         let mode = if !compact && viewport_width >= DOCK_THRESHOLD && can_fit_docked {
@@ -154,7 +155,7 @@ impl DrawerStage {
     /// Returns `0.0` when hidden or presented as an overlay/bottom sheet.
     pub fn occupied_width(&self) -> f32 {
         if self.visible && !self.mode.is_overlay() {
-            (self.width + crate::frame::state::DIVIDER_GAP) * self.reveal_fraction
+            (self.width + DIVIDER_GAP) * self.reveal_fraction
         } else {
             0.0
         }
@@ -179,8 +180,7 @@ fn drawer_geometry(
     }
     let min_w = range.min_width;
     let max_w = if mode == DrawerLayoutMode::Docked {
-        let available =
-            (viewport_width - tree_min_width - crate::frame::state::DIVIDER_GAP).max(min_w);
+        let available = (viewport_width - tree_min_width - DIVIDER_GAP).max(min_w);
         range.max_width.min(available)
     } else if viewport_width > 0.0 {
         range.max_width.min(viewport_width.max(min_w))

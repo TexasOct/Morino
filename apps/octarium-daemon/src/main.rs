@@ -6,11 +6,36 @@
 //! keep the lane with `Ping`/`Pong`, and send business operations whose payload
 //! schema travels with each request.
 use std::{
+    ffi::OsStr,
     fs,
     os::unix::fs::PermissionsExt,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use ipc::{
+    auth::{self, AdmissionPolicy},
+    control::{
+        self,
+        tasks::{IPC_BLOCKING_THREADS, IpcTasks},
+    },
+    unix::UnixHalf,
+};
+use octarium_agent_protocol::process_host::ProcessHost;
+use octarium_api::{BackendId, ServiceId};
+use octarium_host::{RuntimeDependencies, RuntimePollJob, StartupConfig};
+use octarium_protocol::{
+    Epoch, FrameHeader, FrameKind, Limits, PROTOCOL_VERSION, ServerIdentity, WireSchemaRange,
+};
+use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
+use tokio::{
+    io::{Interest, unix::AsyncFd},
+    runtime::{Builder, Runtime},
+    signal::unix::{Signal, SignalKind, signal},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    task::{JoinError, JoinSet},
 };
 
 mod agents;
@@ -27,25 +52,11 @@ use backend::{
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
-use ipc::{
-    auth::{self, AdmissionPolicy},
-    control,
-    unix::UnixHalf,
-};
 use octarium_bootstrap::LocalPaths;
-use octarium_host::{RuntimeDependencies, StartupConfig};
 use octarium_logging::LoggingGuard;
-use octarium_protocol::{Epoch, FrameHeader, FrameKind, Limits, PROTOCOL_VERSION, ServerIdentity};
 use octarium_transport::{
     DuplexTransport, FrameLane, HandshakeError, TcpAcceptor, Transport, TransportError,
     UnixAcceptor, prepare_accept,
-};
-use tokio::{
-    io::{Interest, unix::AsyncFd},
-    runtime::Runtime,
-    signal::unix::{SignalKind, signal},
-    sync::{OwnedSemaphorePermit, Semaphore, watch},
-    task::JoinSet,
 };
 
 fn main() -> Result<()> {
@@ -54,7 +65,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("health")) {
+    if args.next().as_deref() == Some(OsStr::new("health")) {
         return health::run(args);
     }
     let listen = listen_config()?;
@@ -72,9 +83,9 @@ fn main() -> Result<()> {
         logging::install(guard.logger());
     }
     let result = (|| {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
-            .max_blocking_threads(control::tasks::IPC_BLOCKING_THREADS)
+            .max_blocking_threads(IPC_BLOCKING_THREADS)
             .thread_name("octarium-ipc")
             .enable_io()
             .enable_time()
@@ -84,11 +95,11 @@ fn main() -> Result<()> {
         // blocking pool instead of holding a thread per open workspace.
         octarium_host::install_runtime_poll_spawner({
             let handle = runtime.handle().clone();
-            move |job: octarium_host::RuntimePollJob| {
+            move |job: RuntimePollJob| {
                 // A panic must not escape the pool thread or skip the job's
                 // producer accounting; the serial lane caught it the same way.
                 drop(handle.spawn_blocking(move || {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    let _ = std::panic::catch_unwind(AssertUnwindSafe(job));
                 }));
             }
         });
@@ -125,10 +136,9 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             eprintln!("octarium-daemon inventoried {adoptable} live agent(s) from supervisor");
         }
     }
-    let host_trait: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>> =
-        process_host
-            .as_ref()
-            .map(|h| Arc::clone(h) as Arc<dyn octarium_agent_protocol::process_host::ProcessHost>);
+    let host_trait: Option<Arc<dyn ProcessHost>> = process_host
+        .as_ref()
+        .map(|h| Arc::clone(h) as Arc<dyn ProcessHost>);
     let mut dependencies: RuntimeDependencies =
         agents::dependencies_on_with_host(runtime.handle().clone(), host_trait.clone());
     if let Some(logger) = logging::logger() {
@@ -137,8 +147,8 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let host = Host::open(config, epoch(), dependencies)
         .inspect_err(|_| logging::start_failed("backend_open"))?;
     let (owner, info, capabilities) = host.into_parts();
-    let service = octarium_api::ServiceId {
-        backend: octarium_api::BackendId::parse(info.backend_id.clone()).map_err(|error| {
+    let service = ServiceId {
+        backend: BackendId::parse(info.backend_id.clone()).map_err(|error| {
             logging::start_failed("backend_identity");
             anyhow!("owner backend id: {error}")
         })?,
@@ -195,8 +205,8 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     };
     logging::started(
         PROTOCOL_VERSION,
-        octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-        octarium_wire::WIRE_SCHEMA_VERSION,
+        MIN_WIRE_SCHEMA_VERSION,
+        WIRE_SCHEMA_VERSION,
         MAX_CONNECTIONS,
     );
 
@@ -248,7 +258,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let context = Connections {
         state: state.clone(),
         identity,
-        tasks: control::tasks::IpcTasks::new(runtime.handle().clone()),
+        tasks: IpcTasks::new(runtime.handle().clone()),
     };
     let mut peers = JoinSet::new();
     let accept_result = runtime.block_on(context.accept(
@@ -299,7 +309,7 @@ const MAX_TLS_CONNECTIONS: usize = 32;
 struct Connections {
     state: Arc<DaemonState>,
     identity: ServerIdentity,
-    tasks: control::tasks::IpcTasks,
+    tasks: IpcTasks,
 }
 
 impl Connections {
@@ -311,8 +321,8 @@ impl Connections {
         remote_acceptor: Option<TcpAcceptor>,
         mut local_tls: Option<local_tls::Service>,
         mut remote_tls: Option<remote_tls::Service>,
-        mut term: tokio::signal::unix::Signal,
-        mut interrupt: tokio::signal::unix::Signal,
+        mut term: Signal,
+        mut interrupt: Signal,
         stop: &watch::Sender<bool>,
         peers: &mut JoinSet<()>,
     ) -> Result<()> {
@@ -538,10 +548,7 @@ impl Connections {
                 &first,
                 identity,
                 Limits::default(),
-                octarium_protocol::WireSchemaRange::new(
-                    octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-                    octarium_wire::WIRE_SCHEMA_VERSION,
-                ),
+                WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
                 |hello| policy.authorize_handshake(hello.credential.as_deref()),
             )?;
             writer.send(&reply, Duration::from_secs(2)).await?;
@@ -583,7 +590,7 @@ fn split<T: DuplexTransport>(
     Ok((UnixHalf::new(reader)?, UnixHalf::new(writer)?, cancel))
 }
 
-fn log_connection_task(result: Result<(), tokio::task::JoinError>) {
+fn log_connection_task(result: Result<(), JoinError>) {
     if let Err(error) = result {
         eprintln!("connection task failed: {error}");
     }

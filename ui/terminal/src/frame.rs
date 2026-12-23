@@ -103,7 +103,10 @@ mod tests {
     };
 
     use super::TerminalFrame;
-    use crate::runtime::{TerminalRuntime, TerminalSize};
+    use crate::{
+        runtime::{TerminalRuntime, TerminalSize},
+        test_support::Fixture,
+    };
 
     fn terminal() -> Term<VoidListener> {
         Term::new(
@@ -272,7 +275,7 @@ mod tests {
 
     #[test]
     fn runtime_capture_can_be_consumed_after_lock_release() {
-        let runtime = crate::test_support::Fixture::new();
+        let runtime = Fixture::new();
         let frame = runtime.with_term(|term| TerminalFrame::capture(term));
         runtime.with_term(|term| {
             let mut parser: Processor = Default::default();

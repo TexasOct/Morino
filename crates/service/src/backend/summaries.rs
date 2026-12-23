@@ -12,9 +12,9 @@ use octarium_api::{
     observe::summary::{Attention, MemberSummary, ResidentChange, ResidentSubscription},
 };
 use octarium_domain::RuntimeState;
+use octarium_sessions::resource::SessionResource;
 
 use crate::SUBSCRIPTION_CAPACITY;
-use crate::sessions::resource::SessionResource;
 
 pub(super) struct ResidentHub(EventHub<HashMap<SessionKey, MemberSummary>, ResidentChange>);
 

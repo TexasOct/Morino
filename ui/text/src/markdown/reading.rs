@@ -2,7 +2,9 @@
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
 use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
+    self, ColorRole, ModernStyled, dimension, shape, space,
+    surface::{BADGE, INLINE_CODE_FILL},
+    typography, weight,
 };
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
@@ -97,7 +99,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
         code: part(
             typed_adaptive(typography::INLINE_CODE, typography::MOBILE_INLINE_CODE)
                 .text_color(style::color(ColorRole::InlineCode))
-                .bg(style::neutral(style::surface::INLINE_CODE_FILL))
+                .bg(style::neutral(INLINE_CODE_FILL))
                 .px(px(dimension::INLINE_CODE_X))
                 .py(px(dimension::INLINE_CODE_Y))
                 .rounded(px(shape::INLINE)),
@@ -148,7 +150,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .border(px(dimension::BORDER))
                 .border_color(style::surface_border()),
         ),
-        table_head: part(base().bg(style::neutral(style::surface::BADGE))),
+        table_head: part(base().bg(style::neutral(BADGE))),
         table_cell: part(
             base()
                 .border_r(px(0.0))

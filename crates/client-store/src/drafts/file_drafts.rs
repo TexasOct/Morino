@@ -6,10 +6,11 @@
 
 use std::{
     collections::{HashMap, hash_map::Entry},
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use octarium_api::{DraftScope, files::FilesClientPersistence};
+use octarium_api::{DraftScope, WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
 use octarium_domain::{
     SessionId,
     files::{DraftAdapterError, FileDraft},
@@ -21,10 +22,11 @@ use crate::paths::SplitStorePaths;
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey, identity::FileKey};
+    use octarium_api::{BackendId, WorkspaceKey, identity::FileKey, snapshots::RegistrySnapshot};
     use octarium_domain::{
         SessionId,
         files::{DraftSourceState, LineEnding},
+        workspace::WorkspaceId,
     };
 
     use super::*;
@@ -36,14 +38,14 @@ mod tests {
         let backend = BackendId::parse("editor-store").unwrap();
         let workspace = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            workspace: WorkspaceId::new(),
         };
         let session = SessionId::new("sess-1");
         let preferences = ClientPreferenceStore::remote(
             directory.path().join("client-state-v4.json"),
             backend.clone(),
             || {
-                Ok(octarium_api::snapshots::RegistrySnapshot {
+                Ok(RegistrySnapshot {
                     version: None,
                     archived_projects: Default::default(),
                     host_name: None,
@@ -95,7 +97,7 @@ mod tests {
         assert!(other_session.load_file(&key).unwrap().is_none());
 
         let mut foreign = workspace;
-        foreign.workspace = octarium_domain::workspace::WorkspaceId::new();
+        foreign.workspace = WorkspaceId::new();
         assert!(matches!(
             fresh_adapter.load_workspace(&foreign),
             Err(DraftAdapterError::WrongWorkspace)
@@ -112,7 +114,7 @@ mod tests {
         let backend = BackendId::parse("editor-store").unwrap();
         let workspace = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            workspace: WorkspaceId::new(),
         };
         let key = FileKey {
             workspace: workspace.clone(),
@@ -149,7 +151,7 @@ mod tests {
 
         let foreign = WorkspaceKey {
             backend: backend.clone(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+            workspace: WorkspaceId::new(),
         };
         assert!(
             workspace_store(&foreign)
@@ -224,7 +226,7 @@ impl GenerationDraftStore {
         &self.scope
     }
 
-    fn workspace_dir(&self) -> std::path::PathBuf {
+    fn workspace_dir(&self) -> PathBuf {
         self.paths.client_draft_workspace_dir(
             &self.generation,
             self.scope.backend().as_str(),
@@ -232,7 +234,7 @@ impl GenerationDraftStore {
         )
     }
 
-    fn session_dir(&self, session: &SessionId) -> std::path::PathBuf {
+    fn session_dir(&self, session: &SessionId) -> PathBuf {
         self.paths.client_draft_session_dir(
             &self.generation,
             self.scope.backend().as_str(),
@@ -247,7 +249,7 @@ impl GenerationDraftStore {
 
     fn load_workspace_owned_file(
         &self,
-        key: &octarium_api::identity::FileKey,
+        key: &FileKey,
     ) -> Result<Option<FileDraft>, DraftAdapterError> {
         self.workspace_store()
             .load(&key.workspace.workspace, None, &key.file)
@@ -264,7 +266,7 @@ impl GenerationDraftStore {
 
     fn active_store(
         &self,
-        key: &octarium_api::identity::FileKey,
+        key: &FileKey,
     ) -> Result<(RedbDraftStore, Option<&SessionId>), DraftAdapterError> {
         let Some(session) = self.scope.session() else {
             return Ok((self.workspace_store(), None));
@@ -305,7 +307,7 @@ impl FilesClientPersistence for GenerationDraftStore {
 
     fn load_workspace(
         &self,
-        workspace: &octarium_api::WorkspaceKey,
+        workspace: &WorkspaceKey,
     ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
         self.scope.validate_workspace_key(workspace)?;
         let (mut workspace_drafts, mut warnings) = self
@@ -335,10 +337,7 @@ impl FilesClientPersistence for GenerationDraftStore {
         Ok((workspace_drafts, warnings))
     }
 
-    fn load_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-    ) -> Result<Option<FileDraft>, DraftAdapterError> {
+    fn load_file(&self, key: &FileKey) -> Result<Option<FileDraft>, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
         if self.scope.session().is_some() {
             let (store, owner) = self.active_store(key)?;
@@ -349,11 +348,7 @@ impl FilesClientPersistence for GenerationDraftStore {
         self.load_workspace_owned_file(key)
     }
 
-    fn store_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-        mut draft: FileDraft,
-    ) -> Result<u64, DraftAdapterError> {
+    fn store_file(&self, key: &FileKey, mut draft: FileDraft) -> Result<u64, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
         if draft.workspace_id != key.workspace.workspace || draft.file_id != key.file {
             return Err(DraftAdapterError::IdentityMismatch);
@@ -369,11 +364,7 @@ impl FilesClientPersistence for GenerationDraftStore {
         Ok(draft.revision)
     }
 
-    fn remove_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-        revision: u64,
-    ) -> Result<(), DraftAdapterError> {
+    fn remove_file(&self, key: &FileKey, revision: u64) -> Result<(), DraftAdapterError> {
         self.scope.validate_file_key(key)?;
         let (store, session) = self.active_store(key)?;
         store

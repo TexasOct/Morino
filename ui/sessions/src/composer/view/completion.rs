@@ -5,7 +5,10 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography, weight::MEDIUM};
+use octarium_ui_kit::{
+    self as ui_kit,
+    style::{self, ColorRole, ModernStyled, space, typography, weight::MEDIUM},
+};
 
 use crate::{
     composer::{completion::Intent, state::Composer},
@@ -29,7 +32,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
             current.get().map(|row| row.key.clone()),
             vec![(
                 octarium_i18n::message::UiText::verbatim(warning.get()),
-                octarium_ui_kit::design::FeedbackLevel::Warning,
+                ui_kit::design::FeedbackLevel::Warning,
             )],
         )
     });
@@ -48,8 +51,8 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
         .mb(px(COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            octarium_ui_kit::menu::overlay_card().w_full().child(
-                octarium_ui_kit::style::quiet_scroll()
+            ui_kit::menu::overlay_card().w_full().child(
+                ui_kit::style::quiet_scroll()
                     .element_ref(&viewport)
                     .w_full()
                     .max_h(move || px(menu_height(available_height.get())))
@@ -131,8 +134,8 @@ pub(crate) fn draft_completion_panel(
         .mb(px(COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            octarium_ui_kit::menu::overlay_card().w_full().child(
-                octarium_ui_kit::style::quiet_scroll()
+            ui_kit::menu::overlay_card().w_full().child(
+                ui_kit::style::quiet_scroll()
                     .w_full()
                     .max_h(px(COMPLETION_MAX_HEIGHT))
                     .child(
@@ -182,7 +185,7 @@ pub(crate) fn draft_completion_panel(
 }
 
 fn preview(selection: Memo<Option<Intent>>) -> View {
-    octarium_ui_kit::menu::overlay_card()
+    ui_kit::menu::overlay_card()
         .flex_col()
         .items_start()
         .w_full()

@@ -2,49 +2,50 @@
 //! status and agent-snapshot conversion. Stream and agent validation stay in
 //! `RemotePty::read`; every call blocks and runs on the terminal observer or
 //! launch executor.
-use crate::{
-    pty::{ProgramState, ProgramStatus, Pty, PtyOpen, PtyRead, PtyStatus as Status},
-    runtime::{TerminalSize, TerminalStartError},
-};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use std::sync::Arc;
+
+use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
+use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{async_runtime, request::Requests};
 use octarium_wire::pty::WirePtyTarget;
 
-use super::{PtyOpener, PtySize, PtyStatus, RemotePty, exchange::Control};
+use super::{PtyOpener, RemotePty, WirePtyOutput, WirePtySize, WirePtyStatus, exchange::Control};
+use crate::{
+    pty::{ControlResult, ProgramState, ProgramStatus, Pty, PtyOpen, PtyRead, PtyStatus},
+    runtime::{TerminalSize, TerminalStartError},
+};
 
 /// Immutable launch intent: repeated admission for this logical terminal must
 /// never silently change a shell into an agent or restore another native run.
 struct Managed {
     opener: PtyOpener,
-    kind: octarium_domain::workspace::TerminalAgentKind,
-    restore: Option<octarium_domain::workspace::TerminalAgentRestore>,
+    kind: TerminalAgentKind,
+    restore: Option<TerminalAgentRestore>,
 }
 
 /// Read-only attachment capability used for restored or reconnected tabs.
 /// Missing processes yield `no_process` instead of spawning a replacement PTY.
 struct AttachExisting {
     opener: PtyOpener,
-    agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+    agent: Option<TerminalAgentKind>,
 }
 
 impl PtyOpener {
     pub fn managed(
         self,
-        kind: octarium_domain::workspace::TerminalAgentKind,
-        restore: Option<octarium_domain::workspace::TerminalAgentRestore>,
-    ) -> std::sync::Arc<dyn PtyOpen> {
-        std::sync::Arc::new(Managed {
+        kind: TerminalAgentKind,
+        restore: Option<TerminalAgentRestore>,
+    ) -> Arc<dyn PtyOpen> {
+        Arc::new(Managed {
             opener: self,
             kind,
             restore,
         })
     }
 
-    pub fn attach_existing(
-        self,
-        agent: Option<octarium_domain::workspace::TerminalAgentKind>,
-    ) -> std::sync::Arc<dyn PtyOpen> {
-        std::sync::Arc::new(AttachExisting {
+    pub fn attach_existing(self, agent: Option<TerminalAgentKind>) -> Arc<dyn PtyOpen> {
+        Arc::new(AttachExisting {
             opener: self,
             agent,
         })
@@ -71,7 +72,7 @@ impl PtyOpen for AttachExisting {
             .lookup_existing(terminal, self.agent)
             .map(|remote| Box::new(remote) as Box<dyn Pty>)
             .map_err(|error| {
-                if error.code == octarium_api::ErrorCode::NotFound {
+                if error.code == ErrorCode::NotFound {
                     TerminalStartError::no_process(
                         "The terminal process was closed and is no longer active on the daemon."
                             .into(),
@@ -84,11 +85,7 @@ impl PtyOpen for AttachExisting {
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
         PtyOpen::attach(&self.opener, terminal)
     }
-    fn stage_image(
-        &self,
-        mime_type: &str,
-        bytes: &[u8],
-    ) -> Result<String, octarium_api::BackendError> {
+    fn stage_image(&self, mime_type: &str, bytes: &[u8]) -> Result<String, BackendError> {
         PtyOpener::stage_image(&self.opener, mime_type, bytes)
     }
 }
@@ -115,7 +112,7 @@ impl PtyOpen for Managed {
             .map(|remote| Box::new(remote) as Box<dyn Pty>)
             .map_err(|error| {
                 if self.restore.as_ref().is_some_and(|saved| saved.locator().is_none())
-                    && error.code == octarium_api::ErrorCode::NotFound
+                    && error.code == ErrorCode::NotFound
                 {
                     TerminalStartError::no_process("The previous terminal process is gone and no exact native session was saved for this tab.".into())
                 } else {
@@ -126,11 +123,7 @@ impl PtyOpen for Managed {
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
         PtyOpen::attach(&self.opener, terminal)
     }
-    fn stage_image(
-        &self,
-        mime_type: &str,
-        bytes: &[u8],
-    ) -> Result<String, octarium_api::BackendError> {
+    fn stage_image(&self, mime_type: &str, bytes: &[u8]) -> Result<String, BackendError> {
         PtyOpener::stage_image(&self.opener, mime_type, bytes)
     }
 }
@@ -152,11 +145,7 @@ impl PtyOpen for PtyOpener {
             .map_err(|error| error.to_string())
     }
 
-    fn stage_image(
-        &self,
-        mime_type: &str,
-        bytes: &[u8],
-    ) -> Result<String, octarium_api::BackendError> {
+    fn stage_image(&self, mime_type: &str, bytes: &[u8]) -> Result<String, BackendError> {
         PtyOpener::stage_image(self, mime_type, bytes)
     }
 }
@@ -182,8 +171,7 @@ impl Pty for RemotePty {
     fn event_driven(&self) -> bool {
         true
     }
-    fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        use octarium_sync::PoisonExt;
+    fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         *self.wake.lock_or_recover() = Some(wake.clone());
         if let Some(output) = self.output.lock_or_recover().as_ref() {
             output.set_wake(wake);
@@ -193,7 +181,6 @@ impl Pty for RemotePty {
         RemotePty::reattach_output(self, cursor)
     }
     fn parsed(&self, next: u64) -> Result<(), String> {
-        use octarium_sync::PoisonExt;
         self.output
             .lock_or_recover()
             .as_ref()
@@ -215,15 +202,14 @@ impl Pty for RemotePty {
     fn close(&self) -> Result<(), String> {
         RemotePty::close(self).map_err(|error| error.to_string())
     }
-    fn write_async<'a>(&'a mut self, bytes: &'a [u8]) -> crate::pty::ControlResult<'a> {
+    fn write_async<'a>(&'a mut self, bytes: &'a [u8]) -> ControlResult<'a> {
         Box::pin(async move {
-            use octarium_sync::PoisonExt;
             self.scope.check()?;
             let writer = self.input.lock_or_recover().clone();
             writer.write_async(bytes).await.map_err(|e| e.to_string())
         })
     }
-    fn resize_async(&mut self, size: TerminalSize) -> crate::pty::ControlResult<'_> {
+    fn resize_async(&mut self, size: TerminalSize) -> ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
             pty_command(
@@ -234,7 +220,7 @@ impl Pty for RemotePty {
             .await
         })
     }
-    fn close_async(&mut self) -> crate::pty::ControlResult<'_> {
+    fn close_async(&mut self) -> ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
             pty_command(
@@ -249,7 +235,7 @@ impl Pty for RemotePty {
 
 // Only the bounded send runs in the blocking pool, never the wait for a reply.
 async fn pty_command(
-    requests: std::sync::Arc<Requests>,
+    requests: Arc<Requests>,
     target: WirePtyTarget,
     control: Control,
 ) -> Result<(), String> {
@@ -262,7 +248,7 @@ async fn pty_command(
         .await
         .map_err(|error| super::request_failed(error).to_string())
 }
-fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
+fn convert(output: WirePtyOutput) -> Result<PtyRead, String> {
     let agent = output
         .agent
         .as_ref()
@@ -275,23 +261,23 @@ fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
         gap: output.gap,
         replay_prelude: output.replay_prelude,
         status: match output.status {
-            PtyStatus::Starting => Status::Starting,
-            PtyStatus::Running => Status::Running,
-            PtyStatus::Exited { code } => Status::Exited { code },
-            PtyStatus::Failed { detail } => Status::Failed { detail },
+            WirePtyStatus::Starting => PtyStatus::Starting,
+            WirePtyStatus::Running => PtyStatus::Running,
+            WirePtyStatus::Exited { code } => PtyStatus::Exited { code },
+            WirePtyStatus::Failed { detail } => PtyStatus::Failed { detail },
         },
         program_status: output.program_status.map(|report| {
-            use octarium_wire::pty::{WireProgramBlock as Block, WireProgramState as State};
+            use octarium_wire::pty::{WireProgramBlock, WireProgramState};
             let state = match report.state {
-                State::Idle => ProgramState::Idle,
-                State::Working => ProgramState::Working,
-                State::Blocked => match report.kind {
-                    Some(Block::Permission) => ProgramState::WaitingForPermission,
-                    Some(Block::Auth) => ProgramState::WaitingForAuth,
-                    Some(Block::Question) | None => ProgramState::WaitingForInput,
+                WireProgramState::Idle => ProgramState::Idle,
+                WireProgramState::Working => ProgramState::Working,
+                WireProgramState::Blocked => match report.kind {
+                    Some(WireProgramBlock::Permission) => ProgramState::WaitingForPermission,
+                    Some(WireProgramBlock::Auth) => ProgramState::WaitingForAuth,
+                    Some(WireProgramBlock::Question) | None => ProgramState::WaitingForInput,
                 },
-                State::Done => ProgramState::Done,
-                State::Error => ProgramState::Error,
+                WireProgramState::Done => ProgramState::Done,
+                WireProgramState::Error => ProgramState::Error,
             };
             ProgramStatus {
                 state,
@@ -303,8 +289,8 @@ fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
     })
 }
 
-fn wire_size(size: TerminalSize) -> PtySize {
-    PtySize {
+fn wire_size(size: TerminalSize) -> WirePtySize {
+    WirePtySize {
         rows: size.rows,
         columns: size.columns,
         pixel_width: size.columns.saturating_mul(size.cell_width),

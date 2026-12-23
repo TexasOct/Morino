@@ -1,9 +1,12 @@
 use std::{
-    path::PathBuf,
+    fmt::{Debug, Display, Formatter},
+    io::ErrorKind,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    thread::Builder,
     time::{Duration, Instant},
 };
 
@@ -178,8 +181,8 @@ pub enum InitError {
     SubscriberAlreadySet,
 }
 
-impl std::fmt::Display for InitError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for InitError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
@@ -504,8 +507,8 @@ pub struct Logger {
     pub(crate) shared: Arc<Shared>,
 }
 
-impl std::fmt::Debug for Logger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Logger {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Logger").finish_non_exhaustive()
     }
 }
@@ -541,7 +544,7 @@ impl Logger {
     pub fn run_id(&self) -> &str {
         &self.shared.run_id
     }
-    pub fn directory(&self) -> Option<&std::path::Path> {
+    pub fn directory(&self) -> Option<&Path> {
         self.shared.directory.as_deref()
     }
     pub fn profile(&self) -> Profile {
@@ -826,7 +829,7 @@ fn start_with_stderr(
         .map(|path| path.join(options.profile.directory()));
     let (storage, file_error) = if options.files {
         match root.as_ref().map_or_else(
-            || Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+            || Err(std::io::Error::from(ErrorKind::NotFound)),
             |root| Storage::open(root, &run_id, retention),
         ) {
             Ok(storage) => (Some(storage), SinkFailure::None),
@@ -890,7 +893,7 @@ fn start_with_stderr(
     if let Some(storage) = storage {
         let worker_shared = shared.clone();
         let delivery = files.clone();
-        if std::thread::Builder::new()
+        if Builder::new()
             .name("octarium-log-files".into())
             .spawn(move || file_worker(delivery, storage, worker_shared))
             .is_ok()
@@ -909,7 +912,7 @@ fn start_with_stderr(
     }
     if options.stderr {
         let delivery = stderr.clone();
-        if std::thread::Builder::new()
+        if Builder::new()
             .name("octarium-log-stderr".into())
             .spawn(move || stderr_worker(delivery, writer))
             .is_err()
@@ -925,7 +928,7 @@ fn start_with_stderr(
     // timer. A sink without files still needs that timer.
     if !files_worker_started {
         let weak = Arc::downgrade(&shared);
-        std::thread::Builder::new()
+        Builder::new()
             .name("octarium-log-control".into())
             .spawn(move || {
                 loop {
@@ -972,6 +975,8 @@ mod tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    use serde_json::Value;
 
     use super::*;
     use crate::{color::ColorChoice, diagnostic::DiagnosticScope};
@@ -1061,7 +1066,7 @@ mod tests {
         while !shared.files.done.load(Ordering::Acquire) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
-        let manifest: serde_json::Value =
+        let manifest: Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(manifest["shutdown_timed_out"], true);
         assert_eq!(manifest["all_outputs_complete"], false);

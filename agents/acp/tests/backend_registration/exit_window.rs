@@ -1,14 +1,16 @@
 //! ACP backend exit-window regression tests through LocalBackendHost.
 
+use octarium_api::{
+    BackendHandle, ErrorCode, SessionKey,
+    identity::{PreparationToken, RuntimeLease},
+};
+
 use super::*;
 
 fn prepare_session_close(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> (
-    octarium_api::identity::PreparationToken,
-    Option<octarium_api::identity::RuntimeLease>,
-) {
+    handle: &BackendHandle,
+    session: &SessionKey,
+) -> (PreparationToken, Option<RuntimeLease>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let prepare = retry(|| {
@@ -22,7 +24,7 @@ fn prepare_session_close(
             })) => {
                 return (token, lease);
             }
-            RequestPoll::Ready(Err(err)) if err.code == octarium_api::ErrorCode::Busy => {
+            RequestPoll::Ready(Err(err)) if err.code == ErrorCode::Busy => {
                 assert!(
                     Instant::now() < deadline,
                     "PrepareSessionClose remained Busy: {err:?}"
@@ -65,7 +67,7 @@ fn acp_disconnect_during_exit_window_allows_close_and_stop_without_stale_generat
         if let RequestPoll::Ready(Err(err)) = stop.wait_timeout(Duration::from_secs(5)).unwrap() {
             assert_ne!(
                 err.code,
-                octarium_api::ErrorCode::StaleGeneration,
+                ErrorCode::StaleGeneration,
                 "StopWork after ACP disconnect must not expose StaleGeneration: {err:?}"
             );
         }
@@ -90,8 +92,7 @@ fn acp_disconnect_during_exit_window_allows_close_and_stop_without_stale_generat
             assert!(
                 matches!(
                     err.code,
-                    octarium_api::ErrorCode::StaleRevision
-                        | octarium_api::ErrorCode::StaleGeneration
+                    ErrorCode::StaleRevision | ErrorCode::StaleGeneration
                 ),
                 "unexpected CommitSessionClose failure after natural exit between prepare and commit: {err:?}"
             );
@@ -177,7 +178,7 @@ fn acp_disconnect_after_exit_observed_commits_close_on_first_attempt() {
             RequestPoll::Ready(Err(err)) => {
                 assert_eq!(
                     err.code,
-                    octarium_api::ErrorCode::NotRunning,
+                    ErrorCode::NotRunning,
                     "StopWork after projected disconnect must return NotRunning, got {err:?}"
                 );
             }

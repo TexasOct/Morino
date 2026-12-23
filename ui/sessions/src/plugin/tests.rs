@@ -1,19 +1,30 @@
 use std::{
+    any::Any,
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64},
     },
+    time::{Duration, Instant},
 };
 
-use octarium_api::{BackendHandle, BackendId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_ui_core::runtime::{
-    scope::ScopeStamp,
-    tasks::TaskRunner,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_api::{BackendError, BackendHandle, BackendId, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
+use octarium_transport::{Transport, TransportError};
+use octarium_ui_core::{
+    ipc::{
+        control_lane::ControlLane,
+        outbound::Outbound,
+        request::{RequestError, Requests},
+    },
+    runtime::{
+        scope::{ScopeAttachment, ScopeStamp},
+        tasks::{FeatureTasks, TaskRunner},
+        worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
 };
-use tokio::sync::Notify;
+use tokio::{runtime::Builder, sync::Notify};
 
 use super::*;
 use crate::{
@@ -125,7 +136,7 @@ impl WorkerHost for Host {
     fn stopping(&self) -> bool {
         self.stopping
     }
-    fn tasks(&mut self) -> &mut dyn octarium_ui_core::runtime::tasks::FeatureTasks {
+    fn tasks(&mut self) -> &mut dyn FeatureTasks {
         &mut self.tasks
     }
     fn wake_ui(&self) {
@@ -145,10 +156,7 @@ impl WorkerHost for Host {
 
 #[test]
 fn the_worker_answers_a_selection_and_settles_on_shutdown() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let env = RuntimeEnv {
         request: Arc::new(AtomicU64::new(3)),
@@ -196,19 +204,19 @@ fn a_feature_wake_before_the_connection_keeps_its_publication() {
 
 struct DummyTransport;
 
-impl octarium_transport::Transport for DummyTransport {
-    fn send(&mut self, _frame: &[u8]) -> Result<(), octarium_transport::TransportError> {
+impl Transport for DummyTransport {
+    fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
         Ok(())
     }
 
-    fn receive(&mut self) -> Result<Vec<u8>, octarium_transport::TransportError> {
-        Err(octarium_transport::TransportError::Closed)
+    fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+        Err(TransportError::Closed)
     }
 }
 
-fn dummy_requests() -> Arc<octarium_ui_core::ipc::request::Requests> {
+fn dummy_requests() -> Arc<Requests> {
     use octarium_protocol::{Epoch, Limits, ServerIdentity};
-    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+
     let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
     let outbound = Arc::new(Outbound::new(
         Box::new(DummyTransport),
@@ -227,9 +235,9 @@ fn dummy_requests() -> Arc<octarium_ui_core::ipc::request::Requests> {
 
 struct MockOwner {
     key: WorkspaceKey,
-    service: octarium_api::ServiceId,
+    service: ServiceId,
     backend: BackendHandle,
-    requests: Arc<octarium_ui_core::ipc::request::Requests>,
+    requests: Arc<Requests>,
 }
 
 impl SessionsWorkspaceOwner for MockOwner {
@@ -255,27 +263,20 @@ impl SessionsWorkspaceOwner for MockOwner {
     }
 }
 
-fn noop_error_map(
-    _error: octarium_ui_core::ipc::request::RequestError,
-) -> octarium_api::BackendError {
-    octarium_api::BackendError::new(octarium_api::ErrorCode::Closed, "dummy")
+fn noop_error_map(_error: RequestError) -> BackendError {
+    BackendError::new(ErrorCode::Closed, "dummy")
 }
 
 #[test]
 fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
+    use octarium_api::Backend;
+
     use crate::controller::{
-        naming::{RenamePhase as Phase, SessionCapture},
+        naming::{RenamePhase, SessionCapture},
         workspace::client::tests::CommandBackend,
     };
-    use octarium_api::Backend;
-    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-    use octarium_ui_core::runtime::scope::ScopeAttachment;
-    use std::{any::Any, time::Duration};
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let backend = CommandBackend::new(16);
     let session = backend.session("session-a");
@@ -338,7 +339,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
     feature.poll(&mut host);
     assert!(matches!(
         ticket.phase(),
-        Phase::Failed(message) if message == "The captured session observation changed"
+        RenamePhase::Failed(message) if message == "The captured session observation changed"
     ));
 
     // Attach workspace observation so the session row is live, then verify
@@ -372,7 +373,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
 
     for stale in [
         SessionCapture {
-            service: octarium_api::ServiceId {
+            service: ServiceId {
                 epoch: capture.service.epoch + 1,
                 ..capture.service.clone()
             },
@@ -387,7 +388,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
         feature.poll(&mut host);
         assert!(matches!(
             ticket.phase(),
-            Phase::Failed(message) if message == "The captured session observation changed"
+            RenamePhase::Failed(message) if message == "The captured session observation changed"
         ));
     }
 
@@ -400,22 +401,14 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
 
 #[test]
 fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() {
+    use octarium_api::{Backend, Command, CommandResult};
+
     use crate::controller::{
-        naming::{RenamePhase as Phase, SessionCapture},
+        naming::{RenamePhase, SessionCapture},
         workspace::client::tests::CommandBackend,
     };
-    use octarium_api::{Backend, Command, CommandResult};
-    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-    use octarium_ui_core::runtime::scope::ScopeAttachment;
-    use std::{
-        any::Any,
-        time::{Duration, Instant},
-    };
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let backend = CommandBackend::new(16);
     let session = backend.session("session-a");
@@ -508,7 +501,7 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
     rt.block_on(async {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            if ticket.phase() == Phase::Completed {
+            if ticket.phase() == RenamePhase::Completed {
                 return;
             }
             assert!(Instant::now() < deadline, "rename ticket did not settle");
@@ -523,18 +516,13 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
 
 #[test]
 fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
-    use crate::controller::workspace::client::tests::CommandBackend;
     use octarium_api::{
         Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount,
     };
-    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-    use octarium_ui_core::runtime::scope::ScopeAttachment;
-    use std::{any::Any, collections::HashSet};
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    use crate::controller::workspace::client::tests::CommandBackend;
+
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let backend = CommandBackend::new(16);
     let session = backend.session("read-once");

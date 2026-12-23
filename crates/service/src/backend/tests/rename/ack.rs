@@ -1,5 +1,12 @@
 //! Exact native ACK custody, not transport-admitted optimistic title changes.
-use octarium_api::{CommandResult, SessionKey, requests::RequestHandle};
+use std::time::Instant;
+
+use octarium_api::{
+    CommandResult, SessionKey, SubscriptionPoll,
+    requests::{RequestHandle, RequestPhase, RetainedOutcome},
+};
+use octarium_pi::protocol::DecodedRecord;
+use octarium_sessions::resource::SessionResource;
 
 use super::*;
 
@@ -47,13 +54,11 @@ fn rename_requires_exact_native_ack_without_optimistic_title_or_publication() {
     }
     assert!(matches!(
         observation.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     assert!(matches!(
         prompt_outcome(&mut h, request.id()),
-        octarium_api::requests::RetainedOutcome::Pending(
-            octarium_api::requests::RequestPhase::DownstreamAccepted
-        )
+        RetainedOutcome::Pending(RequestPhase::DownstreamAccepted)
     ));
     rename_ack(&mut h, &key);
     assert!(matches!(
@@ -100,7 +105,7 @@ fn rejected_rename_retains_actual_native_error_and_never_changes_title() {
     );
     assert_eq!(public_snapshot(&mut h, &key).summary.name, before);
     assert!(
-        matches!(prompt_outcome(&mut h, request.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.detail == "rename denied exactly")
+        matches!(prompt_outcome(&mut h, request.id()), RetainedOutcome::Command(Err(error)) if error.detail == "rename denied exactly")
     );
     assert!(h.worker.state.interaction.renames.is_empty());
 }
@@ -116,7 +121,7 @@ fn accepted_rename_timeout_is_unknown_once_busy_until_late_ack_without_replay() 
         .renames
         .get_mut(&key.session)
         .unwrap()
-        .deadline = std::time::Instant::now();
+        .deadline = Instant::now();
     h.worker.inner.pump();
     assert!(
         matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)
@@ -143,7 +148,7 @@ fn accepted_rename_timeout_is_unknown_once_busy_until_late_ack_without_replay() 
         matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, request.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::UnknownOutcome)
+        matches!(prompt_outcome(&mut h, request.id()), RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::UnknownOutcome)
     );
     assert!(h.worker.state.interaction.renames.is_empty());
 }
@@ -167,7 +172,7 @@ fn acknowledged_rename_survives_publication_failure_without_resubmission() {
     );
     assert!(matches!(
         prompt_outcome(&mut h, request.id()),
-        octarium_api::requests::RetainedOutcome::Command(Ok(result)) if matches!(*result, CommandResult::Applied { .. })
+        RetainedOutcome::Command(Ok(result)) if matches!(*result, CommandResult::Applied { .. })
     ));
     assert_eq!(h.command_count("set_session_name"), 1);
 }
@@ -210,7 +215,7 @@ fn accepted_rename_cannot_settle_equal_key_replacement_owner_or_generation() {
         let summary = h.worker.state.sessions.sessions[&key.session]
             .summary()
             .clone();
-        let mut replacement = crate::sessions::resource::SessionResource::new(summary);
+        let mut replacement = SessionResource::new(summary);
         replacement
             .attach_runtime(if same_generation {
                 generation
@@ -226,9 +231,7 @@ fn accepted_rename_cannot_settle_equal_key_replacement_owner_or_generation() {
         // Call the real correlation reducer directly before maintenance can clean
         // up, so the owner/generation guards cannot be hidden by receipt removal.
         let raw = serde_json::json!({"type":"response","id":receipt,"command":"set_session_name","success":true});
-        let crate::pi::protocol::DecodedRecord::Response(response) =
-            crate::pi::protocol::decode_record(raw)
-        else {
+        let DecodedRecord::Response(response) = octarium_pi::protocol::decode_record(raw) else {
             panic!("response")
         };
         assert!(
@@ -236,7 +239,7 @@ fn accepted_rename_cannot_settle_equal_key_replacement_owner_or_generation() {
                 .inner
                 .project_session_response(&key.session, generation, response)
         );
-        h.worker.inner.advance_renames(std::time::Instant::now());
+        h.worker.inner.advance_renames(Instant::now());
         assert!(
             matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)
         );

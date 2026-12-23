@@ -1,8 +1,15 @@
+use std::cell::Cell;
+
 use nsh_core::{
     element::{SubmitBehavior, input},
     prelude::*,
 };
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone},
+    occlusion::KeyboardYield,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 
 use super::NamingForm;
 
@@ -38,9 +45,9 @@ pub fn inline_naming(
         check,
     } = f;
     let focused = signal(false);
-    let first_focus = std::cell::Cell::new(true);
+    let first_focus = Cell::new(true);
     let input_ref = element_ref();
-    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
     let dismiss_current = current.clone();
     let esc_dismiss = dismiss.clone();
     effect(move || {
@@ -127,7 +134,7 @@ pub fn inline_naming(
                                 .test_id("shared-name-input")
                                 .label(move || title())
                                 .placeholder(placeholder)
-                                .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
+                                .placeholder_color(ui_kit::input::placeholder_quiet)
                                 .value(move || value.get())
                                 .auto_focus(true)
                                 .on_focus(move || {
@@ -187,7 +194,7 @@ pub fn inline_naming(
                                 .gap(px(space::XXS))
                                 .flex_none()
                                 .child(
-                                    octarium_ui_kit::button::toolbar_icon_button(
+                                    ui_kit::button::toolbar_icon_button(
                                         "check",
                                         dimension::TAB_CLOSE_TARGET,
                                     )
@@ -215,7 +222,7 @@ pub fn inline_naming(
                                     }),
                                 )
                                 .child(
-                                    octarium_ui_kit::button::toolbar_icon_button(
+                                    ui_kit::button::toolbar_icon_button(
                                         "close",
                                         dimension::TAB_CLOSE_TARGET,
                                     )
@@ -286,9 +293,9 @@ pub fn inline_naming(
                                 let text_label = check_text.clone();
                                 let current = inspect_current.clone();
                                 let check = check.clone();
-                                octarium_ui_kit::button::labeled_button(
-                                    octarium_ui_kit::button::ButtonTone::Secondary,
-                                    octarium_ui_kit::button::ButtonSize::Default,
+                                ui_kit::button::labeled_button(
+                                    ButtonTone::Secondary,
+                                    ButtonSize::Default,
                                     "refresh-cw",
                                 )
                                 .accessibility_label(move || Some(label().into()))

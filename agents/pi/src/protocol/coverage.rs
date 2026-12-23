@@ -1,8 +1,7 @@
 //! Pi envelope decomposition. This proof is prepared by the source adapter once
 //! per message revision; downstream rendering never interprets these wire keys.
+use octarium_domain::session::message::{ContentBlock, MessageRole, PayloadCoverage};
 use serde_json::Value;
-
-use crate::domain::session::message::{ContentBlock, MessageRole, PayloadCoverage};
 
 pub(super) fn prepare(
     raw: &Value,
@@ -228,20 +227,20 @@ fn full_envelope(raw: &Value) -> PayloadCoverage {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Deref;
+
     use serde_json::{Value, json};
 
     use super::*;
 
     mod adapter {
+        use octarium_domain::session::{
+            history::SessionEntryKind,
+            message::{ContentBlock, MessageRole},
+        };
         use serde_json::json;
 
-        use crate::{
-            domain::session::{
-                history::SessionEntryKind,
-                message::{ContentBlock, MessageRole},
-            },
-            pi::{history::entry::decode_history_batch, protocol::normalize_message},
-        };
+        use crate::{history::entry::decode_history_batch, protocol::normalize_message};
 
         #[test]
         fn live_and_saved_paths_share_coverage_without_rewriting_source() {
@@ -306,7 +305,7 @@ mod tests {
         contents: Vec<JsonText>,
         owns_payload: bool,
     }
-    impl std::ops::Deref for Metadata {
+    impl Deref for Metadata {
         type Target = [JsonText];
         fn deref(&self) -> &Self::Target {
             &self.contents
@@ -367,7 +366,7 @@ mod tests {
         let raw = json!({"role":"toolResult","content":[{"type":"text","text":text}],"details":{"exitCode":0,"nested":{"signal":null}},"timestamp":10});
         let sections = metadata(&raw, raw.get("details"), &blocks, &MessageRole::ToolResult);
         assert_eq!(sections.len(), 1);
-        let remaining: serde_json::Value = serde_json::from_str(&sections[0].text).unwrap();
+        let remaining: Value = serde_json::from_str(&sections[0].text).unwrap();
         assert_eq!(
             remaining,
             json!({"details":{"exitCode":0,"nested":{"signal":null}},"timestamp":10})
@@ -397,7 +396,7 @@ mod tests {
             &[ContentBlock::Text("done".into())],
             &MessageRole::ToolResult,
         );
-        let values: Vec<serde_json::Value> = sections
+        let values: Vec<Value> = sections
             .iter()
             .map(|s| serde_json::from_str(&s.text).unwrap())
             .collect();
@@ -436,7 +435,7 @@ mod tests {
             .is_empty()
         );
         let text = "  { \"value\": 42 }\n";
-        let message = crate::pi::protocol::normalize_message(
+        let message = crate::protocol::normalize_message(
             json!({"role":"toolResult","content":[{"type":"text","text":text}]}),
         );
         assert_eq!(message.blocks, [ContentBlock::Text(text.into())]);

@@ -8,8 +8,8 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    io::{ErrorKind, Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::Arc,
 };
@@ -48,7 +48,7 @@ impl AdmissionPolicy {
 pub(crate) fn load_or_create(socket: &Path) -> std::io::Result<String> {
     match octarium_bootstrap::read_token(socket) {
         Ok(token) => Ok(token),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => create(socket),
+        Err(error) if error.kind() == ErrorKind::NotFound => create(socket),
         Err(error) => Err(error),
     }
 }
@@ -77,17 +77,14 @@ fn create(socket: &Path) -> std::io::Result<String> {
     let result = (|| {
         file.write_all(token.as_bytes())?;
         file.sync_all()?;
-        fs::set_permissions(
-            &temporary,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )?;
+        fs::set_permissions(&temporary, PermissionsExt::from_mode(0o600))?;
         fs::hard_link(&temporary, &path)
     })();
     let _ = fs::remove_file(&temporary);
     match result {
         Ok(()) => Ok(token),
         // Another process won the first-start race; it published the token.
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             octarium_bootstrap::read_token(socket)
         }
         Err(error) => Err(error),
@@ -132,9 +129,11 @@ pub(crate) fn constant_time_eq(expected: &[u8], presented: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+
     use super::*;
 
-    fn socket(directory: &Path) -> std::path::PathBuf {
+    fn socket(directory: &Path) -> PathBuf {
         directory.join("daemon.sock")
     }
 
@@ -146,7 +145,6 @@ mod tests {
         assert_eq!(token.len(), 64);
         assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
 
-        use std::os::unix::fs::PermissionsExt;
         let path = octarium_bootstrap::token_path(&socket);
         let mode = fs::metadata(&path)
             .expect("token metadata")
@@ -183,7 +181,6 @@ mod tests {
 
     #[test]
     fn an_insecure_token_file_fails_closed() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().expect("a temporary directory");
         let socket = socket(directory.path());
         let path = octarium_bootstrap::token_path(&socket);

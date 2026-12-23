@@ -1,19 +1,29 @@
 //! Native views only receive a freshly encoded, admitted, oriented static PNG.
-use std::{io::Write, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    io::{Error, Write},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use base64::Engine as _;
 use image::ImageEncoder as _;
 use nsh_base::{
-    button,
-    text_view::{Image as DocumentImage, ImageLength},
+    ButtonElement, button,
+    text_view::{Image, ImageLength},
     theme,
 };
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, surface, typography,
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, surface, typography},
 };
 
-use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
+use super::{
+    Decoded, DecoderPermit, ImageRequest, Reservation, Resolution, decode_admitted, metadata,
+};
+use crate::markdown::ImageSourceHost;
 
 pub(super) mod viewer;
 #[cfg(test)]
@@ -27,7 +37,7 @@ pub(crate) struct NativeRaster {
     metadata: String,
     // Keep the resident-pixel lease until this mounted image is removed, even
     // though our RGBA allocation is gone once PNG encoding finishes.
-    _reservation: super::Reservation,
+    _reservation: Reservation,
 }
 
 impl NativeRaster {
@@ -54,9 +64,7 @@ struct BoundedPng(Vec<u8>);
 impl Write for BoundedPng {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if bytes.len() > MAX_NATIVE_PNG_BYTES.saturating_sub(self.0.len()) {
-            return Err(std::io::Error::other(
-                "Native image PNG exceeds transport limit",
-            ));
+            return Err(Error::other("Native image PNG exceeds transport limit"));
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -439,8 +447,8 @@ const MAX_DOCUMENT_IMAGE_HEIGHT: f32 = 360.0;
 /// `TextView` owns outer press routing (`on_link_press` / `on_image_press`).
 pub fn mount_document_image(
     key: impl Into<String>,
-    image_node: &DocumentImage,
-    host: Option<&crate::markdown::ImageSourceHost>,
+    image_node: &Image,
+    host: Option<&ImageSourceHost>,
     labels: impl IntoReactive<ImageLabels>,
 ) -> AnyElement {
     let key = key.into();
@@ -477,7 +485,7 @@ pub fn mount_document_image(
         None::<Result<Arc<NativeRaster>, String>>,
         SignalEquals::Never,
     );
-    let decoding_started = std::cell::Cell::new(false);
+    let decoding_started = Cell::new(false);
     let cache_host = host.cloned();
     let cache_src = src.clone();
     effect(move || {
@@ -523,7 +531,7 @@ pub fn mount_document_image(
                     let unavailable = labels.get().unavailable;
                     let label = if !alt_for_view.trim().is_empty() {
                         format!("{} · {unavailable}", alt_for_view.trim())
-                    } else if let Some(name) = std::path::Path::new(&src_for_view)
+                    } else if let Some(name) = Path::new(&src_for_view)
                         .file_name()
                         .and_then(|name| name.to_str())
                         .filter(|name| !name.is_empty())
@@ -753,11 +761,8 @@ fn transcript_tile_size(edge: f32, width: f32, raster_w: u32, raster_h: u32) -> 
 
 // Local image controls have one presentation owner, with semantic NSH button
 // behavior and theme-derived pointer, keyboard-focus and pressed feedback.
-fn action() -> nsh_base::ButtonElement {
-    octarium_ui_kit::button::button(
-        octarium_ui_kit::button::ButtonTone::Secondary,
-        octarium_ui_kit::button::ButtonSize::Default,
-    )
+fn action() -> ButtonElement {
+    octarium_ui_kit::button::button(ButtonTone::Secondary, ButtonSize::Default)
 }
 
 #[cfg(test)]

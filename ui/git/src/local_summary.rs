@@ -269,6 +269,9 @@ fn probe_path(path: &Path) -> Option<WorkspaceGitSummary> {
 mod tests {
     use octarium_api::BackendId;
     use octarium_domain::workspace::WorkspaceId;
+    use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use octarium_transport::{Transport, TransportError};
+    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound};
 
     use super::*;
 
@@ -327,12 +330,12 @@ mod tests {
     #[test]
     fn refresh_includes_remote_workspaces_when_backend_lane_exists() {
         struct DummyTransport;
-        impl octarium_transport::Transport for DummyTransport {
-            fn send(&mut self, _frame: &[u8]) -> Result<(), octarium_transport::TransportError> {
+        impl Transport for DummyTransport {
+            fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
                 Ok(())
             }
-            fn receive(&mut self) -> Result<Vec<u8>, octarium_transport::TransportError> {
-                Err(octarium_transport::TransportError::Closed)
+            fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+                Err(TransportError::Closed)
             }
         }
         let backend = BackendId::parse("remote-git").unwrap();
@@ -341,18 +344,15 @@ mod tests {
             workspace: WorkspaceId::new(),
         };
         let root = PathBuf::from("/nonexistent-remote-repo");
-        let lane = Arc::new(octarium_ui_core::ipc::control_lane::ControlLane::new(
+        let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
+        let outbound = Arc::new(Outbound::new(
             Box::new(DummyTransport),
-            |_| Vec::new(),
-        ));
-        let outbound = Arc::new(octarium_ui_core::ipc::outbound::Outbound::new(
-            Box::new(DummyTransport),
-            octarium_protocol::Limits::default(),
+            Limits::default(),
             lane,
         ));
-        let server = octarium_protocol::ServerIdentity {
+        let server = ServerIdentity {
             backend_id: backend.as_str().to_owned(),
-            epoch: octarium_protocol::Epoch(1),
+            epoch: Epoch(1),
             hostname: None,
         };
         let requests = Arc::new(Requests::new(outbound, server));

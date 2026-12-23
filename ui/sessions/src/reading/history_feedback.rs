@@ -5,6 +5,7 @@ use std::time::Duration;
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, space},
@@ -50,7 +51,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                 when(
                     move || visible.try_get() == Some(true),
                     move || {
-                        octarium_ui_kit::badge::pill(BadgeTone::Neutral)
+                        ui_kit::badge::pill(BadgeTone::Neutral)
                             .h(px(26.0))
                             .py(px(0.0))
                             .justify_center()
@@ -87,7 +88,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             },
             move || {
                 let retry = retry.clone();
-                octarium_ui_kit::button::pill_button(ButtonTone::Secondary, ButtonSize::Compact)
+                ui_kit::button::pill_button(ButtonTone::Secondary, ButtonSize::Compact)
                     .h(px(26.0))
                     .px(px(space::MD))
                     .gap(px(space::XS + 2.0))
@@ -137,7 +138,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     .justify_center()
                     .pointer_events(PointerEvents::None)
                     .child(
-                        octarium_ui_kit::badge::pill(BadgeTone::Warning).child(
+                        ui_kit::badge::pill(BadgeTone::Warning).child(
                             text(move || {
                                 copy.with(|i18n| {
                                     i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])

@@ -10,8 +10,8 @@ use std::sync::{
 use octarium_agent_protocol::{
     AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
     AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
-    AgentStopOutcome, BoundedPoll, ExtensionReply, NativeSessionIdentity, NativeSessionRef,
-    Receipt, SessionIntent,
+    AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply, NativeSessionIdentity,
+    NativeSessionRef, Receipt, SessionIntent,
 };
 use octarium_domain::session::{
     event::SessionEvent, message::ContentBlock, subagents::SessionLiveness,
@@ -771,10 +771,7 @@ fn liveness_identity_and_exit_cleanup_match_the_ordinary_endpoint() {
     }
 }
 
-fn bounded_status(
-    supervisor: &mut RuntimeSupervisor,
-    quota: usize,
-) -> octarium_agent_protocol::BoundedPollBatch {
+fn bounded_status(supervisor: &mut RuntimeSupervisor, quota: usize) -> BoundedPollBatch {
     <RuntimeSupervisor as BoundedPoll>::poll_with_status(supervisor, quota)
 }
 

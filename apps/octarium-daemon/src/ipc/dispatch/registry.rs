@@ -1,13 +1,22 @@
 //! Registry, project metadata, archive and catalog command dispatch.
+use octarium_api::Command;
+use octarium_domain::workspace::SharedBrowserLink;
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
-    catalog::{WireRegisterProjectRequest, WireRegisterWorkspaceRequest},
+    catalog::{
+        WireCommandResult, WireProjectMetadata, WireRegisterProjectRequest,
+        WireRegisterWorkspaceRequest, WireRegistryCommandRequest,
+    },
     error::{WireBackendError, WireErrorCode},
+    ids::WirePath,
     lifecycle::{
         WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectSettingsRequest,
         WireRegistrySnapshotRequest,
     },
+    registry::{WireProjectValidation, WireRegistryRemoval},
+    schema_is_supported,
 };
+use serde_json::Value;
 
 use super::schema_mismatch;
 use crate::{
@@ -25,8 +34,8 @@ pub(super) fn browser_links(
     fn run(
         state: &DaemonState,
         origin: u64,
-        args: serde_json::Value,
-    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, WireBackendError> {
+        args: Value,
+    ) -> Result<Vec<SharedBrowserLink>, WireBackendError> {
         let args: BrowserLinksRequest = serde_json::from_value(args)
             .map_err(|_| WireBackendError::invalid("invalid workspace links request"))?;
         let workspace = args.workspace.to_api()?;
@@ -71,7 +80,7 @@ pub(super) fn register_project(state: &DaemonState, request: &OperationRequest) 
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -97,7 +106,7 @@ pub(super) fn register_workspace(state: &DaemonState, request: &OperationRequest
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -110,8 +119,7 @@ pub(super) fn register_workspace(state: &DaemonState, request: &OperationRequest
 }
 
 pub(super) fn project_branches(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    let path: octarium_wire::ids::WirePath = match serde_json::from_value(request.arguments.clone())
-    {
+    let path: WirePath = match serde_json::from_value(request.arguments.clone()) {
         Ok(path) => path,
         Err(error) => return failed(WireBackendError::invalid(error.to_string())),
     };
@@ -123,7 +131,7 @@ pub(super) fn project_branches(state: &DaemonState, request: &OperationRequest) 
 
 pub(super) fn workspace_archives(state: &DaemonState, request: &OperationRequest) -> Outcome {
     match serde_json::from_value::<WireRegistrySnapshotRequest>(request.arguments.clone()) {
-        Ok(payload) if octarium_wire::schema_is_supported(payload.schema) => {
+        Ok(payload) if schema_is_supported(payload.schema) => {
             completed(&state.workspace_archives())
         }
         _ => failed(WireBackendError::invalid("invalid archive list request")),
@@ -179,9 +187,7 @@ pub(super) fn remove_project(
 }
 
 pub(super) fn remove_registry(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    match serde_json::from_value::<octarium_wire::registry::WireRegistryRemoval>(
-        request.arguments.clone(),
-    ) {
+    match serde_json::from_value::<WireRegistryRemoval>(request.arguments.clone()) {
         Ok(payload) => match state.remove_registry(payload) {
             Ok(receipt) => completed(&receipt),
             Err(error) => failed(error),
@@ -193,7 +199,7 @@ pub(super) fn remove_registry(state: &DaemonState, request: &OperationRequest) -
 }
 
 pub(super) fn registry_command(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    let payload: octarium_wire::catalog::WireRegistryCommandRequest =
+    let payload: WireRegistryCommandRequest =
         match serde_json::from_value(request.arguments.clone()) {
             Ok(payload) => payload,
             Err(error) => {
@@ -202,15 +208,15 @@ pub(super) fn registry_command(state: &DaemonState, request: &OperationRequest) 
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
-    let command = match octarium_api::Command::try_from(payload.command) {
+    let command = match Command::try_from(payload.command) {
         Ok(command) => command,
         Err(error) => return failed(error),
     };
     match state.registry_command(command) {
-        Ok(result) => match octarium_wire::catalog::WireCommandResult::try_from(&result) {
+        Ok(result) => match WireCommandResult::try_from(&result) {
             Ok(result) => completed(&result),
             Err(error) => failed(error),
         },
@@ -219,9 +225,7 @@ pub(super) fn registry_command(state: &DaemonState, request: &OperationRequest) 
 }
 
 pub(super) fn validate_project(request: &OperationRequest) -> Outcome {
-    let payload = match serde_json::from_value::<octarium_wire::registry::WireProjectValidation>(
-        request.arguments.clone(),
-    ) {
+    let payload = match serde_json::from_value::<WireProjectValidation>(request.arguments.clone()) {
         Ok(payload) => payload,
         Err(error) => {
             return failed(WireBackendError::invalid(format!(
@@ -229,14 +233,14 @@ pub(super) fn validate_project(request: &OperationRequest) -> Outcome {
             )));
         }
     };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return failed(WireBackendError::invalid(
             "unsupported project validation schema",
         ));
     }
     let path = payload.path.to_path_buf();
     match crate::backend::files::validate(&path) {
-        Ok(project) => completed(&octarium_wire::catalog::WireProjectMetadata::from(&project)),
+        Ok(project) => completed(&WireProjectMetadata::from(&project)),
         Err(error) => failed(error),
     }
 }
@@ -251,7 +255,7 @@ pub(super) fn registry_authority(state: &DaemonState, request: &OperationRequest
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.registry_authority() {
@@ -270,7 +274,7 @@ pub(super) fn registry_snapshot(state: &DaemonState, request: &OperationRequest)
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.registry_snapshot() {
@@ -289,7 +293,7 @@ pub(super) fn project_settings(state: &DaemonState, request: &OperationRequest) 
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.project_settings(payload.project.as_path(), payload.agent) {
@@ -308,7 +312,7 @@ pub(super) fn select_project_agent(state: &DaemonState, request: &OperationReque
                 )));
             }
         };
-    if !octarium_wire::schema_is_supported(payload.schema) {
+    if !schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.select_project_agent(payload.project.as_path(), payload.agent.clone()) {

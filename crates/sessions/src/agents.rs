@@ -11,10 +11,12 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentCatalog, AgentCatalogError, AgentKey, AgentProfile, ModelCatalog,
+    AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration,
+    AgentStartError, ModelCatalog, NativeSessionIdentity, PreparedStart, StartPreparation,
 };
+use octarium_agents::AgentDirectory;
 use octarium_api::{
-    BackendError,
+    BackendError, ErrorCode,
     snapshots::{AgentOption, ProjectAgentSettings},
 };
 use octarium_domain::{SessionId, workspace::ProjectId};
@@ -32,13 +34,7 @@ pub trait SessionAgentDirectory: Send + Sync {
     fn history_catalog(
         &self,
         id: &SessionId,
-    ) -> Result<
-        (
-            Arc<dyn AgentCatalog>,
-            octarium_agent_protocol::NativeSessionIdentity,
-        ),
-        AgentCatalogError,
-    >;
+    ) -> Result<(Arc<dyn AgentCatalog>, NativeSessionIdentity), AgentCatalogError>;
     /// The agent `id` would bind, resolving provenance before any durable write.
     fn candidate_key(
         &self,
@@ -53,12 +49,9 @@ pub trait SessionAgentDirectory: Send + Sync {
     ) -> Result<Arc<dyn AgentCatalog>, BackendError>;
     /// Static registration lookup for an already preselected fresh owner. No
     /// session/project lookup, binding or discovery is permitted here.
-    fn preselected_registration(
-        &self,
-        _agent: &str,
-    ) -> Result<octarium_agent_protocol::AgentRegistration, BackendError> {
+    fn preselected_registration(&self, _agent: &str) -> Result<AgentRegistration, BackendError> {
         Err(BackendError::new(
-            octarium_api::ErrorCode::Unsupported,
+            ErrorCode::Unsupported,
             "preselected registration unavailable",
         ))
     }
@@ -67,11 +60,9 @@ pub trait SessionAgentDirectory: Send + Sync {
     /// start path for adapters without a two-phase handshake.
     fn prepare_start(
         &self,
-        _request: &octarium_agent_protocol::AgentLaunchRequest,
-        _preparation: octarium_agent_protocol::StartPreparation,
-    ) -> Option<
-        Result<octarium_agent_protocol::PreparedStart, octarium_agent_protocol::AgentStartError>,
-    > {
+        _request: &AgentLaunchRequest,
+        _preparation: StartPreparation,
+    ) -> Option<Result<PreparedStart, AgentStartError>> {
         None
     }
 
@@ -88,7 +79,7 @@ pub trait SessionAgentDirectory: Send + Sync {
         _agent: &str,
     ) -> Result<AgentKey, BackendError> {
         Err(BackendError::new(
-            octarium_api::ErrorCode::Unsupported,
+            ErrorCode::Unsupported,
             "atomic project agent creation unavailable",
         ))
     }
@@ -120,30 +111,24 @@ pub trait SessionAgentDirectory: Send + Sync {
     ) -> Result<(), BackendError>;
 }
 
-impl SessionAgentDirectory for octarium_agents::AgentDirectory {
+impl SessionAgentDirectory for AgentDirectory {
     fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
-        octarium_agents::AgentDirectory::profile(self, id)
+        AgentDirectory::profile(self, id)
     }
 
     fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        octarium_agents::AgentDirectory::session_root(self, id, workspace)
+        AgentDirectory::session_root(self, id, workspace)
     }
 
     fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
-        octarium_agents::AgentDirectory::bound_catalog(self, id)
+        AgentDirectory::bound_catalog(self, id)
     }
 
     fn history_catalog(
         &self,
         id: &SessionId,
-    ) -> Result<
-        (
-            Arc<dyn AgentCatalog>,
-            octarium_agent_protocol::NativeSessionIdentity,
-        ),
-        AgentCatalogError,
-    > {
-        octarium_agents::AgentDirectory::history_catalog(self, id)
+    ) -> Result<(Arc<dyn AgentCatalog>, NativeSessionIdentity), AgentCatalogError> {
+        AgentDirectory::history_catalog(self, id)
     }
 
     fn candidate_key(
@@ -151,7 +136,7 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
-        octarium_agents::AgentDirectory::candidate_key(self, id, requested)
+        AgentDirectory::candidate_key(self, id, requested)
     }
 
     fn candidate_catalog(
@@ -159,13 +144,10 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
-        octarium_agents::AgentDirectory::candidate_catalog(self, id, requested)
+        AgentDirectory::candidate_catalog(self, id, requested)
     }
 
-    fn preselected_registration(
-        &self,
-        agent: &str,
-    ) -> Result<octarium_agent_protocol::AgentRegistration, BackendError> {
+    fn preselected_registration(&self, agent: &str) -> Result<AgentRegistration, BackendError> {
         self.registration(agent)
     }
 
@@ -174,16 +156,14 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
-        octarium_agents::AgentDirectory::bind_selected(self, id, requested)
+        AgentDirectory::bind_selected(self, id, requested)
     }
     fn prepare_start(
         &self,
-        request: &octarium_agent_protocol::AgentLaunchRequest,
-        preparation: octarium_agent_protocol::StartPreparation,
-    ) -> Option<
-        Result<octarium_agent_protocol::PreparedStart, octarium_agent_protocol::AgentStartError>,
-    > {
-        octarium_agents::AgentDirectory::prepare_start(self, request, preparation)
+        request: &AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<PreparedStart, AgentStartError>> {
+        AgentDirectory::prepare_start(self, request, preparation)
     }
 
     fn bind_new_with_project_agent(
@@ -191,19 +171,19 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         id: &SessionId,
         agent: &str,
     ) -> Result<AgentKey, BackendError> {
-        octarium_agents::AgentDirectory::bind_new_with_project_agent(self, id, agent)
+        AgentDirectory::bind_new_with_project_agent(self, id, agent)
     }
 
     fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
-        octarium_agents::AgentDirectory::key(self, id)
+        AgentDirectory::key(self, id)
     }
 
     fn descriptors(&self) -> Vec<AgentOption> {
-        octarium_agents::AgentDirectory::descriptors(self)
+        AgentDirectory::descriptors(self)
     }
 
     fn default_key(&self) -> AgentKey {
-        octarium_agents::AgentDirectory::default_key(self)
+        AgentDirectory::default_key(self)
     }
 
     fn project_catalog(
@@ -211,7 +191,7 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
     ) -> Result<ModelCatalog, String> {
-        octarium_agents::AgentDirectory::project_catalog(self, registry, project)
+        AgentDirectory::project_catalog(self, registry, project)
     }
 
     fn project_settings(
@@ -220,7 +200,7 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         project: &ProjectId,
         agent: Option<&str>,
     ) -> Result<ProjectAgentSettings, String> {
-        octarium_agents::AgentDirectory::project_settings(self, registry, project, agent)
+        AgentDirectory::project_settings(self, registry, project, agent)
     }
 
     fn choose_project(
@@ -229,6 +209,6 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         project: &ProjectId,
         key: &str,
     ) -> Result<(), BackendError> {
-        octarium_agents::AgentDirectory::choose_project(self, registry, project, key)
+        AgentDirectory::choose_project(self, registry, project, key)
     }
 }

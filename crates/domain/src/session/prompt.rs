@@ -1,4 +1,9 @@
-use std::sync::Arc;
+use std::{
+    fmt::{Debug, Formatter},
+    sync::Arc,
+};
+
+use serde::{Deserialize, Serialize};
 
 mod target;
 pub use target::{CommandTarget, CommandTargetError, TargetedCommand, targeted_command};
@@ -13,8 +18,8 @@ pub struct PromptImage {
     pub display_name: Option<String>,
 }
 
-impl std::fmt::Debug for PromptImage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for PromptImage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PromptImage")
             .field("mime_type", &self.mime_type)
             .field("encoded_bytes", &self.data.len())
@@ -24,14 +29,14 @@ impl std::fmt::Debug for PromptImage {
 }
 
 /// Captured UTF-8 file attachment, never a local filesystem path.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptFile {
     pub name: String,
     pub text: Arc<str>,
 }
-impl std::fmt::Debug for PromptFile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for PromptFile {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PromptFile")
             .field("name", &self.name)
             .field("bytes", &self.text.len())

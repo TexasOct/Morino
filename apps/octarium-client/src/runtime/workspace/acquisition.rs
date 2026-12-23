@@ -1,12 +1,16 @@
 //! Workspace acquisition, observation validation, and scope attachment/reveal flow.
 
-use std::{sync::Arc, time::Instant};
+use std::{any::Any, sync::Arc, time::Instant};
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::tasks;
+use octarium_ui_core::runtime::{
+    scope::{DetachReason, ScopeAttachment},
+    tasks,
+    worker::WorkerEvent,
+};
 use octarium_ui_workspace::{
-    Acquisition, Binding, ObservationError,
+    Acquisition, Binding, ObservationError, WorkspaceOpen,
     prewarm::Claim,
     selection::{ObservedLease, SelectionRequest, retain_readings},
     snapshot::Status,
@@ -14,9 +18,12 @@ use octarium_ui_workspace::{
 
 use super::{opening, source_failure};
 use crate::{
+    InvalidationReason,
     ipc::{ClientControl, backend::RemoteWorkspace},
+    logging::FailureCause,
     runtime::{
         Observation, TaskOutcome, Worker, connection::ProvisionedWorkspace, failure::Failure,
+        lifecycle::WorkerTurn,
     },
 };
 
@@ -51,9 +58,9 @@ impl Worker {
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
         let detach_reason = if retain {
-            octarium_ui_core::runtime::scope::DetachReason::Reconnect
+            DetachReason::Reconnect
         } else {
-            octarium_ui_core::runtime::scope::DetachReason::Navigate
+            DetachReason::Navigate
         };
         self.withdraw_workspace_bindings(detach_reason)
             .map_err(Failure::from)?;
@@ -103,10 +110,7 @@ impl Worker {
                     || self.daemons.primary_backend().is_some();
                 return Err(if is_link {
                     Failure::new(
-                        crate::logging::FailureCause::Link(
-                            crate::InvalidationReason::EndOfStream,
-                            None,
-                        ),
+                        FailureCause::Link(InvalidationReason::EndOfStream, None),
                         detail,
                     )
                 } else {
@@ -132,7 +136,7 @@ impl Worker {
         {
             let scope_healthy = self.scope_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                let mut turn = WorkerTurn {
                     stop: &worker.stop,
                     request: &worker.request,
                     active_request: worker.model.request,
@@ -141,7 +145,7 @@ impl Worker {
                     ui_wake: &worker.ui_wake,
                 };
                 ws.workers_mut().event(
-                    octarium_ui_core::runtime::worker::WorkerEvent::SelectStarted {
+                    WorkerEvent::SelectStarted {
                         request,
                         workspace: &key,
                         control: &control,
@@ -200,7 +204,7 @@ impl Worker {
     fn spawn_workspace_acquisition(
         &mut self,
         selection: SelectionRequest,
-        open: octarium_ui_workspace::WorkspaceOpen,
+        open: WorkspaceOpen,
         control: ClientControl,
         expected: Option<ProvisionedWorkspace>,
     ) {
@@ -343,10 +347,10 @@ impl Worker {
         self.model.connected = true;
         observation.incarnation = incarnation;
         {
-            let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+            let owner: Arc<dyn Any + Send + Sync> = observation.workspace.clone();
             let scope_healthy = observation.observer.is_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let attachment = octarium_ui_core::runtime::scope::ScopeAttachment {
+                let attachment = ScopeAttachment {
                     request,
                     incarnation,
                     service: &observation.service,
@@ -360,7 +364,7 @@ impl Worker {
                     hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
-                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                let mut turn = WorkerTurn {
                     stop: &worker.stop,
                     request: &worker.request,
                     active_request: worker.model.request,
@@ -368,12 +372,8 @@ impl Worker {
                     tasks: &mut worker.tasks,
                     ui_wake: &worker.ui_wake,
                 };
-                ws.workers_mut().event(
-                    octarium_ui_core::runtime::worker::WorkerEvent::ScopeAttached {
-                        scope: &attachment,
-                    },
-                    &mut turn,
-                );
+                ws.workers_mut()
+                    .event(WorkerEvent::ScopeAttached { scope: &attachment }, &mut turn);
                 Ok::<(), String>(())
             })
             .map_err(Failure::from)?;
@@ -423,10 +423,10 @@ impl Worker {
             return;
         }
         {
-            let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+            let owner: Arc<dyn Any + Send + Sync> = observation.workspace.clone();
             let scope_healthy = self.scope_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let attachment = octarium_ui_core::runtime::scope::ScopeAttachment {
+                let attachment = ScopeAttachment {
                     request: worker.model.request,
                     incarnation: observation.incarnation,
                     service: &observation.service,
@@ -440,7 +440,7 @@ impl Worker {
                     hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
-                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                let mut turn = WorkerTurn {
                     stop: &worker.stop,
                     request: &worker.request,
                     active_request: worker.model.request,
@@ -448,12 +448,8 @@ impl Worker {
                     tasks: &mut worker.tasks,
                     ui_wake: &worker.ui_wake,
                 };
-                ws.workers_mut().event(
-                    octarium_ui_core::runtime::worker::WorkerEvent::ScopeRevealed {
-                        scope: &attachment,
-                    },
-                    &mut turn,
-                );
+                ws.workers_mut()
+                    .event(WorkerEvent::ScopeRevealed { scope: &attachment }, &mut turn);
             });
         }
         self.model.status = Status::Observing;

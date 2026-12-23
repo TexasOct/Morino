@@ -1,4 +1,8 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    fs::Permissions,
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use octarium_daemon_manager::{
     ChangeIntent, Connector, DaemonManager, DeploymentLock, FailureKind, LocalLaunch, LocalProfile,
@@ -11,7 +15,7 @@ struct Fake {
 }
 impl Connector for Fake {
     type Connection = usize;
-    fn connect(&self, _: &std::path::Path) -> Result<(usize, String), ManagementError> {
+    fn connect(&self, _: &Path) -> Result<(usize, String), ManagementError> {
         let count = self.calls.fetch_add(1, Ordering::Relaxed);
         if let Some(kind) = self.fail {
             return Err(ManagementError::new(kind, "probe", "fixture refusal"));
@@ -64,7 +68,7 @@ fn read_only_directory_validation_preserves_missing_paths_and_permissions() {
     );
     assert!(!directory.exists());
     std::fs::create_dir(&directory).unwrap();
-    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::fs::set_permissions(&directory, Permissions::from_mode(0o750)).unwrap();
     validate_private_directory(&directory).unwrap();
     assert_eq!(
         std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
@@ -76,12 +80,12 @@ fn read_only_directory_validation_preserves_missing_paths_and_permissions() {
         validate_private_directory(&alias).unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
     );
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    std::fs::set_permissions(root.path(), Permissions::from_mode(0o777)).unwrap();
     assert_eq!(
         validate_private_directory(&directory).unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
     );
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(root.path(), Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]

@@ -1,17 +1,23 @@
 //! Immutable commit inspection. No worktree/index contents or external diff
 //! helpers are used. Private temporary copies are removed when the job returns.
-use std::{fs, path::Path};
+use std::{
+    ffi::OsString,
+    fs,
+    io::{Error, ErrorKind},
+    path::Path,
+};
 
 use octarium_api::{
     BackendError, ErrorCode,
     git::{
         GitChange, GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitDiffContent,
-        GitDiffSide, GitObservation, GitPath, GitWorktreeDiff, GitWorktreeDiffRequest,
+        GitDiffSide, GitObservation, GitPath, GitPathStatus, GitWorktreeDiff,
+        GitWorktreeDiffRequest,
     },
 };
 
 use super::{
-    GitController,
+    GitCancellation, GitController,
     process::{self, Operation},
 };
 
@@ -22,7 +28,7 @@ impl GitController {
     pub fn commit_changes(
         &self,
         target: &GitCommitTarget,
-        cancel: &super::GitCancellation,
+        cancel: &GitCancellation,
     ) -> Result<GitObservation<GitCommitChanges>, BackendError> {
         self.observe_with(cancel, |op| self.read_changes(op, target, true))
     }
@@ -30,7 +36,7 @@ impl GitController {
         &self,
         target: &GitCommitTarget,
         file: &GitCommitFile,
-        cancel: &super::GitCancellation,
+        cancel: &GitCancellation,
     ) -> Result<GitObservation<GitCommitDiff>, BackendError> {
         self.commit_diff_with_options(target, file, false, cancel)
     }
@@ -40,7 +46,7 @@ impl GitController {
         target: &GitCommitTarget,
         file: &GitCommitFile,
         ignore_whitespace: bool,
-        cancel: &super::GitCancellation,
+        cancel: &GitCancellation,
     ) -> Result<GitObservation<GitCommitDiff>, BackendError> {
         self.observe_with(cancel, |op| {
             let changes = self.read_changes(op, target, false)?;
@@ -63,7 +69,7 @@ impl GitController {
     pub fn worktree_diff(
         &self,
         request: &GitWorktreeDiffRequest,
-        cancel: &super::GitCancellation,
+        cancel: &GitCancellation,
     ) -> Result<GitObservation<GitWorktreeDiff>, BackendError> {
         if request.workspace != self.workspace || request.repository != self.repository {
             return Err(BackendError::new(
@@ -155,7 +161,7 @@ impl GitController {
     fn staged_diff(
         &self,
         op: &Operation<'_>,
-        entry: &octarium_api::git::GitPathStatus,
+        entry: &GitPathStatus,
         request: &GitWorktreeDiffRequest,
     ) -> Result<GitDiffContent, BackendError> {
         let root = &self.repository.worktree_root;
@@ -236,7 +242,7 @@ impl GitController {
     fn unstaged_diff(
         &self,
         op: &Operation<'_>,
-        entry: &octarium_api::git::GitPathStatus,
+        entry: &GitPathStatus,
         request: &GitWorktreeDiffRequest,
     ) -> Result<GitDiffContent, BackendError> {
         let root = &self.repository.worktree_root;
@@ -277,7 +283,7 @@ impl GitController {
     fn untracked_diff(
         &self,
         op: &Operation<'_>,
-        entry: &octarium_api::git::GitPathStatus,
+        entry: &GitPathStatus,
         request: &GitWorktreeDiffRequest,
     ) -> Result<GitDiffContent, BackendError> {
         let root = &self.repository.worktree_root;
@@ -522,12 +528,12 @@ impl GitController {
         args.push("--".into());
         args.extend([
             if zero(&file.old_oid) {
-                std::ffi::OsString::from("/dev/null")
+                OsString::from("/dev/null")
             } else {
                 old_relative.into_os_string()
             },
             if zero(&file.new_oid) {
-                std::ffi::OsString::from("/dev/null")
+                OsString::from("/dev/null")
             } else {
                 new_relative.into_os_string()
             },
@@ -579,7 +585,7 @@ fn worktree_file(
     let full = root.join(&relative);
     let meta = match fs::symlink_metadata(&full) {
         Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(WorktreeFile::Missing);
         }
         Err(error) => return Err(io_error(error)),
@@ -592,7 +598,7 @@ fn worktree_file(
     }
     let bytes = match fs::read(&full) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(WorktreeFile::Missing);
         }
         Err(error) => return Err(io_error(error)),
@@ -724,12 +730,12 @@ fn build_diff_content(
         if before.is_some() {
             old_relative.into_os_string()
         } else {
-            std::ffi::OsString::from("/dev/null")
+            OsString::from("/dev/null")
         },
         if after.is_some() {
             new_relative.into_os_string()
         } else {
-            std::ffi::OsString::from("/dev/null")
+            OsString::from("/dev/null")
         },
     ]);
     let output = op.run(temp.path(), &args, &[])?;
@@ -777,7 +783,7 @@ fn write_snapshot(path: &Path, bytes: &[u8], mode: &str) -> Result<(), BackendEr
     }
 }
 
-fn io_error(error: std::io::Error) -> BackendError {
+fn io_error(error: Error) -> BackendError {
     BackendError::new(ErrorCode::ReadFailed, error.to_string())
 }
 fn oid(value: &str) -> Result<(), BackendError> {

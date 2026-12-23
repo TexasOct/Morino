@@ -1,8 +1,14 @@
 //! Recorded and opt-in isolated Pi fixtures; no runtime launch or provider calls.
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use octarium_agent_protocol::{AgentCatalog, HistoryOpenLimits, HistoryPageLimits};
-use octarium_domain::session::projection::StreamingBlock;
+use octarium_agent_protocol::{
+    AgentCatalog, HistoryOpenLimits, HistoryPageLimits, NativeSessionIdentity, NativeSessionRef,
+};
+use octarium_domain::{
+    SessionId,
+    session::{message::NormalizedMessage, projection::StreamingBlock},
+};
+use octarium_pi::agent::catalog::PiCatalog;
 use serde_json::Value;
 
 #[test]
@@ -53,7 +59,7 @@ fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
 
     let mut state = ConversationState::default();
     let mut ended = Vec::new();
-    let mut text = std::collections::BTreeMap::<usize, String>::new();
+    let mut text = BTreeMap::<usize, String>::new();
     let delta_only = events.iter().any(|event| {
         let delta = &event["assistantMessageEvent"];
         delta["type"] == "text_delta" && delta.get("partial").is_none()
@@ -148,17 +154,14 @@ fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
     }
 }
 
-fn is_timeline_message(message: &octarium_domain::session::message::NormalizedMessage) -> bool {
+fn is_timeline_message(message: &NormalizedMessage) -> bool {
     use octarium_domain::session::message::{MessageRole, MessageVisibility};
     message.visibility == MessageVisibility::Visible
         && message.role != MessageRole::CompactionSummary
         && message.detached_custom.is_none()
 }
 
-fn assert_message_content(
-    actual: &octarium_domain::session::message::NormalizedMessage,
-    expected: &octarium_domain::session::message::NormalizedMessage,
-) {
+fn assert_message_content(actual: &NormalizedMessage, expected: &NormalizedMessage) {
     assert_eq!(actual.role, expected.role);
     assert_eq!(actual.blocks, expected.blocks);
     assert_eq!(actual.tool_call_id, expected.tool_call_id);
@@ -173,13 +176,12 @@ fn assert_native_pages(fixture_env: &str, page_entries: usize, minimum_pages: us
     let fixture: Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let path = Path::new(fixture["file"].as_str().unwrap());
     let original = std::fs::read(path).unwrap();
-    let catalog =
-        octarium_pi::agent::catalog::PiCatalog::with_model_reader(std::sync::Arc::new(|_| {
-            panic!("history paging must not read model settings")
-        }));
-    let identity = octarium_agent_protocol::NativeSessionIdentity::new(
-        octarium_domain::SessionId::new(fixture["session"].as_str().unwrap()),
-        octarium_agent_protocol::NativeSessionRef::file(path),
+    let catalog = PiCatalog::with_model_reader(Arc::new(|_| {
+        panic!("history paging must not read model settings")
+    }));
+    let identity = NativeSessionIdentity::new(
+        SessionId::new(fixture["session"].as_str().unwrap()),
+        NativeSessionRef::file(path),
     );
     let catalog: &dyn AgentCatalog = &catalog;
     let mut reader = catalog

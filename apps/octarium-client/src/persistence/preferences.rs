@@ -247,6 +247,14 @@ fn build_remote_preference_store(
 #[cfg(test)]
 mod tests {
     use octarium_api::{WorkspaceKey, snapshots::RegistrySnapshot};
+    use octarium_domain::{
+        settings::{
+            appearance::{AppearancePreference, ThemePreset},
+            locale::{LocalePreference, SupportedLocale},
+            material::MaterialIntensity,
+        },
+        workspace::WorkspaceId,
+    };
     use octarium_wire::{
         MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
         catalog::{WireBootstrap, WireCapabilities},
@@ -256,13 +264,6 @@ mod tests {
     use super::*;
     #[test]
     fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
-        use octarium_domain::{
-            settings::{
-                appearance::{AppearancePreference, ThemePreset},
-                material::MaterialIntensity,
-            },
-            workspace::WorkspaceId,
-        };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("client-state-v4.json");
         assert_eq!(
@@ -432,8 +433,8 @@ mod tests {
         assert!(
             store
                 .apply(&octarium_client_store::ClientPreferences::new(
-                    octarium_domain::settings::appearance::AppearancePreference::Dark,
-                    octarium_domain::settings::appearance::ThemePreset::Amber,
+                    AppearancePreference::Dark,
+                    ThemePreset::Amber,
                     None
                 ))
                 .is_err()
@@ -477,10 +478,6 @@ mod tests {
 
     #[test]
     fn device_local_preferences_persist_locale_and_appearance_after_flush_and_reopen() {
-        use octarium_domain::settings::{
-            appearance::AppearancePreference,
-            locale::{LocalePreference, SupportedLocale},
-        };
         use octarium_ui_settings::{
             preferences::{Preferences, Update},
             selection::Selection,

@@ -4,6 +4,8 @@
 //! preserves repository-relative Git bytes (including non-UTF-8 names).
 use std::{path::PathBuf, time::SystemTime};
 
+use serde::Serialize;
+
 use crate::{
     error::BackendError,
     identity::{ServiceId, WorkspaceKey},
@@ -33,7 +35,7 @@ pub enum GitOperationResult {
     WorktreeDiff(GitObservation<GitWorktreeDiff>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitRepository {
     /// Shared identity across linked worktrees.
     pub common_directory: PathBuf,
@@ -81,7 +83,7 @@ pub enum GitTool {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitIdentity {
     pub name: String,
     pub email: String,
@@ -99,7 +101,7 @@ pub struct GitProbe {
 }
 
 /// Creation request for a workspace root that has no repository yet.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitInitRequest {
     pub initial_branch: String,
     /// Written to repository-local configuration only when that configuration
@@ -130,7 +132,7 @@ pub struct GitSnapshot {
     pub log: Vec<GitCommit>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitCommit {
     pub oid: String,
     pub parents: Vec<String>,
@@ -140,7 +142,7 @@ pub struct GitCommit {
 }
 
 /// Independent history query. A branch is an exact full local or tracking ref.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GitGraphFilter {
     pub branch: Option<String>,
     pub search: Option<String>,
@@ -168,7 +170,7 @@ impl GitGraphFilter {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitTag {
     pub reference: String,
     /// Commit the tag peels to; `None` when it does not point to a commit.
@@ -176,7 +178,7 @@ pub struct GitTag {
     pub annotated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitGraphQuery {
     pub filter: GitGraphFilter,
     pub limit: u32,
@@ -184,7 +186,7 @@ pub struct GitGraphQuery {
     pub topology: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitGraphCursor {
     pub filter: GitGraphFilter,
     pub tips: Vec<String>,
@@ -223,7 +225,7 @@ pub struct GitBranchNode {
 }
 
 /// Immutable commit selected from a particular controller incarnation.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitCommitTarget {
     pub service: ServiceId,
     pub workspace: WorkspaceKey,
@@ -241,7 +243,7 @@ impl GitCommitTarget {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitCommitFile {
     pub path: GitPath,
     pub original_path: Option<GitPath>,
@@ -277,7 +279,7 @@ pub struct GitCommitDiff {
 }
 
 /// Which side of the working-tree observation a comparison reads.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitDiffSide {
     /// HEAD to index, or the empty tree for an unborn branch.
@@ -291,7 +293,7 @@ pub enum GitDiffSide {
 /// A bounded read-only working-tree comparison request. The status version is
 /// the `GitStatus::version()` of the observation the path and side came from;
 /// a controller refuses the request when the current status differs.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitWorktreeDiffRequest {
     pub workspace: WorkspaceKey,
     pub repository: GitRepository,
@@ -345,7 +347,7 @@ pub enum GitDiffContent {
 
 /// A nonempty, normalized, repository-relative path. Not a pathspec or a
 /// workspace file identity. Conversion to a native path belongs to Backend.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 pub struct GitPath(Vec<u8>);
 
 impl GitPath {
@@ -366,7 +368,7 @@ impl GitPath {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub enum GitChange {
     #[default]
     Unchanged,
@@ -569,7 +571,7 @@ pub struct GitRemote {
     pub push_urls: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum GitWorktreeCheckout {
     ExistingBranch {
         name: String,
@@ -587,7 +589,7 @@ pub enum GitWorktreeCheckout {
 /// discard or push operation is exposed by this controller. Repository creation
 /// is not a mutation: it needs `GitController::init`, which has no repository
 /// to open first.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum GitMutation {
     /// Explicit changed files only; rename pairs are staged together.
     Stage {

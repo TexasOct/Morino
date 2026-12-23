@@ -1,9 +1,15 @@
 //! File vocabulary: read, preview and the conflict-checked save contract.
 
-use octarium_api as api;
-use octarium_api::files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch};
-use octarium_domain::files::FileFingerprint as DomainFingerprint;
-use octarium_domain::files::{FileFingerprint, LineEnding};
+use octarium_api::{
+    FileKey,
+    error::FileConflict,
+    files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch},
+};
+use octarium_domain::{
+    files::{FileFingerprint, LineEnding},
+    workspace::WorkspaceFileId,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::{error::WireBackendError, ids::WireFileKey};
 
@@ -49,7 +55,7 @@ pub(crate) mod optional_u128_text {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireLineEnding {
     None,
@@ -84,7 +90,7 @@ impl From<WireLineEnding> for LineEnding {
 }
 
 /// The exact on-disk state a save must match.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireFileFingerprint {
     pub size: u64,
     #[serde(with = "optional_u128_text")]
@@ -93,8 +99,8 @@ pub struct WireFileFingerprint {
     pub content_digest: [u8; 32],
 }
 
-impl From<&DomainFingerprint> for WireFileFingerprint {
-    fn from(value: &DomainFingerprint) -> Self {
+impl From<&FileFingerprint> for WireFileFingerprint {
+    fn from(value: &FileFingerprint) -> Self {
         Self {
             size: value.size,
             modified_nanos: value.modified_nanos,
@@ -104,7 +110,7 @@ impl From<&DomainFingerprint> for WireFileFingerprint {
     }
 }
 
-impl From<&WireFileFingerprint> for DomainFingerprint {
+impl From<&WireFileFingerprint> for FileFingerprint {
     fn from(value: &WireFileFingerprint) -> Self {
         Self {
             size: value.size,
@@ -115,14 +121,14 @@ impl From<&WireFileFingerprint> for DomainFingerprint {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireFileConflict {
     pub expected: WireFileFingerprint,
     pub actual: WireFileFingerprint,
 }
 
-impl From<&api::error::FileConflict> for WireFileConflict {
-    fn from(value: &api::error::FileConflict) -> Self {
+impl From<&FileConflict> for WireFileConflict {
+    fn from(value: &FileConflict) -> Self {
         Self {
             expected: WireFileFingerprint::from(&value.expected),
             actual: WireFileFingerprint::from(&value.actual),
@@ -131,15 +137,15 @@ impl From<&api::error::FileConflict> for WireFileConflict {
 }
 
 impl WireFileConflict {
-    pub fn to_api(&self) -> api::error::FileConflict {
-        api::error::FileConflict {
-            expected: DomainFingerprint::from(&self.expected),
-            actual: DomainFingerprint::from(&self.actual),
+    pub fn to_api(&self) -> FileConflict {
+        FileConflict {
+            expected: FileFingerprint::from(&self.expected),
+            actual: FileFingerprint::from(&self.actual),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WirePreview {
     Text {
@@ -200,7 +206,7 @@ impl From<&WirePreview> for Preview {
 
 /// How a save may proceed. `RecreateConfirmed` is only sent after the user
 /// confirmed the file was deleted, never inferred by a client retry.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSaveTarget {
     Existing { expected: WireFileFingerprint },
@@ -222,7 +228,7 @@ impl WireSaveTarget {
     pub fn to_api(&self) -> SaveTarget {
         match self {
             Self::Existing { expected } => SaveTarget::Existing {
-                expected: DomainFingerprint::from(expected),
+                expected: FileFingerprint::from(expected),
             },
             Self::RecreateConfirmed => SaveTarget::RecreateConfirmed,
         }
@@ -230,7 +236,7 @@ impl WireSaveTarget {
 }
 
 /// Workspace file search match. `relative_path` is a validated workspace-relative path.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceFileMatch {
     pub relative_path: String,
     pub name: String,
@@ -249,7 +255,7 @@ impl From<&WorkspaceFileMatch> for WireWorkspaceFileMatch {
 
 impl WireWorkspaceFileMatch {
     pub fn to_api(&self) -> Result<WorkspaceFileMatch, WireBackendError> {
-        let normalized = octarium_domain::workspace::WorkspaceFileId::new(&self.relative_path)
+        let normalized = WorkspaceFileId::new(&self.relative_path)
             .map_err(|error| WireBackendError::invalid(format!("relative_path: {error}")))?;
         let relative_path = normalized
             .as_path()
@@ -265,7 +271,7 @@ impl WireWorkspaceFileMatch {
 }
 
 /// Directory listing row. `file` is workspace-relative.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireDirectoryEntry {
     pub name: String,
     pub file: WireFileKey,
@@ -302,7 +308,7 @@ impl WireDirectoryEntry {
 }
 
 /// Loaded editor text plus the fingerprint the next save must match.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireFileLoaded {
     pub generation: u64,
     pub file: WireFileKey,
@@ -326,7 +332,7 @@ impl WireFileLoaded {
 }
 
 /// Current fingerprint for a file generation, used for save conflicts.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireFileStat {
     pub file: WireFileKey,
     pub generation: u64,
@@ -334,7 +340,7 @@ pub struct WireFileStat {
 }
 
 impl WireFileStat {
-    pub fn from_api(file: &api::FileKey, generation: u64, fingerprint: &FileFingerprint) -> Self {
+    pub fn from_api(file: &FileKey, generation: u64, fingerprint: &FileFingerprint) -> Self {
         Self {
             file: WireFileKey::from(file),
             generation,

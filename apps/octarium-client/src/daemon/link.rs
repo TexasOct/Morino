@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use octarium_api::ServiceId;
+use octarium_ui_workspace::snapshot::DaemonEndpointSummary;
 
 use super::{dial, target::DaemonTarget};
 use crate::ipc::{ClientControl, LinkHealth, LinkHealthSnapshot, RemoteError};
@@ -67,9 +68,7 @@ impl DaemonLink {
         self.target.supports_host_pairing()
     }
 
-    pub(crate) fn endpoint_summary(
-        &self,
-    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+    pub(crate) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         self.target.endpoint_summary()
     }
 

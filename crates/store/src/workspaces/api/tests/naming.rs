@@ -1,4 +1,15 @@
 //! Durable naming fences and strict legacy backend upgrade through real readers.
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, Barrier},
+};
+
+use octarium_api::{
+    BackendId, ErrorCode,
+    commands::CommandResult,
+    identity::{SessionKey, WorkspaceKey},
+};
 use octarium_domain::workspace::WorkspaceNameProvenance;
 
 use super::*;
@@ -25,7 +36,7 @@ fn independent_adapters_reread_membership_and_stale_name_cas_writes_nothing() {
     let error = second
         .rename_workspace(&workspace.id, naming.revision, "Stale".into())
         .unwrap_err();
-    assert_eq!(error.code, octarium_api::ErrorCode::StaleRevision);
+    assert_eq!(error.code, ErrorCode::StaleRevision);
     assert_eq!(shard_bytes(&paths, "two-adapters"), before);
     let current =
         WorkspaceRegistryAdapter::open_published(paths, "two-adapters", backend_id()).unwrap();
@@ -54,12 +65,12 @@ fn simultaneous_name_cas_has_one_durable_winner() {
         WorkspaceRegistryAdapter::open_published(paths.clone(), "rename-race", backend_id())
             .unwrap();
     let naming = first.workspace_naming(&workspace.id).unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let workers = [first, second]
         .into_iter()
         .zip(["Alpha", "Beta"])
         .map(|(adapter, name)| {
-            let barrier = std::sync::Arc::clone(&barrier);
+            let barrier = Arc::clone(&barrier);
             let id = workspace.id.clone();
             let revision = naming.revision;
             std::thread::spawn(move || {
@@ -78,7 +89,7 @@ fn simultaneous_name_cas_has_one_durable_winner() {
             .iter()
             .filter(|result| result
                 .as_ref()
-                .is_err_and(|error| error.code == octarium_api::ErrorCode::StaleRevision))
+                .is_err_and(|error| error.code == ErrorCode::StaleRevision))
             .count(),
         1
     );
@@ -93,16 +104,12 @@ fn simultaneous_name_cas_has_one_durable_winner() {
     );
 }
 
-use octarium_api::identity::{SessionKey, WorkspaceKey};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::persistence::{AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome};
 
-fn placeholder(
-    adapter: &WorkspaceRegistryAdapter,
-    root: std::path::PathBuf,
-) -> WorkspaceDefinition {
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
+fn placeholder(adapter: &WorkspaceRegistryAdapter, root: PathBuf) -> WorkspaceDefinition {
+    let CommandResult::ProjectRegistered(project) = adapter
         .register_project(root, "Project".into(), None)
         .unwrap()
     else {
@@ -161,7 +168,7 @@ fn placeholder_allocation_uses_default_name_with_distinct_ids() {
     adapter.register_workspace(manual.clone()).unwrap();
     let other =
         WorkspaceRegistryAdapter::open_published(paths.clone(), "allocate", backend_id()).unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let workers = [adapter.clone(), other]
         .into_iter()
         .map(|adapter| {
@@ -179,7 +186,7 @@ fn placeholder_allocation_uses_default_name_with_distinct_ids() {
         .collect::<Vec<_>>();
     let names: Vec<_> = created.iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, ["New workspace", "New workspace"]);
-    let ids: std::collections::HashSet<_> = created
+    let ids: HashSet<_> = created
         .iter()
         .map(|w| w.id.clone())
         .chain([first.id.clone(), manual.id])
@@ -280,12 +287,9 @@ fn empty_foreign_nonmember_and_membership_aba_publish_nothing() {
         match kind {
             "image-only" => invalid.text.clear(),
             "whitespace" => invalid.text = "\n\t\0  ".into(),
-            "foreign-backend" => {
-                invalid.workspace.backend = octarium_api::BackendId::parse("foreign").unwrap()
-            }
+            "foreign-backend" => invalid.workspace.backend = BackendId::parse("foreign").unwrap(),
             "foreign-session-backend" => {
-                invalid.session.workspace.backend =
-                    octarium_api::BackendId::parse("foreign").unwrap()
+                invalid.session.workspace.backend = BackendId::parse("foreign").unwrap()
             }
             "foreign-workspace" => invalid.session.workspace.workspace = WorkspaceId::new(),
             "nonmember" => invalid.session.session = SessionId::new("absent"),
@@ -385,7 +389,7 @@ fn auto_and_user_rename_fences_both_orderings_and_legacy_stays_closed() {
                     .rename_workspace(&workspace.id, fence.revision, "User".into())
                     .unwrap_err()
                     .code,
-                octarium_api::ErrorCode::StaleRevision
+                ErrorCode::StaleRevision
             );
             let fresh = adapter.workspace_naming(&workspace.id).unwrap();
             adapter
@@ -427,7 +431,7 @@ fn simultaneous_accepted_text_has_one_winner_and_user_auto_race_never_overwrites
         let second =
             WorkspaceRegistryAdapter::open_published(paths.clone(), "auto-race", backend_id())
                 .unwrap();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let barrier = Arc::new(Barrier::new(2));
         let workers = [first, second]
             .into_iter()
             .enumerate()
@@ -485,7 +489,7 @@ fn simultaneous_accepted_text_has_one_winner_and_user_auto_race_never_overwrites
         } else {
             assert_eq!(
                 results[1].as_ref().unwrap_err().code,
-                octarium_api::ErrorCode::StaleRevision
+                ErrorCode::StaleRevision
             );
             assert_eq!(
                 restored.workspace_naming(&workspace.id).unwrap().provenance,

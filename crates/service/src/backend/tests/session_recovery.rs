@@ -3,19 +3,25 @@
 use std::{sync::Arc, time::Duration};
 
 use octarium_agent_protocol::{
-    AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, Capability, ExitReason,
-    SessionOperation, SessionRecoverySupport, response::CommandInventory,
+    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
+    AgentProfile, AgentResponse, Capability, ExitReason, ResponsePayload, SessionOperation,
+    SessionRecoverySupport, response::CommandInventory,
 };
-use octarium_api::{CommandResult, ErrorCode};
-use octarium_domain::session::{
-    activity::ActivityState,
-    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, MessageRole, NormalizedMessage},
-    permission::{PermissionDecision, PermissionRequest},
+use octarium_api::{CommandResult, ErrorCode, identity::SessionKey};
+use octarium_domain::{
+    HistoryApplyMode, TimelineItem,
+    session::{
+        activity::ActivityState,
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+        permission::{PermissionDecision, PermissionRequest},
+    },
 };
+use octarium_pi::process::RuntimeEventKind;
+use octarium_sessions::service::ConnectionLifecycle;
 
 use super::*;
-use crate::sessions::service::ConnectionLifecycle;
 
 struct RecoverableProfile;
 impl AgentProfile for RecoverableProfile {
@@ -70,17 +76,17 @@ fn harness_recoverable() -> Harness {
     h
 }
 
-fn crash_generation(h: &mut Harness, key: &octarium_api::identity::SessionKey, generation: u64) {
+fn crash_generation(h: &mut Harness, key: &SessionKey, generation: u64) {
     {
         let rt_arc = h.worker.state.services.runtime.test_runtime();
         let mut rt = rt_arc.lock().unwrap();
         rt.running.remove(&key.session);
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(7) },
+        kind: RuntimeEventKind::Exited { code: Some(7) },
     });
     for _ in 0..8 {
         let _ = h.worker.state.services.runtime.request_poll();
@@ -294,18 +300,12 @@ fn p2_idle_background_crash_recovers_on_demand_without_spawning_background_loops
     let g1 = h.worker.attached_generation(&key).unwrap();
     let prompt_id = h.issued("prompt");
     h.reply(&key, g1, &prompt_id, true, None);
-    h.trace
-        .lock()
-        .unwrap()
-        .neutral_events
-        .push(octarium_agent_protocol::AgentEnvelope {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            session_id: key.session.clone(),
-            generation: g1,
-            kind: octarium_agent_protocol::AgentEvent::Session(
-                octarium_domain::session::event::SessionEvent::AgentSettled,
-            ),
-        });
+    h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        observation: AgentObservation::synthetic(),
+        session_id: key.session.clone(),
+        generation: g1,
+        kind: AgentEvent::Session(SessionEvent::AgentSettled),
+    });
     h.drain_runtime();
     h.worker
         .state
@@ -417,58 +417,52 @@ fn p2_recovery_deduplicates_full_history_and_rejects_old_generation_authority() 
 
     // G1 emits live EntryAppended messages (in G1's scope) and a pending permission + queue item.
     h.trace.lock().unwrap().neutral_events.extend([
-        octarium_agent_protocol::AgentEnvelope {
+        AgentEnvelope {
             session_id: key.session.clone(),
             generation: g1,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: octarium_agent_protocol::AgentEvent::Response(Box::new(
-                octarium_agent_protocol::AgentResponse {
-                    id: Some("g1-cmd".into()),
-                    command: Some(SessionOperation::DiscoverCommands),
-                    success: true,
-                    error: None,
-                    payload: octarium_agent_protocol::ResponsePayload::Commands(Ok(
-                        CommandInventory {
-                            revision: Some(1),
-                            ..Default::default()
-                        },
-                    )),
-                    selection_metadata: None,
-                    output: None,
-                },
-            )),
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Response(Box::new(AgentResponse {
+                id: Some("g1-cmd".into()),
+                command: Some(SessionOperation::DiscoverCommands),
+                success: true,
+                error: None,
+                payload: ResponsePayload::Commands(Ok(CommandInventory {
+                    revision: Some(1),
+                    ..Default::default()
+                })),
+                selection_metadata: None,
+                output: None,
+            })),
         },
-        octarium_agent_protocol::AgentEnvelope {
+        AgentEnvelope {
             session_id: key.session.clone(),
             generation: g1,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: octarium_agent_protocol::AgentEvent::Session(
-                octarium_domain::session::event::SessionEvent::EntryAppended {
-                    entry: SessionEntry {
-                        meta: EntryMeta::new(
-                            Some("acp-g1:u1".into()),
-                            None,
-                            None,
-                            serde_json::json!({}),
-                        ),
-                        kind: SessionEntryKind::Message({
-                            let mut m = NormalizedMessage::new(
-                                MessageRole::User,
-                                vec![ContentBlock::Text("hello".into())],
-                                serde_json::json!({"g":1,"role":"user"}),
-                            );
-                            m.state = Some(ActivityState::Succeeded);
-                            m
-                        }),
-                    },
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::EntryAppended {
+                entry: SessionEntry {
+                    meta: EntryMeta::new(
+                        Some("acp-g1:u1".into()),
+                        None,
+                        None,
+                        serde_json::json!({}),
+                    ),
+                    kind: SessionEntryKind::Message({
+                        let mut m = NormalizedMessage::new(
+                            MessageRole::User,
+                            vec![ContentBlock::Text("hello".into())],
+                            serde_json::json!({"g":1,"role":"user"}),
+                        );
+                        m.state = Some(ActivityState::Succeeded);
+                        m
+                    }),
                 },
-            ),
+            }),
         },
-        octarium_agent_protocol::AgentEnvelope {
+        AgentEnvelope {
             session_id: key.session.clone(),
             generation: g1,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: octarium_agent_protocol::AgentEvent::PermissionRequested(PermissionRequest::new(
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::PermissionRequested(PermissionRequest::new(
                 "perm-g1".into(),
                 "bash".into(),
                 "Run".into(),
@@ -487,7 +481,7 @@ fn p2_recovery_deduplicates_full_history_and_rejects_old_generation_authority() 
             .conversation()
             .timeline
             .iter()
-            .filter(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+            .filter(|item| matches!(item, TimelineItem::HistoryMessage(_)))
             .count(),
         1
     );
@@ -558,13 +552,13 @@ fn p2_recovery_deduplicates_full_history_and_rejects_old_generation_authority() 
             hooks: Vec::new(),
             hook_retention: None,
         },
-        crate::domain::HistoryApplyMode::Full,
+        HistoryApplyMode::Full,
     );
     let history_msgs: Vec<_> = resource
         .conversation()
         .timeline
         .iter()
-        .filter(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+        .filter(|item| matches!(item, TimelineItem::HistoryMessage(_)))
         .collect();
     assert_eq!(
         history_msgs.len(),
@@ -600,7 +594,7 @@ fn p2_unsupported_recovery_agent_preserves_history_and_refuses_replacement_start
                 hooks: Vec::new(),
                 hook_retention: None,
             },
-            crate::domain::HistoryApplyMode::Full,
+            HistoryApplyMode::Full,
         );
     }
 
@@ -653,7 +647,7 @@ fn p2_unsupported_recovery_agent_preserves_history_and_refuses_replacement_start
             .conversation()
             .timeline
             .iter()
-            .filter(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+            .filter(|item| matches!(item, TimelineItem::HistoryMessage(_)))
             .count(),
         1
     );
@@ -732,7 +726,7 @@ fn p2_resume_without_history_replay_preserves_confirmed_local_history() {
                 hooks: Vec::new(),
                 hook_retention: None,
             },
-            crate::domain::HistoryApplyMode::Full,
+            HistoryApplyMode::Full,
         );
     }
 
@@ -776,7 +770,7 @@ fn p2_resume_without_history_replay_preserves_confirmed_local_history() {
             .conversation()
             .timeline
             .iter()
-            .filter(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+            .filter(|item| matches!(item, TimelineItem::HistoryMessage(_)))
             .count(),
         1,
         "confirmed local history must not be wiped when session/resume omits replay"

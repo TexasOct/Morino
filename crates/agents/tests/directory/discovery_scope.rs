@@ -2,9 +2,8 @@
 use std::sync::Arc;
 
 use octarium_agent_protocol::AgentKey;
-use octarium_sync::PoisonExt;
-
 use octarium_agents::AgentDirectory;
+use octarium_sync::PoisonExt;
 
 use crate::test_support::{DiscoveryGate, Trace, fixture, registry};
 

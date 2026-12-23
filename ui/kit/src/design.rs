@@ -9,6 +9,7 @@
 
 /// Presentation severity authored by the feedback source, never inferred from
 /// translated text. Delivery, logging and recovery stay with their owners.
+use octarium_domain::settings::appearance::ThemePreset;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FeedbackLevel {
     Error,
@@ -323,17 +324,12 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
 ];
 
 /// Resolves the accent and swatch palette for `preset`.
-pub const fn preset_palette(
-    preset: octarium_domain::settings::appearance::ThemePreset,
-) -> &'static PresetPalette {
+pub const fn preset_palette(preset: ThemePreset) -> &'static PresetPalette {
     &PRESET_PALETTES[preset as usize]
 }
 
 /// Resolves the coherent surface palette for `preset` (`None` uses the default Original preset).
-pub(crate) const fn surface_palette(
-    preset: Option<octarium_domain::settings::appearance::ThemePreset>,
-) -> SurfacePalette {
-    use octarium_domain::settings::appearance::ThemePreset;
+pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalette {
     match preset {
         Some(ThemePreset::Original) | None => SurfacePalette {
             sky_top: cp(0xe6e6e8, 0x222225),
@@ -1373,6 +1369,8 @@ pub mod motion {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::settings::{appearance::ThemePreset, material::MaterialIntensity};
+
     use super::{
         ColorRole, TypeRole, breakpoint, color, dimension, shape, space, state, typography, weight,
     };
@@ -1395,7 +1393,6 @@ mod tests {
 
     #[test]
     fn material_intensity_maps_percentage_to_background_only_tint() {
-        use octarium_domain::settings::material::MaterialIntensity;
         assert_eq!(
             super::material::shell_tint(MaterialIntensity::default()),
             super::material::SHELL_TINT
@@ -1411,7 +1408,6 @@ mod tests {
 
     #[test]
     fn appkit_shell_opacity_matches_gpui_effective_transmission() {
-        use octarium_domain::settings::material::MaterialIntensity;
         for (dark, backdrop_alpha) in [(false, 0.48_f32), (true, 0.40_f32)] {
             let mut previous = -1.0;
             for percent in 0..=100 {
@@ -1792,8 +1788,6 @@ mod tests {
     fn all_theme_presets_have_distinct_surfaces_and_wcag_contrast() {
         use std::collections::HashSet;
 
-        use octarium_domain::settings::appearance::ThemePreset;
-
         use super::surfaces::{SurfaceMode, SurfaceRole, palette_for};
 
         fn luminance(hex: u32) -> f32 {
@@ -1895,8 +1889,6 @@ mod tests {
 
     #[test]
     fn preset_palettes_cover_every_identity_in_declared_order() {
-        use octarium_domain::settings::appearance::ThemePreset;
-
         assert_eq!(super::PRESET_PALETTES.len(), ThemePreset::ALL.len());
         let labels: Vec<&str> = super::PRESET_PALETTES
             .iter()

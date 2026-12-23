@@ -1,21 +1,29 @@
 //! Supervised PTY backend delegating physical process ownership to the L0
 //! `process-supervisor` `supervisor.v2` container socket.
 use std::{
+    panic::AssertUnwindSafe,
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, atomic::Ordering},
+    thread::Builder,
     time::Duration,
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_protocol::InputResult;
 use octarium_sync::PoisonExt;
+use octarium_terminal_agents::{PreparedAgent, ShellIntegration};
 use octarium_wire::pty::{WireProgramStatus, WirePtyAgent, WirePtySize, WirePtyStatus};
 use process_supervisor::container::{
     client::{AttachedEvent, AttachedStream, ContainerClient},
     protocol::{Mode, ProcSummary},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, oneshot, watch},
+    time::MissedTickBehavior,
+};
 
 use super::{
     AgentLaunch, Input, LaunchSpec, Outcome, Terminal, Worker, finish, foreground, live_osc,
@@ -61,8 +69,8 @@ struct DriverContext {
     root: PathBuf,
     size: WirePtySize,
     resume: Option<resume_osc::Token>,
-    prepared: Option<octarium_terminal_agents::PreparedAgent>,
-    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    prepared: Option<PreparedAgent>,
+    integration: Option<ShellIntegration>,
     foreground_observer: Option<foreground::Observer>,
     shell_dir: Option<PathBuf>,
     shell_token: Option<String>,
@@ -137,10 +145,10 @@ impl DriverContext {
 
     fn cleanup_runtime_dirs(&self) {
         if let Some(dir) = &self.shell_dir {
-            octarium_terminal_agents::ShellIntegration::cleanup_dir(dir);
+            ShellIntegration::cleanup_dir(dir);
         }
         if let Some(dir) = &self.hook_dir {
-            octarium_terminal_agents::PreparedAgent::cleanup_hook_dir(dir);
+            PreparedAgent::cleanup_hook_dir(dir);
         }
     }
 }
@@ -213,14 +221,14 @@ where
         publish.outcome = Some(Outcome::Result(outcome));
     };
 
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+    if let Ok(handle) = Handle::try_current() {
         let handle = handle.spawn(runner);
         return Worker::Task { handle, done };
     }
-    let handle = std::thread::Builder::new()
+    let handle = Builder::new()
         .name("daemon-pty-sup".into())
         .spawn(move || {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 super::fallback_runtime().block_on(runner);
             }));
         })
@@ -345,9 +353,9 @@ async fn spawn_and_drive(
     terminal.output.lock_or_recover().status = WirePtyStatus::Running;
     terminal.output_changed();
     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-        reporter.observe(Observation::Started);
+        reporter.observe(TerminalAgentObservation::Started);
         if ctx.prepared.as_ref().is_some_and(|p| !p.supported()) {
-            reporter.observe(Observation::Unsupported);
+            reporter.observe(TerminalAgentObservation::Unsupported);
         }
     }
 
@@ -381,9 +389,7 @@ async fn adopt_and_drive(
     terminal.output_changed();
 
     let integration = match (&checkpoint.shell_dir, &checkpoint.shell_token) {
-        (Some(dir), Some(token)) => {
-            octarium_terminal_agents::ShellIntegration::reattach(dir.clone(), token.clone()).ok()
-        }
+        (Some(dir), Some(token)) => ShellIntegration::reattach(dir.clone(), token.clone()).ok(),
         _ => None,
     };
     let prepared = match (
@@ -391,15 +397,13 @@ async fn adopt_and_drive(
         &checkpoint.hook_token,
         &checkpoint.launch,
     ) {
-        (Some(dir), Some(token), Some(launch)) => {
-            octarium_terminal_agents::PreparedAgent::reattach_receiver(
-                launch.kind.into(),
-                dir.clone(),
-                token.clone(),
-                checkpoint.hook_program_activity,
-            )
-            .ok()
-        }
+        (Some(dir), Some(token), Some(launch)) => PreparedAgent::reattach_receiver(
+            launch.kind.into(),
+            dir.clone(),
+            token.clone(),
+            checkpoint.hook_program_activity,
+        )
+        .ok(),
         _ => None,
     };
     let resume = checkpoint
@@ -463,10 +467,10 @@ async fn drive_stream(
     mut ready_tx: Option<oneshot::Sender<()>>,
     drain_target: Option<u64>,
 ) -> anyhow::Result<u32> {
-    let request_kind = terminal.launch.as_ref().map_or(
-        octarium_domain::workspace::TerminalAgentKind::Pi,
-        |launch| launch.kind.into(),
-    );
+    let request_kind = terminal
+        .launch
+        .as_ref()
+        .map_or(TerminalAgentKind::Pi, |launch| launch.kind.into());
     let mut observer_failed = false;
     let mut live_osc = live_osc::LiveOsc::default();
     let mut published = Vec::new();
@@ -475,16 +479,16 @@ async fn drive_stream(
     let mut tried_locator = None;
     let mut persisted_locator = None;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     loop {
         if !observer_failed && let Some(prepared) = &mut ctx.prepared {
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.drain())) {
+            match std::panic::catch_unwind(AssertUnwindSafe(|| prepared.drain())) {
                 Ok(events) => {
                     let reporter = terminal.agent.lock_or_recover().clone();
                     if let Some(reporter) = reporter {
                         for event in events {
-                            if matches!(event, Observation::StartFailed) {
+                            if matches!(event, TerminalAgentObservation::StartFailed) {
                                 terminal.close();
                             }
                             reporter.observe(event);
@@ -495,7 +499,7 @@ async fn drive_stream(
                     observer_failed = true;
                     terminal.close();
                     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-                        reporter.observe(Observation::StartFailed);
+                        reporter.observe(TerminalAgentObservation::StartFailed);
                     }
                 }
             }
@@ -517,8 +521,8 @@ async fn drive_stream(
                 resume_update = None;
             }
             if let Some(update) = resume_update.take() {
-                let needs_locator = update.selection.is_some()
-                    && request_kind == octarium_domain::workspace::TerminalAgentKind::Pi;
+                let needs_locator =
+                    update.selection.is_some() && request_kind == TerminalAgentKind::Pi;
                 if needs_locator && (locator.is_none() || locator == tried_locator) {
                     resume_update = Some(update);
                 } else {

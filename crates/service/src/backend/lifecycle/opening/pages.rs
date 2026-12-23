@@ -1,21 +1,30 @@
 //! Bounded native history jobs share original query completion/retirement custody.
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
+use octarium_agent_protocol::{AgentCatalogError, AgentRuntimeHost, HistoryPageError};
 use octarium_api::{
-    BackendError, ErrorCode, QueryResult, SessionKey,
+    BackendError, ErrorCode, MessageKey, QueryResult, SessionKey,
+    backend::HistoryPageOwner,
     requests::{RequestPhase, RetainedOutcome},
 };
+use octarium_logging::LogContext;
+use octarium_telemetry::HISTORY_PAGE_READ;
 
 use super::{OpeningResult, Outcome, PreviewPending};
-use crate::backend::LocalBackendWorker;
-use crate::backend::QueryCompletion;
-use crate::backend::history::pages::Fence;
-use crate::backend::history::pages::PageAnchor;
-use crate::backend::history::pages::history_authority_cause;
-use crate::backend::history::pages::history_authority_error;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{
+        LocalBackendWorker, QueryCompletion,
+        history::{
+            durable_pages::DiskBackedHistoryPageSource,
+            pages::{
+                Fence, INDEX_RECORDS, PageAnchor, history_authority_cause, history_authority_error,
+            },
+        },
+    },
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn page_fence(&self, key: &SessionKey) -> Result<Fence, BackendError> {
         self.validate_session(key)?;
         if !self.state.sessions.sessions.contains_key(&key.session) {
@@ -72,26 +81,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         before: Option<&str>,
         anchor: PageAnchor<'_>,
-        required: Option<&octarium_api::MessageKey>,
-        owner: Option<octarium_api::backend::HistoryPageOwner>,
+        required: Option<&MessageKey>,
+        owner: Option<HistoryPageOwner>,
         completion: QueryCompletion,
     ) -> Result<(), BackendError> {
         let logger = self.state.services.runtime.logger().cloned();
         let sequence = completion.id().sequence;
         let log_refusal = |cause, error: BackendError| {
             if let Some(logger) = &logger {
-                logger.emit(
-                    &octarium_telemetry::HISTORY_PAGE_READ,
-                    &octarium_logging::LogContext::new(),
-                    |fields| {
-                        fields
-                            .label("stage", "admit")
-                            .label("cause", cause)
-                            .unsigned("backend_sequence", sequence)
-                            .boolean("older", before.is_some())
-                            .boolean("anchored", anchor.is_some());
-                    },
-                );
+                logger.emit(&HISTORY_PAGE_READ, &LogContext::new(), |fields| {
+                    fields
+                        .label("stage", "admit")
+                        .label("cause", cause)
+                        .unsigned("backend_sequence", sequence)
+                        .boolean("older", before.is_some())
+                        .boolean("anchored", anchor.is_some());
+                });
             }
             error
         };
@@ -121,7 +126,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .chain(self.state.sessions.opening.preview_finished.iter())
             .filter(|pending| pending.page_fence.is_some())
             .count();
-        if pages >= 4 || self.state.sessions.opening.previews.len() >= crate::REQUEST_CAPACITY {
+        if pages >= 4 || self.state.sessions.opening.previews.len() >= REQUEST_CAPACITY {
             return Err(log_refusal(
                 "backpressure",
                 BackendError::new(
@@ -167,7 +172,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         (
                             crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 conversation,
-                                crate::backend::history::pages::INDEX_RECORDS,
+                                INDEX_RECORDS,
                             ),
                             anchor_id.is_some_and(|anchor| {
                                 crate::backend::history::durable_pages::provisional_tail_anchor(
@@ -190,7 +195,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 fence.clone(),
                 before,
                 anchor,
-                std::time::Instant::now(),
+                Instant::now(),
             )
             .map_err(|failure| log_refusal(failure.cause, failure.error))?;
         job.required_entry = required.map(|t| t.entry_id.clone());
@@ -245,9 +250,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let result = job
                     .read_logged(
                         |limits| match catalog.open_history_pages(&root, &fence.native, limits) {
-                            Err(octarium_agent_protocol::HistoryPageError::Catalog(
-                                octarium_agent_protocol::AgentCatalogError::Unsupported,
-                            )) => {
+                            Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported)) => {
                                 if let Some((entries, provisional_anchor)) = durable_page_context {
                                     durable_flusher.flush_session(&fence.key.session);
                                     let mut meta = durable_history
@@ -279,7 +282,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         && meta.entry_count > 0
                                     {
                                         return Ok(Box::new(
-                                            crate::backend::history::durable_pages::DiskBackedHistoryPageSource::new(
+                                            DiskBackedHistoryPageSource::new(
                                                 durable_history,
                                                 fence.key.session.clone(),
                                                 fence.native.locator.clone(),
@@ -290,9 +293,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         ));
                                     }
                                 }
-                                Err(octarium_agent_protocol::HistoryPageError::Catalog(
-                                    octarium_agent_protocol::AgentCatalogError::Unsupported,
-                                ))
+                                Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
                             }
                             other => other,
                         },
@@ -319,7 +320,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 opening.reading = None;
             }
         }
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if !self.state.history.pages.needs_cleanup(now, all) {
             return;
         }

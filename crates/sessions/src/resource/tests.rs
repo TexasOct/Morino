@@ -3,7 +3,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+use octarium_agent_protocol::AgentObservation;
+use octarium_domain::{
+    RuntimeState, SessionId, SessionSummary,
+    session::message::{ContentBlock, MessageRole, NormalizedMessage},
+    workspace::WorkspaceId,
+};
+use octarium_pi::{
+    process::{RuntimeEvent, RuntimeEventKind},
+    protocol::{DecodedRecord, PiEvent, RpcResponse},
+};
 use serde_json::json;
 
 use super::{
@@ -11,16 +20,9 @@ use super::{
     RoutedEvent, RuntimeAttachError, SessionResource, StopDirective, WorkspaceSwitchCommit,
     WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
-use crate::{
-    domain::{RuntimeState, SessionId, workspace::WorkspaceId},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-    },
-};
 
-fn summary(id: &str) -> crate::domain::SessionSummary {
-    crate::domain::SessionSummary {
+fn summary(id: &str) -> SessionSummary {
+    SessionSummary {
         id: SessionId::new(id),
         session_file: None,
         workspace_root: PathBuf::from("/workspace"),
@@ -39,7 +41,7 @@ fn resource(id: &str) -> SessionResource {
 
 fn event(session: &str, generation: u64, kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: SessionId::new(session),
         generation,
         kind,

@@ -3,7 +3,7 @@ use octarium_domain::session::{
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde_json::{Value, value::RawValue};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -70,7 +70,7 @@ pub(super) fn decode(line: &[u8]) -> Option<SessionEntry> {
         "assistant" => MessageRole::Assistant,
         _ => return None,
     };
-    let mut normalized = NormalizedMessage::new(role, blocks, serde_json::Value::Null);
+    let mut normalized = NormalizedMessage::new(role, blocks, Value::Null);
     normalized.raw = serde_json::from_str::<HistoryRaw>(message.get()).ok()?;
     normalized.source_entry_id = Some(id.clone());
     crate::tools::annotate(&mut normalized);

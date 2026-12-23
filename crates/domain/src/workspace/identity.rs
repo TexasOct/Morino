@@ -7,7 +7,8 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::session::identity::SessionId;
+use super::BrowserTabId;
+use crate::session::{identity::SessionId, subagents::observation::ObservationIdentity};
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProjectId(String);
@@ -205,11 +206,11 @@ impl<'de> Deserialize<'de> for WorkspaceFileId {
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AgentIdentity {
-    Observed(crate::session::subagents::observation::ObservationIdentity),
+    Observed(ObservationIdentity),
 }
 
 impl AgentIdentity {
-    pub fn observed(&self) -> Option<&crate::session::subagents::observation::ObservationIdentity> {
+    pub fn observed(&self) -> Option<&ObservationIdentity> {
         match self {
             Self::Observed(identity) => Some(identity),
         }
@@ -229,8 +230,8 @@ impl AgentIdentity {
         }
     }
 }
-impl From<crate::session::subagents::observation::ObservationIdentity> for AgentIdentity {
-    fn from(identity: crate::session::subagents::observation::ObservationIdentity) -> Self {
+impl From<ObservationIdentity> for AgentIdentity {
+    fn from(identity: ObservationIdentity) -> Self {
         Self::Observed(identity)
     }
 }
@@ -257,7 +258,7 @@ pub enum WorkspaceTabKey {
     },
     Git,
     Browser {
-        id: super::BrowserTabId,
+        id: BrowserTabId,
     },
     Terminal {
         #[serde(rename = "terminalId")]

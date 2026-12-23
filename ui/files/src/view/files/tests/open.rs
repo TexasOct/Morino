@@ -1,3 +1,5 @@
+use octarium_domain::workspace::WorkspaceFileId;
+
 use super::*;
 
 #[test]
@@ -65,8 +67,7 @@ fn actual_file_activation_opens_workspace_editor_without_a_selected_session() {
     });
     ui.update(|model| {
         model.update(|model| {
-            model.active_file =
-                Some(octarium_domain::workspace::WorkspaceFileId::new("src").unwrap());
+            model.active_file = Some(WorkspaceFileId::new("src").unwrap());
             model.composing = true;
         })
     });

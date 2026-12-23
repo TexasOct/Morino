@@ -1,6 +1,19 @@
 //! Dispatch-slot custody controls. No test here sends native input.
-use super::*;
-use crate::{persistence::BackendStateError, workspaces::WorkspaceDispatchAdmission};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    sync::Barrier,
+};
+
+use octarium_api::{MessageKey, SessionKey, WorkspaceKey};
+use octarium_domain::workspace::ProjectMetadata;
+use serde_json::Value;
+
+use super::{super::super::REGISTRY_WRITE_FAULT, *};
+use crate::{
+    persistence::{BackendStateError, SessionBinding},
+    workspaces::WorkspaceDispatchAdmission,
+};
 
 fn reserve(
     adapter: &WorkspaceRegistryAdapter,
@@ -12,10 +25,7 @@ fn reserve(
         .unwrap()
 }
 
-fn seed_cursor(
-    adapter: &WorkspaceRegistryAdapter,
-    native_path: std::path::PathBuf,
-) -> octarium_api::MessageKey {
+fn seed_cursor(adapter: &WorkspaceRegistryAdapter, native_path: PathBuf) -> MessageKey {
     use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
     let workspace = adapter.snapshot().workspaces[0].id.clone();
     let session = SessionId::new("cursor-session");
@@ -24,16 +34,16 @@ fn seed_cursor(
         .unwrap();
     let native = SessionId::new("native-cursor-session");
     adapter
-        .confirm_session_binding(crate::persistence::SessionBinding::new(
+        .confirm_session_binding(SessionBinding::new(
             session.clone(),
             workspace.clone(),
             AgentKey::new("pi"),
             NativeSessionIdentity::new(native.clone(), NativeSessionRef::file(native_path)),
         ))
         .unwrap();
-    let cursor = octarium_api::MessageKey {
-        session: octarium_api::SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+    let cursor = MessageKey {
+        session: SessionKey {
+            workspace: WorkspaceKey {
                 backend: backend_id(),
                 workspace,
             },
@@ -90,10 +100,10 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
     );
     assert_eq!(state.session_read_cursors, before.session_read_cursors);
     assert_eq!(state.workspaces, before.workspaces);
-    super::super::super::REGISTRY_WRITE_FAULT.with(|fault| fault.set(1));
+    REGISTRY_WRITE_FAULT.with(|fault| fault.set(1));
     assert!(matches!(adapter.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(observed) if observed == armed));
-    super::super::super::REGISTRY_WRITE_FAULT.with(|fault| assert_eq!(fault.replace(0), 1));
+    REGISTRY_WRITE_FAULT.with(|fault| assert_eq!(fault.replace(0), 1));
     assert_eq!(shard_bytes(&paths, "dispatch-once"), written);
     drop(adapter);
     let adapter =
@@ -131,7 +141,7 @@ fn two_adapters_racing_for_one_dispatch_slot_produce_exactly_one_winner() {
     let second =
         WorkspaceRegistryAdapter::open_published(paths.clone(), "dispatch-race", backend_id())
             .unwrap();
-    let barrier = std::sync::Barrier::new(2);
+    let barrier = Barrier::new(2);
     let outcomes = std::thread::scope(|scope| {
         let one = scope.spawn(|| {
             barrier.wait();
@@ -168,7 +178,7 @@ fn dispatch_write_failures_never_return_a_winner_and_observation_never_retries()
         let (_dir, adapter, paths, project) = setup("dispatch-uncertain");
         let record = reserve(&adapter, project, 0);
         let before = shard_bytes(&paths, "dispatch-uncertain");
-        super::super::super::REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
+        REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
         assert_eq!(
             adapter.arm_workspace_dispatch(&record).unwrap_err().code,
             ErrorCode::WriteFailed
@@ -277,13 +287,12 @@ fn dispatch_refuses_missing_changed_foreign_and_recreated_member_fences_without_
                                     .clear();
                             }
                             _ => {
-                                let new_project = ProjectId::from_persisted_path(
-                                    std::path::Path::new("/other-project"),
-                                )
-                                .unwrap();
+                                let new_project =
+                                    ProjectId::from_persisted_path(Path::new("/other-project"))
+                                        .unwrap();
                                 candidate.projects.insert(
                                     new_project.clone(),
-                                    octarium_domain::workspace::ProjectMetadata {
+                                    ProjectMetadata {
                                         id: new_project.clone(),
                                         display_name: "Other project".into(),
                                         description: None,
@@ -496,7 +505,7 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
                 write_state(&paths, "dispatch-consumed-fences", &state);
             }
             _ => {
-                let mut activation: serde_json::Value =
+                let mut activation: Value =
                     serde_json::from_slice(&fs::read(paths.activation_path()).unwrap()).unwrap();
                 activation["generation"] = "replacement".into();
                 fs::write(
@@ -507,7 +516,7 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
             }
         }
         let before = shard_bytes(&paths, "dispatch-consumed-fences");
-        let called = std::cell::Cell::new(false);
+        let called = Cell::new(false);
         assert!(
             winner
                 .with_current_member(|_| {
@@ -535,7 +544,7 @@ fn callback_error_consumes_the_winner_without_granting_a_second_attempt() {
         panic!("fresh slot")
     };
     let before = shard_bytes(&paths, "dispatch-callback-error");
-    let calls = std::cell::Cell::new(0);
+    let calls = Cell::new(0);
     assert_eq!(
         winner
             .with_current_member::<()>(|_| {
@@ -603,7 +612,7 @@ fn stale_activation_cannot_arm_or_masquerade_as_missing_dispatch() {
     let before = shard_bytes(&paths, "dispatch-activation");
     let activation = fs::read(paths.activation_path()).unwrap();
     for field in ["generation", "backendId"] {
-        let mut stale: serde_json::Value = serde_json::from_slice(&activation).unwrap();
+        let mut stale: Value = serde_json::from_slice(&activation).unwrap();
         stale[field] = "other-generation-or-backend".into();
         fs::write(paths.activation_path(), serde_json::to_vec(&stale).unwrap()).unwrap();
         assert_eq!(

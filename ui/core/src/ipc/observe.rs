@@ -2,12 +2,13 @@
 use std::{num::NonZeroU64, task::Waker, thread::Thread};
 
 use octarium_api::{
-    ServiceId,
+    RequestId, ServiceId,
     observe::{
         ConnectionGeneration, Control, Interest, InterestGeneration, Open, StreamId, SubscriptionId,
     },
 };
 use octarium_wire::observe::{Receiver, WireControl};
+use serde_json::Value;
 
 use crate::ipc::request::{Receipt, RequestError, Requests};
 
@@ -16,7 +17,7 @@ pub struct PreparedOpen<'a> {
     operation: &'static str,
     sequence: u64,
     subscription: NonZeroU64,
-    arguments: serde_json::Value,
+    arguments: Value,
     receiver: Receiver,
 }
 
@@ -62,7 +63,7 @@ impl<'a> PreparedOpen<'a> {
         // The embedded service owns the resource. The outer command sends
         // this sequence on the authenticated daemon's backend and epoch.
         let open = Open {
-            request: octarium_api::RequestId {
+            request: RequestId {
                 service: service.clone(),
                 sequence,
             },

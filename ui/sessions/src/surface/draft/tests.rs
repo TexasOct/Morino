@@ -1,11 +1,18 @@
+use nsh_core::element::reactive::Runtime;
+use octarium_api::ServiceId;
+use octarium_domain::session::message::MessageRole;
+use octarium_sync::PoisonExt;
+use octarium_ui_message::transcripts::HistoryJoin;
+
 use super::*;
 use crate::{
     controller::creation::FirstPromptReceipt,
-    reading::history::{HistoryStatus, projection::HistoryView},
+    reading::{
+        history::{HistoryStatus, projection::HistoryView},
+        row::SessionRow,
+    },
     surface::tests::key,
 };
-use nsh_core::element::reactive::Runtime;
-use octarium_sync::PoisonExt;
 
 fn submitted() -> (
     Drafts,
@@ -16,7 +23,7 @@ fn submitted() -> (
     let key = key();
     let scope = ScopeStamp {
         request: 1,
-        service: Some(octarium_api::ServiceId {
+        service: Some(ServiceId {
             backend: key.workspace.backend.clone(),
             epoch: 1,
         }),
@@ -50,7 +57,7 @@ fn submitted() -> (
     assert_eq!(first.text, "hello");
     assert_eq!(first.initial.name.as_deref(), Some("hello"));
     let receipt = first.receipt;
-    let row = crate::reading::row::SessionRow::from_snapshot(
+    let row = SessionRow::from_snapshot(
         &crate::controller::test_snapshot(&key),
         Default::default(),
         0,
@@ -84,11 +91,8 @@ fn delivery_waits_for_the_original_reading_and_attached_user_row() {
     drafts.poll(&scope, store);
     assert!(drafts.busy.get());
     store.update(|s| {
-        s.rows[0].transcript = crate::test_transcript::projected_with_roles(
-            1,
-            [octarium_domain::session::message::MessageRole::User],
-        )
-        .into();
+        s.rows[0].transcript =
+            crate::test_transcript::projected_with_roles(1, [MessageRole::User]).into();
     });
     drafts.poll(&scope, store);
     assert!(drafts.busy.get());
@@ -98,7 +102,7 @@ fn delivery_waits_for_the_original_reading_and_attached_user_row() {
             HistoryView {
                 initial_loading: false,
                 status: HistoryStatus::from_paging(None, 1),
-                join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
+                join: HistoryJoin::NoBoundary,
                 has_earlier: false,
                 navigation: Default::default(),
             },

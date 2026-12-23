@@ -5,21 +5,44 @@
 //! They describe control of a connection, not business work whose result is one
 //! of the catalog enums.
 
-mod controls;
-pub use controls::{
-    WireSettingAction, WireSettingChoice, WireSettingConnection, WireSettingControl,
-    WireSettingsControls,
+use std::{num::NonZeroU64, path::Path, sync::Arc};
+
+use octarium_api::{
+    BackendError, Cancellation, ErrorCode, QueryResult,
+    commands::{ModelChoice, ThinkingChoice},
+    identity::{EventCursor, RuntimeLease},
+    requests::{RequestPhase, RetainedOutcome},
+    snapshots::{
+        BackendSnapshot, ModelOption, ProjectAgentSettings, SelectedModel, Selection,
+        SessionSettingsAvailability, SessionSnapshot, SettingsProgress, SettingsSnapshot,
+        SettingsStage,
+    },
 };
-use octarium_api as api;
-use octarium_api::requests::RequestPhase;
+use octarium_domain::{
+    session::{
+        prompt::{PromptContentBudget, PromptInputPolicy},
+        settings::{SessionOption, SessionOptionChoice, SessionOptionKind},
+    },
+    workspace::ProjectId,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{WireAgentOption, WireCommandResult, WireQueryResult, WireRegistrySnapshot},
     error::WireBackendError,
+    files::{WireDirectoryChange, WireDirectoryInterest, WireFileDirectoryUpdate},
     ids::{
         WirePath, WireResourceKey, WireServiceId, WireSessionKey, WireTerminalAgentSnapshot,
         WireWorkspaceKey,
     },
+    observe::WireEvent,
+    session::{WireQueueRecoverySnapshot, WireSessionSnapshot, WireSessionUpdate},
+    surface::WireSurfaceSnapshot,
+};
+mod controls;
+pub use controls::{
+    WireSettingAction, WireSettingChoice, WireSettingConnection, WireSettingControl,
+    WireSettingsControls,
 };
 
 pub const OPERATION_REQUEST_OUTCOME: &str = "request.outcome";
@@ -36,12 +59,12 @@ pub const OPERATION_UNSUBSCRIBE: &str = "backend.unsubscribe";
 
 /// A control request carries the schema itself so a peer refuses an unknown
 /// version before interpreting the payload.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRegistrySnapshotRequest {
     pub schema: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectSettingsRequest {
     pub schema: u32,
     pub project: WirePath,
@@ -49,33 +72,33 @@ pub struct WireProjectSettingsRequest {
     pub agent: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectAgentSelectionRequest {
     pub schema: u32,
     pub project: WirePath,
     pub agent: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectAgentSelected {
     pub project: WirePath,
     pub agent: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRequestOutcomeRequest {
     pub schema: u32,
     /// Protocol request sequence. It is connection-scoped and never reused.
     pub sequence: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRequestCancelRequest {
     pub schema: u32,
     pub sequence: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireCancellation {
     CancelledBeforeExecution,
@@ -84,71 +107,71 @@ pub enum WireCancellation {
     AlreadyCompleted,
 }
 
-impl From<api::Cancellation> for WireCancellation {
-    fn from(value: api::Cancellation) -> Self {
+impl From<Cancellation> for WireCancellation {
+    fn from(value: Cancellation) -> Self {
         match value {
-            api::Cancellation::CancelledBeforeExecution => Self::CancelledBeforeExecution,
-            api::Cancellation::TooLate => Self::TooLate,
-            api::Cancellation::OutcomeUncertain => Self::OutcomeUncertain,
-            api::Cancellation::AlreadyCompleted => Self::AlreadyCompleted,
+            Cancellation::CancelledBeforeExecution => Self::CancelledBeforeExecution,
+            Cancellation::TooLate => Self::TooLate,
+            Cancellation::OutcomeUncertain => Self::OutcomeUncertain,
+            Cancellation::AlreadyCompleted => Self::AlreadyCompleted,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireCancelReply {
     pub sequence: u64,
     pub cancellation: WireCancellation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePermissionAcquireRequest {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePermissionGrant {
     pub grant: u64,
     pub workspace: WireWorkspaceKey,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePermissionReleaseRequest {
     pub schema: u32,
     pub grant: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePermissionReleased {
     pub grant: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRecoveryAcquireRequest {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRecoveryGrant {
     pub grant: u64,
     pub workspace: WireWorkspaceKey,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRecoveryReleaseRequest {
     pub schema: u32,
     pub grant: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRecoveryReleased {
     pub grant: u64,
 }
 
 /// The execution phase retained for an accepted but unfinished request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireRequestPhase {
     Queued,
@@ -181,7 +204,7 @@ impl From<WireRequestPhase> for RequestPhase {
 
 /// Which work class a cancelled request belonged to, so a query cancellation is
 /// not reported as a command cancellation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireOutcomeKind {
     Query,
@@ -190,7 +213,7 @@ pub enum WireOutcomeKind {
 }
 
 /// What the daemon currently retains for one accepted request.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireRetainedOutcome {
     Pending {
@@ -214,51 +237,52 @@ pub enum WireRetainedOutcome {
 }
 
 impl WireRetainedOutcome {
-    pub fn to_api(&self) -> Result<api::requests::RetainedOutcome, WireBackendError> {
+    pub fn to_api(&self) -> Result<RetainedOutcome, WireBackendError> {
         Ok(match self {
-            Self::Pending { phase } => api::requests::RetainedOutcome::Pending((*phase).into()),
-            Self::Command { result } => api::requests::RetainedOutcome::Command(match result {
+            Self::Pending { phase } => RetainedOutcome::Pending((*phase).into()),
+            Self::Command { result } => RetainedOutcome::Command(match result {
                 WireCommandOutcome::Completed { body } => Ok(Box::new(body.to_api()?)),
                 WireCommandOutcome::Failed { error } => Err(error.to_api()),
             }),
-            Self::Query { result } => api::requests::RetainedOutcome::Query(match result {
+            Self::Query { result } => RetainedOutcome::Query(match result {
                 WireQueryOutcome::Completed { body } => {
-                    Ok(Box::new(api::QueryResult::try_from(body.as_ref().clone())?))
+                    Ok(Box::new(QueryResult::try_from(body.as_ref().clone())?))
                 }
                 WireQueryOutcome::Failed { error } => Err(error.to_api()),
             }),
             Self::Cancelled { work } => {
                 let error = || {
-                    api::BackendError::new(
-                        api::ErrorCode::Cancelled,
+                    BackendError::new(
+                        ErrorCode::Cancelled,
                         "request was cancelled before an outcome was retained",
                     )
                 };
                 match work {
-                    WireOutcomeKind::Query => api::requests::RetainedOutcome::Query(Err(error())),
+                    WireOutcomeKind::Query => RetainedOutcome::Query(Err(error())),
                     WireOutcomeKind::Command | WireOutcomeKind::Control => {
-                        api::requests::RetainedOutcome::Command(Err(error()))
+                        RetainedOutcome::Command(Err(error()))
                     }
                 }
             }
-            Self::Unknown { reason } => api::requests::RetainedOutcome::Command(Err(
-                api::BackendError::new(api::ErrorCode::UnknownOutcome, reason.clone()),
-            )),
-            Self::TransientCompleted => api::requests::RetainedOutcome::TransientCompleted,
-            Self::Expired => api::requests::RetainedOutcome::Expired,
+            Self::Unknown { reason } => RetainedOutcome::Command(Err(BackendError::new(
+                ErrorCode::UnknownOutcome,
+                reason.clone(),
+            ))),
+            Self::TransientCompleted => RetainedOutcome::TransientCompleted,
+            Self::Expired => RetainedOutcome::Expired,
         })
     }
 }
 
-impl TryFrom<&api::requests::RetainedOutcome> for WireRetainedOutcome {
+impl TryFrom<&RetainedOutcome> for WireRetainedOutcome {
     type Error = WireBackendError;
 
-    fn try_from(value: &api::requests::RetainedOutcome) -> Result<Self, Self::Error> {
+    fn try_from(value: &RetainedOutcome) -> Result<Self, Self::Error> {
         Ok(match value {
-            api::requests::RetainedOutcome::Pending(phase) => Self::Pending {
+            RetainedOutcome::Pending(phase) => Self::Pending {
                 phase: (*phase).into(),
             },
-            api::requests::RetainedOutcome::Command(result) => Self::Command {
+            RetainedOutcome::Command(result) => Self::Command {
                 result: match result {
                     Ok(body) => WireCommandOutcome::Completed {
                         body: Box::new(WireCommandResult::try_from(body.as_ref())?),
@@ -268,7 +292,7 @@ impl TryFrom<&api::requests::RetainedOutcome> for WireRetainedOutcome {
                     },
                 },
             },
-            api::requests::RetainedOutcome::Query(result) => Self::Query {
+            RetainedOutcome::Query(result) => Self::Query {
                 result: match result {
                     Ok(body) => WireQueryOutcome::Completed {
                         body: Box::new(WireQueryResult::try_from(body.as_ref())?),
@@ -278,27 +302,27 @@ impl TryFrom<&api::requests::RetainedOutcome> for WireRetainedOutcome {
                     },
                 },
             },
-            api::requests::RetainedOutcome::TransientCompleted => Self::TransientCompleted,
-            api::requests::RetainedOutcome::Expired => Self::Expired,
+            RetainedOutcome::TransientCompleted => Self::TransientCompleted,
+            RetainedOutcome::Expired => Self::Expired,
         })
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireCommandOutcome {
     Completed { body: Box<WireCommandResult> },
     Failed { error: WireBackendError },
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireQueryOutcome {
     Completed { body: Box<WireQueryResult> },
     Failed { error: WireBackendError },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireSubscriptionResource {
     Registry,
@@ -307,10 +331,10 @@ pub enum WireSubscriptionResource {
     /// Every session change for this workspace.
     Workspace(WireWorkspaceKey),
     /// One session's changes only.
-    Session(crate::ids::WireSessionKey),
+    Session(WireSessionKey),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireSubscriptionMode {
     #[default]
@@ -319,7 +343,7 @@ pub enum WireSubscriptionMode {
     WorkspaceControl,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSubscribeRequest {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
@@ -330,13 +354,13 @@ pub struct WireSubscribeRequest {
     pub mode: WireSubscriptionMode,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSubscribeReply {
     pub subscription: u64,
     pub result: WireSubscribeResult,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscribeResult {
     Snapshot {
@@ -347,7 +371,7 @@ pub enum WireSubscribeResult {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSubscriptionSnapshot {
     pub subscription: u64,
     pub workspace: WireWorkspaceKey,
@@ -357,26 +381,26 @@ pub struct WireSubscriptionSnapshot {
     pub terminal_agents: Vec<WireTerminalAgentSnapshot>,
     /// Serialized `QueueRecoverySnapshot` values: the exact payload and key
     /// the daemon holds, never a lossy count.
-    pub queue_recoveries: Vec<crate::session::WireQueueRecoverySnapshot>,
+    pub queue_recoveries: Vec<WireQueueRecoverySnapshot>,
     /// Every session in the subscribed workspace at the snapshot revision.
-    pub sessions: Vec<crate::session::WireSessionSnapshot>,
+    pub sessions: Vec<WireSessionSnapshot>,
 }
 
 impl WireSubscriptionSnapshot {
     /// Rebuild the backend snapshot a `snapshot_subscribe` consumer expects.
-    pub fn to_api(&self) -> Result<api::snapshots::BackendSnapshot, WireBackendError> {
-        Ok(api::snapshots::BackendSnapshot {
+    pub fn to_api(&self) -> Result<BackendSnapshot, WireBackendError> {
+        Ok(BackendSnapshot {
             terminal_agents: self
                 .terminal_agents
                 .iter()
-                .map(|agent| Ok(std::sync::Arc::new(agent.to_api()?)))
+                .map(|agent| Ok(Arc::new(agent.to_api()?)))
                 .collect::<Result<Vec<_>, WireBackendError>>()?,
             queue_recoveries: self
                 .queue_recoveries
                 .iter()
                 .map(|recovery| recovery.clone().try_into())
                 .collect::<Result<Vec<_>, _>>()?,
-            cursor: api::identity::EventCursor {
+            cursor: EventCursor {
                 service: self.service.to_api()?,
                 revision: self.revision,
             },
@@ -384,45 +408,41 @@ impl WireSubscriptionSnapshot {
             sessions: self
                 .sessions
                 .iter()
-                .map(|session| {
-                    Ok(std::sync::Arc::new(
-                        api::snapshots::SessionSnapshot::try_from(session.clone())?,
-                    ))
-                })
+                .map(|session| Ok(Arc::new(SessionSnapshot::try_from(session.clone())?)))
                 .collect::<Result<Vec<_>, WireBackendError>>()?,
         })
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSubscriptionEvent {
     pub subscription: u64,
     pub revision: u64,
     pub event: WireSubscriptionEventBody,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscriptionEventBody {
     MemberObservation {
-        observation: Box<crate::observe::WireEvent>,
+        observation: Box<WireEvent>,
     },
     SessionDetailObservation {
         // Present on baseline/change only. The bootstrap cursor can be newer
         // than this exact session row's publication.
-        publication: Option<std::num::NonZeroU64>,
-        observation: Box<crate::observe::WireEvent>,
+        publication: Option<NonZeroU64>,
+        observation: Box<WireEvent>,
     },
     GitOverviewObservation {
-        observation: Box<crate::observe::WireEvent>,
+        observation: Box<WireEvent>,
     },
-    SurfaceSnapshot(crate::surface::WireSurfaceSnapshot),
+    SurfaceSnapshot(WireSurfaceSnapshot),
     FileDirectoryPatched {
-        directory: crate::files::WireDirectoryInterest,
-        change: crate::files::WireDirectoryChange,
+        directory: WireDirectoryInterest,
+        change: WireDirectoryChange,
     },
     FileDirectoryChanged {
-        update: crate::files::WireFileDirectoryUpdate,
+        update: WireFileDirectoryUpdate,
     },
     RegistryChanged {
         registry: WireRegistrySnapshot,
@@ -436,11 +456,11 @@ pub enum WireSubscriptionEventBody {
     },
     /// The complete session state at `WireSubscriptionEvent::revision`.
     SessionChanged {
-        session: Box<crate::session::WireSessionSnapshot>,
+        session: Box<WireSessionSnapshot>,
     },
     /// Changed fields against this subscription's last delivered event cursor.
     SessionUpdated {
-        update: Box<crate::session::WireSessionUpdate>,
+        update: Box<WireSessionUpdate>,
     },
     SessionReleased {
         lease: WireRuntimeLease,
@@ -454,20 +474,20 @@ pub enum WireSubscriptionEventBody {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireResync {
     pub subscription: u64,
     pub revision: u64,
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireUnsubscribeRequest {
     pub schema: u32,
     pub subscription: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireUnsubscribed {
     pub subscription: u64,
     pub removed: bool,
@@ -505,7 +525,7 @@ schema_checked!(
 
 /// Project settings mirror. It is a read model only; session settings commands
 /// are not part of this slice.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectAgentSettings {
     pub agents: Vec<WireAgentOption>,
     pub selected_agent: String,
@@ -513,8 +533,8 @@ pub struct WireProjectAgentSettings {
 }
 
 impl WireProjectAgentSettings {
-    pub fn to_api(&self) -> Result<api::snapshots::ProjectAgentSettings, WireBackendError> {
-        Ok(api::snapshots::ProjectAgentSettings::new(
+    pub fn to_api(&self) -> Result<ProjectAgentSettings, WireBackendError> {
+        Ok(ProjectAgentSettings::new(
             self.agents.iter().map(WireAgentOption::to_api).collect(),
             self.selected_agent.clone(),
             self.settings.to_api()?,
@@ -522,8 +542,8 @@ impl WireProjectAgentSettings {
     }
 }
 
-impl From<&api::snapshots::ProjectAgentSettings> for WireProjectAgentSettings {
-    fn from(value: &api::snapshots::ProjectAgentSettings) -> Self {
+impl From<&ProjectAgentSettings> for WireProjectAgentSettings {
+    fn from(value: &ProjectAgentSettings) -> Self {
         Self {
             agents: value.agents.iter().map(WireAgentOption::from).collect(),
             selected_agent: value.selected_agent.clone(),
@@ -532,7 +552,7 @@ impl From<&api::snapshots::ProjectAgentSettings> for WireProjectAgentSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingsSnapshot {
     pub controls: WireSettingsControls,
     pub agent: Option<String>,
@@ -559,8 +579,8 @@ pub struct WireSettingsSnapshot {
     pub failure: Option<WireBackendError>,
 }
 
-impl From<&api::snapshots::SettingsSnapshot> for WireSettingsSnapshot {
-    fn from(value: &api::snapshots::SettingsSnapshot) -> Self {
+impl From<&SettingsSnapshot> for WireSettingsSnapshot {
+    fn from(value: &SettingsSnapshot) -> Self {
         Self {
             controls: (&value.controls)
                 .try_into()
@@ -597,15 +617,15 @@ impl From<&api::snapshots::SettingsSnapshot> for WireSettingsSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSelection {
     pub model: Option<WireModelChoice>,
     pub selected_model: Option<WireSelectedModel>,
     pub thinking: Option<WireThinkingChoice>,
 }
 
-impl From<&api::snapshots::Selection> for WireSelection {
-    fn from(value: &api::snapshots::Selection) -> Self {
+impl From<&Selection> for WireSelection {
+    fn from(value: &Selection) -> Self {
         Self {
             model: value.model.as_ref().map(WireModelChoice::from),
             selected_model: value.selected_model.as_ref().map(WireSelectedModel::from),
@@ -614,14 +634,14 @@ impl From<&api::snapshots::Selection> for WireSelection {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireModelChoice {
     pub provider: String,
     pub id: String,
 }
 
-impl From<&api::commands::ModelChoice> for WireModelChoice {
-    fn from(value: &api::commands::ModelChoice) -> Self {
+impl From<&ModelChoice> for WireModelChoice {
+    fn from(value: &ModelChoice) -> Self {
         Self {
             provider: value.provider.clone(),
             id: value.id.clone(),
@@ -629,16 +649,16 @@ impl From<&api::commands::ModelChoice> for WireModelChoice {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireThinkingChoice(pub String);
 
-impl From<&api::commands::ThinkingChoice> for WireThinkingChoice {
-    fn from(value: &api::commands::ThinkingChoice) -> Self {
+impl From<&ThinkingChoice> for WireThinkingChoice {
+    fn from(value: &ThinkingChoice) -> Self {
         Self(value.0.clone())
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSelectedModel {
     pub identity: WireModelChoice,
     pub name: String,
@@ -646,8 +666,8 @@ pub struct WireSelectedModel {
     pub context_window: Option<u64>,
 }
 
-impl From<&api::snapshots::SelectedModel> for WireSelectedModel {
-    fn from(value: &api::snapshots::SelectedModel) -> Self {
+impl From<&SelectedModel> for WireSelectedModel {
+    fn from(value: &SelectedModel) -> Self {
         Self {
             identity: WireModelChoice::from(&value.identity),
             name: value.name.clone(),
@@ -657,7 +677,7 @@ impl From<&api::snapshots::SelectedModel> for WireSelectedModel {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireModelOption {
     pub identity: WireModelChoice,
     pub name: String,
@@ -668,8 +688,8 @@ pub struct WireModelOption {
     pub supports_image_input: bool,
 }
 
-impl From<&api::snapshots::ModelOption> for WireModelOption {
-    fn from(value: &api::snapshots::ModelOption) -> Self {
+impl From<&ModelOption> for WireModelOption {
+    fn from(value: &ModelOption) -> Self {
         Self {
             identity: WireModelChoice::from(&value.identity),
             name: value.name.clone(),
@@ -681,7 +701,7 @@ impl From<&api::snapshots::ModelOption> for WireModelOption {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireSettingsStage {
     Loading,
@@ -689,7 +709,7 @@ pub enum WireSettingsStage {
     Synchronizing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSettingsProgress {
     pub stage: WireSettingsStage,
     pub state_done: bool,
@@ -697,13 +717,13 @@ pub struct WireSettingsProgress {
     pub history_done: bool,
 }
 
-impl From<&api::snapshots::SettingsProgress> for WireSettingsProgress {
-    fn from(value: &api::snapshots::SettingsProgress) -> Self {
+impl From<&SettingsProgress> for WireSettingsProgress {
+    fn from(value: &SettingsProgress) -> Self {
         Self {
             stage: match value.stage {
-                api::snapshots::SettingsStage::Loading => WireSettingsStage::Loading,
-                api::snapshots::SettingsStage::Setting => WireSettingsStage::Setting,
-                api::snapshots::SettingsStage::Synchronizing => WireSettingsStage::Synchronizing,
+                SettingsStage::Loading => WireSettingsStage::Loading,
+                SettingsStage::Setting => WireSettingsStage::Setting,
+                SettingsStage::Synchronizing => WireSettingsStage::Synchronizing,
             },
             state_done: value.state_done,
             levels_done: value.levels_done,
@@ -712,15 +732,15 @@ impl From<&api::snapshots::SettingsProgress> for WireSettingsProgress {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRuntimeLease {
     pub service: WireServiceId,
     pub session: WireSessionKey,
     pub generation: u64,
 }
 
-impl From<&api::identity::RuntimeLease> for WireRuntimeLease {
-    fn from(value: &api::identity::RuntimeLease) -> Self {
+impl From<&RuntimeLease> for WireRuntimeLease {
+    fn from(value: &RuntimeLease) -> Self {
         Self {
             service: WireServiceId::from(&value.service),
             session: WireSessionKey::from(&value.session),
@@ -729,7 +749,7 @@ impl From<&api::identity::RuntimeLease> for WireRuntimeLease {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionSettingsAvailability {
     pub revision: u64,
     pub model_available: bool,
@@ -740,8 +760,8 @@ pub struct WireSessionSettingsAvailability {
     pub thinking_choices: Vec<WireSessionOptionChoice>,
 }
 
-impl From<&api::snapshots::SessionSettingsAvailability> for WireSessionSettingsAvailability {
-    fn from(value: &api::snapshots::SessionSettingsAvailability) -> Self {
+impl From<&SessionSettingsAvailability> for WireSessionSettingsAvailability {
+    fn from(value: &SessionSettingsAvailability) -> Self {
         Self {
             revision: value.revision,
             model_available: value.model_available,
@@ -762,14 +782,14 @@ impl From<&api::snapshots::SessionSettingsAvailability> for WireSessionSettingsA
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePromptInputPolicy {
     pub images: bool,
     pub budget: Option<WirePromptContentBudget>,
 }
 
-impl From<&octarium_domain::session::prompt::PromptInputPolicy> for WirePromptInputPolicy {
-    fn from(value: &octarium_domain::session::prompt::PromptInputPolicy) -> Self {
+impl From<&PromptInputPolicy> for WirePromptInputPolicy {
+    fn from(value: &PromptInputPolicy) -> Self {
         Self {
             images: value.images,
             budget: value.budget.as_ref().map(WirePromptContentBudget::from),
@@ -777,15 +797,15 @@ impl From<&octarium_domain::session::prompt::PromptInputPolicy> for WirePromptIn
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePromptContentBudget {
     pub max_bytes: u64,
     pub text_overhead: u64,
     pub image_overhead: u64,
 }
 
-impl From<&octarium_domain::session::prompt::PromptContentBudget> for WirePromptContentBudget {
-    fn from(value: &octarium_domain::session::prompt::PromptContentBudget) -> Self {
+impl From<&PromptContentBudget> for WirePromptContentBudget {
+    fn from(value: &PromptContentBudget) -> Self {
         Self {
             max_bytes: value.max_bytes as u64,
             text_overhead: value.text_overhead as u64,
@@ -794,7 +814,7 @@ impl From<&octarium_domain::session::prompt::PromptContentBudget> for WirePrompt
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionOption {
     pub id: String,
     pub label: String,
@@ -805,8 +825,8 @@ pub struct WireSessionOption {
     pub kind: WireSessionOptionKind,
 }
 
-impl From<&octarium_domain::session::settings::SessionOption> for WireSessionOption {
-    fn from(value: &octarium_domain::session::settings::SessionOption) -> Self {
+impl From<&SessionOption> for WireSessionOption {
+    fn from(value: &SessionOption) -> Self {
         Self {
             id: value.id.clone(),
             label: value.label.clone(),
@@ -819,25 +839,21 @@ impl From<&octarium_domain::session::settings::SessionOption> for WireSessionOpt
                 .map(WireSessionOptionChoice::from)
                 .collect(),
             kind: match value.kind {
-                octarium_domain::session::settings::SessionOptionKind::Select => {
-                    WireSessionOptionKind::Select
-                }
-                octarium_domain::session::settings::SessionOptionKind::Boolean => {
-                    WireSessionOptionKind::Boolean
-                }
+                SessionOptionKind::Select => WireSessionOptionKind::Select,
+                SessionOptionKind::Boolean => WireSessionOptionKind::Boolean,
             },
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireSessionOptionKind {
     Select,
     Boolean,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionOptionChoice {
     pub value: String,
     pub label: String,
@@ -845,8 +861,8 @@ pub struct WireSessionOptionChoice {
     pub group: Option<String>,
 }
 
-impl From<&octarium_domain::session::settings::SessionOptionChoice> for WireSessionOptionChoice {
-    fn from(value: &octarium_domain::session::settings::SessionOptionChoice) -> Self {
+impl From<&SessionOptionChoice> for WireSessionOptionChoice {
+    fn from(value: &SessionOptionChoice) -> Self {
         Self {
             value: value.value.clone(),
             label: value.label.clone(),
@@ -857,8 +873,8 @@ impl From<&octarium_domain::session::settings::SessionOptionChoice> for WireSess
 }
 
 impl WireSettingsSnapshot {
-    pub fn to_api(&self) -> Result<api::snapshots::SettingsSnapshot, WireBackendError> {
-        Ok(api::snapshots::SettingsSnapshot {
+    pub fn to_api(&self) -> Result<SettingsSnapshot, WireBackendError> {
+        Ok(SettingsSnapshot {
             controls: self.controls.to_api()?,
             agent: self.agent.clone(),
             project_agent: self.project_agent.clone(),
@@ -866,10 +882,8 @@ impl WireSettingsSnapshot {
                 .project
                 .as_ref()
                 .map(|project| {
-                    octarium_domain::workspace::ProjectId::from_persisted_path(
-                        std::path::Path::new(project.as_str()),
-                    )
-                    .map_err(|error| WireBackendError::invalid(format!("project: {error}")))
+                    ProjectId::from_persisted_path(Path::new(project.as_str()))
+                        .map_err(|error| WireBackendError::invalid(format!("project: {error}")))
                 })
                 .transpose()?,
             agents: self.agents.iter().map(WireAgentOption::to_api).collect(),
@@ -894,7 +908,7 @@ impl WireSettingsSnapshot {
             levels: self
                 .levels
                 .iter()
-                .map(|level| api::commands::ThinkingChoice(level.0.clone()))
+                .map(|level| ThinkingChoice(level.0.clone()))
                 .collect(),
             operation: self.operation.as_ref().map(WireSettingsProgress::to_api),
             local_explicit: self.local_explicit,
@@ -908,15 +922,15 @@ impl WireSettingsSnapshot {
 }
 
 impl WireModelChoice {
-    fn to_api(&self) -> api::commands::ModelChoice {
-        api::commands::ModelChoice::new(self.provider.clone(), self.id.clone())
+    fn to_api(&self) -> ModelChoice {
+        ModelChoice::new(self.provider.clone(), self.id.clone())
     }
 }
 
 impl WireSelection {
-    fn to_api(&self) -> api::snapshots::Selection {
-        api::snapshots::Selection {
-            model: self.model.as_ref().map(|model| api::commands::ModelChoice {
+    fn to_api(&self) -> Selection {
+        Selection {
+            model: self.model.as_ref().map(|model| ModelChoice {
                 provider: model.provider.clone(),
                 id: model.id.clone(),
             }),
@@ -924,15 +938,15 @@ impl WireSelection {
             thinking: self
                 .thinking
                 .as_ref()
-                .map(|thinking| api::commands::ThinkingChoice(thinking.0.clone())),
+                .map(|thinking| ThinkingChoice(thinking.0.clone())),
         }
     }
 }
 
 impl WireSelectedModel {
-    fn to_api(&self) -> api::snapshots::SelectedModel {
-        api::snapshots::SelectedModel {
-            identity: api::commands::ModelChoice {
+    fn to_api(&self) -> SelectedModel {
+        SelectedModel {
+            identity: ModelChoice {
                 provider: self.identity.provider.clone(),
                 id: self.identity.id.clone(),
             },
@@ -944,10 +958,10 @@ impl WireSelectedModel {
 }
 
 impl WireModelOption {
-    fn to_api(&self) -> api::snapshots::ModelOption {
-        api::snapshots::ModelOption {
+    fn to_api(&self) -> ModelOption {
+        ModelOption {
             supports_image_input: self.supports_image_input,
-            identity: api::commands::ModelChoice {
+            identity: ModelChoice {
                 provider: self.identity.provider.clone(),
                 id: self.identity.id.clone(),
             },
@@ -957,19 +971,19 @@ impl WireModelOption {
             levels: self
                 .levels
                 .iter()
-                .map(|level| api::commands::ThinkingChoice(level.0.clone()))
+                .map(|level| ThinkingChoice(level.0.clone()))
                 .collect(),
         }
     }
 }
 
 impl WireSettingsProgress {
-    fn to_api(&self) -> api::snapshots::SettingsProgress {
-        api::snapshots::SettingsProgress {
+    fn to_api(&self) -> SettingsProgress {
+        SettingsProgress {
             stage: match self.stage {
-                WireSettingsStage::Loading => api::snapshots::SettingsStage::Loading,
-                WireSettingsStage::Setting => api::snapshots::SettingsStage::Setting,
-                WireSettingsStage::Synchronizing => api::snapshots::SettingsStage::Synchronizing,
+                WireSettingsStage::Loading => SettingsStage::Loading,
+                WireSettingsStage::Setting => SettingsStage::Setting,
+                WireSettingsStage::Synchronizing => SettingsStage::Synchronizing,
             },
             state_done: self.state_done,
             levels_done: self.levels_done,
@@ -979,8 +993,8 @@ impl WireSettingsProgress {
 }
 
 impl WireSessionSettingsAvailability {
-    fn to_api(&self) -> Result<api::snapshots::SessionSettingsAvailability, WireBackendError> {
-        let mut availability = api::snapshots::SessionSettingsAvailability::new(
+    fn to_api(&self) -> Result<SessionSettingsAvailability, WireBackendError> {
+        let mut availability = SessionSettingsAvailability::new(
             self.revision,
             self.model_available,
             self.thinking_available,
@@ -1002,8 +1016,8 @@ impl WireSessionSettingsAvailability {
 }
 
 impl WirePromptInputPolicy {
-    fn to_api(self) -> octarium_domain::session::prompt::PromptInputPolicy {
-        octarium_domain::session::prompt::PromptInputPolicy::new(
+    fn to_api(self) -> PromptInputPolicy {
+        PromptInputPolicy::new(
             self.images,
             self.budget.as_ref().map(|budget| budget.to_api()),
         )
@@ -1011,8 +1025,8 @@ impl WirePromptInputPolicy {
 }
 
 impl WirePromptContentBudget {
-    fn to_api(self) -> octarium_domain::session::prompt::PromptContentBudget {
-        octarium_domain::session::prompt::PromptContentBudget::new(
+    fn to_api(self) -> PromptContentBudget {
+        PromptContentBudget::new(
             self.max_bytes as usize,
             self.text_overhead as usize,
             self.image_overhead as usize,
@@ -1021,8 +1035,8 @@ impl WirePromptContentBudget {
 }
 
 impl WireSessionOption {
-    fn to_api(&self) -> octarium_domain::session::settings::SessionOption {
-        let mut option = octarium_domain::session::settings::SessionOption::new(
+    fn to_api(&self) -> SessionOption {
+        let mut option = SessionOption::new(
             self.id.clone(),
             self.label.clone(),
             self.current.clone(),
@@ -1034,24 +1048,17 @@ impl WireSessionOption {
         option.description = self.description.clone();
         option.category = self.category.clone();
         option.kind = match self.kind {
-            WireSessionOptionKind::Select => {
-                octarium_domain::session::settings::SessionOptionKind::Select
-            }
-            WireSessionOptionKind::Boolean => {
-                octarium_domain::session::settings::SessionOptionKind::Boolean
-            }
+            WireSessionOptionKind::Select => SessionOptionKind::Select,
+            WireSessionOptionKind::Boolean => SessionOptionKind::Boolean,
         };
         option
     }
 }
 
 impl WireSessionOptionChoice {
-    fn to_api(&self) -> octarium_domain::session::settings::SessionOptionChoice {
-        octarium_domain::session::settings::SessionOptionChoice::new(
-            self.value.clone(),
-            self.label.clone(),
-        )
-        .with_details(self.description.clone(), self.group.clone())
+    fn to_api(&self) -> SessionOptionChoice {
+        SessionOptionChoice::new(self.value.clone(), self.label.clone())
+            .with_details(self.description.clone(), self.group.clone())
     }
 }
 

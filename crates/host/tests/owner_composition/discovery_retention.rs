@@ -3,7 +3,7 @@ use octarium_agent_protocol::{
     AgentRegistration, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
 };
 use octarium_agents::test_support::Fake;
-use octarium_api::BackendError;
+use octarium_api::{BackendError, SessionKey};
 use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::*;
@@ -212,7 +212,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
     let discoveries = trace.discoveries.lock().unwrap().len();
     let result = retry(|| {
         handle.command(Command::OpenSession {
-            session: octarium_api::SessionKey {
+            session: SessionKey {
                 workspace: f.workspace.clone(),
                 session: bound.clone(),
             },

@@ -13,8 +13,9 @@ use octarium_domain::settings::{
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
-    design::typography::CODE,
+    design::{FeedbackLevel, typography::CODE},
     style::{self, ColorRole, ModernStyled, shape, space},
 };
 use octarium_ui_surface::plugin::ClientPreferencesService;
@@ -207,7 +208,7 @@ impl SettingsPanel {
                 key,
                 messages
                     .into_iter()
-                    .map(|text| (text, octarium_ui_kit::design::FeedbackLevel::Error))
+                    .map(|text| (text, FeedbackLevel::Error))
                     .collect(),
             )
         });
@@ -221,7 +222,7 @@ impl SettingsPanel {
                 catalog.get().map(|c| c.diagnostics),
                 error.get(),
             );
-            use octarium_ui_kit::design::FeedbackLevel;
+
             let mut messages = vec![(untracked(|| state.local_line(copy)), state.local_level())];
             messages.extend(
                 untracked(|| state.external_line(copy)).map(|text| (text, state.external_level())),
@@ -256,7 +257,7 @@ impl SettingsPanel {
                 value,
                 messages
                     .into_iter()
-                    .map(|text| (text, octarium_ui_kit::design::FeedbackLevel::Warning))
+                    .map(|text| (text, FeedbackLevel::Warning))
                     .collect(),
             )
         });
@@ -532,12 +533,8 @@ impl SettingsPanel {
             ClientPreferencesService {
                 ui_font_family: computed(|| "system-ui".to_owned()),
                 resolved_ui_font_family: computed(|| None),
-                editor_font_family: computed(|| {
-                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()
-                }),
-                mono_font_family: computed(|| {
-                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()
-                }),
+                editor_font_family: computed(|| ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
+                mono_font_family: computed(|| ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
                 mono_typography: computed(|| (13, TerminalLineHeight::default())),
                 shortcuts: computed(ShortcutPreferences::default),
             }
@@ -590,23 +587,19 @@ impl SettingsPanel {
         let unavailable_style = blocked.clone();
         let interaction_blocked = self.interaction_blocked();
         let copy = self.copy;
-        octarium_ui_kit::button::labeled_button(
-            ButtonTone::Secondary,
-            ButtonSize::Default,
-            "settings",
-        )
-        .disabled_style(move |s| {
-            s.opacity(move || style::availability_opacity(unavailable_style(), 1.0))
-        })
-        .disabled(move || unavailable() || interaction_blocked.get())
-        .accessibility_label(move || Some(copy.text(MessageId::SettingsTitle).into()))
-        .selected(move || open.get())
-        .on_press(move || {
-            if !blocked() && !interaction_blocked.get() {
-                open.update(|open| *open = !*open);
-            }
-        })
-        .child(text(move || copy.text(MessageId::SettingsTitle)))
+        ui_kit::button::labeled_button(ButtonTone::Secondary, ButtonSize::Default, "settings")
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(unavailable_style(), 1.0))
+            })
+            .disabled(move || unavailable() || interaction_blocked.get())
+            .accessibility_label(move || Some(copy.text(MessageId::SettingsTitle).into()))
+            .selected(move || open.get())
+            .on_press(move || {
+                if !blocked() && !interaction_blocked.get() {
+                    open.update(|open| *open = !*open);
+                }
+            })
+            .child(text(move || copy.text(MessageId::SettingsTitle)))
     }
     /// Retained Settings navigation; mount once beside `page`.
     pub fn sidebar(&self) -> impl IntoElement + use<> {
@@ -850,7 +843,13 @@ mod tests {
     };
     use octarium_api::{BackendId, snapshots::RegistrySnapshot};
     use octarium_client_store::{ClientPreferenceStore, ClientPreferences};
-    use octarium_domain::settings::appearance::ThemePreset;
+    use octarium_domain::settings::{
+        appearance::ThemePreset,
+        fonts::FontPreferences,
+        locale::SupportedLocale,
+        material::{MaterialIntensity, MaterialPreferences},
+        syntax::SyntaxThemePreferences,
+    };
 
     use super::{
         super::{SettingsFeedback, syntax::SyntaxRequest},
@@ -2017,7 +2016,7 @@ mod tests {
     fn Fixture() -> impl IntoElement {
         style::install_surface_mode(
             computed(|| style::SurfaceMode::Vibrancy),
-            computed(octarium_domain::settings::material::MaterialIntensity::default),
+            computed(MaterialIntensity::default),
         );
         TOASTS.with(|slot| slot.borrow_mut().clear());
         provide_context(SettingsFeedback(std::rc::Rc::new(|message, _level| {
@@ -2499,11 +2498,6 @@ mod tests {
             atomic::{AtomicBool, Ordering},
         };
 
-        use octarium_domain::settings::{
-            fonts::FontPreferences,
-            material::{MaterialIntensity, MaterialPreferences},
-            syntax::SyntaxThemePreferences,
-        };
         let opened = Arc::new(AtomicBool::new(false));
         let opening = opened.clone();
         let local = SettingsPreferences {
@@ -3118,7 +3112,6 @@ mod tests {
         let chinese = ui.engine(|panel| {
             let chinese = signal(false);
             panel.set_copy(Rc::new(move |id, args| {
-                use octarium_domain::settings::locale::SupportedLocale;
                 use octarium_i18n::{I18n, message::UiValue};
                 let locale = if chinese.get() {
                     SupportedLocale::ZhCn
@@ -3250,7 +3243,6 @@ mod tests {
 
     #[test]
     fn material_controls_save_live_choices_and_disabling_retains_strength_and_sibling() {
-        use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir.path().join("client-state-v4.json"));
         let original = store.clone();
@@ -3334,9 +3326,7 @@ mod tests {
             panel.choose_material_enabled(false);
             panel.choose_material_intensity(MaterialIntensity::new(88).unwrap());
             panel.choose_font(FontTarget::Unified, Some("Retained Font".into()));
-            panel.choose_locale(LocalePreference::Explicit(
-                octarium_domain::settings::locale::SupportedLocale::ZhCn,
-            ));
+            panel.choose_locale(LocalePreference::Explicit(SupportedLocale::ZhCn));
             panel.choose_syntax_theme(false, Some("real-light-id".into()));
             panel.choose_syntax_theme(true, Some("real-dark-id".into()));
         });
@@ -3382,7 +3372,7 @@ mod tests {
         ui.press("Reset · Fonts");
         assert_eq!(
             ui.engine(|panel| panel.feedback.get().preferences.fonts),
-            octarium_domain::settings::fonts::FontPreferences::default()
+            FontPreferences::default()
         );
         ui.press("Language");
         ui.press("Reset · Language");

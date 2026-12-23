@@ -2,18 +2,20 @@
 //! and typed error translation over a live `RemoteClient`.
 
 use std::{
+    num::NonZeroUsize,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::Waker,
     thread,
     time::Duration,
 };
 
 use octarium_api::{
     Backend, BackendError, BackendSnapshot, Cancellation, Capabilities, Command, CommandResult,
-    ErrorCode, Query, QueryResult, RequestHandle, ServiceId, SnapshotSubscription, Wake,
-    WorkspaceKey,
+    ErrorCode, PermissionConsumerRequest, Query, QueryResult, QueueRecoveryConsumer, RequestHandle,
+    RequestId, ServiceId, SnapshotSubscription, Wake, WorkspaceKey,
     events::{BackendEvent, EventWakes, SubscriptionSource},
     identity::{EventCursor, ResourceKey},
     requests::RequestSequence,
@@ -31,6 +33,7 @@ use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{lease::LeaseScope, request::RequestError};
 use octarium_ui_workspace::transport::{
     commands::{Commands, QueuedCommand},
+    permissions::Permissions,
     query_queue::Queries,
     recovery::Recoveries,
 };
@@ -41,6 +44,7 @@ use octarium_wire::{
         WireCancellation, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
     },
 };
+use tokio::{sync::Notify, task::AbortHandle};
 
 use crate::ipc::remote::{
     Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription,
@@ -61,7 +65,7 @@ pub struct RemoteBackend {
     pub(super) observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
-    permission_control: octarium_ui_workspace::transport::permissions::Permissions,
+    permission_control: Permissions,
     recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
@@ -69,7 +73,7 @@ pub struct RemoteBackend {
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
-    bridge: Mutex<Option<tokio::task::AbortHandle>>,
+    bridge: Mutex<Option<AbortHandle>>,
 }
 
 impl RemoteBackend {
@@ -108,7 +112,7 @@ impl RemoteBackend {
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
-        let permission_control = octarium_ui_workspace::transport::permissions::Permissions::start(
+        let permission_control = Permissions::start(
             client.requests.clone(),
             workspace.clone(),
             permissions.clone(),
@@ -281,7 +285,7 @@ impl Backend for RemoteBackend {
         &self,
         workspace: &WorkspaceKey,
         wake: Option<Wake>,
-    ) -> Result<octarium_api::PermissionConsumerRequest, BackendError> {
+    ) -> Result<PermissionConsumerRequest, BackendError> {
         if WireWorkspaceKey::from(workspace) != self.wire_workspace {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -341,7 +345,7 @@ impl Backend for RemoteBackend {
     fn queue_recovery_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+    ) -> Result<QueueRecoveryConsumer, BackendError> {
         let commands = self.commands.clone();
         self.recovery_control.acquire(
             workspace,
@@ -407,7 +411,7 @@ impl Backend for RemoteBackend {
         let capacity = self
             .capabilities
             .subscription_capacity
-            .max(std::num::NonZeroUsize::MIN);
+            .max(NonZeroUsize::MIN);
         // Snapshot capture and listener registration share the publication
         // barrier. Only in-memory commits hold this lock: resubscribe RPCs
         // and observer wakes run outside it, preserving local bootstrap.
@@ -431,7 +435,7 @@ impl Backend for RemoteBackend {
         })
     }
 
-    fn cancel(&self, id: &octarium_api::RequestId) -> Result<Cancellation, BackendError> {
+    fn cancel(&self, id: &RequestId) -> Result<Cancellation, BackendError> {
         self.service.validate_request(id)?;
         let reply = self
             .client
@@ -539,7 +543,7 @@ pub(super) fn apply_event(
     }
 }
 
-struct EventBridgeWake(Arc<tokio::sync::Notify>);
+struct EventBridgeWake(Arc<Notify>);
 
 impl std::task::Wake for EventBridgeWake {
     fn wake(self: Arc<Self>) {
@@ -564,8 +568,8 @@ pub(super) async fn event_loop_async(
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     output_scope: Arc<LeaseScope>,
 ) {
-    let notify = Arc::new(tokio::sync::Notify::new());
-    let waker = std::task::Waker::from(Arc::new(EventBridgeWake(notify.clone())));
+    let notify = Arc::new(Notify::new());
+    let waker = Waker::from(Arc::new(EventBridgeWake(notify.clone())));
     loop {
         if stop.load(Ordering::Acquire) {
             return;

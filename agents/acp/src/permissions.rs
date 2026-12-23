@@ -10,11 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent_client_protocol::{self as acp, v1::schema::*};
+use agent_client_protocol::{Error, RequestCancellation, Responder, V1, v1::schema::*};
 use octarium_agent_protocol::{select_auto_approve_in, select_auto_approve_option};
-use octarium_domain::session::permission::{
-    PermissionConsumer, PermissionDecision, PermissionOption, PermissionOptionKind as Kind,
-    PermissionRequest,
+use octarium_domain::{
+    self as domain,
+    session::permission::{
+        PermissionConsumer, PermissionDecision, PermissionOption, PermissionRequest,
+    },
 };
 
 use crate::{
@@ -25,7 +27,7 @@ use crate::{
 pub(crate) const CAPACITY: usize = 16;
 pub(crate) const DEADLINE: Duration = Duration::from_secs(300);
 struct Pending {
-    responder: acp::Responder<RequestPermissionResponse, acp::V1>,
+    responder: Responder<RequestPermissionResponse, V1>,
     request: PermissionRequest,
     bytes: usize,
     deadline: Instant,
@@ -35,18 +37,28 @@ struct Pending {
 }
 pub(crate) struct Registered {
     pub request: PermissionRequest,
-    pub cancellation: acp::RequestCancellation,
+    pub cancellation: RequestCancellation,
     pub done: async_channel::Receiver<()>,
     pub deadline: Instant,
     pub epoch: u64,
 }
 
-fn map_option_kind(kind: PermissionOptionKind) -> Option<Kind> {
+fn map_option_kind(
+    kind: PermissionOptionKind,
+) -> Option<domain::session::permission::PermissionOptionKind> {
     match kind {
-        PermissionOptionKind::AllowOnce => Some(Kind::AllowOnce),
-        PermissionOptionKind::AllowAlways => Some(Kind::AllowAlways),
-        PermissionOptionKind::RejectOnce => Some(Kind::RejectOnce),
-        PermissionOptionKind::RejectAlways => Some(Kind::RejectAlways),
+        PermissionOptionKind::AllowOnce => {
+            Some(domain::session::permission::PermissionOptionKind::AllowOnce)
+        }
+        PermissionOptionKind::AllowAlways => {
+            Some(domain::session::permission::PermissionOptionKind::AllowAlways)
+        }
+        PermissionOptionKind::RejectOnce => {
+            Some(domain::session::permission::PermissionOptionKind::RejectOnce)
+        }
+        PermissionOptionKind::RejectAlways => {
+            Some(domain::session::permission::PermissionOptionKind::RejectAlways)
+        }
         _ => None,
     }
 }
@@ -96,10 +108,10 @@ impl Permissions {
     pub(crate) fn insert(
         &self,
         request: RequestPermissionRequest,
-        responder: acp::Responder<RequestPermissionResponse, acp::V1>,
+        responder: Responder<RequestPermissionResponse, V1>,
         consumer: PermissionConsumer,
         shared: &Shared,
-    ) -> Result<Option<Registered>, acp::Error> {
+    ) -> Result<Option<Registered>, Error> {
         let Some(epoch) = consumer.current() else {
             responder.respond(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
@@ -112,7 +124,7 @@ impl Permissions {
                 responder.respond(RequestPermissionResponse::new(
                     RequestPermissionOutcome::Cancelled,
                 ))?;
-                return Err(acp::Error::into_internal_error(error));
+                return Err(Error::into_internal_error(error));
             }
         };
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -156,7 +168,7 @@ impl Permissions {
             responder.respond(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ))?;
-            return Err(acp::Error::internal_error().data("permission token sequence exhausted"));
+            return Err(Error::internal_error().data("permission token sequence exhausted"));
         };
         let id = format!("permission-{sequence}");
         let options = request
@@ -164,10 +176,18 @@ impl Permissions {
             .into_iter()
             .map(|option| {
                 let kind = match option.kind {
-                    PermissionOptionKind::AllowOnce => Kind::AllowOnce,
-                    PermissionOptionKind::AllowAlways => Kind::AllowAlways,
-                    PermissionOptionKind::RejectOnce => Kind::RejectOnce,
-                    PermissionOptionKind::RejectAlways => Kind::RejectAlways,
+                    PermissionOptionKind::AllowOnce => {
+                        domain::session::permission::PermissionOptionKind::AllowOnce
+                    }
+                    PermissionOptionKind::AllowAlways => {
+                        domain::session::permission::PermissionOptionKind::AllowAlways
+                    }
+                    PermissionOptionKind::RejectOnce => {
+                        domain::session::permission::PermissionOptionKind::RejectOnce
+                    }
+                    PermissionOptionKind::RejectAlways => {
+                        domain::session::permission::PermissionOptionKind::RejectAlways
+                    }
                     _ => unreachable!("validated option"),
                 };
                 PermissionOption::new(option.option_id.0.to_string(), option.name, kind)
@@ -209,7 +229,7 @@ impl Permissions {
         id: &str,
         decision: PermissionDecision,
         shared: &Shared,
-    ) -> Result<bool, acp::Error> {
+    ) -> Result<bool, Error> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let Some(pending) = entries.get(id) else {
             return Ok(false);
@@ -292,6 +312,7 @@ mod tests {
     };
     use futures_lite::StreamExt as _;
     use serde_json::json;
+    use tokio::sync::Notify;
 
     use super::*;
 
@@ -317,7 +338,7 @@ mod tests {
                 cancel_requested: Default::default(),
                 configuration: Default::default(),
                 wake: Default::default(),
-                space_notify: Arc::new(tokio::sync::Notify::new()),
+                space_notify: Arc::new(Notify::new()),
                 failed: Default::default(),
                 backpressure_exceeded: Default::default(),
                 auto_approve: Default::default(),
@@ -407,7 +428,7 @@ mod tests {
                 cancel_requested: Default::default(),
                 configuration: Default::default(),
                 wake: Default::default(),
-                space_notify: Arc::new(tokio::sync::Notify::new()),
+                space_notify: Arc::new(Notify::new()),
                 failed: Default::default(),
                 backpressure_exceeded: Default::default(),
                 auto_approve: Default::default(),

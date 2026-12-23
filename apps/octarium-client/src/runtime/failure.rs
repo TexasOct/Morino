@@ -1,5 +1,8 @@
 //! Typed connection failures survive until the diagnostic publication boundary.
 
+use octarium_api::BackendError;
+use octarium_transport::TransportError;
+
 use crate::{InvalidationReason, RemoteError, logging::FailureCause};
 
 pub(super) struct Failure {
@@ -28,8 +31,8 @@ impl From<&str> for Failure {
     }
 }
 
-impl From<octarium_api::BackendError> for Failure {
-    fn from(error: octarium_api::BackendError) -> Self {
+impl From<BackendError> for Failure {
+    fn from(error: BackendError) -> Self {
         Self::new(FailureCause::Api(error.code), error.to_string())
     }
 }
@@ -38,7 +41,7 @@ impl From<RemoteError> for Failure {
     fn from(error: RemoteError) -> Self {
         use octarium_api::ErrorCode;
         let cause = match &error {
-            RemoteError::Transport(octarium_transport::TransportError::Closed) => {
+            RemoteError::Transport(TransportError::Closed) => {
                 FailureCause::Link(InvalidationReason::EndOfStream, None)
             }
             RemoteError::Transport(_) => FailureCause::Link(InvalidationReason::Transport, None),
@@ -49,7 +52,7 @@ impl From<RemoteError> for Failure {
                 use octarium_protocol::RefusalReason;
                 use octarium_transport::HandshakeError;
                 match error {
-                    HandshakeError::Transport(octarium_transport::TransportError::Closed) => {
+                    HandshakeError::Transport(TransportError::Closed) => {
                         FailureCause::Link(InvalidationReason::EndOfStream, None)
                     }
                     HandshakeError::Transport(_) => {
@@ -86,7 +89,7 @@ impl From<RemoteError> for Failure {
 mod tests {
     use octarium_api::ErrorCode;
     use octarium_protocol::{Refusal, RefusalReason};
-    use octarium_transport::HandshakeError;
+    use octarium_transport::{HandshakeError, TransportError};
 
     use super::*;
 
@@ -106,7 +109,7 @@ mod tests {
             assert!(matches!(failure.cause, FailureCause::Api(code) if code == expected));
         }
         let failure = Failure::from(RemoteError::Handshake(HandshakeError::Transport(
-            octarium_transport::TransportError::Closed,
+            TransportError::Closed,
         )));
         assert!(matches!(
             failure.cause,

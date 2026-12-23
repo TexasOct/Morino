@@ -9,12 +9,18 @@ use octarium_api::{
 };
 use octarium_domain::{
     SessionId,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    workspace::{
+        BrowserTabId, BrowserUrl, ProjectId, ProjectMetadata, SharedBrowserLink,
+        WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
+    },
 };
 use octarium_sync::PoisonExt;
 
 use super::WorkspaceRegistryAdapter;
-use crate::persistence::{BackendState, BackendStateError};
+use crate::persistence::{
+    AcceptedWorkspaceUserText, BackendState, BackendStateError, SPLIT_STORE_WRITE_LOCK,
+    WorkspaceAutoNameOutcome,
+};
 
 fn active_browser_workspace(
     state: &BackendState,
@@ -32,7 +38,7 @@ impl WorkspaceRegistryAdapter {
     pub fn browser_links(
         &self,
         workspace: &WorkspaceId,
-    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, BackendError> {
+    ) -> Result<Vec<SharedBrowserLink>, BackendError> {
         let state = self.committed_state()?;
         active_browser_workspace(&state, workspace).map_err(super::backend_state_error)?;
         Ok(state
@@ -45,11 +51,10 @@ impl WorkspaceRegistryAdapter {
     pub fn change_browser_link(
         &self,
         workspace: &WorkspaceId,
-        id: octarium_domain::workspace::BrowserTabId,
+        id: BrowserTabId,
         expected_revision: Option<u64>,
-        url: Option<octarium_domain::workspace::BrowserUrl>,
+        url: Option<BrowserUrl>,
     ) -> Result<(), BackendError> {
-        use octarium_domain::workspace::SharedBrowserLink;
         self.mutate(|state| {
             state.mutate(|candidate| {
                 active_browser_workspace(candidate, workspace)?;
@@ -198,8 +203,8 @@ impl WorkspaceRegistryAdapter {
     /// Caller must supply service-proved acceptance, not a draft or generated title.
     pub fn apply_accepted_workspace_user_text(
         &self,
-        accepted: &crate::persistence::AcceptedWorkspaceUserText,
-    ) -> Result<crate::persistence::WorkspaceAutoNameOutcome, BackendError> {
+        accepted: &AcceptedWorkspaceUserText,
+    ) -> Result<WorkspaceAutoNameOutcome, BackendError> {
         self.mutate(|state| state.apply_accepted_workspace_user_text(accepted))
     }
 
@@ -216,16 +221,11 @@ impl WorkspaceRegistryAdapter {
     }
 
     /// Read a background dialog's naming fence from the durable generation.
-    pub fn workspace_naming(
-        &self,
-        id: &WorkspaceId,
-    ) -> Result<octarium_domain::workspace::WorkspaceNaming, BackendError> {
+    pub fn workspace_naming(&self, id: &WorkspaceId) -> Result<WorkspaceNaming, BackendError> {
         let guard = self.state.lock_or_recover();
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .read()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.read().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         self.read_current(&guard.generation)?
             .workspace_naming
             .get(id)

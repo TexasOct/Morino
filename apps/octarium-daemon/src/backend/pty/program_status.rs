@@ -6,7 +6,8 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
 };
-use octarium_wire::pty::{WireProgramBlock as Block, WireProgramState as State, WireProgramStatus};
+use octarium_domain::workspace::TerminalAgentKind;
+use octarium_wire::pty::{WireProgramBlock, WireProgramState, WireProgramStatus};
 
 const MAX_RECORDS: usize = 64;
 
@@ -61,15 +62,19 @@ impl ProgramStatus {
             record
                 .app
                 .as_deref()
-                .and_then(octarium_domain::workspace::TerminalAgentKind::from_program_status_app)
+                .and_then(TerminalAgentKind::from_program_status_app)
                 .is_none()
         });
         self.records.len() != previous
     }
 
     pub(super) fn foreground_ended(&mut self) {
-        self.records
-            .retain(|record| matches!(record.state, State::Done | State::Error));
+        self.records.retain(|record| {
+            matches!(
+                record.state,
+                WireProgramState::Done | WireProgramState::Error
+            )
+        });
     }
 
     pub(super) fn summary(&self) -> Option<WireProgramStatus> {
@@ -77,11 +82,11 @@ impl ProgramStatus {
             .records
             .iter()
             .max_by_key(|record| match record.state {
-                State::Idle => 0,
-                State::Done => 1,
-                State::Error => 2,
-                State::Working => 3,
-                State::Blocked => 4,
+                WireProgramState::Idle => 0,
+                WireProgramState::Done => 1,
+                WireProgramState::Error => 2,
+                WireProgramState::Working => 3,
+                WireProgramState::Blocked => 4,
             })?
             .clone();
         let mut parent = report.id.as_str();
@@ -157,24 +162,24 @@ fn parse(body: &[u8]) -> Option<(String, Option<WireProgramStatus>)> {
     };
     let state = match state? {
         b"clear" => return Some((id, None)),
-        b"idle" => State::Idle,
-        b"working" => State::Working,
-        b"blocked" => State::Blocked,
-        b"done" => State::Done,
-        b"error" => State::Error,
+        b"idle" => WireProgramState::Idle,
+        b"working" => WireProgramState::Working,
+        b"blocked" => WireProgramState::Blocked,
+        b"done" => WireProgramState::Done,
+        b"error" => WireProgramState::Error,
         _ => return None,
     };
-    let kind = if state == State::Blocked {
+    let kind = if state == WireProgramState::Blocked {
         match kind {
-            Some(b"permission") => Some(Block::Permission),
-            Some(b"question") => Some(Block::Question),
-            Some(b"auth") => Some(Block::Auth),
+            Some(b"permission") => Some(WireProgramBlock::Permission),
+            Some(b"question") => Some(WireProgramBlock::Question),
+            Some(b"auth") => Some(WireProgramBlock::Auth),
             _ => None,
         }
     } else {
         None
     };
-    let progress = if matches!(state, State::Working | State::Blocked) {
+    let progress = if matches!(state, WireProgramState::Working | WireProgramState::Blocked) {
         progress
             .filter(|value| value.iter().all(u8::is_ascii_digit))
             .and_then(|value| std::str::from_utf8(value).ok()?.parse::<u8>().ok())
@@ -241,7 +246,7 @@ mod tests {
         let child = programs.summary().unwrap();
         assert_eq!(child.id, "build/tests");
         assert_eq!(child.app.as_deref(), Some("cargo"));
-        assert_eq!(child.kind, Some(Block::Permission));
+        assert_eq!(child.kind, Some(WireProgramBlock::Permission));
         assert_eq!(child.progress, None);
 
         programs.update(b"state=clear:id=build");
@@ -267,7 +272,7 @@ mod tests {
         }
         programs.update(b"state=idle:state=done:invalid:title=RG9uZQ");
         let report = programs.summary().unwrap();
-        assert_eq!(report.state, State::Done);
+        assert_eq!(report.state, WireProgramState::Done);
         assert_eq!(report.title.as_deref(), Some("Done"));
         assert_eq!(report.app, None);
         assert_eq!(report.progress, None);

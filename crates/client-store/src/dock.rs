@@ -2,11 +2,15 @@
 //! UI owns live geometry; leaf payloads retain their complete original JSON.
 use std::{
     collections::{HashMap, HashSet},
+    error::Error,
     fmt,
     path::{Path, PathBuf},
 };
 
-pub use octarium_domain::workspace::DOCK_STATE_VERSION;
+pub use octarium_domain::workspace::{
+    DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,
+    SideDockSnapshot, encode_open_panel, encode_panel_snapshot,
+};
 use octarium_domain::{
     SessionId,
     session::model::ThinkingLevel,
@@ -25,11 +29,6 @@ pub const TAB_PANEL_NAME: &str = "TabPanel";
 pub const MAX_SESSION_NAME_BYTES: usize = 256;
 pub const MAX_SESSION_DRAFT_BYTES: usize = 64 * 1024;
 pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
-
-pub use octarium_domain::workspace::{
-    DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
-    encode_open_panel, encode_panel_snapshot,
-};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -219,7 +218,7 @@ impl fmt::Display for WorkspaceRestoreError {
     }
 }
 
-impl std::error::Error for WorkspaceRestoreError {}
+impl Error for WorkspaceRestoreError {}
 
 pub struct WorkspaceSnapshotAdapter;
 

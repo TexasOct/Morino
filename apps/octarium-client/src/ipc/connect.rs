@@ -26,30 +26,39 @@ mod tests {
     //! The business adapters and protocol driver run without a socket or cloneable I/O.
     use std::{
         collections::HashMap,
+        path::Path,
         sync::{
             Arc, Mutex, Weak,
             atomic::{AtomicUsize, Ordering},
+            mpsc::{Receiver, SyncSender},
         },
         thread,
         time::Duration,
     };
 
+    use octarium_api::WorkspaceKey;
     use octarium_protocol::{
-        ChannelId, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
+        ChannelId, Epoch, ErrorBody, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
         ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
     };
     use octarium_transport::{
         DuplexTransport, FrameLane, Transport, TransportError, accept_with, duplex,
     };
+    use octarium_ui_workspace::snapshot::Status;
     use octarium_wire::{
         MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
-        catalog::{WireBootstrap, WireCapabilities, WireRegistrySnapshot, WireWorkspaceDefinition},
+        catalog::{
+            FEATURE_SHARED_WORKSPACE_OBSERVATION, WireBootstrap, WireCapabilities,
+            WireRegistrySnapshot, WireWorkspaceDefinition,
+        },
         ids::{WireBackendId, WirePath, WireServiceId, WireWorkspaceKey},
         lifecycle::{
             WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionSnapshot,
         },
+        observe::OPERATION_OBSERVE_MEMBERS,
         workspace::naming::{WireWorkspaceNameProvenance, WireWorkspaceNaming},
     };
+    use serde_json::Value;
 
     use super::*;
     use crate::ClientControl;
@@ -71,14 +80,7 @@ mod tests {
         }
     }
 
-    type RegistryGate = Arc<
-        Mutex<
-            Option<(
-                std::sync::mpsc::SyncSender<()>,
-                std::sync::mpsc::Receiver<()>,
-            )>,
-        >,
-    >;
+    type RegistryGate = Arc<Mutex<Option<(SyncSender<()>, Receiver<()>)>>>;
 
     struct MemoryConnector {
         registry: WireRegistrySnapshot,
@@ -90,7 +92,7 @@ mod tests {
         registry_busy: Arc<AtomicUsize>,
         registry_gate: RegistryGate,
         acquisitions: Arc<AtomicUsize>,
-        acquire_gate: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
+        acquire_gate: Arc<Mutex<Option<Receiver<()>>>>,
         clients: Mutex<Vec<Weak<RemoteClient>>>,
         servers: Mutex<Vec<thread::JoinHandle<()>>>,
     }
@@ -158,10 +160,9 @@ mod tests {
                             bootstraps.fetch_add(1, Ordering::SeqCst);
                             let mut capabilities = WireCapabilities::catalog();
                             if shared_observation {
-                                capabilities.features.push(
-                                    octarium_wire::catalog::FEATURE_SHARED_WORKSPACE_OBSERVATION
-                                        .to_owned(),
-                                );
+                                capabilities
+                                    .features
+                                    .push(FEATURE_SHARED_WORKSPACE_OBSERVATION.to_owned());
                             }
                             serde_json::to_value(WireBootstrap {
                                 schema: WIRE_SCHEMA_VERSION,
@@ -237,9 +238,9 @@ mod tests {
                         "backend.unsubscribe" => {
                             serde_json::json!({"subscription": request.arguments["subscription"]})
                         }
-                        octarium_wire::observe::OPERATION_OBSERVE_MEMBERS if shared_observation => {
+                        OPERATION_OBSERVE_MEMBERS if shared_observation => {
                             // Membership is optional for selection and has its own stream contract.
-                            serde_json::Value::Null
+                            Value::Null
                         }
                         other => panic!("unexpected memory operation {other}"),
                     };
@@ -247,7 +248,7 @@ mod tests {
                         id: request.id,
                         outcome: if refused_snapshot {
                             Outcome::Failed {
-                                error: octarium_protocol::ErrorBody::new(
+                                error: ErrorBody::new(
                                     "busy",
                                     "the workspace registry is contended; retry",
                                 ),
@@ -309,7 +310,7 @@ mod tests {
         }
     }
 
-    fn fixture_connector(root: &std::path::Path, shared_observation: bool) -> MemoryConnector {
+    fn fixture_connector(root: &Path, shared_observation: bool) -> MemoryConnector {
         MemoryConnector {
             registry: WireRegistrySnapshot {
                 version: None,
@@ -430,12 +431,8 @@ mod tests {
     }
 
     fn shared_neighbor_connector(
-        root: &std::path::Path,
-    ) -> (
-        Arc<MemoryConnector>,
-        octarium_api::WorkspaceKey,
-        octarium_api::WorkspaceKey,
-    ) {
+        root: &Path,
+    ) -> (Arc<MemoryConnector>, WorkspaceKey, WorkspaceKey) {
         let mut connector = fixture_connector(root, true);
         let mut neighbor = connector.registry.workspaces[0].clone();
         neighbor.id = "memory-neighbor".into();
@@ -457,7 +454,6 @@ mod tests {
     #[test]
     fn worker_switches_to_a_cold_neighbor_without_another_handshake() {
         use crate::runtime::Connection;
-        use octarium_ui_workspace::snapshot::Status;
 
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
@@ -581,7 +577,6 @@ mod tests {
     #[test]
     fn bootstrap_succeeds_before_initial_registry_is_accepted() {
         use crate::runtime::Connection;
-        use octarium_ui_workspace::snapshot::Status;
 
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();

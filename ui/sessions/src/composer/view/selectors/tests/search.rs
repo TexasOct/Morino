@@ -1,5 +1,5 @@
 //! Mount the production toolbar, not a second implementation of its choices.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, sync::Arc};
 
 use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, commands::ModelChoice};
 use octarium_domain::{
@@ -14,7 +14,7 @@ use crate::{
     composer::{
         edits::EditAck,
         port::SessionPort,
-        protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
+        protocol::{EditorEvent, EditorSnapshot, EventKind, Selection},
         state::ComposerModel,
     },
     controller::{
@@ -96,7 +96,7 @@ fn SearchFixture() -> impl IntoElement {
         generation: Some(1),
         revision: 1,
         connection: 1,
-        project: ProjectId::from_persisted_path(std::path::Path::new("/picker-test")).unwrap(),
+        project: ProjectId::from_persisted_path(Path::new("/picker-test")).unwrap(),
     };
     let choices = (0..24)
         .map(|i| {
@@ -138,7 +138,7 @@ fn SearchFixture() -> impl IntoElement {
         permission_timeout: None,
         history_error: None,
     });
-    let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+    let settings = Arc::make_mut(&mut row.session_settings);
     settings.target = Some(target);
     settings.enabled = true;
     settings.model = Some(SettingControl::new("Advertised model 0", true, choices));
@@ -230,7 +230,7 @@ fn mounted_with_culling(culling: bool) -> (MenuHarness, FixtureState) {
             .editor_proposal()
             .expect("production binding proposal");
         composer.editor_event(&EditorEvent {
-            kind: EditorKind::Adopted,
+            kind: EventKind::Adopted,
             request_id: Some(proposal.request.request_id),
             source: Some(proposal.source),
             authority_request: Some(proposal.authority_request),
@@ -300,7 +300,7 @@ fn ancestors(app: &MenuHarness, mut id: nsh_core::NodeId) -> Vec<nsh_core::NodeI
 /// The nearest scroll region around each advertised row. Menu's outer viewport
 /// also contains the rows, so only the innermost ancestor counts as the rows' region.
 fn rows_viewports(app: &MenuHarness) -> Vec<nsh_core::NodeId> {
-    let mut found = std::collections::HashSet::new();
+    let mut found = HashSet::new();
     for (id, role) in &app.roles {
         if *role == AccessibilityRole::MenuItemRadio {
             found.extend(
@@ -408,7 +408,7 @@ fn filtered_stale_target_cannot_submit_after_the_published_incarnation_changes()
     in_engine(&mut app, move || {
         state.model.update(|model| {
             model.sessions[0].incarnation = Some(2);
-            std::sync::Arc::make_mut(&mut model.sessions[0].session_settings)
+            Arc::make_mut(&mut model.sessions[0].session_settings)
                 .target
                 .as_mut()
                 .unwrap()
@@ -628,7 +628,7 @@ fn model_trigger_hides_trailing_provider_suffix_without_altering_plain_names() {
     let full = "Gemini 4 Hydrogen · Antigravity (local agy CLI)";
     in_engine(&mut app, move || {
         state.model.update(|model| {
-            let settings = std::sync::Arc::make_mut(&mut model.sessions[0].session_settings);
+            let settings = Arc::make_mut(&mut model.sessions[0].session_settings);
             settings.model.as_mut().unwrap().value = full.into();
         });
     });

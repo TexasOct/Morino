@@ -1,6 +1,7 @@
 //! Reader dispatch, stream demultiplexing and lane invalidation.
 use std::{
     collections::HashMap,
+    io::Error,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -15,8 +16,10 @@ use octarium_sync::PoisonExt;
 use octarium_transport::TransportError;
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
-use super::subscription::{SubscriptionFrame, SubscriptionQueue};
-use super::{PendingCalls, Reply};
+use super::{
+    PendingCalls, Reply,
+    subscription::{SubscriptionFrame, SubscriptionQueue},
+};
 use crate::ipc::{
     Connection, ConnectionError, UnixHalf, control_lane::ControlLane, outbound::HeartbeatEvents,
 };
@@ -66,8 +69,7 @@ pub struct Invalidation {
 mod tests {
     use std::sync::mpsc;
 
-    use super::super::PendingCall;
-    use super::*;
+    use super::{super::PendingCall, *};
     use crate::ipc::hello;
 
     #[test]
@@ -320,7 +322,7 @@ const READ_POLL: Duration = Duration::from_millis(200);
 #[derive(Debug)]
 pub enum ReaderStartError {
     Transport(TransportError),
-    Thread(std::io::Error),
+    Thread(Error),
 }
 
 pub fn spawn_reader(

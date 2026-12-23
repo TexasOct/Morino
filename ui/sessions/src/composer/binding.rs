@@ -429,9 +429,9 @@ impl Default for Binding {
 
 mod slot {
     use octarium_domain::session::DraftMode;
-    use serde::Deserialize;
+    use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S: serde::Serializer>(
+    pub(super) fn serialize<S: Serializer>(
         value: &DraftMode,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
@@ -441,7 +441,7 @@ mod slot {
             DraftMode::FollowUp => "follow-up",
         })
     }
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<DraftMode, D::Error> {
         match String::deserialize(deserializer)?.as_str() {

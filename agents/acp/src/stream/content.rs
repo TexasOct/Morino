@@ -1,17 +1,17 @@
-use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v1::schema::{self, EmbeddedResourceResource};
 use octarium_domain::session::message::ContentBlock;
 
 use super::StreamError;
 
-pub(super) fn block(content: &acp::ContentBlock) -> Result<ContentBlock, StreamError> {
+pub(super) fn block(content: &schema::ContentBlock) -> Result<ContentBlock, StreamError> {
     Ok(match content {
-        acp::ContentBlock::Text(text) => ContentBlock::Text(text.text.clone()),
-        acp::ContentBlock::Image(image) => ContentBlock::Image {
+        schema::ContentBlock::Text(text) => ContentBlock::Text(text.text.clone()),
+        schema::ContentBlock::Image(image) => ContentBlock::Image {
             mime_type: Some(image.mime_type.clone()),
             data: Some(image.data.clone()),
         },
-        acp::ContentBlock::Resource(resource) => match &resource.resource {
-            acp::EmbeddedResourceResource::TextResourceContents(text) => {
+        schema::ContentBlock::Resource(resource) => match &resource.resource {
+            EmbeddedResourceResource::TextResourceContents(text) => {
                 ContentBlock::Text(text.text.clone())
             }
             _ => ContentBlock::Unknown(

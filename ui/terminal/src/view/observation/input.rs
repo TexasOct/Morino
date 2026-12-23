@@ -5,12 +5,15 @@
 //! module itself produced may merge, and every write is bounded before it is
 //! handed to the controller.
 
+use std::path::Path;
+
 use alacritty_terminal::term::TermMode;
+use octarium_api::ErrorCode;
 
 use super::{Admission, TURN};
 use crate::{
-    controller::{AppliedResult, OperationId, TerminalController},
-    input::{Button as PointerButton, Cell as PointerCell, Key, Modifiers, MouseReport},
+    controller::{AppliedResult, OperationId, PointerEffect, TerminalController},
+    input::{Cell, Key, Modifiers, MouseReport},
     runtime::TerminalSize,
     view::protocol::{self, Button, Command, Event},
 };
@@ -122,7 +125,7 @@ pub(super) async fn apply(
             operations.write(bytes).await
         }
         Command::PasteLocalImage { mime, path } => {
-            let Some(bytes) = crate::image_paste::read_bounded(std::path::Path::new(&path)) else {
+            let Some(bytes) = crate::image_paste::read_bounded(Path::new(&path)) else {
                 return Ok(());
             };
             let rx = controller.stage_image(mime, bytes)?;
@@ -131,8 +134,8 @@ pub(super) async fn apply(
                 .map_err(|_| "Image staging task stopped before replying".to_owned())?;
             let quoted = match staged {
                 Ok(remote_path) => crate::image_paste::quote_remote(&remote_path),
-                Err(error) if error.code == octarium_api::ErrorCode::Unsupported => {
-                    crate::image_paste::quote(std::path::Path::new(&path))
+                Err(error) if error.code == ErrorCode::Unsupported => {
+                    crate::image_paste::quote(Path::new(&path))
                 }
                 Err(_) => return Ok(()),
             };
@@ -191,7 +194,7 @@ pub(super) async fn apply(
                 admission,
                 mode,
                 PointerInput {
-                    cell: PointerCell::new(column, row),
+                    cell: Cell::new(column, row),
                     kind,
                     button,
                     modifiers: Modifiers::new(shift, alt, control, false),
@@ -212,7 +215,7 @@ pub(super) async fn apply(
                 operations,
                 admission,
                 mode,
-                PointerCell::new(column, row),
+                Cell::new(column, row),
                 [dx, dy],
                 Modifiers::new(shift, alt, control, false),
             )
@@ -250,7 +253,7 @@ pub(super) async fn apply(
 
 /// One native pointer event, already clamped to the grid.
 struct PointerInput {
-    cell: PointerCell,
+    cell: Cell,
     kind: protocol::MouseKind,
     button: Option<Button>,
     modifiers: Modifiers,
@@ -272,9 +275,9 @@ async fn pointer(
         modifiers,
     } = input;
     let button = button.map(|button| match button {
-        Button::Left => PointerButton::Left,
-        Button::Middle => PointerButton::Middle,
-        Button::Right => PointerButton::Right,
+        Button::Left => crate::input::Button::Left,
+        Button::Middle => crate::input::Button::Middle,
+        Button::Right => crate::input::Button::Right,
     });
     let captured = admission.captured;
     let tracking = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift();
@@ -311,9 +314,9 @@ async fn pointer(
             // Synchronous controller rejection is known not sent. Once admitted,
             // an Err/disconnect is conservatively Unknown, not remotely Released.
             let effect = match report {
-                MouseReport::Press(button) => crate::controller::PointerEffect::Press(button),
-                MouseReport::Release(button) => crate::controller::PointerEffect::Release(button),
-                _ => crate::controller::PointerEffect::Motion,
+                MouseReport::Press(button) => PointerEffect::Press(button),
+                MouseReport::Release(button) => PointerEffect::Release(button),
+                _ => PointerEffect::Motion,
             };
             let receipt = operations
                 .controller
@@ -332,7 +335,7 @@ async fn wheel(
     operations: &mut Operations<'_>,
     admission: &mut Admission,
     mode: TermMode,
-    cell: PointerCell,
+    cell: Cell,
     delta: [f64; 2],
     modifiers: Modifiers,
 ) -> Result<(), String> {

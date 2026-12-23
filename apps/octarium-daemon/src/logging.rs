@@ -9,10 +9,11 @@
 use std::{sync::OnceLock, time::Duration};
 
 use octarium_logging::{
-    BuildInfo, Compilation, EventSpec, FieldKind, FieldSpec, InitError, Level, LogContext, Logger,
-    LoggingGuard, LoggingOptions, ProcessRole, start as start_logging,
+    BuildInfo, Compilation, EventFields, EventSpec, FieldKind, FieldSpec, InitError, Level,
+    LogContext, Logger, LoggingGuard, LoggingOptions, ProcessRole,
 };
-use octarium_protocol::{OutputErrorCode, RefusalReason};
+use octarium_paths::UserPaths;
+use octarium_protocol::{Outcome, OutputErrorCode, RefusalReason};
 use octarium_transport::{HandshakeError, TransportError};
 
 const TARGET: &str = "octarium::daemon";
@@ -288,11 +289,11 @@ pub(crate) fn history_query(
     sequence: u64,
     backend_sequence: Option<u64>,
     stage: &'static str,
-    outcome: Option<&octarium_protocol::Outcome>,
+    outcome: Option<&Outcome>,
     duration: Duration,
 ) {
     let Some(logger) = logger() else { return };
-    use octarium_protocol::Outcome;
+
     let error_code = match outcome {
         None | Some(Outcome::Completed { .. }) => "none",
         Some(Outcome::Cancelled) => "cancelled",
@@ -377,7 +378,7 @@ pub(crate) fn start() -> Result<LoggingGuard, InitError> {
 
 fn start_with(options: LoggingOptions) -> Result<LoggingGuard, InitError> {
     debug_assert!(inventories_are_valid());
-    start_logging(options)
+    octarium_logging::start(options)
 }
 
 fn inventories_are_valid() -> bool {
@@ -403,7 +404,7 @@ fn options() -> LoggingOptions {
         .with_process_role(ProcessRole::Daemon)
         .with_build(build);
     if std::env::var_os("MORINO_LOG_DIR").is_none() {
-        let directory = octarium_paths::UserPaths::discover().logs();
+        let directory = UserPaths::discover().logs();
         if let Ok(selected) = options.clone().with_directory(directory) {
             options = selected;
         }
@@ -501,7 +502,7 @@ pub(crate) fn client_disconnected(lane: Lane, reason: &'static str) {
 }
 
 pub(crate) fn connection_failed(lane: Lane, reason: &'static str, error: Option<&TransportError>) {
-    connection_failed_with_write(lane, reason, error, "none", 0, std::time::Duration::ZERO);
+    connection_failed_with_write(lane, reason, error, "none", 0, Duration::ZERO);
 }
 
 /// A failed business write also records what was in flight and how much queued
@@ -513,7 +514,7 @@ pub(crate) fn connection_failed_with_write(
     error: Option<&TransportError>,
     frame_kind: &'static str,
     queued_bytes: u64,
-    write_wait: std::time::Duration,
+    write_wait: Duration,
 ) {
     emit(&CLIENT_FAILED, |fields| {
         fields
@@ -571,7 +572,7 @@ pub(crate) fn transport_failed(error: &TransportError) {
     });
 }
 
-fn write_progress(fields: &mut octarium_logging::EventFields, error: Option<&TransportError>) {
+fn write_progress(fields: &mut EventFields, error: Option<&TransportError>) {
     if let Some(TransportError::WriteTimeout { written, total }) = error {
         fields
             .unsigned("written_bytes", *written as u64)
@@ -596,7 +597,7 @@ pub(crate) fn output_refused(reason: OutputErrorCode) {
     });
 }
 
-fn emit(spec: &'static EventSpec, fields: impl FnOnce(&mut octarium_logging::EventFields)) {
+fn emit(spec: &'static EventSpec, fields: impl FnOnce(&mut EventFields)) {
     if let Some(logger) = LOGGER.get() {
         logger.emit(spec, &LogContext::new(), fields);
     }

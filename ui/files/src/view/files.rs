@@ -13,6 +13,7 @@ use octarium_i18n::{
     message::{MessageId, UiText, UiValue},
 };
 use octarium_ui_kit::{
+    self as ui_kit,
     design::FeedbackLevel,
     style::{
         self, ColorRole,
@@ -221,7 +222,7 @@ fn contents(
                         } else {
                             (ColorRole::Warning, MessageId::ShellNotConnected)
                         };
-                        octarium_ui_kit::surface::pane_notice(tone, move || {
+                        ui_kit::surface::pane_notice(tone, move || {
                             copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
                         })
                     })
@@ -231,7 +232,7 @@ fn contents(
         .child(when(
             move || loading_root.get(),
             move || {
-                octarium_ui_kit::surface::loading_state(move || {
+                ui_kit::surface::loading_state(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileLoadingFolder, &[]))
                 })
             },
@@ -324,7 +325,7 @@ fn contents(
                         .child(when(
                             move || empty_root.get() && !loading_root.get(),
                             move || {
-                                octarium_ui_kit::surface::empty_state(
+                                ui_kit::surface::empty_state(
                                     "folder",
                                     move || {
                                         copy.with(|i18n| {
@@ -636,7 +637,7 @@ fn tree_row(
                         let item = row.get().1;
                         if core_folder(&item) {
                             nsh_core::element::ImageSrc::svg_markup(
-                                octarium_ui_kit::icons::markup(if item.expanded {
+                                ui_kit::icons::markup(if item.expanded {
                                     "folder-open"
                                 } else {
                                     "folder"

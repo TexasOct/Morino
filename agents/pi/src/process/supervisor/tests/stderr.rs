@@ -1,10 +1,11 @@
 use std::{
-    io::{Read as _, Write as _},
+    fs::Permissions,
+    io::{ErrorKind, Read as _, Write as _},
     os::{
         fd::OwnedFd,
         unix::{fs::PermissionsExt as _, net::UnixStream},
     },
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 use super::*;
@@ -27,7 +28,7 @@ fn runtime_lifecycle_capture_child() {
         "#!/bin/sh\nprintf '%s\\n' 'child stderr stays in the session' >&2\nwhile IFS= read -r command; do printf '%s\\n' '{\"type\":\"message_end\",\"message\":{\"role\":\"toolResult\",\"content\":[]}}' '{\"type\":\"agent_settled\"}'; done\n",
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(script);
     fake_process::start(&mut supervisor, directory.path(), &session);
     supervisor
@@ -65,7 +66,7 @@ fn runtime_lifecycle_capture_child() {
     restarting_after_release_bumps_the_generation();
 }
 
-fn run_child(stderr: Stdio) -> std::process::Output {
+fn run_child(stderr: Stdio) -> Output {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", CHILD_TEST, "--nocapture"])
         .env(CHILD, "1")
@@ -88,7 +89,7 @@ fn run_child(stderr: Stdio) -> std::process::Output {
                 .unwrap();
             assert!(status.success(), "runtime lifecycle child failed: {status}");
             assert!(String::from_utf8_lossy(&stdout).contains("1 passed; 0 failed"));
-            return std::process::Output {
+            return Output {
                 status,
                 stdout,
                 stderr: Vec::new(),
@@ -130,7 +131,7 @@ fn blocked_application_stderr_preserves_abort_settlement_stop_and_restart() {
     loop {
         match writer.write(&bytes) {
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
             Err(error) => panic!("cannot fill stderr socket: {error}"),
         }
     }

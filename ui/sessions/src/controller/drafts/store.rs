@@ -1,6 +1,12 @@
 //! Private client-local composer documents. Payload and import receipts are
 //! replaced together; no Backend registry or runtime data is written here.
-use std::{fs, io::Read, path::PathBuf, sync::Arc};
+use std::{
+    fmt::Display,
+    fs,
+    io::{ErrorKind, Read},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use octarium_api::{
     BackendError, DraftScope, ErrorCode, QueueRecoveryKey, SessionDraft, SessionDraftPersistence,
@@ -10,7 +16,8 @@ use octarium_domain::{
     ConversationDrafts,
     session::{PromptFile, PromptImage},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use tokio::runtime::Handle;
 #[cfg(test)]
 use {octarium_ui_core::store::private::private_directory_with_sync, std::path::Path};
 
@@ -47,7 +54,7 @@ impl SessionDraftStore {
     /// Construction performs no filesystem I/O.
     pub fn start_on(
         self,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Result<Arc<dyn SessionDraftPersistence>, BackendError> {
         worker::start(self, runtime)
     }
@@ -71,7 +78,7 @@ impl SessionDraftStore {
                     "expected a regular draft file",
                 ));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(storage(ErrorCode::ReadFailed, error)),
         }
         let mut options = fs::OpenOptions::new();
@@ -83,7 +90,7 @@ impl SessionDraftStore {
         }
         let mut file = match options.open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(storage(ErrorCode::ReadFailed, error)),
         };
         if !file
@@ -311,7 +318,7 @@ struct Document {
     )]
     handoff: Option<WorkspaceDraftHandoff>,
 }
-fn present_handoff<'de, D: serde::Deserializer<'de>>(
+fn present_handoff<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorkspaceDraftHandoff>, D::Error> {
     WorkspaceDraftHandoff::deserialize(deserializer).map(Some)
@@ -436,7 +443,7 @@ impl From<Drafts> for ConversationDrafts {
         }
     }
 }
-fn storage(code: ErrorCode, error: impl std::fmt::Display) -> BackendError {
+fn storage(code: ErrorCode, error: impl Display) -> BackendError {
     BackendError::new(code, format!("session draft storage: {error}"))
 }
 

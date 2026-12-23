@@ -19,7 +19,7 @@ use nsh_core::{
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
     design::FeedbackLevel,
-    occlusion::{modal as occlusion_modal, region},
+    occlusion::{modal, region},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
 use octarium_ui_surface::{
@@ -29,9 +29,12 @@ use octarium_ui_surface::{
 use octarium_ui_workspace::snapshot::{Snapshot, Status};
 
 use super::{ShellState, closing::WindowClosePrompt};
-use crate::nsh::{
-    app::Locale,
-    framework::{self, Host},
+use crate::{
+    nsh::{
+        app::Locale,
+        framework::{self, Host, tray::Row},
+    },
+    updates::{ReleaseId, Updates},
 };
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -294,11 +297,7 @@ impl Desktop {
         );
     }
 
-    pub(in crate::nsh) fn stage_install(
-        &self,
-        updates: crate::updates::Updates,
-        id: crate::updates::ReleaseId,
-    ) {
+    pub(in crate::nsh) fn stage_install(&self, updates: Updates, id: ReleaseId) {
         if self.quit.get_untracked() != Quit::Idle || self.staging.replace(true) {
             return;
         }
@@ -322,7 +321,7 @@ impl Desktop {
         self.quit.set(Quit::Confirming);
         let desktop = self.clone();
         let cancelled = self.clone();
-        let staged = std::cell::RefCell::new(Some(staged));
+        let staged = RefCell::new(Some(staged));
         self.state.request_window_close(
             WindowClosePrompt::QuitClient,
             Rc::new(move || {
@@ -537,7 +536,7 @@ fn choice_dialog(desktop: Desktop) -> impl IntoElement + 'static {
     );
     let scrim = region(|| true);
     let card = region(|| true);
-    occlusion_modal();
+    modal();
     let dismissed = cancel.clone();
     let dialog_title = title.clone();
     dialog::overlay(50)
@@ -656,17 +655,17 @@ fn tray_update(cache: &RefCell<Vec<TrayEntry>>, entries: Vec<TrayEntry>) -> Opti
     Some(entries)
 }
 
-fn tray_rows(entries: Vec<TrayEntry>) -> (Vec<framework::tray::Row>, Vec<TrayAction>) {
+fn tray_rows(entries: Vec<TrayEntry>) -> (Vec<Row>, Vec<TrayAction>) {
     let mut actions = Vec::new();
     let rows = entries
         .into_iter()
         .map(|entry| match entry {
             TrayEntry::Item(label, Some(action)) => {
                 actions.push(action);
-                framework::tray::Row::Command(label)
+                Row::Command(label)
             }
-            TrayEntry::Item(label, None) => framework::tray::Row::Status(label),
-            TrayEntry::Separator => framework::tray::Row::Separator,
+            TrayEntry::Item(label, None) => Row::Status(label),
+            TrayEntry::Separator => Row::Separator,
         })
         .collect();
     (rows, actions)
@@ -680,9 +679,10 @@ fn ready(model: &Snapshot) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::settings::locale::SupportedLocale;
     use octarium_i18n::I18n;
+
+    use super::*;
 
     #[test]
     fn tray_policy_covers_startup_running_and_quit_states() {

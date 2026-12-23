@@ -3,7 +3,7 @@
 //! Contains zero business, wire, UI, or application logic. The caller supplies
 //! the private state directory, the worker binary (or optional `--endpoint`),
 //! and any worker arguments after `--`.
-use std::{ffi::OsString, path::PathBuf};
+use std::{error::Error, ffi::OsString, path::PathBuf};
 
 use process_supervisor::{
     CONTAINER_SOCKET_ENV, EnvMode, SupervisorConfig, WorkerSpec, WorkerState, control, serve,
@@ -15,7 +15,7 @@ usage: morino-supervisor --state-dir <private-directory> [--endpoint <path>] --w
 
 aliases: --deployment -> --state-dir, --socket -> --endpoint";
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let Some(first) = arguments.next() else {
         return Err(USAGE.into());

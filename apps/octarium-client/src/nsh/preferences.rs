@@ -1,28 +1,48 @@
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use nsh_core::prelude::*;
-use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
-use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel};
-
+use octarium_domain::settings::{
+    locale::{LocalePreference, SupportedLocale},
+    material::MaterialPreferences,
+    shortcuts::ShortcutPreferences,
+};
+use octarium_i18n::{
+    I18n,
+    message::{UiText, UiValue},
+};
+use octarium_ui_core::store::ClientStore;
+use octarium_ui_files::{
+    runtime::{ClientFileViewerStateStore, FileTreePreferencesStore},
+    surface::{FileTreePreferencesService, FileViewerStateService},
+};
 use octarium_ui_kit::style;
+use octarium_ui_settings::{
+    preferences::Preferences,
+    view::{SettingsFeedback, panel::SettingsPanel},
+};
+use octarium_ui_syntax::service::SyntaxService;
+
+use super::{app::Locale, app_host::AppHost, shell::notifications::WindowNotifications};
+use crate::persistence::preferences::LocalFileTreePreferences;
 
 #[cfg(target_os = "macos")]
 mod fonts;
 mod syntax;
-
-use super::app::Locale;
 
 #[derive(Clone)]
 pub(super) struct ShellTheme {
     pub dark: Memo<bool>,
     pub toggle: Rc<dyn Fn()>,
     pub family: Memo<String>,
-    pub materials: Memo<octarium_domain::settings::material::MaterialPreferences>,
-    pub shortcuts: Memo<octarium_domain::settings::shortcuts::ShortcutPreferences>,
+    pub materials: Memo<MaterialPreferences>,
+    pub shortcuts: Memo<ShortcutPreferences>,
 }
 
 pub(super) fn provide(settings: &SettingsPanel) {
@@ -55,7 +75,7 @@ pub(super) fn provide(settings: &SettingsPanel) {
             toggle: Rc::new(move || toggle.toggle_dark()),
             family: computed(|| "system-ui".to_owned()),
             materials: settings.material_preferences(),
-            shortcuts: computed(octarium_domain::settings::shortcuts::ShortcutPreferences::default),
+            shortcuts: computed(ShortcutPreferences::default),
         });
     }
 }
@@ -80,10 +100,7 @@ fn preferred_languages() -> Vec<String> {
         .collect()
 }
 
-fn resolve_locale(
-    preference: Option<LocalePreference>,
-    languages: &[String],
-) -> SupportedLocale {
+fn resolve_locale(preference: Option<LocalePreference>, languages: &[String]) -> SupportedLocale {
     match preference {
         Some(LocalePreference::Explicit(locale)) => locale,
         Some(LocalePreference::System) => languages
@@ -97,32 +114,33 @@ fn resolve_locale(
 pub(super) struct InstalledPreferences {
     pub settings: SettingsPanel,
     pub copy: Locale,
-    file_tree: Option<Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>>,
-    syntax: Option<octarium_ui_syntax::service::SyntaxService>,
+    file_tree: Option<Arc<dyn FileTreePreferencesStore>>,
+    syntax: Option<SyntaxService>,
 }
 
 impl InstalledPreferences {
-    pub fn register_services(&self, host: &super::app_host::AppHost) {
+    pub fn register_services(&self, host: &AppHost, presentation: Option<&ClientStore>) {
         if let Some(preferences) = &self.file_tree {
-            host.register_service(Rc::new(
-                octarium_ui_files::surface::FileTreePreferencesService(preferences.clone()),
-            ));
+            host.register_service(Rc::new(FileTreePreferencesService(preferences.clone())));
         }
         if let Some(syntax) = &self.syntax {
             host.register_service(Rc::new(syntax.clone()));
+        }
+        if let Some(store) = presentation {
+            host.register_service(Rc::new(FileViewerStateService(Arc::new(
+                ClientFileViewerStateStore(store.clone()),
+            ))));
         }
     }
 }
 
 pub(super) fn install(
     local_ready: Arc<AtomicBool>,
-    notifications: super::shell::notifications::WindowNotifications,
+    notifications: WindowNotifications,
 ) -> InstalledPreferences {
-    provide_context(octarium_ui_settings::view::SettingsFeedback(Rc::new(
-        move |message, level| {
-            notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level);
-        },
-    )));
+    provide_context(SettingsFeedback(Rc::new(move |message, level| {
+        notifications.publish_at(UiText::verbatim(message), level);
+    })));
     // Settings owns selection and scheduling; the client only says how the one
     // preference store is reached.
     let directory = crate::persistence::preferences::client_directory();
@@ -146,9 +164,7 @@ pub(super) fn install(
         crate::nsh::process::retain_preference_flush(preferences.local_state());
     }
     let file_tree = preferences.as_ref().ok().map(|prefs| {
-        Arc::new(crate::persistence::preferences::LocalFileTreePreferences(
-            prefs.local_state(),
-        )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
+        Arc::new(LocalFileTreePreferences(prefs.local_state())) as Arc<dyn FileTreePreferencesStore>
     });
     let version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
         .filter(|value| !value.is_empty())
@@ -159,9 +175,7 @@ pub(super) fn install(
     fonts::inject(settings.clone());
     let preference = settings.locale_preference();
     let i18n = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            SupportedLocale::default(),
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::default()))),
         SignalEquals::Never,
     );
     effect(move || {
@@ -173,11 +187,11 @@ pub(super) fn install(
     settings.set_copy(Rc::new(move |id, args| {
         let args = args
             .iter()
-            .map(|(key, value)| (*key, octarium_i18n::message::UiValue::Text(value.clone())))
+            .map(|(key, value)| (*key, UiValue::Text(value.clone())))
             .collect::<Vec<_>>();
         copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
     }));
-    let syntax = octarium_ui_syntax::service::SyntaxService::start(syntax_directory);
+    let syntax = SyntaxService::start(syntax_directory);
     settings.attach_syntax_service(syntax.clone(), Rc::new(syntax::pick_resource));
     let ready = settings.local_ready();
     let activate = settings.clone();
@@ -191,7 +205,7 @@ pub(super) fn install(
             // local effects and queued theme tokens must reach the surface first.
             nsh_core::element::after_answer(move || {
                 activate.activate_preferences();
-                local_ready.store(true, std::sync::atomic::Ordering::Release);
+                local_ready.store(true, Ordering::Release);
             });
         }
     });

@@ -1,25 +1,31 @@
 //! Instrumented `FileResource` adapter around `octarium_domain::files::FileResource`.
 use std::ops::{Deref, DerefMut};
 
-use octarium_domain::files::resource::{
-    CloseDecision, ConflictDecision, FileResourceActionError, FileResourceCommand,
-    FileResourceState, RecreateDecision,
-};
 use octarium_domain::{
-    files::{FileFingerprint, FileOperationError, FileResource as DomainFileResource},
+    self as domain,
+    files::{
+        FileFingerprint, FileOperationError,
+        resource::{
+            CloseDecision, ConflictDecision, FileResourceActionError, FileResourceCommand,
+            FileResourceState, RecreateDecision,
+        },
+    },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
+use octarium_logging::{LogContext, Logger};
+
+use super::instrumentation::{SAVE_ADOPTED, SAVE_DISCARDED, SAVE_DISPOSITION};
 
 #[derive(Clone, Debug)]
 pub struct FileResource {
-    inner: DomainFileResource,
-    logger: Option<octarium_logging::Logger>,
-    log_context: octarium_logging::LogContext,
-    save_log_context: octarium_logging::LogContext,
+    inner: domain::files::FileResource,
+    logger: Option<Logger>,
+    log_context: LogContext,
+    save_log_context: LogContext,
 }
 
 impl Deref for FileResource {
-    type Target = DomainFileResource;
+    type Target = domain::files::FileResource;
 
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -35,18 +41,18 @@ impl DerefMut for FileResource {
 impl FileResource {
     pub fn new(workspace_id: WorkspaceId, file_id: WorkspaceFileId) -> Self {
         Self {
-            inner: DomainFileResource::new(workspace_id, file_id),
+            inner: domain::files::FileResource::new(workspace_id, file_id),
             logger: None,
             log_context: Default::default(),
             save_log_context: Default::default(),
         }
     }
 
-    pub fn set_log_context(&mut self, context: octarium_logging::LogContext) {
+    pub fn set_log_context(&mut self, context: LogContext) {
         self.log_context = context;
     }
 
-    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
         self
     }
@@ -70,7 +76,7 @@ impl FileResource {
                 self.inner.file_id().as_path(),
             );
             logger.emit(
-                &super::instrumentation::SAVE_DISPOSITION,
+                &SAVE_DISPOSITION,
                 &if self.log_context.is_empty() {
                     context
                 } else {
@@ -144,9 +150,9 @@ impl FileResource {
             );
             logger.emit(
                 if matches!(outcome, FileResourceCommand::IgnoredStale) {
-                    &super::instrumentation::SAVE_DISCARDED
+                    &SAVE_DISCARDED
                 } else {
-                    &super::instrumentation::SAVE_ADOPTED
+                    &SAVE_ADOPTED
                 },
                 &if self.save_log_context.is_empty() || generation != self.inner.save_generation() {
                     context
@@ -172,9 +178,11 @@ impl FileResource {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     mod batch_approval {
-        use super::super::FileResourceState;
         use octarium_domain::files::resource::BatchApproval;
+
+        use super::super::FileResourceState;
 
         #[test]
         fn approval_rejects_any_new_edit_revision_even_after_undo() {
@@ -783,8 +791,6 @@ mod tests {
 
     #[test]
     fn save_handoff_materializes_the_buffer_only_once() {
-        use std::cell::Cell;
-
         let mut resource = resource();
         load(&mut resource, "original", fingerprint(8, 1));
 
@@ -915,8 +921,6 @@ mod tests {
 
     #[test]
     fn overwrite_and_recreate_handoffs_materialize_once_and_cancels_do_not() {
-        use std::cell::Cell;
-
         let mut resource = resource();
         load(&mut resource, "original", fingerprint(8, 1));
         resource.observe_text("local");
@@ -986,8 +990,6 @@ mod tests {
 
     #[test]
     fn close_decisions_never_materialize_the_buffer() {
-        use std::cell::Cell;
-
         let mut resource = resource();
         load(&mut resource, "original", fingerprint(8, 1));
 

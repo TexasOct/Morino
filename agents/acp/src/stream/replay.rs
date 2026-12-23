@@ -1,16 +1,20 @@
 //! `session/load` is an authoritative history boundary, not a local prompt.
 use std::collections::BTreeMap;
 
-use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v1::schema::{self, SessionNotification};
 use octarium_domain::session::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{StreamError, StreamEvent, StreamProjection, Turn, content};
-use crate::Event;
+use crate::{
+    Event,
+    connection::EVENT_BYTES,
+    storage::{ReplaySource, Store},
+};
 
 pub(super) fn empty_history() -> HistoryBatch {
     HistoryBatch {
@@ -25,7 +29,7 @@ pub(super) fn empty_history() -> HistoryBatch {
 impl StreamProjection {
     pub(super) fn replay(
         &mut self,
-        updates: impl crate::storage::ReplaySource,
+        updates: impl ReplaySource,
         scope: String,
     ) -> Result<(HistoryBatch, Vec<StreamEvent>), StreamError> {
         self.replaying = true;
@@ -47,14 +51,14 @@ impl StreamProjection {
 
     pub(super) fn is_imported_continuation(
         &self,
-        update: &acp::SessionUpdate,
+        update: &schema::SessionUpdate,
     ) -> Result<bool, StreamError> {
         if self.imported_turn.is_none() {
             return Ok(false);
         }
         Ok(match update {
-            acp::SessionUpdate::AgentMessageChunk(chunk)
-            | acp::SessionUpdate::AgentThoughtChunk(chunk) => {
+            schema::SessionUpdate::AgentMessageChunk(chunk)
+            | schema::SessionUpdate::AgentThoughtChunk(chunk) => {
                 if self.turn.is_none() {
                     true
                 } else if let Some(id) = &chunk.message_id {
@@ -66,7 +70,7 @@ impl StreamProjection {
                     false
                 }
             }
-            acp::SessionUpdate::ToolCall(call) => {
+            schema::SessionUpdate::ToolCall(call) => {
                 if self.turn.is_none() {
                     true
                 } else {
@@ -75,21 +79,21 @@ impl StreamProjection {
                         && self.tool(&source_id)?.is_some_and(|tool| !tool.ended)
                 }
             }
-            acp::SessionUpdate::ToolCallUpdate(update) => self
+            schema::SessionUpdate::ToolCallUpdate(update) => self
                 .imported_tools
                 .contains(&update.tool_call_id.to_string()),
-            acp::SessionUpdate::Plan(_) => self.turn.is_none(),
+            schema::SessionUpdate::Plan(_) => self.turn.is_none(),
             _ => false,
         })
     }
 
     pub(super) fn imported_continuation(
         &mut self,
-        update: &acp::SessionNotification,
+        update: &SessionNotification,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let loaded_id = match &update.update {
-            acp::SessionUpdate::AgentMessageChunk(chunk)
-            | acp::SessionUpdate::AgentThoughtChunk(chunk) => {
+            schema::SessionUpdate::AgentMessageChunk(chunk)
+            | schema::SessionUpdate::AgentThoughtChunk(chunk) => {
                 chunk.message_id.as_ref().and_then(|id| {
                     let id = id.to_string();
                     self.loaded_message_ids.contains(&id).then_some(id)
@@ -159,7 +163,7 @@ impl StreamProjection {
 
     fn replay_updates(
         &mut self,
-        updates: impl crate::storage::ReplaySource,
+        updates: impl ReplaySource,
     ) -> Result<(HistoryBatch, Vec<StreamEvent>), StreamError> {
         let mut batch = empty_history();
         let mut source = Vec::new();
@@ -172,7 +176,7 @@ impl StreamProjection {
                 return Err(StreamError::ForeignSession);
             }
             match &update.update {
-                acp::SessionUpdate::UserMessageChunk(chunk) => {
+                schema::SessionUpdate::UserMessageChunk(chunk) => {
                     let source_id = chunk.message_id.as_ref().map(ToString::to_string);
                     let same_user = user_open
                         .as_ref()
@@ -234,11 +238,11 @@ impl StreamProjection {
                     store(&mut batch, &mut positions, id.clone(), message)?;
                     user_open = Some((source_id, id));
                 }
-                acp::SessionUpdate::AgentMessageChunk(_)
-                | acp::SessionUpdate::AgentThoughtChunk(_)
-                | acp::SessionUpdate::ToolCall(_)
-                | acp::SessionUpdate::ToolCallUpdate(_)
-                | acp::SessionUpdate::Plan(_) => {
+                schema::SessionUpdate::AgentMessageChunk(_)
+                | schema::SessionUpdate::AgentThoughtChunk(_)
+                | schema::SessionUpdate::ToolCall(_)
+                | schema::SessionUpdate::ToolCallUpdate(_)
+                | schema::SessionUpdate::Plan(_) => {
                     user_open = None;
                     if self.turn.is_none() {
                         let id = self.key(&["history", "detached"]);
@@ -259,7 +263,8 @@ impl StreamProjection {
                     // ordering stays exact without O(N^2) per-chunk encoding.
                     if matches!(
                         update.update,
-                        acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
+                        schema::SessionUpdate::ToolCall(_)
+                            | schema::SessionUpdate::ToolCallUpdate(_)
                     ) {
                         {
                             let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
@@ -292,7 +297,7 @@ impl StreamProjection {
                         }
                     }
                 }
-                acp::SessionUpdate::UsageUpdate(_) => {
+                schema::SessionUpdate::UsageUpdate(_) => {
                     for event in self.notification(&update)? {
                         if let SessionEvent::UsageUpdated(usage) = event {
                             batch.usage = Some(usage);
@@ -335,12 +340,7 @@ impl StreamProjection {
             for entry in &batch.entries {
                 if let SessionEntryKind::Message(message) = &entry.kind
                     && message.role == MessageRole::Assistant
-                    && message
-                        .raw
-                        .value()
-                        .get("replayed")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true)
+                    && message.raw.value().get("replayed").and_then(Value::as_bool) == Some(true)
                     && let Some(id) = &entry.meta.id
                 {
                     self.tools
@@ -360,15 +360,13 @@ impl StreamProjection {
 
 /// ID-less user chunks have no producer identity. Use the complete contiguous
 /// source run plus its equal-run occurrence, never a global replay position.
-fn fallback_user_keys(
-    updates: &impl crate::storage::ReplaySource,
-) -> Result<BTreeMap<usize, String>, StreamError> {
+fn fallback_user_keys(updates: &impl ReplaySource) -> Result<BTreeMap<usize, String>, StreamError> {
     use sha2::{Digest, Sha256};
     let mut keys = BTreeMap::new();
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut index = 0;
     while index < updates.len() {
-        if !matches!(&updates.get(index).map_err(StreamError::Storage)?.update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
+        if !matches!(&updates.get(index).map_err(StreamError::Storage)?.update, schema::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
         {
             index += 1;
             continue;
@@ -380,7 +378,7 @@ fn fallback_user_keys(
         digest.update(b"[");
         while index < updates.len() {
             let update = updates.get(index).map_err(StreamError::Storage)?;
-            if !matches!(&update.update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
+            if !matches!(&update.update, schema::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
             {
                 break;
             }
@@ -405,7 +403,7 @@ fn fallback_user_keys(
 
 fn flush_turn(
     turn: &mut Turn,
-    tools: &crate::storage::Store,
+    tools: &Store,
     batch: &mut HistoryBatch,
     positions: &mut BTreeMap<String, usize>,
 ) -> Result<(), StreamError> {
@@ -441,7 +439,7 @@ fn store(
     if serde_json::to_vec(&encoded)
         .map_err(|_| StreamError::InvalidContent)?
         .len()
-        > crate::connection::EVENT_BYTES
+        > EVENT_BYTES
     {
         return Err(StreamError::Capacity);
     }
@@ -466,19 +464,24 @@ mod tests {
     use super::*;
 
     mod capacity {
+        use std::time::Duration;
+
         use agent_client_protocol::AcpAgentConfig;
+        use octarium_domain::{ConversationState, session::history::SessionEntryKind};
 
         use super::*;
-        use crate::stream::AcpStream;
+        use crate::{connection::SessionOptions, stream::AcpStream};
 
         #[test]
         fn cold_messages_and_tools_survive_old_lifetime_limits_and_keep_exact_joins() {
             let mut projection =
-                StreamProjection::new(acp::SessionId::new("native"), "spill".into());
+                StreamProjection::new(schema::SessionId::new("native"), "spill".into());
             projection
                 .begin_prompt(
                     1,
-                    &[acp::ContentBlock::Text(acp::TextContent::new("begin"))],
+                    &[schema::ContentBlock::Text(schema::TextContent::new(
+                        "begin",
+                    ))],
                 )
                 .unwrap();
             for index in 0..600 {
@@ -514,7 +517,10 @@ mod tests {
             assert!(events.iter().any(|event| matches!(event, SessionEvent::ToolEnd { tool_call_id, .. } if Some(tool_call_id) == original_join.as_ref())));
             assert!(projection.tool("tool-1099").unwrap().is_some());
             let terminal = projection
-                .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+                .finish_prompt(
+                    1,
+                    &Ok(schema::PromptResponse::new(schema::StopReason::EndTurn)),
+                )
                 .unwrap();
             let ended: Vec<_> = terminal
                 .iter()
@@ -540,12 +546,14 @@ mod tests {
         #[test]
         fn a_broken_cold_record_still_settles_every_exact_preview_once() {
             let mut projection =
-                StreamProjection::new(acp::SessionId::new("native"), "failure".into());
-            let mut state = octarium_domain::ConversationState::default();
+                StreamProjection::new(schema::SessionId::new("native"), "failure".into());
+            let mut state = ConversationState::default();
             for event in projection
                 .begin_prompt(
                     1,
-                    &[acp::ContentBlock::Text(acp::TextContent::new("begin"))],
+                    &[schema::ContentBlock::Text(schema::TextContent::new(
+                        "begin",
+                    ))],
                 )
                 .unwrap()
             {
@@ -577,8 +585,10 @@ mod tests {
                 )
                 .unwrap();
             assert!(matches!(
-                projection
-                    .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))),
+                projection.finish_prompt(
+                    1,
+                    &Ok(schema::PromptResponse::new(schema::StopReason::EndTurn))
+                ),
                 Err(StreamError::Storage(_))
             ));
             assert!(
@@ -612,13 +622,7 @@ mod tests {
             assert!(projection.refuse_prompt("same fault".into()).is_empty());
         }
 
-        fn completion_stream(
-            count: usize,
-        ) -> (
-            AcpStream,
-            octarium_domain::ConversationState,
-            tempfile::TempDir,
-        ) {
+        fn completion_stream(count: usize) -> (AcpStream, ConversationState, tempfile::TempDir) {
             let directory = tempfile::tempdir().unwrap();
             let config = AcpAgentConfig::new("python3").args([
                 format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -626,16 +630,18 @@ mod tests {
             ]);
             let mut stream = AcpStream::connect(
                 config,
-                crate::connection::SessionOptions::new(directory.path()),
+                SessionOptions::new(directory.path()),
                 "completion".into(),
             )
             .unwrap();
-            let mut state = octarium_domain::ConversationState::default();
+            let mut state = ConversationState::default();
             for event in stream
                 .projection
                 .begin_prompt(
                     1,
-                    &[acp::ContentBlock::Text(acp::TextContent::new("begin"))],
+                    &[schema::ContentBlock::Text(schema::TextContent::new(
+                        "begin",
+                    ))],
                 )
                 .unwrap()
             {
@@ -658,10 +664,10 @@ mod tests {
             stream.pending.clear();
             stream.sources.push_back(Event::PromptFinished {
                 id: 1,
-                result: Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)),
+                result: Ok(schema::PromptResponse::new(schema::StopReason::EndTurn)),
             });
             stream.sources.push_back(Event::ForeignSession {
-                session: acp::SessionId::new("later-source"),
+                session: schema::SessionId::new("later-source"),
             });
             stream.batch_open = true;
             (stream, state, directory)
@@ -776,7 +782,7 @@ mod tests {
                 .map(|_| text("user_message_chunk", &"x".repeat(128 * 1024)))
                 .collect();
             let mut projection =
-                StreamProjection::new(acp::SessionId::new("native"), "limit".into());
+                StreamProjection::new(schema::SessionId::new("native"), "limit".into());
             assert!(matches!(
                 projection.replay(updates(values), "authority".into()),
                 Err(StreamError::Capacity)
@@ -792,14 +798,12 @@ mod tests {
                 values.push(value);
             }
             let mut projection =
-                StreamProjection::new(acp::SessionId::new("native"), "compact".into());
+                StreamProjection::new(schema::SessionId::new("native"), "compact".into());
             let (batch, _) = projection
                 .replay(updates(values), "authority".into())
                 .unwrap();
             assert_eq!(batch.entries.len(), 1);
-            let octarium_domain::session::history::SessionEntryKind::Message(message) =
-                &batch.entries[0].kind
-            else {
+            let SessionEntryKind::Message(message) = &batch.entries[0].kind else {
                 panic!("expected message entry");
             };
             assert_eq!(message.plain_text().len(), 400 * 1024);
@@ -826,19 +830,15 @@ mod tests {
                 "rawOutput": { "stdout": large_output }
             })];
             let mut projection =
-                StreamProjection::new(acp::SessionId::new("native"), "compact-tool".into());
+                StreamProjection::new(schema::SessionId::new("native"), "compact-tool".into());
             let (batch, _) = projection
                 .replay(updates(values), "authority".into())
                 .unwrap();
             assert_eq!(batch.entries.len(), 2);
-            let octarium_domain::session::history::SessionEntryKind::Message(call_msg) =
-                &batch.entries[0].kind
-            else {
+            let SessionEntryKind::Message(call_msg) = &batch.entries[0].kind else {
                 panic!("expected tool call entry");
             };
-            let octarium_domain::session::history::SessionEntryKind::Message(result_msg) =
-                &batch.entries[1].kind
-            else {
+            let SessionEntryKind::Message(result_msg) = &batch.entries[1].kind else {
                 panic!("expected tool result entry");
             };
             assert!(call_msg.raw.value().get("rawInput").is_none());
@@ -865,17 +865,17 @@ mod tests {
             ]);
             let mut stream = AcpStream::connect(
                 config,
-                crate::connection::SessionOptions::new(directory.path()),
+                SessionOptions::new(directory.path()),
                 "benign-ignore".into(),
             )
             .unwrap();
             stream
-                .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+                .prompt(vec![schema::ContentBlock::Text(schema::TextContent::new(
                     "first",
                 ))])
                 .unwrap();
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
             let mut finished_first = false;
             while !finished_first {
                 for event in stream.poll() {
@@ -891,12 +891,12 @@ mod tests {
                     }
                 }
                 assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(5));
             }
             assert!(stream.projection.turn.is_none());
 
             let session_id = stream.session_id().clone();
-            let late_tool_meta: acp::SessionNotification = serde_json::from_value(json!({
+            let late_tool_meta: schema::SessionNotification = serde_json::from_value(json!({
                 "sessionId": session_id,
                 "update": {
                     "sessionUpdate": "tool_call_update",
@@ -905,7 +905,7 @@ mod tests {
                 }
             }))
             .unwrap();
-            let trailing_chunk: acp::SessionNotification = serde_json::from_value(json!({
+            let trailing_chunk: schema::SessionNotification = serde_json::from_value(json!({
                 "sessionId": stream.session_id(),
                 "update": {
                     "sessionUpdate": "agent_message_chunk",
@@ -941,11 +941,11 @@ mod tests {
             );
 
             stream
-                .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+                .prompt(vec![schema::ContentBlock::Text(schema::TextContent::new(
                     "second",
                 ))])
                 .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
             let mut finished_second = false;
             while !finished_second {
                 for event in stream.poll() {
@@ -961,14 +961,14 @@ mod tests {
                     }
                 }
                 assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(5));
             }
             assert!(!stream.poisoned);
-            stream.shutdown(std::time::Duration::from_secs(3)).unwrap();
+            stream.shutdown(Duration::from_secs(3)).unwrap();
         }
     }
 
-    fn updates(values: Vec<Value>) -> Vec<acp::SessionNotification> {
+    fn updates(values: Vec<Value>) -> Vec<schema::SessionNotification> {
         values
             .into_iter()
             .map(|update| {
@@ -994,7 +994,7 @@ mod tests {
         values: Vec<Value>,
     ) -> (StreamProjection, HistoryBatch, Vec<StreamEvent>) {
         let mut projection =
-            StreamProjection::new(acp::SessionId::new("native"), attachment.into());
+            StreamProjection::new(schema::SessionId::new("native"), attachment.into());
         let (batch, events) = projection
             .replay(updates(values), "authority".into())
             .unwrap();
@@ -1140,7 +1140,9 @@ mod tests {
         projection
             .begin_prompt(
                 77,
-                &[acp::ContentBlock::Text(acp::TextContent::new("new input"))],
+                &[schema::ContentBlock::Text(schema::TextContent::new(
+                    "new input",
+                ))],
             )
             .unwrap();
         let late = updates(vec![json!({"sessionUpdate":"tool_call_update","toolCallId":"complete","status":"completed","rawOutput":"late evidence"})]).remove(0);
@@ -1219,7 +1221,10 @@ mod tests {
         let old_entry_id = batch.entries[1].meta.id.clone().unwrap();
 
         projection
-            .begin_prompt(1, &[acp::ContentBlock::Text(acp::TextContent::new("new"))])
+            .begin_prompt(
+                1,
+                &[schema::ContentBlock::Text(schema::TextContent::new("new"))],
+            )
             .unwrap();
         let mut live = text("agent_message_chunk", "new answer");
         live["messageId"] = json!("m1");
@@ -1257,7 +1262,10 @@ mod tests {
         );
 
         let finished = projection
-            .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+            .finish_prompt(
+                1,
+                &Ok(schema::PromptResponse::new(schema::StopReason::EndTurn)),
+            )
             .unwrap();
         let messages: Vec<_> = finished
             .iter()
@@ -1338,7 +1346,10 @@ mod tests {
         );
         assert_eq!(projection.parent, first.meta.id);
         let live = projection
-            .begin_prompt(1, &[acp::ContentBlock::Text(acp::TextContent::new("live"))])
+            .begin_prompt(
+                1,
+                &[schema::ContentBlock::Text(schema::TextContent::new("live"))],
+            )
             .unwrap();
         assert!(
             live.iter()
@@ -1392,7 +1403,7 @@ mod tests {
     #[test]
     fn large_aggregate_replay_is_lossless_and_foreign_replay_is_refused() {
         let mut projection =
-            StreamProjection::new(acp::SessionId::new("native"), "attachment".into());
+            StreamProjection::new(schema::SessionId::new("native"), "attachment".into());
         let huge = (0..24)
             .map(|_| text("user_message_chunk", &"x".repeat(128 * 1024)))
             .collect();
@@ -1407,7 +1418,7 @@ mod tests {
         );
         assert_eq!(message.raw.value().as_array().unwrap().len(), 24);
         let mut foreign = updates(vec![text("user_message_chunk", "foreign")]);
-        foreign[0].session_id = acp::SessionId::new("other");
+        foreign[0].session_id = schema::SessionId::new("other");
         assert_eq!(
             projection.replay(foreign, "authority".into()).unwrap_err(),
             StreamError::ForeignSession
@@ -1500,7 +1511,10 @@ mod tests {
             .unwrap();
 
         projection
-            .begin_prompt(1, &[acp::ContentBlock::Text(acp::TextContent::new("live"))])
+            .begin_prompt(
+                1,
+                &[schema::ContentBlock::Text(schema::TextContent::new("live"))],
+            )
             .unwrap();
 
         let live_start = updates(vec![

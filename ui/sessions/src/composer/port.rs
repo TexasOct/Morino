@@ -136,7 +136,7 @@ pub trait SessionPort {
     fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String>;
 }
 
-impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
+impl<T: SessionPort + ?Sized> SessionPort for Arc<T> {
     fn edit(
         &self,
         key: SessionKey,

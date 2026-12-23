@@ -1,19 +1,24 @@
 //! Shared chrome for dialogs mounted inside the frame content. The caller
 //! owns the focus, dismissal, and native-occlusion lifetime.
 
-use nsh_core::{element::input, prelude::*};
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
-};
-use octarium_ui_kit::{dialog as shared, input::placeholder_quiet};
+use std::rc::Rc;
 
-pub use shared::{
+pub use dialog::{
     actions, backdrop, card, close_button, gutter, heading, marker, notice, notice_text, overlay,
+};
+use nsh_base::ButtonElement;
+use nsh_core::{element::input, prelude::*};
+use octarium_ui_kit::{
+    dialog,
+    input::placeholder_quiet,
+    style::{
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
+    },
 };
 
 /// Optional shell-provided callback to open the host connection / pairing flow.
 #[derive(Clone)]
-pub struct ConnectHostTrigger(pub std::rc::Rc<dyn Fn()>);
+pub struct ConnectHostTrigger(pub Rc<dyn Fn()>);
 
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -22,7 +27,7 @@ pub enum Action {
     Danger,
 }
 
-impl From<Action> for shared::DialogAction {
+impl From<Action> for dialog::DialogAction {
     fn from(value: Action) -> Self {
         match value {
             Action::Neutral => Self::Neutral,
@@ -32,12 +37,12 @@ impl From<Action> for shared::DialogAction {
     }
 }
 
-pub fn action(icon: &str, tone: Action) -> nsh_base::ButtonElement {
-    shared::action(icon, tone.into())
+pub fn action(icon: &str, tone: Action) -> ButtonElement {
+    dialog::action(icon, tone.into())
 }
 
-pub fn text_action(tone: impl Fn() -> Action + Copy + 'static) -> nsh_base::ButtonElement {
-    shared::text_action(move || tone().into())
+pub fn text_action(tone: impl Fn() -> Action + Copy + 'static) -> ButtonElement {
+    dialog::text_action(move || tone().into())
 }
 
 fn touch() -> bool {

@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use crate::selection::validate_snapshot;
 use octarium_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Subscription,
     SubscriptionPoll, WorkspaceKey,
@@ -11,6 +10,8 @@ use octarium_api::{
     snapshots::RegistrySnapshot,
 };
 use octarium_ui_core::runtime::clock::AwakeDeadline;
+
+use crate::selection::validate_snapshot;
 
 const EVENT_QUOTA: usize = 64;
 const RESYNC_BACKOFF_MS: [u64; 5] = [50, 100, 200, 400, 800];
@@ -301,6 +302,7 @@ impl WorkspaceObserver {
 mod tests {
     use std::{
         num::NonZeroUsize,
+        path::Path,
         sync::{
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -309,9 +311,9 @@ mod tests {
     };
 
     use octarium_api::{
-        Backend, BackendError, BackendId, BackendSnapshot, Command, CommandResult, ErrorCode,
-        Query, QueryResult, ServiceId, Wake, WorkspaceKey,
-        capabilities::Capabilities,
+        Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Command, CommandResult,
+        ErrorCode, Query, QueryResult, ServiceId, Wake, WorkspaceKey,
+        capabilities::{Capabilities, LocalLifetimePolicy},
         events::{BackendEvent, EventHub},
         identity::{EventCursor, RequestId, ResourceKey},
         requests::{Cancellation, RequestHandle},
@@ -333,8 +335,7 @@ mod tests {
             let mut registry = RegistrySnapshot::default();
             registry.workspaces.push(WorkspaceDefinition {
                 id: workspace.workspace.clone(),
-                project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/proj"))
-                    .unwrap(),
+                project_id: ProjectId::from_persisted_path(Path::new("/tmp/proj")).unwrap(),
                 checkout: None,
                 name: "main".into(),
                 session_ids: Vec::new(),
@@ -373,7 +374,7 @@ mod tests {
                 workspace_registry: true,
                 request_capacity: NonZeroUsize::new(8).unwrap(),
                 subscription_capacity: NonZeroUsize::new(8).unwrap(),
-                lifetime: octarium_api::capabilities::LocalLifetimePolicy::desktop(),
+                lifetime: LocalLifetimePolicy::desktop(),
             }
         }
 
@@ -424,7 +425,7 @@ mod tests {
             workspace: WorkspaceId::new(),
         };
         let fake = FakeBackend::new(service, &workspace);
-        let handle: octarium_api::BackendHandle = fake.clone();
+        let handle: BackendHandle = fake.clone();
 
         let mut observer = WorkspaceObserver::subscribe(&handle, workspace).unwrap();
         assert!(observer.is_refreshing());

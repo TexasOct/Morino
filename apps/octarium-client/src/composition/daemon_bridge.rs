@@ -1,6 +1,6 @@
 //! The client's business-agnostic backend bridge: an [`RpcRouter`] and a
 //! workspace request-lane lookup service populated from [`Connection`].
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use nsh_core::prelude::{Signal, effect, signal};
 use octarium_ui_core::ipc::request::WorkspaceRequestLane;
@@ -22,7 +22,7 @@ pub(crate) fn bridge(
         }
     });
     let router = RpcRouter::new();
-    let workspace_lanes = std::sync::Arc::downgrade(&connection.workspace_lanes);
+    let workspace_lanes = Arc::downgrade(&connection.workspace_lanes);
     let lanes = WorkspaceRequestLane::new(move |workspace| {
         workspace_lanes
             .upgrade()
@@ -37,8 +37,11 @@ pub(crate) fn bridge(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_surface::plugin::{DaemonTransport, RpcError};
+
+    use super::*;
 
     #[test]
     fn router_and_lane_lookup_stay_business_agnostic() {
@@ -60,9 +63,9 @@ mod tests {
                 .is_err()
         );
         let lanes = WorkspaceRequestLane::new(|_| None);
-        let workspace = octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("local").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
         };
         assert!(lanes.get(&workspace).is_none());
     }

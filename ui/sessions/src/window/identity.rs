@@ -1,8 +1,9 @@
 //! The stable Surface address contains only the session key. A close also
 //! captures the authority and observation that admitted the operation.
-use crate::panel_kind::SESSION_KIND;
 use octarium_api::{ServiceId, SessionKey};
 use octarium_ui_surface::plugin::ResourceKey;
+
+use crate::panel_kind::SESSION_KIND;
 
 /// The exact observation a session resource was admitted from.
 #[derive(Clone, Debug, PartialEq, Eq)]

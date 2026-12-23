@@ -1,6 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
-use octarium_domain::{ActivityState, settings::locale::SupportedLocale};
+use octarium_domain::{
+    ActivityState, DiagnosticOrigin,
+    session::{hook::HookState, message::ExtensionNotificationLevel},
+    settings::locale::SupportedLocale,
+};
 use serde_json::json;
 
 use super::*;
@@ -211,7 +215,7 @@ fn appending_raw_evidence_does_not_hide_the_tool_group() {
 
 #[test]
 fn tool_duration_preserves_explicit_timing_provenance_without_inventing_a_clock() {
-    use crate::domain::session::activity::ActivityTiming;
+    use octarium_domain::session::activity::ActivityTiming;
     for (timing, expected) in [
         (None, None),
         (
@@ -373,10 +377,6 @@ fn localized_work_rows_keep_elapsed_precision_real_start_and_row_identity() {
 
 #[test]
 fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups() {
-    use crate::domain::{
-        DiagnosticOrigin,
-        session::{hook::HookState, message::ExtensionNotificationLevel},
-    };
     for (kind, compact) in [
         (
             InformationKind::Notice(ExtensionNotificationLevel::Info),
@@ -476,19 +476,23 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
 #[test]
 fn informational_tone_follows_severity_and_stays_out_of_activity_visual() {
     use octarium_ui_kit::design::FeedbackLevel;
-
-    use crate::domain::{DiagnosticOrigin, session::message::ExtensionNotificationLevel as Level};
     for (kind, tone) in [
-        (InformationKind::Notice(Level::Info), FeedbackLevel::Info),
         (
-            InformationKind::Notice(Level::Warning),
+            InformationKind::Notice(ExtensionNotificationLevel::Info),
+            FeedbackLevel::Info,
+        ),
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Warning),
             FeedbackLevel::Warning,
         ),
         (
-            InformationKind::Notice(Level::Unknown("custom".into())),
+            InformationKind::Notice(ExtensionNotificationLevel::Unknown("custom".into())),
             FeedbackLevel::Warning,
         ),
-        (InformationKind::Notice(Level::Error), FeedbackLevel::Error),
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Error),
+            FeedbackLevel::Error,
+        ),
         (
             InformationKind::Diagnostic(DiagnosticOrigin::Unspecified),
             FeedbackLevel::Error,
@@ -583,14 +587,13 @@ fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
 
 #[test]
 fn consecutive_identical_alerts_fold_and_failed_tools_stay_inside_group() {
-    use octarium_domain::session::message::ExtensionNotificationLevel as Level;
     let locale = SessionLocale::new(SupportedLocale::EnUs);
     let alert_row = |key: u64, message: &str| DisplayRow {
         sent_at: None,
         key: DisplayKey(key),
         sources: Vec::new(),
         body: DisplayBody::Information(InformationModel {
-            kind: InformationKind::Notice(Level::Error),
+            kind: InformationKind::Notice(ExtensionNotificationLevel::Error),
             label: None,
             summary: Default::default(),
             sections: vec![DetailSection {

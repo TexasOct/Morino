@@ -5,16 +5,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::BackendSnapshot;
+use octarium_api::{BackendSnapshot, ErrorCode};
 use octarium_sync::PoisonExt;
+use octarium_ui_core::runtime::{
+    activity::RevalidateReason, scope::DetachReason, worker::WorkerEvent,
+};
 use octarium_ui_workspace::{
+    observation::WorkspaceObserver,
     selection::validate_snapshot,
     snapshot::{Snapshot, Status},
 };
 
 use crate::{
+    LinkHealthSnapshot,
     ipc::backend::RemoteWorkspace,
-    runtime::{Observation, TaskOutcome, Worker, daemons, failure::Failure},
+    logging::FailureCause,
+    runtime::{Observation, TaskOutcome, Worker, daemons, failure::Failure, lifecycle::WorkerTurn},
 };
 
 impl Observation {
@@ -25,10 +31,7 @@ impl Observation {
         let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
-        let observer = octarium_ui_workspace::observation::WorkspaceObserver::subscribe(
-            &backend,
-            workspace.key().clone(),
-        )?;
+        let observer = WorkspaceObserver::subscribe(&backend, workspace.key().clone())?;
         if let Some(snapshot) = observer.snapshot() {
             validate_snapshot(snapshot, &service, workspace.key())?;
         }
@@ -95,7 +98,7 @@ impl Worker {
     /// Poll primary/secondary daemon heartbeats, dead-link recovery and multi-daemon state.
     pub(in crate::runtime) fn poll_link_health_and_daemons(
         &mut self,
-        primary_health: Option<crate::LinkHealthSnapshot>,
+        primary_health: Option<LinkHealthSnapshot>,
     ) -> bool {
         let active_backend = self
             .model
@@ -125,14 +128,10 @@ impl Worker {
             && health.wake_verified_seq > self.primary_wake_verified_seq
         {
             self.primary_wake_verified_seq = health.wake_verified_seq;
-            self.maybe_emit_revalidate(
-                octarium_ui_core::runtime::activity::RevalidateReason::LinkVerified,
-            );
+            self.maybe_emit_revalidate(RevalidateReason::LinkVerified);
         }
         if !report.wake_verified_backends.is_empty() {
-            self.maybe_emit_revalidate(
-                octarium_ui_core::runtime::activity::RevalidateReason::LinkVerified,
-            );
+            self.maybe_emit_revalidate(RevalidateReason::LinkVerified);
         }
         if let Some(observation) = &self.observation {
             let obs_health = observation.workspace.client().link_health();
@@ -257,9 +256,9 @@ impl Worker {
             }
             // Reconnection revokes preparation authority, not original request custody.
             let detach_reason = if reconnecting {
-                octarium_ui_core::runtime::scope::DetachReason::LinkLost
+                DetachReason::LinkLost
             } else {
-                octarium_ui_core::runtime::scope::DetachReason::Reset
+                DetachReason::Reset
             };
             self.withdraw_workspace_bindings(detach_reason)
                 .map_err(Failure::from)?;
@@ -297,7 +296,7 @@ impl Worker {
         {
             self.backend.disconnect();
             return Err(Failure::new(
-                crate::logging::FailureCause::Api(octarium_api::ErrorCode::WrongBackend),
+                FailureCause::Api(ErrorCode::WrongBackend),
                 "The daemon endpoint now belongs to a different backend.",
             ));
         }
@@ -320,7 +319,7 @@ impl Worker {
         }
         self.with_workspace_runtime(|worker, ws| {
             let scope_healthy = worker.scope_healthy();
-            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+            let mut turn = WorkerTurn {
                 stop: &worker.stop,
                 request: &worker.request,
                 active_request: worker.model.request,
@@ -328,10 +327,7 @@ impl Worker {
                 tasks: &mut worker.tasks,
                 ui_wake: &worker.ui_wake,
             };
-            ws.workers_mut().event(
-                octarium_ui_core::runtime::worker::WorkerEvent::Connected,
-                &mut turn,
-            );
+            ws.workers_mut().event(WorkerEvent::Connected, &mut turn);
         });
         if secondary_active {
             self.reconnect.clear();

@@ -1,15 +1,17 @@
 use std::{
     cmp::Reverse,
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
+    sync::Arc,
     time::UNIX_EPOCH,
 };
 
 use anyhow::{Context as _, Result};
+use octarium_domain::{self as domain, RuntimeState, SessionId, SessionSummary};
 use serde_json::Value;
 
-use crate::domain::{RuntimeState, SessionId, SessionSummary};
+use super::SessionHeaderWire;
 
 pub fn default_session_root(workspace: &Path) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
@@ -50,7 +52,7 @@ pub fn discover_sessions(workspace: &Path, session_root: &Path) -> Result<Vec<Se
         .with_context(|| format!("workspace {} is unavailable", workspace.display()))?;
     let entries = match fs::read_dir(session_root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error).context("failed to read Pi session directory"),
     };
 
@@ -83,7 +85,7 @@ pub(crate) fn session_file_identity(path: &Path) -> Result<Option<SessionId>> {
 fn parse_session_header(line: &str) -> Option<(SessionId, PathBuf)> {
     let raw: Value = serde_json::from_str(line).ok()?;
     raw.as_object()?;
-    let header: super::SessionHeaderWire = serde_json::from_value(raw).ok()?;
+    let header: SessionHeaderWire = serde_json::from_value(raw).ok()?;
     if header.record_type.as_deref() != Some("session") {
         return None;
     }
@@ -136,20 +138,20 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
             match value.get("name") {
                 None | Some(Value::Null) => name = None,
                 Some(Value::String(next)) => {
-                    name = crate::domain::session::catalog::explicit_name(Some(next))
+                    name = domain::session::catalog::explicit_name(Some(next))
                 }
                 _ => {}
             }
         }
         if needs_title && value.get("type").and_then(Value::as_str) == Some("message") {
-            let message = crate::pi::protocol::normalize_message(
+            let message = crate::protocol::normalize_message(
                 value
                     .get_mut("message")
                     .map(Value::take)
                     .unwrap_or(Value::Null),
             );
-            first_message = crate::domain::session::catalog::first_user_display_title(&message)
-                .map(std::sync::Arc::from);
+            first_message =
+                domain::session::catalog::first_user_display_title(&message).map(Arc::from);
         }
     }
 
@@ -161,7 +163,7 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
         .unwrap_or_default();
     let name_display = name
         .as_deref()
-        .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(s)));
+        .map(|s| Arc::from(domain::session::catalog::display_title(s)));
     Ok(Some(SessionSummary {
         id,
         session_file: Some(path.to_path_buf()),
@@ -177,10 +179,10 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use octarium_domain::SessionId;
+    use serde_json::{Value, json};
 
     use super::{discover_sessions, resolve_session_file, session_file_identity};
-    use crate::domain::SessionId;
 
     #[test]
     fn generated_skill_discovery_title_preserves_history_bytes() {
@@ -213,7 +215,7 @@ mod tests {
 
     #[test]
     fn shared_sdk_title_fixtures_match_discovery_without_writes() {
-        let fixtures: serde_json::Value =
+        let fixtures: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/pi-session-titles.json"))
                 .unwrap();
         for fixture in fixtures.as_array().unwrap() {
@@ -243,15 +245,15 @@ mod tests {
                 fixture["id"]
             );
             let expected_name =
-                crate::domain::session::catalog::explicit_name(fixture["name"].as_str());
+                octarium_domain::session::catalog::explicit_name(fixture["name"].as_str());
             assert_eq!(summary.name, expected_name);
             let raw_first = fixture["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find_map(|m| {
-                    crate::domain::session::catalog::first_user_text(
-                        &crate::pi::protocol::normalize_message(m.clone()),
+                    octarium_domain::session::catalog::first_user_text(
+                        &crate::protocol::normalize_message(m.clone()),
                     )
                 });
             assert_eq!(

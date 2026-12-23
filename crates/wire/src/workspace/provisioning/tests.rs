@@ -1,6 +1,12 @@
 use octarium_api::{
-    self as api,
-    workspace::{drafts, provisioning},
+    BackendId, SessionKey, WorkspaceKey,
+    workspace::{
+        drafts,
+        provisioning::{
+            self, WorkspaceReservationRecord, WorkspaceReservationRequest,
+            WorkspaceReservationState,
+        },
+    },
 };
 use octarium_domain::{
     SessionId,
@@ -9,7 +15,7 @@ use octarium_domain::{
 use serde_json::json;
 
 use super::*;
-use crate::error::WireErrorCode;
+use crate::{WIRE_SCHEMA_VERSION, error::WireErrorCode, ids::WireBackendId};
 
 fn identity(byte: char) -> String {
     byte.to_string().repeat(48)
@@ -17,7 +23,7 @@ fn identity(byte: char) -> String {
 
 pub(super) fn service(epoch: u128) -> WireServiceId {
     WireServiceId {
-        backend: crate::ids::WireBackendId {
+        backend: WireBackendId {
             value: "backend".into(),
         },
         epoch,
@@ -68,7 +74,7 @@ fn intent() -> WireWorkspaceDraftIntent {
 
 fn request() -> WireWorkspaceProvisioningRequest {
     WireWorkspaceProvisioningRequest {
-        schema: crate::WIRE_SCHEMA_VERSION,
+        schema: WIRE_SCHEMA_VERSION,
         action: WireWorkspaceProvisioningAction::Reserve {
             expected_service: service(1),
             intent: Box::new(intent()),
@@ -89,19 +95,21 @@ pub(super) fn record() -> WireWorkspaceReservationRecord {
     else {
         panic!("reserve")
     };
-    let original = api::workspace::provisioning::WorkspaceReservationRequest {
-        client: api::workspace::provisioning::WorkspaceProvisioningClient::parse("octarium-daemon")
-            .unwrap(),
+    let original = WorkspaceReservationRequest {
+        client: octarium_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
+            "octarium-daemon",
+        )
+        .unwrap(),
         intent: intent.to_api().unwrap(),
         workspace: WorkspaceId::parse(workspace).unwrap(),
         session: SessionId::new(session),
     };
-    let record = api::workspace::provisioning::WorkspaceReservationRecord {
-        state: api::workspace::provisioning::WorkspaceReservationState::Reserved,
+    let record = WorkspaceReservationRecord {
+        state: WorkspaceReservationState::Reserved,
         revision: 3,
-        destination: api::SessionKey {
-            workspace: api::WorkspaceKey {
-                backend: api::BackendId::parse("backend").unwrap(),
+        destination: SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("backend").unwrap(),
                 workspace: WorkspaceId::parse("new-workspace").unwrap(),
             },
             session: SessionId::new("session"),
@@ -189,7 +197,7 @@ fn none_settings_are_explicit_and_roundtrip() {
 #[test]
 fn inspect_roundtrips_without_a_client_namespace() {
     let request = WireWorkspaceProvisioningRequest {
-        schema: crate::WIRE_SCHEMA_VERSION,
+        schema: WIRE_SCHEMA_VERSION,
         action: WireWorkspaceProvisioningAction::Inspect {
             expected_service: service(99),
             operation: identity('a'),
@@ -373,7 +381,7 @@ fn unknown_nested_fields_are_refused() {
 #[test]
 fn reply_correlates_operation_destination_and_settings() {
     let reply = WireWorkspaceProvisioningReply {
-        schema: crate::WIRE_SCHEMA_VERSION,
+        schema: WIRE_SCHEMA_VERSION,
         operation: identity('a'),
         record: Some(record()),
     };

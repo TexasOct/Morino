@@ -7,7 +7,11 @@ use std::{
 };
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_domain::{files::FileSaveRequest, settings::locale::SupportedLocale};
+use octarium_domain::{
+    files::{EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest},
+    settings::locale::SupportedLocale,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 use octarium_i18n::I18n;
 use tokio::runtime::Builder;
 
@@ -252,8 +256,6 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
 
 #[test]
 fn unavailable_source_mounts_only_a_centered_retry_until_the_read_succeeds() {
-    use octarium_domain::files::FileOperationError;
-
     use crate::editor::tests::{editor_with_scripted_loads, wait};
 
     let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
@@ -429,8 +431,7 @@ fn tab_label_projects_only_the_active_canonical_document() {
             dirty: false,
         })
     );
-    snapshot.documents[0].file =
-        octarium_domain::workspace::WorkspaceFileId::new("src/路径.rs").unwrap();
+    snapshot.documents[0].file = WorkspaceFileId::new("src/路径.rs").unwrap();
     snapshot.active = Some(snapshot.documents[0].file.clone());
     snapshot.documents[0].dirty = true;
     assert_eq!(
@@ -481,10 +482,6 @@ fn localized_status_prioritizes_in_flight_and_decision_states() {
 fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
     use std::sync::{Arc, atomic::AtomicU64};
 
-    use octarium_domain::{
-        files::{EditableText, FileFingerprint, FileImage, FileOperationError},
-        workspace::{WorkspaceFileId, WorkspaceId},
-    };
     use octarium_store::files::WorkspaceService;
 
     struct PngSource {

@@ -5,12 +5,12 @@
 
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSAttributedString, NSRange, NSString};
-use octarium_ui_terminal::view::protocol;
+use octarium_ui_terminal::view::protocol::MAX_TEXT;
 
 /// AppKit selection offsets are UTF-16 positions, not an input-size limit.
 /// An unspecified or out-of-date selection falls back inside the marked text.
 pub(super) fn composition_selection(text: &str, selected: NSRange) -> Option<NSRange> {
-    if text.len() > protocol::MAX_TEXT {
+    if text.len() > MAX_TEXT {
         return None;
     }
     let length = text.encode_utf16().count();

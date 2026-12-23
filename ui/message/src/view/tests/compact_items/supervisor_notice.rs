@@ -5,7 +5,8 @@ use octarium_domain::{
     ConversationPhase, ConversationState, HistoryApplyMode, session::projection::StreamingMessage,
     settings::locale::SupportedLocale,
 };
-use octarium_pi::protocol::DecodedRecord;
+use octarium_pi::{self as pi, protocol::DecodedRecord};
+use serde_json::Value;
 
 use super::*;
 use crate::{
@@ -13,18 +14,18 @@ use crate::{
     presentation::Presentation,
     style::typography::TOOL_COMMAND,
 };
-fn fixture() -> serde_json::Value {
+fn fixture() -> Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/supervisor-request.json"
     )))
     .unwrap()
 }
-fn project(raw: serde_json::Value, live: bool) -> Vec<TranscriptRow> {
+fn project(raw: Value, live: bool) -> Vec<TranscriptRow> {
     project_locale(raw, live, Default::default())
 }
 pub(super) fn project_locale(
-    raw: serde_json::Value,
+    raw: Value,
     live: bool,
     locale: SupportedLocale,
 ) -> Vec<TranscriptRow> {
@@ -32,16 +33,15 @@ pub(super) fn project_locale(
     if live {
         let mut raw = raw;
         raw["role"] = serde_json::json!("custom");
-        let event = octarium_pi::protocol::decode_record(
-            serde_json::json!({"type":"message_end","message":raw}),
-        );
+        let event =
+            pi::protocol::decode_record(serde_json::json!({"type":"message_end","message":raw}));
         let DecodedRecord::Event(event) = event else {
             panic!("expected native event")
         };
         state.apply(*event);
     } else {
         state.apply_history_batch(
-            octarium_pi::history::entry::decode_history_batch(serde_json::json!({"entries":[raw]})),
+            pi::history::entry::decode_history_batch(serde_json::json!({"entries":[raw]})),
             HistoryApplyMode::Full,
         );
     }
@@ -129,7 +129,7 @@ fn supervisor_notice_provenance_schema_visibility_and_locale_controls() {
     for (key, value) in [
         ("expectsReply", serde_json::json!("true")),
         ("reason", serde_json::json!("unknown")),
-        ("requestBody", serde_json::Value::Null),
+        ("requestBody", Value::Null),
         ("childIndex", serde_json::json!(-1)),
         ("runId", serde_json::json!(7)),
         ("requestId", serde_json::json!("")),
@@ -159,7 +159,7 @@ fn supervisor_notice_provenance_schema_visibility_and_locale_controls() {
     assert!(project(raw, false).is_empty());
     let mut raw = fixture();
     raw["role"] = serde_json::json!("user");
-    let message = octarium_pi::protocol::normalize_message(raw.clone());
+    let message = pi::protocol::normalize_message(raw.clone());
     assert!(
         message.supervisor_notice.is_none(),
         "customType on a user is not provenance"
@@ -170,7 +170,7 @@ fn supervisor_notice_provenance_schema_visibility_and_locale_controls() {
         "<pi_subagents_notice origin=\"subagent_supervisor_request\">needs decision</pi_subagents_notice>"
     );
     assert!(
-        octarium_pi::protocol::normalize_message(raw)
+        pi::protocol::normalize_message(raw)
             .supervisor_notice
             .is_none()
     );
@@ -325,14 +325,14 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
             assert_eq!(clipboard.text().as_deref(), Some(expected.as_str()));
         }
         press(&mut core, &mut m, copies[2]);
-        let details: serde_json::Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
+        let details: Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
         assert_eq!(
             details,
             fixture()["details"],
             "all original detail fields survive serialization"
         );
         press(&mut core, &mut m, copies[3]);
-        let source: serde_json::Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
+        let source: Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
         assert_eq!(source["details"], fixture()["details"]);
         let retained = HashSet::from([
             header, body, raw, copies[0], copies[1], copies[2], copies[3],
@@ -362,9 +362,8 @@ pub(super) fn wire_stream(stream: &StreamingMessage) -> StreamingMessage {
 fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operations() {
     let mut raw = fixture();
     raw["role"] = serde_json::json!("custom");
-    let event = octarium_pi::protocol::decode_record(
-        serde_json::json!({"type":"message_start","message":raw}),
-    );
+    let event =
+        pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":raw}));
     let DecodedRecord::Event(event) = event else {
         panic!("native event")
     };

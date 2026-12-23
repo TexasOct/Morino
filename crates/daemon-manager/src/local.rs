@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    net::Shutdown,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
         net::UnixStream,
@@ -11,12 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::{
     FailureKind, LocalLaunch, LocalProfile, ManagementError, ManagementSnapshot, RuntimeState,
 };
-use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 
 /// Companion executables ship beside the client that runs them.
 pub(crate) const DAEMON: &str = "morino-daemon";
@@ -215,7 +216,7 @@ pub(crate) fn shutdown(profile: &LocalProfile, timeout: Duration) -> Result<(), 
         if let Ok(mut stream) = UnixStream::connect(&control) {
             let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
             let _ = stream.write_all(b"v1 stop");
-            let _ = stream.shutdown(std::net::Shutdown::Write);
+            let _ = stream.shutdown(Shutdown::Write);
         }
         let supervised = !supervisor_exited(&lock);
         if !supervised && listening(&worker) {
@@ -490,6 +491,7 @@ mod tests {
         fs::{self, OpenOptions},
         io::Read as _,
         os::unix::net::UnixListener,
+        path::Path,
         sync::{
             atomic::{AtomicUsize, Ordering},
             mpsc,
@@ -498,14 +500,14 @@ mod tests {
         time::Duration,
     };
 
+    use octarium_paths::private::DeploymentLock;
+
+    use super::{diagnostic_file, read_json};
     use crate::{
         Connector, DaemonManager,
         model::{FailureKind, LocalLaunch, LocalProfile, ManagementError},
         shutdown_local, stop_local,
     };
-    use octarium_paths::private::DeploymentLock;
-
-    use super::{diagnostic_file, read_json};
 
     struct Fake {
         calls: AtomicUsize,
@@ -513,7 +515,7 @@ mod tests {
     }
     impl Connector for Fake {
         type Connection = usize;
-        fn connect(&self, _: &std::path::Path) -> Result<(usize, String), ManagementError> {
+        fn connect(&self, _: &Path) -> Result<(usize, String), ManagementError> {
             let count = self.calls.fetch_add(1, Ordering::Relaxed);
             if let Some(kind) = self.fail {
                 return Err(ManagementError::new(kind, "probe", "fixture refusal"));

@@ -1,24 +1,27 @@
 //! Repository presence, creation and index-only commits. Absence is the
 //! ordinary state here: every case starts from a directory without `.git`.
-use std::{ffi::OsString, os::unix::fs::PermissionsExt};
+use std::{ffi::OsString, fs::Permissions, os::unix::fs::PermissionsExt, path::Path};
 
 use octarium_api::{
     ErrorCode,
-    git::{GitIdentity, GitInitRequest, GitMutation, GitRepositoryState, GitTool, GitUnusable},
+    git::{
+        GitIdentity, GitInitRequest, GitMutation, GitProbe, GitRepositoryState, GitTool,
+        GitUnusable,
+    },
 };
 use octarium_git::{GitCancellation, GitController, GitOptions};
 
 use super::support::{Repository, git, key, path};
 
-fn probe(root: &std::path::Path) -> octarium_api::git::GitProbe {
+fn probe(root: &Path) -> GitProbe {
     GitController::probe(root, GitOptions::default(), &GitCancellation::default()).unwrap()
 }
 
-fn probe_with(root: &std::path::Path, options: GitOptions) -> octarium_api::git::GitProbe {
+fn probe_with(root: &Path, options: GitOptions) -> GitProbe {
     GitController::probe(root, options, &GitCancellation::default()).unwrap()
 }
 
-fn init(root: &std::path::Path, branch: &str, identity: Option<GitIdentity>) -> GitController {
+fn init(root: &Path, branch: &str, identity: Option<GitIdentity>) -> GitController {
     GitController::init(
         key(),
         root,
@@ -137,7 +140,7 @@ fn outdated_tool_is_reported_with_its_requirement() {
         "#!/bin/sh\ncase \"$*\" in\n  *--no-lazy-fetch*) echo 'unknown option' >&2; exit 129;;\nesac\necho 'git version 2.20.1'\n",
     )
     .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&fake, Permissions::from_mode(0o755)).unwrap();
     let probe = probe_with(
         &root,
         GitOptions {
@@ -242,7 +245,7 @@ fn commit_takes_only_the_index_and_ignores_hooks() {
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("pre-commit");
     std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
 
     controller
         .mutate(
@@ -374,7 +377,7 @@ fn remote_is_added_without_fetching_and_never_rewritten() {
         .expect_err("an existing remote name is refused");
     assert!(matches!(
         refused.code,
-        octarium_api::ErrorCode::Rejected | octarium_api::ErrorCode::Conflict
+        ErrorCode::Rejected | ErrorCode::Conflict
     ));
     assert_eq!(
         controller.remotes(&cancel).unwrap().value[0].fetch_urls,
@@ -391,6 +394,6 @@ fn remote_is_added_without_fetching_and_never_rewritten() {
                 &cancel,
             )
             .expect_err("invalid remote input is refused");
-        assert_eq!(error.code, octarium_api::ErrorCode::InvalidInput);
+        assert_eq!(error.code, ErrorCode::InvalidInput);
     }
 }

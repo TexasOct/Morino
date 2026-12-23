@@ -1,8 +1,16 @@
-use std::time::{Duration, Instant};
+use std::{
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use agent_client_protocol::{AcpAgentConfig, v1::schema::*};
 use octarium_acp::{AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions};
-use octarium_domain::session::activity::ActivityState;
+use octarium_domain::session::{
+    activity::ActivityState,
+    permission::{PermissionConsumer, PermissionDecision},
+};
+use tokio::runtime::Builder;
 
 fn config(mode: &str) -> AcpAgentConfig {
     AcpAgentConfig::new("python3").args([
@@ -208,7 +216,6 @@ fn permission_requests_without_a_responding_consumer_are_explicitly_cancelled() 
 #[test]
 fn explicit_permission_options_complete_exactly_once_and_invalid_options_do_not_consume_the_request()
  {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     for option in ["allow", "always", "deny", "never"] {
         let consumer = PermissionConsumer::default();
         let _guard = consumer.acquire();
@@ -276,7 +283,6 @@ fn explicit_permission_options_complete_exactly_once_and_invalid_options_do_not_
 
 #[test]
 fn last_consumer_loss_cancels_pending_permissions_without_reviving_old_requests() {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let consumer = PermissionConsumer::default();
     let first = consumer.acquire();
     let second = consumer.acquire();
@@ -332,7 +338,6 @@ fn last_consumer_loss_cancels_pending_permissions_without_reviving_old_requests(
 
 #[test]
 fn permission_capacity_and_stop_settle_every_admitted_responder_once() {
-    use octarium_domain::session::permission::PermissionConsumer;
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -378,7 +383,6 @@ fn permission_capacity_and_stop_settle_every_admitted_responder_once() {
 
 #[test]
 fn requester_cancellation_settles_the_permission_without_local_stop_or_consumer_loss() {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -415,7 +419,6 @@ fn requester_cancellation_settles_the_permission_without_local_stop_or_consumer_
 
 #[test]
 fn disconnect_settles_the_published_permission_before_closed() {
-    use octarium_domain::session::permission::PermissionConsumer;
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -481,7 +484,7 @@ fn active_replay_extends_startup_timeout_beyond_single_idle_window() {
 fn shutdown_wakes_and_finishes_the_pending_receipt_before_closed() {
     let mut connection = open("cancel");
     let (wake_tx, wake_rx) = std::sync::mpsc::channel();
-    connection.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+    connection.set_event_ready_wake(Some(Arc::new(move || {
         let _ = wake_tx.send(());
     })));
     let id = prompt(&connection);
@@ -603,7 +606,7 @@ fn sdk_shutdown_kills_and_reaps_its_owned_agent() {
         AcpConnection::connect(config, SessionOptions::new(directory.path())).unwrap();
     let pid = std::fs::read_to_string(path).unwrap();
     connection.shutdown(Duration::from_secs(3)).unwrap();
-    let probe = std::process::Command::new("python3").args(["-c", "import os,sys,time\npid=int(sys.argv[1])\nfor _ in range(100):\n try: os.kill(pid, 0)\n except ProcessLookupError: sys.exit(0)\n time.sleep(0.01)\nsys.exit(1)", pid.trim()]).status().unwrap();
+    let probe = Command::new("python3").args(["-c", "import os,sys,time\npid=int(sys.argv[1])\nfor _ in range(100):\n try: os.kill(pid, 0)\n except ProcessLookupError: sys.exit(0)\n time.sleep(0.01)\nsys.exit(1)", pid.trim()]).status().unwrap();
     assert!(
         probe.success(),
         "owned agent remains alive after SDK shutdown"
@@ -747,7 +750,7 @@ fn abrupt_exit_preserves_accepted_updates_then_reports_connection_failure() {
 
 #[test]
 fn injected_runtime_drives_acp_connection_and_closes_cleanly() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("acp-test-injected")
         .enable_all()

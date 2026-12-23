@@ -1,24 +1,30 @@
 //! Original completion, lifecycle and no-replay tests over the real Backend.
+use std::time::Instant;
+
 use octarium_agent_protocol::{
-    AgentEnvelope, AgentEvent, AgentObservation, AgentProfile, AgentResponse, ResponsePayload,
-    SessionOperation,
+    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentObservation, AgentProfile,
+    AgentResponse, Capability, ResponsePayload, SessionOperation,
 };
-use octarium_api::{CommandResult, identity::RuntimeLease};
-use octarium_domain::session::permission::{
-    PermissionConsumerGuard, PermissionDecision, PermissionRequest,
+use octarium_api::{
+    CommandResult, PermissionDecisionOwner, RequestHandle,
+    identity::RuntimeLease,
+    requests::{RequestPhase, RetainedOutcome},
 };
+use octarium_domain::{
+    RuntimeState,
+    session::permission::{PermissionConsumerGuard, PermissionDecision, PermissionRequest},
+};
+use octarium_pi::test_support::FixtureProfile;
 
 use super::*;
 
 struct PermissionsProfile;
 impl AgentProfile for PermissionsProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-        octarium_pi::test_support::FixtureProfile.identity()
+    fn identity(&self) -> AgentIdentity {
+        FixtureProfile.identity()
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_pi::test_support::FixtureProfile
-            .capabilities()
-            .with(octarium_agent_protocol::Capability::Approvals)
+    fn capabilities(&self) -> AgentCapabilities {
+        FixtureProfile.capabilities().with(Capability::Approvals)
     }
 }
 fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
@@ -53,7 +59,7 @@ fn ready() -> (Harness, RuntimeLease, PermissionConsumerGuard) {
 fn pending() -> (
     Harness,
     RuntimeLease,
-    octarium_api::RequestHandle<CommandResult>,
+    RequestHandle<CommandResult>,
     String,
     PermissionConsumerGuard,
 ) {
@@ -132,7 +138,7 @@ fn another_responder_cannot_keep_a_withdrawn_grants_unsent_decision_alive() {
             .permission_consumer(&lease.session.workspace)
             .unwrap();
         let epoch = h.backend.inner.permission_consumer.current();
-        let owner = octarium_api::PermissionDecisionOwner::default();
+        let owner = PermissionDecisionOwner::default();
         let command = Command::DecidePermission {
             lease: lease.clone(),
             request: "p".into(),
@@ -166,7 +172,7 @@ fn another_responder_cannot_keep_a_withdrawn_grants_unsent_decision_alive() {
         assert!(h.worker.state.interaction.permission_decisions.is_empty());
         let other = h
             .backend
-            .permission_decision_command(command, octarium_api::PermissionDecisionOwner::default())
+            .permission_decision_command(command, PermissionDecisionOwner::default())
             .unwrap();
         h.worker.run_once();
         assert_eq!(h.command_count("decide_permission"), 1);
@@ -182,7 +188,7 @@ fn another_responder_cannot_keep_a_withdrawn_grants_unsent_decision_alive() {
 #[test]
 fn a_withdrawn_grant_keeps_its_already_accepted_receipt_without_replay() {
     let (mut h, lease, _interest) = ready();
-    let owner = octarium_api::PermissionDecisionOwner::default();
+    let owner = PermissionDecisionOwner::default();
     let handle = h
         .backend
         .permission_decision_command(
@@ -272,7 +278,7 @@ fn permission_wrong_verb_never_consumes_the_original_receipt() {
 fn permission_deadline_retains_no_replay_custody_until_authoritative_settlement() {
     let (mut h, lease, handle, receipt, _interest) = pending();
     h.worker
-        .expire_permission_decisions_at(std::time::Instant::now() + Duration::from_secs(31));
+        .expire_permission_decisions_at(Instant::now() + Duration::from_secs(31));
     assert!(
         matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)
     );
@@ -332,11 +338,9 @@ fn permission_mutex_contention_retains_original_completion_and_dispatches_once()
     h.worker.run_once();
     assert!(matches!(
         query.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
-            )
-        )))
+        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(RetainedOutcome::Pending(
+            RequestPhase::Executing
+        ))))
     ));
     let duplicate = h
         .backend
@@ -360,9 +364,7 @@ fn permission_mutex_contention_retains_original_completion_and_dispatches_once()
     assert_eq!(h.command_count("decide_permission"), 1);
     assert!(matches!(
         h.worker.pending_permission_outcome(handle.id()),
-        Some(octarium_api::requests::RetainedOutcome::Pending(
-            octarium_api::requests::RequestPhase::DownstreamAccepted
-        ))
+        Some(RetainedOutcome::Pending(RequestPhase::DownstreamAccepted))
     ));
     let receipt = h.issued("decide_permission");
     ack(&mut h, &lease, &receipt, SessionOperation::Prompt);
@@ -403,9 +405,8 @@ fn unsent_permission_deadline_or_retirement_never_dispatches_after_contention() 
         if retire {
             h.worker.begin_retirement();
         } else {
-            h.worker.expire_permission_decisions_at(
-                std::time::Instant::now() + Duration::from_secs(31),
-            );
+            h.worker
+                .expire_permission_decisions_at(Instant::now() + Duration::from_secs(31));
         }
         let expected = if retire {
             ErrorCode::Closed
@@ -446,7 +447,7 @@ fn unsent_permission_revalidates_owner_generation_and_request_before_dispatch() 
                     .sessions
                     .get_mut(&lease.session.session)
                     .unwrap();
-                resource.set_runtime_state(crate::domain::RuntimeState::Running);
+                resource.set_runtime_state(RuntimeState::Running);
                 resource.prepare_workspace_switch(73).unwrap();
             }
             "generation" => {
@@ -498,7 +499,7 @@ fn permission_ack_cannot_win_after_the_owner_prepares_to_close() {
         .sessions
         .get_mut(&lease.session.session)
         .unwrap();
-    resource.set_runtime_state(crate::domain::RuntimeState::Running);
+    resource.set_runtime_state(RuntimeState::Running);
     resource.prepare_workspace_switch(73).unwrap();
     ack(&mut h, &lease, &receipt, SessionOperation::DecidePermission);
     assert!(

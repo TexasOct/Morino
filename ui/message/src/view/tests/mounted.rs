@@ -3,6 +3,7 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc, time::Instant}
 
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
 use octarium_i18n::format::{SentAt, SystemTimeZone};
+use octarium_ui_kit as ui_kit;
 
 use super::*;
 
@@ -500,12 +501,12 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 "分析一下项目的内容"
             };
             let text_id = mount.texts[raw];
-            let rgb = octarium_ui_kit::design::color(ColorRole::UserMessage).light;
+            let rgb = ui_kit::design::color(ColorRole::UserMessage).light;
             let color = nsh_core::Color::rgba(
                 (rgb >> 16) as u8,
                 (rgb >> 8) as u8,
                 rgb as u8,
-                (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+                (ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
             );
             let bubble = *mount
                 .styles
@@ -537,8 +538,7 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 "real text gaps: top={top}, bottom={bottom}, multiline={multiline}"
             );
             assert!(
-                top <= crate::style::dimension::MESSAGE_BUBBLE_Y
-                    + octarium_ui_kit::style::dimension::BORDER,
+                top <= crate::style::dimension::MESSAGE_BUBBLE_Y + ui_kit::style::dimension::BORDER,
                 "compact real inset, got {top}"
             );
             let copy_label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
@@ -715,12 +715,12 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
         core.mount_root(&Root::new::<SharedEdges>(|| ()));
         let mut mount = Mount::default();
         mount.collect(&mut core);
-        let rgb = octarium_ui_kit::design::color(ColorRole::UserMessage).light;
+        let rgb = ui_kit::design::color(ColorRole::UserMessage).light;
         let color = nsh_core::Color::rgba(
             (rgb >> 16) as u8,
             (rgb >> 8) as u8,
             rgb as u8,
-            (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+            (ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
         );
         let bubble = *mount
             .styles
@@ -753,15 +753,14 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
                 // Terminal frame has its intentional inset, but not a Copy column.
                 assert!(
                     edge <= right
-                        && right - edge
-                            <= octarium_ui_kit::style::space::LG + dimension::BORDER + 0.2,
+                        && right - edge <= ui_kit::style::space::LG + dimension::BORDER + 0.2,
                     "tool edge={edge}, reading={right}"
                 );
             }
         }
         // Code text may exceed its local horizontal scroll viewport; the
         // framed code block itself must stay inside the shared edge.
-        let inset_rgb = octarium_ui_kit::design::color(ColorRole::Inset).light;
+        let inset_rgb = ui_kit::design::color(ColorRole::Inset).light;
         let inset = nsh_core::Color::rgba(
             (inset_rgb >> 16) as u8,
             (inset_rgb >> 8) as u8,

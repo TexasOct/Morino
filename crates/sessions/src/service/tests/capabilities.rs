@@ -1,8 +1,10 @@
 //! Static capabilities constrain every session-intent transport entrance.
 use octarium_agent_protocol::{
-    AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, Capability, PromptDelivery,
-    SessionIntent,
+    AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentResponse, Capability,
+    ModelIdentity, PromptDelivery, ResponsePayload, SessionIntent, SessionOperation, ThinkingLevel,
 };
+use octarium_api::{ErrorCode, identity::QueueItemId};
+use octarium_domain::session::DraftMode;
 
 use super::*;
 use crate::runtime::host::AcceptedPrompt;
@@ -34,13 +36,13 @@ fn unsupported_intents_never_reach_transport_or_allocate_receipts() {
     for (intent, capability) in [
         (
             SessionIntent::SetModel {
-                model: octarium_agent_protocol::ModelIdentity::new("p", "m"),
+                model: ModelIdentity::new("p", "m"),
             },
             Capability::ModelSwitch,
         ),
         (
             SessionIntent::SetThinking {
-                level: octarium_agent_protocol::ThinkingLevel::High,
+                level: ThinkingLevel::High,
             },
             Capability::ThinkingLevels,
         ),
@@ -122,7 +124,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             )
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Unsupported
+        ErrorCode::Unsupported
     );
     let owner = admitted_queue_owner(&mut h, &lease, deadline);
     assert_eq!(
@@ -130,7 +132,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Unsupported
+        ErrorCode::Unsupported
     );
     assert!(
         h.service.queue_pinned_owners.is_empty(),
@@ -143,7 +145,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
         request_id: "old".into(),
         text: "keep bytes".into(),
         images: Vec::new(),
-        slot: octarium_domain::session::DraftMode::FollowUp,
+        slot: DraftMode::FollowUp,
         queued: true,
     };
     assert_eq!(
@@ -151,15 +153,12 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             .replay_queue_payload(
                 &lease,
                 &payload,
-                &octarium_api::identity::QueueItemId::new(
-                    lease.clone(),
-                    std::num::NonZeroU64::new(1).unwrap()
-                ),
+                &QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(1).unwrap()),
                 deadline
             )
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Unsupported
+        ErrorCode::Unsupported
     );
     h.service
         .defer_prompt(&id, "retained unsent".into(), true, ComposerMode::Steer);
@@ -216,7 +215,7 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
             .send_initial_abort(&lease, deadline)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Busy
+        ErrorCode::Busy
     );
     assert!(
         !h.service
@@ -239,12 +238,12 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
     h.service.finish_queue_control(&lease, deadline);
     assert!(h.service.queue_control_pending(&id));
     assert!(h.service.completed_queue_drains().is_empty());
-    let mut response = octarium_agent_protocol::AgentResponse {
+    let mut response = AgentResponse {
         id: Some("fake-request".into()),
-        command: Some(octarium_agent_protocol::SessionOperation::Abort),
+        command: Some(SessionOperation::Abort),
         success: true,
         error: None,
-        payload: octarium_agent_protocol::ResponsePayload::Ack,
+        payload: ResponsePayload::Ack,
         selection_metadata: None,
         output: None,
     };
@@ -260,13 +259,13 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
             .is_none()
     );
     response.id = Some("fake-request".into());
-    response.command = Some(octarium_agent_protocol::SessionOperation::ClearQueue);
+    response.command = Some(SessionOperation::ClearQueue);
     assert!(
         h.service
             .take_detached_queue_response(&id, generation, &response)
             .is_none()
     );
-    response.command = Some(octarium_agent_protocol::SessionOperation::Abort);
+    response.command = Some(SessionOperation::Abort);
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)
@@ -315,7 +314,7 @@ fn non_queuing_stop_refusal_keeps_no_receipt_or_deadline() {
                 runtime.running.insert(id.clone(), generation + 1);
             }
             if failure == "backpressure" {
-                runtime.send_error = Some(RuntimeCommandError::Backpressure {
+                runtime.send_error = Some(AgentCommandError::Backpressure {
                     session_id: id.clone(),
                     capacity: 1,
                 });
@@ -329,11 +328,11 @@ fn non_queuing_stop_refusal_keeps_no_receipt_or_deadline() {
         assert_eq!(
             error.code,
             match failure {
-                "expired" => octarium_api::ErrorCode::DeadlineExceeded,
-                "replaced" => octarium_api::ErrorCode::StaleGeneration,
-                "closed" => octarium_api::ErrorCode::Stopping,
-                "backpressure" => octarium_api::ErrorCode::Backpressure,
-                _ => octarium_api::ErrorCode::Busy,
+                "expired" => ErrorCode::DeadlineExceeded,
+                "replaced" => ErrorCode::StaleGeneration,
+                "closed" => ErrorCode::Stopping,
+                "backpressure" => ErrorCode::Backpressure,
+                _ => ErrorCode::Busy,
             }
         );
         drop(guard);
@@ -377,7 +376,7 @@ fn any_queue_capability_or_absent_profile_preserves_clear_and_custody_requiremen
                 .send_initial_abort(&lease, deadline)
                 .unwrap_err()
                 .code,
-            octarium_api::ErrorCode::Backpressure
+            ErrorCode::Backpressure
         );
         assert!(!h.service.queue_control_pending(&id));
         assert!(h.service.sessions[&id].host.pending.is_empty());
@@ -405,7 +404,7 @@ fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
             .service
             .deliver_extension_response(&lease, typed_extension_reply().into(), deadline)
             .unwrap_err();
-        assert_eq!(error.code, octarium_api::ErrorCode::Unsupported);
+        assert_eq!(error.code, ErrorCode::Unsupported);
     }
     assert!(h.service.sessions[&id].host.pending.is_empty());
     assert!(
@@ -417,7 +416,7 @@ fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
             .is_empty()
     );
     h.service.agent_profile = None;
-    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::Unsupported {
+    h.service.test_runtime().lock().unwrap().send_error = Some(AgentCommandError::Unsupported {
         capability: Capability::ExtensionUi,
     });
     assert_eq!(
@@ -425,7 +424,7 @@ fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
             .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Unsupported
+        ErrorCode::Unsupported
     );
 }
 
@@ -458,7 +457,7 @@ fn every_prompt_delivery_uses_product_canonical_text_not_native_encoder_policy()
         request_id: "source".into(),
         text: "\n replay \t".into(),
         images: Vec::new(),
-        slot: octarium_domain::session::DraftMode::FollowUp,
+        slot: DraftMode::FollowUp,
         queued: true,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -471,10 +470,7 @@ fn every_prompt_delivery_uses_product_canonical_text_not_native_encoder_policy()
         .host
         .pending
         .clear();
-    let item_id = octarium_api::identity::QueueItemId::new(
-        lease.clone(),
-        std::num::NonZeroU64::new(1).unwrap(),
-    );
+    let item_id = QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(1).unwrap());
     h.service
         .replay_queue_payload(&lease, &payload, &item_id, deadline)
         .unwrap();
@@ -515,7 +511,7 @@ fn unprofiled_direct_host_preserves_typed_adapter_refusal_instead_of_start_failu
     h.open(&id.0);
     h.run_start(&id);
     h.service.agent_profile = None;
-    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::Unsupported {
+    h.service.test_runtime().lock().unwrap().send_error = Some(AgentCommandError::Unsupported {
         capability: Capability::Bash,
     });
     assert_eq!(
@@ -574,7 +570,7 @@ fn runtime_command_rejection_maps_to_rejected_feedback_with_original_detail() {
     h.open(&id.0);
     h.run_start(&id);
     let message = "ACP prompt exceeds maximum payload size";
-    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::Rejected {
+    h.service.test_runtime().lock().unwrap().send_error = Some(AgentCommandError::Rejected {
         code: Some("acp_prompt_refused".into()),
         message: message.into(),
     });
@@ -593,7 +589,7 @@ fn runtime_command_rejection_maps_to_rejected_feedback_with_original_detail() {
         h.service.last_feedback(&id),
         Some(&ExecutionFeedback::Rejected(message.into()))
     );
-    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::InvalidCommand);
+    h.service.test_runtime().lock().unwrap().send_error = Some(AgentCommandError::InvalidCommand);
     assert_eq!(
         h.service.send_command(
             &id,

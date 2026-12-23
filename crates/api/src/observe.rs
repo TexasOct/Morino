@@ -1,11 +1,19 @@
 //! Typed, read-only observations. Keys select demand, not authority. A host
 //! must still resolve and authorize each Open on its authenticated connection.
-use std::{num::NonZeroU64, path::Path};
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    num::NonZeroU64,
+    path::Path,
+};
 
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::workspace::{ClientFormFactor, WorkspaceFileId};
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{BackendId, RequestId, ServiceId, SessionKey, WorkspaceKey};
+use crate::{
+    identity::{BackendId, RequestId, ServiceId, SessionKey, WorkspaceKey},
+    snapshots::SessionSnapshot,
+};
 
 pub mod demand;
 pub mod resources;
@@ -30,7 +38,7 @@ pub enum Interest {
     },
     SurfaceState {
         backend: BackendId,
-        form_factor: octarium_domain::workspace::ClientFormFactor,
+        form_factor: ClientFormFactor,
     },
 }
 
@@ -190,8 +198,8 @@ pub enum ObservationError {
     InvalidPayload,
 }
 
-impl std::fmt::Display for ObservationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ObservationError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidInterest => f.write_str("invalid observation interest"),
             Self::IdentityMismatch => f.write_str("observation identity does not match"),
@@ -201,7 +209,7 @@ impl std::fmt::Display for ObservationError {
         }
     }
 }
-impl std::error::Error for ObservationError {}
+impl Error for ObservationError {}
 
 /// Keeps sequencing independent of projection. Check first, then commit only
 /// after the domain payload has been validated/applied successfully.
@@ -324,7 +332,7 @@ pub enum Control {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Baseline {
     MemberSummaries(summary::Inventory),
-    SessionDetail(Box<crate::snapshots::SessionSnapshot>),
+    SessionDetail(Box<SessionSnapshot>),
     FilesDirectory(resources::Directory),
     GitOverview(resources::GitOverview),
 }

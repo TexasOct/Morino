@@ -10,14 +10,15 @@ use std::{
 
 use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_api::{
-    BackendError, Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey,
-    commands::PromptMode,
+    BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, QueueControlKind,
+    RequestPoll, WorkspaceKey, commands::PromptMode,
 };
 use octarium_domain::{
-    ConversationPhase,
+    self as domain, ConversationPhase,
     session::projection::StreamingBlock,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
+use serde_json::Value;
 #[path = "support/registration.rs"]
 mod registration;
 
@@ -174,7 +175,7 @@ fn assert_backend_first_send(mode: &str) {
             });
             assert!(
                 matches!(clear.wait_timeout(Duration::from_secs(3)).unwrap(),
-                RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Unsupported),
+                RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported),
                 "explicit queue clearing must remain unsupported"
             );
             let stop = retry(|| {
@@ -202,7 +203,7 @@ fn assert_backend_first_send(mode: &str) {
                 assert!(
                     matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
                     if receipt.clear.is_ok() && matches!(&receipt.abort, Some(Err(error))
-                        if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("fixture interruption refused"))),
+                        if error.code == ErrorCode::Rejected && error.detail.contains("fixture interruption refused"))),
                     "native interruption refusal must remain an abort error: {outcome:?}"
                 );
                 assert_eq!(
@@ -216,7 +217,7 @@ fn assert_backend_first_send(mode: &str) {
             }
             assert!(
                 matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
-                if receipt.kind == octarium_api::QueueControlKind::StopWork
+                if receipt.kind == QueueControlKind::StopWork
                     && receipt.lease == lease && receipt.clear.is_ok() && receipt.abort == Some(Ok(()))),
                 "Codex Stop must acknowledge interruption without queue support: {outcome:?}"
             );
@@ -231,7 +232,7 @@ fn assert_backend_first_send(mode: &str) {
                 if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                     && snapshot.conversation.phase == ConversationPhase::Settled
                     && snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                        octarium_domain::TimelineItem::Message(message) | octarium_domain::TimelineItem::HistoryMessage(message)
+                        domain::TimelineItem::Message(message) | domain::TimelineItem::HistoryMessage(message)
                             if message.was_aborted() && message.plain_text() == "Codex fixture reply"))
                 {
                     assert_eq!(snapshot.generation, Some(lease.generation), "Stop must not dispose the process");
@@ -243,7 +244,7 @@ fn assert_backend_first_send(mode: &str) {
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
-            let interrupts: Vec<serde_json::Value> =
+            let interrupts: Vec<Value> =
                 std::fs::read_to_string(root.join("native-interrupt-requests.jsonl"))
                     .unwrap()
                     .lines()
@@ -312,19 +313,17 @@ fn assert_backend_first_send(mode: &str) {
                         .conversation
                         .activities
                         .values()
-                        .any(
-                            |activity| activity.kind == octarium_domain::ActivityKind::Tool
-                                && activity.state == octarium_domain::ActivityState::Succeeded
-                        )
+                        .any(|activity| activity.kind == domain::ActivityKind::Tool
+                            && activity.state == domain::ActivityState::Succeeded)
                 );
-                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::HistoryMessage(message)
-                    if message.blocks.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
+                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, domain::TimelineItem::HistoryMessage(message)
+                    if message.blocks.iter().any(|block| matches!(block, domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
                 assert!(
                     !snapshot
                         .conversation
                         .timeline
                         .iter()
-                        .any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))),
+                        .any(|row| matches!(row, domain::TimelineItem::Unknown(_))),
                     "known Codex notifications leaked into transcript"
                 );
                 let usage = snapshot.conversation.usage.as_ref().unwrap();
@@ -337,10 +336,10 @@ fn assert_backend_first_send(mode: &str) {
                 assert_eq!(plan.steps.len(), 2);
                 assert_eq!(
                     plan.steps[1].status,
-                    octarium_domain::session::plan::PlanStepStatus::Running
+                    domain::session::plan::PlanStepStatus::Running
                 );
                 assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                    octarium_domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == octarium_domain::ActivityState::Succeeded)));
+                    domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == domain::ActivityState::Succeeded)));
                 break;
             }
             assert!(
@@ -360,7 +359,7 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(ref snapshot))) = snapshot
                 && snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                    octarium_domain::TimelineItem::HistoryMessage(message) if message.blocks.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply"))))
+                    domain::TimelineItem::HistoryMessage(message) if message.blocks.iter().any(|block| matches!(block, domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply"))))
             { break; }
             assert!(
                 Instant::now() < until,
@@ -410,7 +409,7 @@ fn assert_backend_first_send(mode: &str) {
         assert_eq!(native.agent.as_str(), "codex");
         assert_eq!(
             native.native.session_id,
-            octarium_domain::SessionId::new("native-thread")
+            domain::SessionId::new("native-thread")
         );
         assert_ne!(native.session_id, native.native.session_id);
         assert!(native.native.locator.as_file().is_none());
@@ -459,13 +458,13 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot)))=&snapshot
                 && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.total.total == 56)
-                && snapshot.conversation.timeline.iter().filter(|row|matches!(row,octarium_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Codex fixture reply")).count()==2 {
+                && snapshot.conversation.timeline.iter().filter(|row|matches!(row,domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Codex fixture reply")).count()==2 {
                     assert!(snapshot.generation.is_some_and(|generation| generation > lease.generation));
                     assert!(snapshot.summary.session_file.is_none());
                     assert_eq!(binding(), native);
                     assert_eq!(snapshot.conversation.context_tokens, Some(28));
-                    assert_eq!(snapshot.conversation.timeline.iter().filter(|row| matches!(row, octarium_domain::TimelineItem::Compaction(_))).count(), 2);
-                    assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))));
+                    assert_eq!(snapshot.conversation.timeline.iter().filter(|row| matches!(row, domain::TimelineItem::Compaction(_))).count(), 2);
+                    assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, domain::TimelineItem::Unknown(_))));
                     break;
                 }
             assert!(
@@ -521,7 +520,7 @@ fn assert_backend_first_send(mode: &str) {
         };
         assert_eq!(snapshot.generation, None);
         assert_eq!(binding(), native);
-        let startup: Vec<serde_json::Value> =
+        let startup: Vec<Value> =
             std::fs::read_to_string(root.join("native-startup-requests.jsonl"))
                 .unwrap()
                 .lines()
@@ -548,7 +547,7 @@ fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy => {
                 assert!(Instant::now() < until);
                 std::thread::sleep(Duration::from_millis(2));
             }

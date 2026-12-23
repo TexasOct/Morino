@@ -1,9 +1,12 @@
 //! Connection EOF abandons only uncommitted session-close custody.
-use octarium_api::{CommandResult, SessionCloseOwner, identity::PreparationToken};
+use std::time::Instant;
+
+use octarium_api::{CommandResult, SessionCloseOwner, SessionKey, identity::PreparationToken};
 
 use super::{preparation::hold_poll, *};
+use crate::backend::lifecycle::SESSION_CLOSE_PREPARATION_TTL;
 
-fn prepare_command(h: &Harness, key: &octarium_api::SessionKey, variant: usize) -> Command {
+fn prepare_command(h: &Harness, key: &SessionKey, variant: usize) -> Command {
     let incarnation = h.worker.state.sessions.opening.open_epochs[&key.session];
     let lease = h.worker.state.services.runtime.lease(&key.session);
     match variant {
@@ -19,14 +22,14 @@ fn prepare_command(h: &Harness, key: &octarium_api::SessionKey, variant: usize) 
             session: key.clone(),
             incarnation,
             lease,
-            admission_deadline: std::time::Instant::now() + Duration::from_secs(1),
+            admission_deadline: Instant::now() + Duration::from_secs(1),
         },
     }
 }
 
 fn prepare(
     h: &mut Harness,
-    key: &octarium_api::SessionKey,
+    key: &SessionKey,
     owner: &SessionCloseOwner,
     variant: usize,
 ) -> PreparationToken {
@@ -330,9 +333,7 @@ fn stale_uncommitted_close_preparation_expires_after_ttl() {
         .session_closes
         .get_mut(&token.sequence)
         .unwrap()
-        .created_at = std::time::Instant::now()
-        - crate::backend::lifecycle::SESSION_CLOSE_PREPARATION_TTL
-        - Duration::from_secs(1);
+        .created_at = Instant::now() - SESSION_CLOSE_PREPARATION_TTL - Duration::from_secs(1);
     assert_eq!(h.worker.abandon_session_closes(), 1);
     assert!(h.worker.state.lifecycle.session_closes.is_empty());
     assert!(h.worker.state.sessions.contains(&key.session));

@@ -4,29 +4,34 @@
 //! the presentation store its layout lives in are published once by the runner
 //! and read by the app, window and settings layers.
 
-type PresentationStore = octarium_ui_core::store::ClientStore;
-type PreparedPresentationStore = octarium_ui_core::store::PreparedClientStore;
+use std::{
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
-static PROFILE: std::sync::OnceLock<crate::management::LocalProfile> = std::sync::OnceLock::new();
+use octarium_ui_core::store::{ClientStore, PreparedClientStore};
+use octarium_ui_settings::preferences::{LocalStateHandle, PreferenceShutdown};
+
+use crate::management::LocalProfile;
+
+static PROFILE: OnceLock<LocalProfile> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
-static STARTUP_PROFILE: std::sync::OnceLock<crate::daemon::ProfileId> = std::sync::OnceLock::new();
+static STARTUP_PROFILE: OnceLock<crate::daemon::ProfileId> = OnceLock::new();
 
 /// The endpoint this client renders. A desktop client manages the bundled
 /// daemon; a mobile client has none and only ever attaches.
 #[cfg(target_os = "macos")]
-pub(crate) fn profile() -> crate::management::LocalProfile {
+pub(crate) fn profile() -> LocalProfile {
     PROFILE
         .get_or_init(crate::daemon::managed_profile_from_environment)
         .clone()
 }
 
 #[cfg(target_os = "ios")]
-pub(crate) fn profile() -> crate::management::LocalProfile {
+pub(crate) fn profile() -> LocalProfile {
     PROFILE
-        .get_or_init(|| {
-            crate::management::LocalProfile::attach(crate::daemon::default_socket_path())
-        })
+        .get_or_init(|| LocalProfile::attach(crate::daemon::default_socket_path()))
         .clone()
 }
 
@@ -47,7 +52,7 @@ pub(crate) fn startup_profile() -> Option<crate::daemon::ProfileId> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn publish_profile(profile: crate::management::LocalProfile) {
+pub(crate) fn publish_profile(profile: LocalProfile) {
     assert!(
         PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
@@ -62,31 +67,25 @@ pub(crate) fn publish_startup_profile(id: crate::daemon::ProfileId) {
     );
 }
 
-static PREFERENCE_SHUTDOWN: std::sync::Mutex<
-    Vec<octarium_ui_settings::preferences::PreferenceShutdown>,
-> = std::sync::Mutex::new(Vec::new());
+static PREFERENCE_SHUTDOWN: Mutex<Vec<PreferenceShutdown>> = Mutex::new(Vec::new());
 
-pub(crate) fn retain_preference_shutdown(
-    shutdown: octarium_ui_settings::preferences::PreferenceShutdown,
-) {
+pub(crate) fn retain_preference_shutdown(shutdown: PreferenceShutdown) {
     PREFERENCE_SHUTDOWN
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push(shutdown);
 }
 
-static PREFERENCE_FLUSH: std::sync::Mutex<
-    Vec<octarium_ui_settings::preferences::LocalStateHandle>,
-> = std::sync::Mutex::new(Vec::new());
+static PREFERENCE_FLUSH: Mutex<Vec<LocalStateHandle>> = Mutex::new(Vec::new());
 
-pub(crate) fn retain_preference_flush(handle: octarium_ui_settings::preferences::LocalStateHandle) {
+pub(crate) fn retain_preference_flush(handle: LocalStateHandle) {
     PREFERENCE_FLUSH
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push(handle);
 }
 
-pub(crate) fn flush_preferences(timeout: std::time::Duration) {
+pub(crate) fn flush_preferences(timeout: Duration) {
     let handles = PREFERENCE_FLUSH
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -98,10 +97,8 @@ pub(crate) fn flush_preferences(timeout: std::time::Duration) {
     }
 }
 
-static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =
-    std::sync::Mutex::new(None);
-static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
-    std::sync::OnceLock::new();
+static PREPARED_PRESENTATION: Mutex<Option<Result<PreparedClientStore, String>>> = Mutex::new(None);
+static PRESENTATION: OnceLock<Result<ClientStore, String>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
 pub(crate) fn prepare_presentation_store() {
@@ -110,13 +107,13 @@ pub(crate) fn prepare_presentation_store() {
         .unwrap_or_else(|p| p.into_inner());
     if slot.is_none() && PRESENTATION.get().is_none() {
         *slot = Some(
-            PresentationStore::prepare(&crate::persistence::preferences::client_directory())
+            ClientStore::prepare(&crate::persistence::preferences::client_directory())
                 .map_err(|e| e.to_string()),
         );
     }
 }
 
-pub(crate) fn presentation_store() -> Result<PresentationStore, String> {
+pub(crate) fn presentation_store() -> Result<ClientStore, String> {
     PRESENTATION
         .get_or_init(|| {
             let prepared = PREPARED_PRESENTATION
@@ -127,7 +124,7 @@ pub(crate) fn presentation_store() -> Result<PresentationStore, String> {
             match prepared {
                 Some(Ok(prepared)) => prepared.start_on(runtime).map_err(|e| e.to_string()),
                 Some(Err(error)) => Err(error),
-                None => PresentationStore::open_on(
+                None => ClientStore::open_on(
                     &crate::persistence::preferences::client_directory(),
                     runtime,
                 )
@@ -145,7 +142,7 @@ pub(crate) fn finish_preferences() -> bool {
         .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
         use octarium_ui_core::store::FlushOutcome;
-        let result = store.flush(std::time::Duration::from_secs(2));
+        let result = store.flush(Duration::from_secs(2));
         saved = matches!(result, FlushOutcome::Durable { .. });
         if !saved {
             eprintln!("Workspace layout flush: {result:?}");
@@ -167,12 +164,12 @@ pub(crate) fn finish_preferences() -> bool {
 
 #[cfg(target_os = "macos")]
 fn flush_for_install(
-    presentation: Option<&Result<PresentationStore, String>>,
-    shutdowns: &[octarium_ui_settings::preferences::PreferenceShutdown],
+    presentation: Option<&Result<ClientStore, String>>,
+    shutdowns: &[PreferenceShutdown],
 ) -> Result<(), String> {
     if let Some(Ok(store)) = presentation {
         use octarium_ui_core::store::FlushOutcome;
-        let result = store.flush(std::time::Duration::from_secs(2));
+        let result = store.flush(Duration::from_secs(2));
         if !matches!(result, FlushOutcome::Durable { .. }) {
             eprintln!("Workspace layout flush: {result:?}");
             return Err(format!(
@@ -191,8 +188,8 @@ fn flush_for_install(
 
 #[cfg(target_os = "macos")]
 fn flush_for_install_from(
-    presentation: Option<&Result<PresentationStore, String>>,
-    registry: &std::sync::Mutex<Vec<octarium_ui_settings::preferences::PreferenceShutdown>>,
+    presentation: Option<&Result<ClientStore, String>>,
+    registry: &Mutex<Vec<PreferenceShutdown>>,
 ) -> Result<(), String> {
     let shutdowns = registry.lock().unwrap_or_else(|p| p.into_inner()).clone();
     flush_for_install(presentation, &shutdowns)
@@ -204,10 +201,10 @@ pub(crate) fn flush_preferences_for_install() -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn freeze_presentation(presentation: Option<&Result<PresentationStore, String>>) {
+fn freeze_presentation(presentation: Option<&Result<ClientStore, String>>) {
     if let Some(Ok(store)) = presentation {
         use octarium_ui_core::store::FlushOutcome;
-        let result = store.freeze_and_flush(std::time::Duration::from_secs(2));
+        let result = store.freeze_and_flush(Duration::from_secs(2));
         if !matches!(result, FlushOutcome::Durable { .. }) {
             eprintln!("Workspace layout freeze flush: {result:?}");
         }
@@ -224,9 +221,15 @@ pub(crate) fn freeze_presentation_after_install() {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+    use std::sync::Mutex;
+
+    use octarium_client_store::ClientPreferenceStore;
     use octarium_domain::settings::appearance::AppearancePreference;
     use octarium_ui_core::store::{FlushOutcome, Patch, SettingsPatch};
-    use octarium_ui_settings::preferences::{Preferences, Update};
+    use octarium_ui_settings::{
+        SettingsPreferences,
+        preferences::{Preferences, Update},
+    };
 
     use super::*;
 
@@ -244,7 +247,7 @@ mod tests {
     #[test]
     fn install_flush_keeps_presentation_writable_until_post_swap_freeze() {
         let dir = tempfile::tempdir().unwrap();
-        let store = PresentationStore::open_on(dir.path(), crate::async_runtime::runtime())
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime())
             .expect("open presentation store");
         let opened = Ok(store.clone());
 
@@ -274,12 +277,8 @@ mod tests {
         let runtime = crate::async_runtime::runtime();
         let worker = Preferences::start_with_local_retry_on(
             runtime,
-            || Ok(octarium_ui_settings::SettingsPreferences::default()),
-            || {
-                Err::<octarium_client_store::ClientPreferenceStore, _>(
-                    "bootstrap unavailable".into(),
-                )
-            },
+            || Ok(SettingsPreferences::default()),
+            || Err::<ClientPreferenceStore, _>("bootstrap unavailable".into()),
         )
         .unwrap();
         loop {
@@ -296,7 +295,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
 
-        let registry = std::sync::Mutex::new(vec![worker.shutdown_handle()]);
+        let registry = Mutex::new(vec![worker.shutdown_handle()]);
         assert_eq!(flush_for_install_from(None, &registry), Ok(()));
         assert_eq!(registry.lock().unwrap().len(), 1);
         assert_eq!(flush_for_install_from(None, &registry), Ok(()));

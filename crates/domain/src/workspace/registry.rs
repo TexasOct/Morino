@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 
 use super::identity::{ProjectId, WorkspaceId};
@@ -18,7 +20,7 @@ pub struct WorkspaceDefinition {
     pub project_id: ProjectId,
     /// Daemon-managed checkout, independent of the owning project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkout: Option<std::path::PathBuf>,
+    pub checkout: Option<PathBuf>,
     pub name: String,
     pub session_ids: Vec<SessionId>,
 }
@@ -52,7 +54,7 @@ impl WorkspaceNaming {
 }
 
 impl WorkspaceDefinition {
-    pub fn root(&self) -> &std::path::Path {
+    pub fn root(&self) -> &Path {
         self.checkout
             .as_deref()
             .unwrap_or_else(|| self.project_id.as_path())

@@ -1,9 +1,10 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::{
@@ -21,7 +22,13 @@ use super::{
         CanonicalEntryKind, EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind,
     },
     message::{ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage},
-    subagents::{SessionLiveness, SubagentEvent, SubagentSnapshot},
+    plan::SessionPlan,
+    reading::{HistoryView, LiveRevision, SessionReadingLayers, SlotId},
+    subagents::{
+        SessionLiveness, SubagentEvent, SubagentSnapshot, observation::RetainedObservation,
+    },
+    tool::ToolPresentation,
+    usage::UsageSnapshot,
 };
 
 mod admission;
@@ -36,7 +43,7 @@ mod streaming;
 pub use admission::{PreviewAdmissionError, PreviewBudget, PreviewUsage};
 pub use stream_blocks::{StreamingBlock, StreamingBlocks, StreamingText};
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamingMessage {
     /// Local message identity and placement; content lives in sparse `blocks`.
     pub message: Option<NormalizedMessage>,
@@ -44,8 +51,8 @@ pub struct StreamingMessage {
     pub closed: bool,
     pub state: Option<ActivityState>,
     pub blocks: StreamingBlocks,
-    pub tool_presentations: BTreeMap<String, super::tool::ToolPresentation>,
-    pub result_presentation: Option<super::tool::ToolPresentation>,
+    pub tool_presentations: BTreeMap<String, ToolPresentation>,
+    pub result_presentation: Option<ToolPresentation>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -58,7 +65,7 @@ pub struct ConversationState {
     /// resumable through producer identity.
     pub suspended_streams: Vec<StreamingMessage>,
     pub hook_retention: Option<super::hook::HookRetention>,
-    pub plan: Option<super::plan::SessionPlan>,
+    pub plan: Option<SessionPlan>,
     pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
@@ -72,7 +79,7 @@ pub struct ConversationState {
     pub extension_statuses: BTreeMap<String, String>,
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
     pub subagents: Option<SubagentSnapshot>,
-    pub subagent_observation: super::subagents::observation::RetainedObservation,
+    pub subagent_observation: RetainedObservation,
     pub subagent_protocol_error: Option<String>,
     pub session_liveness: Option<SessionLiveness>,
     pub subagent_status_uncertain: bool,
@@ -86,13 +93,13 @@ pub struct ConversationState {
     pub current_thinking_level: Option<String>,
     /// Adapter-defined current context occupancy, not cumulative consumption.
     pub context_tokens: Option<u64>,
-    pub usage: Option<super::usage::UsageSnapshot>,
+    pub usage: Option<UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
     /// Shared with snapshots; appending copies at most the payload handles.
     pub hidden_history_entries: Arc<Vec<HistoryRaw>>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     /// Layered durable cursor ledger and generation-fenced live slot state.
-    reading_layers: super::reading::SessionReadingLayers,
+    reading_layers: SessionReadingLayers,
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
     /// Provisional entries emitted on a prior generation, retired once the newly
@@ -103,7 +110,7 @@ pub struct ConversationState {
     /// Local observations whose end did not carry the full preview body.
     /// Never serialized: a snapshot is not authority to retire a preview.
     awaiting_preview_history: HashSet<u64>,
-    settled_preview_ends: std::collections::VecDeque<u64>,
+    settled_preview_ends: VecDeque<u64>,
     next_compaction: u64,
     next_observation_sequence: u64,
     // AgentEnd closes the output before AgentSettled closes the measured clock.
@@ -124,7 +131,7 @@ pub struct WorkCompletion {
     pub failed: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkCompletionRepr {
     seconds: u64,
@@ -132,8 +139,8 @@ struct WorkCompletionRepr {
     failed: bool,
 }
 
-impl serde::Serialize for WorkCompletion {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+impl Serialize for WorkCompletion {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         WorkCompletionRepr {
             seconds: self.duration.as_secs(),
             nanos: self.duration.subsec_nanos(),
@@ -143,8 +150,8 @@ impl serde::Serialize for WorkCompletion {
     }
 }
 
-impl<'de> serde::Deserialize<'de> for WorkCompletion {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl<'de> Deserialize<'de> for WorkCompletion {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let repr = WorkCompletionRepr::deserialize(deserializer)?;
         if repr.nanos >= 1_000_000_000 {
             return Err(serde::de::Error::custom("invalid work completion duration"));
@@ -202,7 +209,7 @@ pub struct ConversationSnapshot {
     pub timeline_sequences: Vec<Option<u64>>,
     pub suspended_streams: Vec<StreamingMessage>,
     pub hook_retention: Option<super::hook::HookRetention>,
-    pub plan: Option<super::plan::SessionPlan>,
+    pub plan: Option<SessionPlan>,
     pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
@@ -216,7 +223,7 @@ pub struct ConversationSnapshot {
     pub extension_statuses: BTreeMap<String, String>,
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
     pub subagents: Option<SubagentSnapshot>,
-    pub subagent_observation: super::subagents::observation::RetainedObservation,
+    pub subagent_observation: RetainedObservation,
     pub subagent_protocol_error: Option<String>,
     pub session_liveness: Option<SessionLiveness>,
     pub subagent_status_uncertain: bool,
@@ -228,15 +235,15 @@ pub struct ConversationSnapshot {
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
     pub context_tokens: Option<u64>,
-    pub usage: Option<super::usage::UsageSnapshot>,
+    pub usage: Option<UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Arc<Vec<HistoryRaw>>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     /// Committed observations not yet covered by the ordered history cursor.
     pub pending_appended_entries: Vec<SessionEntry>,
     pub pending_history_updates: Vec<SessionEntry>,
-    pub durable_view: super::reading::HistoryView,
-    pub live_revision: super::reading::LiveRevision,
+    pub durable_view: HistoryView,
+    pub live_revision: LiveRevision,
     pub observation_watermark: u64,
 }
 
@@ -375,16 +382,15 @@ impl ConversationState {
             .unwrap_or(0)
             .max(observation_watermark)
             .max(self.next_observation_sequence);
-        let mut reading_layers = super::reading::SessionReadingLayers::new();
+        let mut reading_layers = SessionReadingLayers::new();
         reading_layers
             .durable
             .restore_from_snapshot(durable_view, &history_entries, &pending_ids);
         reading_layers.live.restore_live_revision(live_revision);
         for id in pending_ids {
-            reading_layers.live.upsert_slot(
-                super::reading::SlotId::new(format!("entry:{id}")),
-                Some(id.to_owned()),
-            );
+            reading_layers
+                .live
+                .upsert_slot(SlotId::new(format!("entry:{id}")), Some(id.to_owned()));
         }
         *self = Self {
             timeline,
@@ -426,7 +432,7 @@ impl ConversationState {
             pre_attach_pending_count: 0,
             pending_history_updates,
             awaiting_preview_history: HashSet::new(),
-            settled_preview_ends: std::collections::VecDeque::new(),
+            settled_preview_ends: VecDeque::new(),
             next_compaction,
             next_observation_sequence,
             work_end_sequence: None,
@@ -536,19 +542,19 @@ impl ConversationState {
         self.reading_layers.durable.clear_entries_preserving_epoch();
     }
 
-    pub fn durable_view(&self) -> super::reading::HistoryView {
+    pub fn durable_view(&self) -> HistoryView {
         self.reading_layers.durable.view()
     }
 
-    pub fn live_revision(&self) -> super::reading::LiveRevision {
+    pub fn live_revision(&self) -> LiveRevision {
         self.reading_layers.live.live_revision()
     }
 
-    pub fn reading_layers(&self) -> &super::reading::SessionReadingLayers {
+    pub fn reading_layers(&self) -> &SessionReadingLayers {
         &self.reading_layers
     }
 
-    pub fn reading_layers_mut(&mut self) -> &mut super::reading::SessionReadingLayers {
+    pub fn reading_layers_mut(&mut self) -> &mut SessionReadingLayers {
         &mut self.reading_layers
     }
 
@@ -1565,7 +1571,7 @@ impl ConversationState {
                     ActivityState::Running,
                     Some(args.clone()),
                 );
-                activity.invocation_args = Some(std::sync::Arc::new(args));
+                activity.invocation_args = Some(Arc::new(args));
                 activity.start_sequence = self.next_sequence();
                 self.activities.insert(tool_call_id, activity);
             }

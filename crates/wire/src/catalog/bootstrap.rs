@@ -1,9 +1,16 @@
 //! Server capabilities, lifetime policy, and bootstrap payloads.
 
-use octarium_api as api;
+use std::{num::NonZeroUsize, time::Duration};
+
+use octarium_api::{Capabilities, LocalLifetimePolicy};
+use serde::{Deserialize, Serialize};
 
 use super::{COMMAND_CATALOG, QUERY_CATALOG, operations::check};
-use crate::error::WireBackendError;
+use crate::{
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
+    error::WireBackendError,
+    ids::{WireBackendId, WireServiceId},
+};
 
 /// Capabilities the daemon actually serves.
 ///
@@ -11,9 +18,9 @@ use crate::error::WireBackendError;
 /// settings, extension, file and registry areas are advertised only when the
 /// backend reports them; `queries`/`commands` name the full closed catalog this
 /// build can dispatch.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireCapabilities {
-    pub backend: crate::ids::WireBackendId,
+    pub backend: WireBackendId,
     #[serde(with = "crate::ids::u128_text")]
     pub epoch: u128,
     /// Lowest payload schema this host can decode.
@@ -37,7 +44,7 @@ pub struct WireCapabilities {
 }
 
 /// Duration policy of the served backend, in milliseconds.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireLifetimePolicy {
     pub idle_grace_ms: u64,
     pub stop_timeout_ms: u64,
@@ -48,18 +55,13 @@ pub struct WireLifetimePolicy {
 
 impl WireCapabilities {
     /// Build the honest description of what this daemon process serves.
-    pub fn served(
-        backend: crate::ids::WireBackendId,
-        epoch: u128,
-        capabilities: &api::Capabilities,
-    ) -> Self {
-        let millis =
-            |value: std::time::Duration| u64::try_from(value.as_millis()).unwrap_or(u64::MAX);
+    pub fn served(backend: WireBackendId, epoch: u128, capabilities: &Capabilities) -> Self {
+        let millis = |value: Duration| u64::try_from(value.as_millis()).unwrap_or(u64::MAX);
         Self {
             backend,
             epoch,
-            wire_schema_min: crate::MIN_WIRE_SCHEMA_VERSION,
-            wire_schema_max: crate::WIRE_SCHEMA_VERSION,
+            wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
+            wire_schema_max: WIRE_SCHEMA_VERSION,
             features: Vec::new(),
             sessions: capabilities.sessions,
             settings: capabilities.settings,
@@ -89,13 +91,12 @@ impl WireCapabilities {
     }
 
     /// The product capability shape the served daemon reports.
-    pub fn api_capabilities(&self) -> api::Capabilities {
+    pub fn api_capabilities(&self) -> Capabilities {
         let nonzero = |value: u64| {
-            std::num::NonZeroUsize::new(usize::try_from(value).unwrap_or(1))
-                .unwrap_or(std::num::NonZeroUsize::MIN)
+            NonZeroUsize::new(usize::try_from(value).unwrap_or(1)).unwrap_or(NonZeroUsize::MIN)
         };
-        let millis = std::time::Duration::from_millis;
-        api::Capabilities {
+        let millis = Duration::from_millis;
+        Capabilities {
             sessions: self.sessions,
             settings: self.settings,
             extensions: self.extensions,
@@ -104,7 +105,7 @@ impl WireCapabilities {
             workspace_registry: self.workspace_registry,
             request_capacity: nonzero(self.request_capacity),
             subscription_capacity: nonzero(self.subscription_capacity),
-            lifetime: api::LocalLifetimePolicy {
+            lifetime: LocalLifetimePolicy {
                 idle_grace: millis(self.lifetime.idle_grace_ms),
                 stop_timeout: millis(self.lifetime.stop_timeout_ms),
                 settings_deadline: millis(self.lifetime.settings_deadline_ms),
@@ -116,30 +117,30 @@ impl WireCapabilities {
 
     pub fn catalog() -> Self {
         Self::served(
-            crate::ids::WireBackendId {
+            WireBackendId {
                 value: "catalog".to_owned(),
             },
             0,
-            &api::Capabilities {
+            &Capabilities {
                 sessions: true,
                 settings: true,
                 extensions: true,
                 files: true,
                 file_save: true,
                 workspace_registry: true,
-                request_capacity: std::num::NonZeroUsize::new(64).expect("non-zero"),
-                subscription_capacity: std::num::NonZeroUsize::new(64).expect("non-zero"),
-                lifetime: api::LocalLifetimePolicy::desktop(),
+                request_capacity: NonZeroUsize::new(64).expect("non-zero"),
+                subscription_capacity: NonZeroUsize::new(64).expect("non-zero"),
+                lifetime: LocalLifetimePolicy::desktop(),
             },
         )
     }
 }
 
 /// Served identity and capabilities, returned by [`OPERATION_BOOTSTRAP`].
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireBootstrap {
     pub schema: u32,
-    pub service: crate::ids::WireServiceId,
+    pub service: WireServiceId,
     pub capabilities: WireCapabilities,
     #[serde(default)]
     pub can_manage_host: bool,

@@ -497,6 +497,35 @@ fn directories_named_tests(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn workspace_import_aliases_are_descriptive_and_keep_crate_names() {
+    let mut failures = Vec::new();
+    for path in all_package_rust_files() {
+        let tokens = super::scanner::tokens(&source(&path));
+        for (target, alias) in parse_imports(&tokens).aliases {
+            if alias == "_" {
+                continue;
+            }
+            if alias.trim_matches('_').len() < 2 {
+                failures.push(format!(
+                    "{} uses a short import alias {alias}",
+                    path.display()
+                ));
+            }
+            if let [root] = target.as_slice()
+                && let Some(expected) = root.strip_prefix("octarium_")
+                && alias != expected
+            {
+                failures.push(format!(
+                    "{} aliases {root} as {alias}, expected {expected}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn workspace_has_no_glob_reexports() {
     let mut failures = Vec::new();
     for path in all_package_rust_files() {
@@ -539,14 +568,15 @@ fn workspace_crate_idents() -> BTreeSet<String> {
         .collect()
 }
 
-fn use_statement_globs(tokens: &[String]) -> Vec<Vec<String>> {
-    let mut globs = Vec::new();
-    fn parse_tree(
-        tokens: &[String],
-        index: &mut usize,
-        prefix: &[String],
-        globs: &mut Vec<Vec<String>>,
-    ) {
+#[derive(Default)]
+struct Imports {
+    globs: Vec<Vec<String>>,
+    aliases: Vec<(Vec<String>, String)>,
+}
+
+fn parse_imports(tokens: &[String]) -> Imports {
+    let mut imports = Imports::default();
+    fn parse_tree(tokens: &[String], index: &mut usize, prefix: &[String], imports: &mut Imports) {
         let mut path = prefix.to_vec();
         loop {
             let Some(token) = tokens.get(*index) else {
@@ -562,14 +592,10 @@ fn use_statement_globs(tokens: &[String]) -> Vec<Vec<String>> {
                             *index += 1;
                             return;
                         }
-                        if next == "self" {
+                        let before = *index;
+                        parse_tree(tokens, index, &path, imports);
+                        if *index == before {
                             *index += 1;
-                        } else {
-                            let before = *index;
-                            parse_tree(tokens, index, &path, globs);
-                            if *index == before {
-                                *index += 1;
-                            }
                         }
                         if tokens.get(*index).is_some_and(|token| token == ",") {
                             *index += 1;
@@ -577,14 +603,18 @@ fn use_statement_globs(tokens: &[String]) -> Vec<Vec<String>> {
                     }
                     return;
                 }
+                "self" if !path.is_empty() => *index += 1,
                 "as" => {
+                    if let Some(alias) = tokens.get(*index + 1) {
+                        imports.aliases.push((path, alias.clone()));
+                    }
                     *index += 2;
                     return;
                 }
                 "*" => {
                     let mut glob = path.clone();
                     glob.push("*".to_owned());
-                    globs.push(glob);
+                    imports.globs.push(glob);
                     *index += 1;
                     return;
                 }
@@ -603,12 +633,23 @@ fn use_statement_globs(tokens: &[String]) -> Vec<Vec<String>> {
     while index < tokens.len() {
         if tokens[index] == "use" && tokens.get(index + 1).is_some_and(|token| token != "<") {
             index += 1;
-            parse_tree(tokens, &mut index, &[], &mut globs);
+            parse_tree(tokens, &mut index, &[], &mut imports);
         } else {
             index += 1;
         }
     }
-    globs
+    imports
+}
+
+#[test]
+fn grouped_self_aliases_keep_their_module_path() {
+    let imports = parse_imports(&super::scanner::tokens(
+        "use octarium_api::{Command, self as api, requests::{self as req, *}};",
+    ));
+    assert_eq!(imports.aliases[0].0, ["octarium_api"]);
+    assert_eq!(imports.aliases[0].1, "api");
+    assert_eq!(imports.aliases[1].0, ["octarium_api", "requests"]);
+    assert_eq!(imports.globs[0], ["octarium_api", "requests", "*"]);
 }
 
 fn is_allowed_workspace_glob(glob: &[String]) -> bool {
@@ -644,7 +685,7 @@ fn production_code_avoids_internal_cross_module_globs() {
             continue;
         }
         let production = mask_test_items(&source(&path));
-        for glob in use_statement_globs(&super::scanner::tokens(&production)) {
+        for glob in parse_imports(&super::scanner::tokens(&production)).globs {
             let root = glob.first().map(String::as_str).unwrap_or("");
             let internal =
                 matches!(root, "crate" | "super" | "self") || workspace_crates.contains(root);

@@ -1,29 +1,40 @@
 //! Built-in Surface feature plugin catalog and worker registration.
 
-use octarium_ui_surface::{frame::FrameServices, plugin::PluginRegistry};
+use octarium_ui_browser::surface::BrowserPlugin;
+use octarium_ui_files::surface::FilesPlugin;
+use octarium_ui_git::surface::GitPlugin;
+use octarium_ui_sessions::surface::SessionsPlugin;
+use octarium_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
+use octarium_ui_surface::{
+    frame::FrameServices,
+    plugin::{PluginRegistry, RegistryError},
+};
+use octarium_ui_terminal::surface::TerminalPlugin;
+
+use crate::{RemoteWorkspace, persistence::preferences::ClientDraftPersistenceHost};
 
 /// Install the built-in feature plugins and register their backend workers.
 pub(crate) fn install_plugins(
     registry: &mut PluginRegistry,
     services: &FrameServices,
-    settings: octarium_ui_settings::view::panel::SettingsPanel,
+    settings: SettingsPanel,
 ) {
-    let sessions = octarium_ui_sessions::surface::SessionsPlugin::new();
-    sessions.register_worker::<crate::RemoteWorkspace>(
+    let sessions = SessionsPlugin::new();
+    sessions.register_worker::<RemoteWorkspace>(
         &mut services.workers.borrow_mut(),
         services.demands.clone(),
     );
-    let terminal = octarium_ui_terminal::surface::TerminalPlugin::new();
-    terminal.register_worker::<crate::RemoteWorkspace>(&mut services.workers.borrow_mut());
-    let files = octarium_ui_files::surface::FilesPlugin::new();
-    files.register_worker::<crate::RemoteWorkspace, _>(
+    let terminal = TerminalPlugin::new();
+    terminal.register_worker::<RemoteWorkspace>(&mut services.workers.borrow_mut());
+    let files = FilesPlugin::new();
+    files.register_worker::<RemoteWorkspace, _>(
         &mut services.workers.borrow_mut(),
-        crate::persistence::preferences::ClientDraftPersistenceHost,
+        ClientDraftPersistenceHost,
     );
-    let git = octarium_ui_git::surface::GitPlugin::new();
+    let git = GitPlugin::new();
     git.register_worker(&mut services.workers.borrow_mut(), services.demands.clone());
-    let browser = octarium_ui_browser::surface::BrowserPlugin::new();
-    let plugins: Vec<Result<(), octarium_ui_surface::plugin::RegistryError>> = vec![
+    let browser = BrowserPlugin::new();
+    let plugins: Vec<Result<(), RegistryError>> = vec![
         registry.install(&terminal),
         registry.install(&files),
         registry.install(&git),
@@ -34,17 +45,30 @@ pub(crate) fn install_plugins(
         result.expect("the built-in catalog is unique");
     }
     registry
-        .install(&octarium_ui_settings::surface::SettingsPlugin::new(
-            settings,
-        ))
+        .install(&SettingsPlugin::new(settings))
         .expect("the settings plugin is unique");
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
+    use octarium_i18n::I18n;
+    use octarium_ui_browser::surface::BROWSER_KIND;
+    use octarium_ui_core::ipc::request::WorkspaceRequestLane;
+    use octarium_ui_files::surface::{FILE_KIND, FILES_DRAWER_KIND};
+    use octarium_ui_git::surface::{GIT_DRAWER_KIND, GIT_KIND};
+    use octarium_ui_sessions::surface::SESSION_KIND;
+    use octarium_ui_settings::view::panel::SettingsPanel;
+    use octarium_ui_surface::{
+        frame::FrameState,
+        plugin::{HostSnapshot, RpcRouter},
+    };
+    use octarium_ui_terminal::surface::TERMINAL_KIND;
 
     use super::*;
 
@@ -54,26 +78,26 @@ mod tests {
 
     #[component]
     fn PluginProbe() -> impl IntoElement {
-        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let settings = SettingsPanel::new(Err("offline".into()));
         let mut registry = PluginRegistry::new();
         let services = FrameServices::default();
-        let router = octarium_ui_surface::plugin::RpcRouter::new();
-        services.services.register(std::rc::Rc::new(router.clone()));
-        services.services.register(std::rc::Rc::new(
-            octarium_ui_core::ipc::request::WorkspaceRequestLane::new(|_| None),
-        ));
+        let router = RpcRouter::new();
+        services.services.register(Rc::new(router.clone()));
+        services
+            .services
+            .register(Rc::new(WorkspaceRequestLane::new(|_| None)));
 
         install_plugins(&mut registry, &services, settings);
 
         assert_eq!(registry.plugin_count(), 6);
         for kind in [
-            octarium_ui_terminal::surface::TERMINAL_KIND,
-            octarium_ui_files::surface::FILE_KIND,
-            octarium_ui_files::surface::FILES_DRAWER_KIND,
-            octarium_ui_git::surface::GIT_KIND,
-            octarium_ui_git::surface::GIT_DRAWER_KIND,
-            octarium_ui_browser::surface::BROWSER_KIND,
-            octarium_ui_sessions::surface::SESSION_KIND,
+            TERMINAL_KIND,
+            FILE_KIND,
+            FILES_DRAWER_KIND,
+            GIT_KIND,
+            GIT_DRAWER_KIND,
+            BROWSER_KIND,
+            SESSION_KIND,
             octarium_ui_settings::surface::SETTINGS_KIND,
         ] {
             assert!(
@@ -90,10 +114,7 @@ mod tests {
 
         let drawer_ids: Vec<&'static str> =
             registry.drawers().into_iter().map(|spec| spec.id).collect();
-        for drawer in [
-            octarium_ui_files::surface::FILES_DRAWER_KIND,
-            octarium_ui_git::surface::GIT_DRAWER_KIND,
-        ] {
+        for drawer in [FILES_DRAWER_KIND, GIT_DRAWER_KIND] {
             assert!(
                 drawer_ids.contains(&drawer),
                 "missing right drawer {drawer} in {drawer_ids:?}"
@@ -116,15 +137,13 @@ mod tests {
         drop(workers);
 
         let copy = signal_with(
-            std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
-                Default::default(),
-            ))),
+            Rc::new(RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         )
         .read_only();
-        let frame = octarium_ui_surface::frame::FrameState::new(
+        let frame = FrameState::new(
             registry,
-            octarium_ui_surface::plugin::HostSnapshot::new(copy),
+            HostSnapshot::new(copy),
             services.clone(),
             [0.0, 0.0, 800.0, 600.0],
         );

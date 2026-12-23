@@ -9,11 +9,18 @@ use std::{
 use nsh_core::{Color, prelude::*};
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::style::{
+    self, ColorRole, ModernStyled,
+    shape::{CARD, INLINE, MOBILE_ROW},
+    space, typography,
+};
 use octarium_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
-    service::{CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAppearance, SyntaxService},
+    service::{
+        CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAdmissionError, SyntaxAppearance,
+        SyntaxService,
+    },
 };
 
 use super::{
@@ -85,7 +92,7 @@ pub(in crate::view) fn attach(
             })
             .px(px(7.0))
             .py(px(2.0))
-            .rounded(px(style::shape::INLINE))
+            .rounded(px(INLINE))
             .bg(if dark {
                 style::surface_tint().dark
             } else {
@@ -172,7 +179,7 @@ pub(in crate::view) fn attach(
             })
             .flex_col()
             .min_w(px(0.0))
-            .adaptive_rounded(style::shape::CARD, style::shape::MOBILE_ROW)
+            .adaptive_rounded(CARD, MOBILE_ROW)
             .border_curve(style::mobile_border_curve())
             .overflow_hidden()
             .bg(move || {
@@ -313,7 +320,7 @@ fn admit(
     pending: &Pending,
     owner: SyntaxOwner,
     kind: SyntaxOperationKind,
-    outcome: Result<u64, octarium_ui_syntax::service::SyntaxAdmissionError>,
+    outcome: Result<u64, SyntaxAdmissionError>,
 ) -> Result<SyntaxRequest, String> {
     let request = SyntaxRequest(outcome.map_err(|error| error.to_string())?);
     pending.borrow_mut().push((request, kind));
@@ -350,8 +357,6 @@ mod tests {
         //! Mounted Settings over the shared parser and preference store.
         use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
-        use super::*;
-        use crate::{preferences::Preferences, view::SettingsFeedback};
         use nsh_core::{
             ApproxTextEngine, AttributedText, Command, Core, EventKind, EventPayload, MountItem,
             NodeId, ROOT_ID, Size, element::Root, time::Clock,
@@ -359,7 +364,13 @@ mod tests {
         use octarium_api::{BackendId, snapshots::RegistrySnapshot};
         use octarium_client_store::ClientPreferenceStore;
         use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::I18n;
+        use octarium_i18n::{
+            I18n,
+            message::{MessageId, UiValue},
+        };
+
+        use super::*;
+        use crate::{preferences::Preferences, view::SettingsFeedback};
 
         thread_local! {
             static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -748,8 +759,8 @@ mod tests {
             let imported_catalog = catalog(&service);
             let count = imported_catalog.themes().len().to_string();
             let resources = I18n::new(SupportedLocale::EnUs).tr(
-                octarium_i18n::message::MessageId::SettingsSyntaxThemesCount,
-                &[("count", octarium_i18n::message::UiValue::Text(count))],
+                MessageId::SettingsSyntaxThemesCount,
+                &[("count", UiValue::Text(count))],
             );
             ui.until(|ui| ui.texts.values().any(|text| text.text == resources));
             // Reveal the imported option with the same keyboard path as a native host.

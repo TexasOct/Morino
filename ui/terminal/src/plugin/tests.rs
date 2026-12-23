@@ -7,31 +7,33 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
-use octarium_transport::TransportError;
-use octarium_ui_core::ipc::{
-    control_lane::ControlLane,
-    outbound::Outbound,
-    request::{RequestError, Requests},
-};
-use octarium_ui_core::runtime::{
-    scope::ScopeAttachment,
-    tasks::{FeatureTasks, TaskRunner},
-    worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_transport::{Transport, TransportError};
+use octarium_ui_core::{
+    ipc::{
+        control_lane::ControlLane,
+        outbound::Outbound,
+        request::{RequestError, Requests},
+    },
+    runtime::{
+        scope::ScopeAttachment,
+        tasks::{FeatureTasks, TaskRunner},
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
 };
 use tokio::sync::Notify;
 
 use super::*;
 use crate::{
     binding::BindingOwner,
-    daemon::{OutputScope, PtyLane, PtyOpener},
+    daemon::{LeaseScope, PtyLane, PtyOpener},
 };
 
 struct DummyTransport;
 
-impl octarium_transport::Transport for DummyTransport {
+impl Transport for DummyTransport {
     fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
         Ok(())
     }
@@ -79,13 +81,13 @@ impl BindingOwner for TestOwner {
             PtyLane::new(self.requests.clone(), None),
             self.workspace.clone(),
             self.service.clone(),
-            Arc::new(OutputScope::default()),
+            Arc::new(LeaseScope::default()),
         )
     }
 }
 
 fn map_err(error: RequestError) -> BackendError {
-    BackendError::new(octarium_api::ErrorCode::Closed, error.to_string())
+    BackendError::new(ErrorCode::Closed, error.to_string())
 }
 
 #[derive(Default)]

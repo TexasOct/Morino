@@ -5,14 +5,17 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, with_availability};
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_kit::style::ColorRole;
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone, icon_button, with_availability},
+    design::FeedbackLevel,
+    style::ColorRole,
+};
 use octarium_ui_surface::{
     frame::{NamingForm, naming_dialog},
-    plugin::{GuardKind, GuardLease},
+    plugin::{FailureDisposition, GuardKind, GuardLease, LinkPhase, RequestKind},
 };
 use octarium_ui_workspace::{
+    hosts::HostConnectionPhase,
     runtime::rename::{
         NameError, Phase, ProjectCapture, RenameTicket, WorkspaceCapture, validate_name,
         validate_registry_name,
@@ -21,11 +24,12 @@ use octarium_ui_workspace::{
 };
 
 use crate::{
-    nsh::{app::Locale, shell::ShellState as Workspace},
+    ipc::RegistryCommandObservation,
+    nsh::{app::Locale, shell::ShellState},
     runtime::WorkspaceHandle,
 };
 
-type RegistryTicket = RenameTicket<crate::ipc::RegistryCommandObservation>;
+type RegistryTicket = RenameTicket<RegistryCommandObservation>;
 
 #[derive(Clone)]
 pub(in crate::nsh) enum Target {
@@ -142,7 +146,7 @@ impl NamingState {
         self.form.with(|n| n.is_some())
     }
 
-    fn acquire_guard(&self, state: &Workspace) {
+    fn acquire_guard(&self, state: &ShellState) {
         let lease = state.guards().acquire(GuardKind::ModalConfirm);
         self.modal_guard
             .with(|slot| *slot.borrow_mut() = Some(lease));
@@ -154,7 +158,7 @@ impl NamingState {
 }
 
 pub(in crate::nsh) fn can_rename_workspace(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     request: u64,
     service: &Option<ServiceId>,
@@ -164,7 +168,7 @@ pub(in crate::nsh) fn can_rename_workspace(
 }
 
 pub(in crate::nsh) fn can_rename_workspace_ignoring_ime(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     request: u64,
     service: &Option<ServiceId>,
@@ -181,7 +185,7 @@ pub(in crate::nsh) fn can_rename_workspace_ignoring_ime(
 }
 
 fn can_rename_workspace_with(
-    state: &Workspace,
+    state: &ShellState,
     blocked: bool,
     naming_state: NamingState,
     request: u64,
@@ -204,7 +208,7 @@ fn can_rename_workspace_with(
 }
 
 pub(in crate::nsh) fn rename_workspace(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     request: u64,
     service: Option<ServiceId>,
@@ -240,7 +244,7 @@ pub(in crate::nsh) fn rename_workspace(
 }
 
 pub(in crate::nsh) fn project_rename_capture(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     request: u64,
     service: Option<ServiceId>,
@@ -259,7 +263,7 @@ pub(in crate::nsh) fn project_rename_capture(
 }
 
 pub(in crate::nsh) fn project_rename_capture_ignoring_ime(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     request: u64,
     service: Option<ServiceId>,
@@ -278,7 +282,7 @@ pub(in crate::nsh) fn project_rename_capture_ignoring_ime(
 }
 
 fn project_rename_capture_with(
-    state: &Workspace,
+    state: &ShellState,
     blocked: bool,
     naming_state: NamingState,
     request: u64,
@@ -307,7 +311,7 @@ fn project_rename_capture_with(
 }
 
 pub(in crate::nsh) fn rename_project(
-    state: &Workspace,
+    state: &ShellState,
     naming_state: NamingState,
     capture: ProjectCapture,
     trigger: ElementRef,
@@ -329,7 +333,7 @@ fn name_is_current(naming_state: NamingState, token: &Rc<()>) -> bool {
         .with_untracked(|naming| naming.as_ref().is_some_and(|form| form.is_current(token)))
 }
 
-fn confirm_name(state: &Workspace, naming_state: NamingState) {
+fn confirm_name(state: &ShellState, naming_state: NamingState) {
     let Some(naming) = naming_state.form.get_untracked() else {
         return;
     };
@@ -381,36 +385,27 @@ fn confirm_name(state: &Workspace, naming_state: NamingState) {
             naming.phase.set(None);
             let phase = state.link.model.with_untracked(|m| {
                 match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                        octarium_ui_surface::plugin::LinkPhase::Connected
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                        octarium_ui_surface::plugin::LinkPhase::Syncing
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                        octarium_ui_surface::plugin::LinkPhase::Connecting
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                        octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                    | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                        octarium_ui_surface::plugin::LinkPhase::Disconnected
+                    HostConnectionPhase::Connected => LinkPhase::Connected,
+                    HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                    HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                    HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                    HostConnectionPhase::Disconnected | HostConnectionPhase::Unsupported => {
+                        LinkPhase::Disconnected
                     }
                 }
             });
             match octarium_ui_surface::plugin::evaluate_error_text(
-                octarium_ui_surface::plugin::RequestKind::Mutation,
+                RequestKind::Mutation,
                 &error,
                 phase,
             ) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     if let Some(connection) = &state.link.connection {
                         connection.probe_offline_daemons();
                     }
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                FailureDisposition::WakeAndNotify(text) => {
                     if let Some(connection) = &state.link.connection {
                         connection.probe_offline_daemons();
                     }
@@ -418,7 +413,7 @@ fn confirm_name(state: &Workspace, naming_state: NamingState) {
                         .notifications
                         .try_publish_at(text, FeedbackLevel::Error);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                FailureDisposition::Notify(text) => {
                     state
                         .notifications
                         .try_publish_at(text, FeedbackLevel::Error);
@@ -428,7 +423,7 @@ fn confirm_name(state: &Workspace, naming_state: NamingState) {
     }
 }
 
-fn poll_ticket(state: Workspace, naming_state: NamingState) {
+fn poll_ticket(state: ShellState, naming_state: NamingState) {
     let form_slot = naming_state.form;
     let close_state = state.clone();
     state.owner.run(|| {
@@ -460,36 +455,26 @@ fn poll_ticket(state: Workspace, naming_state: NamingState) {
                         let _ = naming.phase.try_set(None);
                         let phase = state.link.model.with_untracked(|m| {
                             match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                                    octarium_ui_surface::plugin::LinkPhase::Connected
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                                    octarium_ui_surface::plugin::LinkPhase::Syncing
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                                    octarium_ui_surface::plugin::LinkPhase::Connecting
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                                }
-                                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                                    octarium_ui_surface::plugin::LinkPhase::Disconnected
-                                }
+                                HostConnectionPhase::Connected => LinkPhase::Connected,
+                                HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                                HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                                HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                                HostConnectionPhase::Disconnected
+                                | HostConnectionPhase::Unsupported => LinkPhase::Disconnected,
                             }
                         });
                         match octarium_ui_surface::plugin::evaluate_error_text(
-                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                            RequestKind::Mutation,
                             &error,
                             phase,
                         ) {
-                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                            FailureDisposition::Silent => {}
+                            FailureDisposition::WakeSilently => {
                                 if let Some(connection) = &state.link.connection {
                                     connection.probe_offline_daemons();
                                 }
                             }
-                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                            FailureDisposition::WakeAndNotify(text) => {
                                 if let Some(connection) = &state.link.connection {
                                     connection.probe_offline_daemons();
                                 }
@@ -497,7 +482,7 @@ fn poll_ticket(state: Workspace, naming_state: NamingState) {
                                     .notifications
                                     .try_publish_at(text, FeedbackLevel::Error);
                             }
-                            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                            FailureDisposition::Notify(text) => {
                                 state
                                     .notifications
                                     .try_publish_at(text, FeedbackLevel::Error);
@@ -521,7 +506,7 @@ fn poll_ticket(state: Workspace, naming_state: NamingState) {
     });
 }
 
-pub(in crate::nsh) fn cancel_name(state: &Workspace, naming_state: NamingState) {
+pub(in crate::nsh) fn cancel_name(state: &ShellState, naming_state: NamingState) {
     let Some(naming) = naming_state.form.get_untracked() else {
         return;
     };
@@ -556,11 +541,11 @@ fn check_name(naming_state: NamingState) {
     }
 }
 
-pub(in crate::nsh) fn can_resume_name(state: &Workspace) -> bool {
+pub(in crate::nsh) fn can_resume_name(state: &ShellState) -> bool {
     !state.blocked()
 }
 
-pub(in crate::nsh) fn resume_name(state: &Workspace, naming_state: NamingState) -> bool {
+pub(in crate::nsh) fn resume_name(state: &ShellState, naming_state: NamingState) -> bool {
     let Some(mut naming) = naming_state.form.get_untracked() else {
         return false;
     };
@@ -578,7 +563,7 @@ pub(in crate::nsh) fn resume_name(state: &Workspace, naming_state: NamingState) 
 }
 
 /// Reopen a hidden pending rename without selecting a different workspace.
-pub(in crate::nsh) fn resume_button(state: Workspace, copy: Locale) -> impl IntoElement {
+pub(in crate::nsh) fn resume_button(state: ShellState, copy: Locale) -> impl IntoElement {
     let naming_state = use_context::<NamingState>().expect("naming state");
     let form = naming_state.form;
     let resume = state.clone();
@@ -609,7 +594,7 @@ pub(in crate::nsh) fn resume_button(state: Workspace, copy: Locale) -> impl Into
     )
 }
 
-pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement {
+pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {
     let naming_state = use_context::<NamingState>().expect("naming state");
     let current = naming_state.form;
     each(

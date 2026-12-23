@@ -1,24 +1,33 @@
+use std::sync::Arc;
+
+use octarium_domain::{
+    self as domain, ConversationPhase,
+    session::{message::NormalizedMessage, permission::PermissionRequest},
+};
+use octarium_logging::{LogContext, Logger};
+use octarium_telemetry::STATE_CHANGED;
+
 use super::{
     ClosePhase, CloseRequest, CloseStateError, ComposerMode, ConversationDrafts, ConversationState,
-    DEFAULT_STOP_GRACE, Instant, PathBuf, PresentationState, RuntimeAttachError, RuntimeLease,
-    RuntimeSlot, RuntimeState, SessionId, SessionResource, SessionSummary, StopDirective,
+    DEFAULT_STOP_GRACE, HistorySource, Instant, PathBuf, PresentationState, RetainedOwner,
+    RuntimeAttachError, RuntimeLease, RuntimeSlot, RuntimeState, SessionId, SessionResource,
+    SessionSummary, StopDirective, TranscriptRevision, ViewportCustody,
 };
-use crate::domain::ConversationPhase;
 
 impl SessionResource {
     /// Creates the retained state for one session tab.
     pub fn new(mut summary: SessionSummary) -> Self {
-        summary.name = crate::domain::session::catalog::explicit_name(summary.name.as_deref());
+        summary.name = domain::session::catalog::explicit_name(summary.name.as_deref());
         summary.name_display = summary
             .name
             .as_deref()
-            .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(s)));
+            .map(|s| Arc::from(domain::session::catalog::display_title(s)));
         Self {
             logger: None,
             observation_producer: Default::default(),
-            retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
-            history_source: super::HistorySource::allocate(),
-            viewport_custody: Some(super::ViewportCustody::default()),
+            retained_owner: RetainedOwner(Arc::new(())),
+            history_source: HistorySource::allocate(),
+            viewport_custody: Some(ViewportCustody::default()),
             settings: Default::default(),
             observed_name: summary.name.clone(),
             summary,
@@ -34,7 +43,7 @@ impl SessionResource {
             pending_commands: Default::default(),
             command_labels: Default::default(),
             tool_clocks: Default::default(),
-            transcript_revision: super::TranscriptRevision::default(),
+            transcript_revision: TranscriptRevision::default(),
             prompt_history_revision: 0,
             queue_source_revision: 0,
             presentation: PresentationState::default(),
@@ -44,12 +53,12 @@ impl SessionResource {
         }
     }
 
-    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
         self
     }
 
-    pub fn with_session_identity(mut self, context: &octarium_logging::LogContext) -> Self {
+    pub fn with_session_identity(mut self, context: &LogContext) -> Self {
         self.observation_producer = self.observation_producer.with_session_identity(context);
         self
     }
@@ -59,7 +68,7 @@ impl SessionResource {
             && let Some(logger) = &self.logger
         {
             logger.emit(
-                &crate::instrumentation::STATE_CHANGED,
+                &STATE_CHANGED,
                 &self.observation_producer.context(
                     logger,
                     &self.summary.id.0,
@@ -74,7 +83,7 @@ impl SessionResource {
     }
 
     /// Captures identity that survives this owner's in-place state transitions.
-    pub fn retained_owner(&self) -> super::RetainedOwner {
+    pub fn retained_owner(&self) -> RetainedOwner {
         self.retained_owner.clone()
     }
 
@@ -87,13 +96,13 @@ impl SessionResource {
     /// ownership. A different marker means the resource adopted a different
     /// session file or native session identity; stable ownership alone does not
     /// imply a stable history source.
-    pub fn history_source(&self) -> super::HistorySource {
+    pub fn history_source(&self) -> HistorySource {
         self.history_source.clone()
     }
 
     /// A retained projection can outlive a locator change. Until retained
     /// history is independently re-established, do not authorize its reuse.
-    pub fn viewport_custody(&self) -> Option<super::ViewportCustody> {
+    pub fn viewport_custody(&self) -> Option<ViewportCustody> {
         self.viewport_custody.clone()
     }
 
@@ -108,9 +117,9 @@ impl SessionResource {
         let initial_source = self.viewport_custody.is_some() && !self.has_history_source_evidence();
         self.revoke_viewport_custody();
         if initial_source {
-            self.viewport_custody = Some(super::ViewportCustody::default());
+            self.viewport_custody = Some(ViewportCustody::default());
         }
-        self.history_source = super::HistorySource::allocate();
+        self.history_source = HistorySource::allocate();
     }
 
     fn has_history_source_evidence(&self) -> bool {
@@ -152,7 +161,7 @@ impl SessionResource {
 
     /// Records a native/history name without overriding a user title.
     pub fn set_observed_name(&mut self, name: Option<String>) {
-        self.observed_name = crate::domain::session::catalog::explicit_name(name.as_deref());
+        self.observed_name = domain::session::catalog::explicit_name(name.as_deref());
         if self.user_title.is_none() {
             self.refresh_name();
         }
@@ -168,23 +177,20 @@ impl SessionResource {
             .summary
             .name
             .as_deref()
-            .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(s)));
+            .map(|s| Arc::from(domain::session::catalog::display_title(s)));
     }
 
-    pub fn cache_first_message(
-        &mut self,
-        message: &crate::domain::session::message::NormalizedMessage,
-    ) {
+    pub fn cache_first_message(&mut self, message: &NormalizedMessage) {
         if self.summary.first_message.is_none() {
-            self.cache_first_message_title(
-                crate::domain::session::catalog::first_user_display_title(message),
-            );
+            self.cache_first_message_title(domain::session::catalog::first_user_display_title(
+                message,
+            ));
         }
     }
 
     pub fn cache_first_message_title(&mut self, title: Option<String>) {
         if self.summary.first_message.is_none() {
-            self.summary.first_message = title.map(std::sync::Arc::from);
+            self.summary.first_message = title.map(Arc::from);
         }
     }
 
@@ -252,8 +258,8 @@ impl SessionResource {
         if matches!(state, RuntimeState::Dormant | RuntimeState::Crashed { .. }) {
             self.omit_running_tool_timings();
         }
-        let before = crate::instrumentation::state(&self.summary.runtime_state);
-        let after = crate::instrumentation::state(&state);
+        let before = octarium_telemetry::state(&self.summary.runtime_state);
+        let after = octarium_telemetry::state(&state);
         self.summary.runtime_state = state;
         self.log_state_transition(before, after);
         self.observe_work_clock(Instant::now());
@@ -315,13 +321,13 @@ impl SessionResource {
         self.conversation
             .mark_runtime_attached_for_history_reconciliation();
         self.transcript_revision.retire();
-        let before = crate::instrumentation::state(&self.summary.runtime_state);
+        let before = octarium_telemetry::state(&self.summary.runtime_state);
         self.summary.runtime_state = RuntimeState::Starting;
         self.log_state_transition(before, "starting");
         Ok(RuntimeLease { generation })
     }
 
-    pub fn permissions(&self) -> &[octarium_domain::session::permission::PermissionRequest] {
+    pub fn permissions(&self) -> &[PermissionRequest] {
         &self.permissions
     }
 
@@ -349,7 +355,7 @@ impl SessionResource {
         self.queue_source_revision
     }
 
-    pub fn transcript_revision(&self) -> &super::TranscriptRevision {
+    pub fn transcript_revision(&self) -> &TranscriptRevision {
         &self.transcript_revision
     }
 
@@ -470,7 +476,7 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
-                    let before = crate::instrumentation::state(&self.summary.runtime_state);
+                    let before = octarium_telemetry::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
                     self.log_state_transition(before, "stopping");
                     CloseRequest::ReleaseRuntime { generation }
@@ -519,7 +525,7 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
-                    let before = crate::instrumentation::state(&self.summary.runtime_state);
+                    let before = octarium_telemetry::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
                     self.log_state_transition(before, "stopping");
                     Ok(StopDirective::Stop { generation })

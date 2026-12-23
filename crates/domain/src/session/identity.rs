@@ -1,4 +1,5 @@
 use std::{
+    fmt::{Display, Formatter},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -27,19 +28,21 @@ impl SessionId {
     }
 }
 
-impl std::fmt::Display for SessionId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for SessionId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::SessionId;
 
     #[test]
     fn provisional_session_ids_do_not_collide_during_rapid_creation() {
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = HashSet::new();
         for _ in 0..10_000 {
             assert!(ids.insert(SessionId::new_provisional()));
         }

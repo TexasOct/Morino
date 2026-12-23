@@ -19,6 +19,7 @@ use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space:
 use octarium_ui_surface::plugin::{
     FailureDisposition, GuardKind, HostBridge, HostCommand, RequestKind,
 };
+use serde_json::Value;
 
 use super::SessionBinding;
 use crate::{
@@ -557,7 +558,7 @@ fn editor(
                     .on_press(move || {
                         if composing.get_untracked() {
                             commit.set(true);
-                            native.command("commitComposition", serde_json::Value::Null);
+                            native.command("commitComposition", Value::Null);
                         } else {
                             press()
                         }

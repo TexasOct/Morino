@@ -1,5 +1,6 @@
 //! Shared launcher for the stream-json fixture CLI.
 use std::{
+    fs::Permissions,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -34,8 +35,7 @@ impl Fixture {
             ),
         )
         .expect("launcher contents");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
-            .expect("launcher mode");
+        std::fs::set_permissions(&launcher, Permissions::from_mode(0o755)).expect("launcher mode");
         let config = ClaudeConfig::new(&launcher)
             .with_native_home(home.path())
             .with_startup_timeout(Duration::from_secs(20));

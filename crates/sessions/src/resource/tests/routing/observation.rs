@@ -1,6 +1,9 @@
-use octarium_domain::session::subagents::{
-    SubagentEvent,
-    observation::{ObservationEvent, ObservationFreshness},
+use octarium_domain::{
+    SessionId,
+    session::subagents::{
+        SubagentEvent,
+        observation::{ObservationEvent, ObservationFreshness},
+    },
 };
 
 use super::{
@@ -18,7 +21,7 @@ fn snapshot(owner: &str, epoch: &str) -> PiEvent {
 #[test]
 fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() {
     let mut owned = resource("owner");
-    owned.adopt_native_session_id(octarium_domain::SessionId::new("native-owner"));
+    owned.adopt_native_session_id(SessionId::new("native-owner"));
     owned.attach_runtime(1).unwrap();
     owned.drafts_mut().prompt = "keep".into();
     assert_eq!(

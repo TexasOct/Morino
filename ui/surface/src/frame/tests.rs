@@ -6,8 +6,9 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
+    time::{Duration, SystemTime},
 };
 
 use nsh_core::{
@@ -15,21 +16,31 @@ use nsh_core::{
     element::{Root, Styled, reactive::Runtime},
     prelude::*,
 };
-use octarium_i18n::message::UiText;
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{
+    self as ui_kit,
+    design::dimension::{SEGMENTED_GROUP_GAP, SEGMENTED_TRACK_INSET, STATUS_DOT},
+    style::{ColorRole, StatusLight},
+};
+use serde_json::Value;
 
 use crate::{
-    frame::close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
     frame::{
-        CloseOutcome, DragAnchor, DragTarget, DrawerLayoutMode, EscapeAction, EscapeSignals,
-        FrameLayoutDocument, FrameServices, FrameState, MAX_PERSISTED_LABEL_BYTES,
-        RetainedLayerHost, SinglePaneReason, SplitAxis, SplitEdge, TilingNode, pane_cards,
+        CloseOutcome, DragAnchor, DragTarget, DrawerLayoutMode, DrawerSnapshot, EscapeAction,
+        EscapeSignals, FrameLayoutDocument, FrameServices, FrameState, MAX_PERSISTED_LABEL_BYTES,
+        NamingForm, RetainedLayerHost, SCHEMA_VERSION, SinglePaneReason, SplitAxis, SplitEdge,
+        TilingNode,
+        close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
+        pane_cards,
     },
-    plugin::ResourceKey,
     plugin::{
-        ContentFocus, DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand,
-        InstanceKey, LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider,
-        PlacementHint, PluginRegistry, SurfaceSlot, TabPresentation, WindowFocusHook,
-        test_snapshot, test_snapshot_with_compact,
+        ContentFocus, DemandHandle, DragPolicy, DrawerSpec, DrawerWidthContext, DrawerWidthRange,
+        GuardKind, GuardLease, HostBridge, HostCommand, HostDependencies, InstanceKey,
+        LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabInlineEditor, TabPresentation,
+        WindowFocusHook, test_snapshot, test_snapshot_with_compact,
     },
 };
 
@@ -58,7 +69,7 @@ struct Recorder {
     mounts: RefCell<BTreeMap<String, u32>>,
     instantiations: RefCell<BTreeMap<String, u32>>,
     saved_labels: RefCell<BTreeMap<String, Option<String>>>,
-    actions: RefCell<Vec<(String, String, serde_json::Value)>>,
+    actions: RefCell<Vec<(String, String, Value)>>,
     lifecycle: RefCell<Vec<(String, LifecycleEvent)>>,
 }
 
@@ -83,13 +94,13 @@ impl Recorder {
             .or_default() += 1;
     }
 
-    fn action(&self, key: &str, action: &str, payload: &serde_json::Value) {
+    fn action(&self, key: &str, action: &str, payload: &Value) {
         self.actions
             .borrow_mut()
             .push((key.to_owned(), action.to_owned(), payload.clone()));
     }
 
-    fn actions_for(&self, key: &str) -> Vec<(String, serde_json::Value)> {
+    fn actions_for(&self, key: &str) -> Vec<(String, Value)> {
         self.actions
             .borrow()
             .iter()
@@ -149,7 +160,7 @@ struct MockInstance {
     compact_hidden: Memo<bool>,
     close_prompt: Option<ClosePrompt>,
     close_outcome: Option<Rc<RefCell<CloseProgress>>>,
-    guard: RefCell<Option<crate::plugin::GuardLease>>,
+    guard: RefCell<Option<GuardLease>>,
 }
 
 impl PanelInstance for MockInstance {
@@ -194,7 +205,7 @@ impl PanelInstance for MockInstance {
         }))
     }
 
-    fn handle_action(&self, action: &str, payload: &serde_json::Value) {
+    fn handle_action(&self, action: &str, payload: &Value) {
         match action {
             "open" => {
                 let kind = kind_of(payload["kind"].as_str().expect("kind"));
@@ -381,8 +392,7 @@ fn mock_registry(
             .unwrap();
     }
 
-    let policy_a =
-        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(300.0, 200.0, 400.0));
+    let policy_a = Rc::new(|_: &DrawerWidthContext| DrawerWidthRange::new(300.0, 200.0, 400.0));
     registry
         .register_provider(Rc::new(MockProvider {
             descriptor: PanelDescriptor::new(
@@ -391,13 +401,8 @@ fn mock_registry(
                 MountMode::Inline,
             )
             .with_drawer(
-                DrawerSpec::new(
-                    "mock.drawer.a",
-                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
-                    "files",
-                    10,
-                )
-                .with_width_policy(policy_a),
+                DrawerSpec::new("mock.drawer.a", MessageId::WorkspaceCloseTab, "files", 10)
+                    .with_width_policy(policy_a),
             ),
             merge: None,
             recorder: recorder.clone(),
@@ -405,8 +410,7 @@ fn mock_registry(
             close_outcome: None,
         }))
         .unwrap();
-    let policy_b =
-        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(500.0, 300.0, 700.0));
+    let policy_b = Rc::new(|_: &DrawerWidthContext| DrawerWidthRange::new(500.0, 300.0, 700.0));
     registry
         .register_provider(Rc::new(MockProvider {
             descriptor: PanelDescriptor::new(
@@ -415,13 +419,8 @@ fn mock_registry(
                 MountMode::Inline,
             )
             .with_drawer(
-                DrawerSpec::new(
-                    "mock.drawer.b",
-                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
-                    "git",
-                    20,
-                )
-                .with_width_policy(policy_b),
+                DrawerSpec::new("mock.drawer.b", MessageId::WorkspaceCloseTab, "git", 20)
+                    .with_width_policy(policy_b),
             ),
             merge: None,
             recorder: recorder.clone(),
@@ -605,7 +604,7 @@ fn guard_lease_blocks_escape_and_navigation_until_dropped() {
                 HostCommand::SendToPanel {
                     resource: ResourceKey::new("mock.guard", "g1"),
                     action: "release_guard".to_owned(),
-                    payload: serde_json::Value::Null,
+                    payload: Value::Null,
                 },
             )
             .unwrap();
@@ -1285,7 +1284,7 @@ fn ImeCompositionChromeHarness() -> impl IntoElement {
         .unwrap();
     frame.show_drawer("mock.drawer.a").unwrap();
     let guards = frame.guards().clone();
-    let lease = Rc::new(RefCell::new(None::<crate::plugin::GuardLease>));
+    let lease = Rc::new(RefCell::new(None::<GuardLease>));
     effect(move || {
         if composing.get() {
             let mut slot = lease.borrow_mut();
@@ -1861,8 +1860,8 @@ fn tab_drag_commands_move_split_cancel_and_reject_fixed() {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new("mock.fixed", SurfaceSlot::Tiling, MountMode::Inline)
         }
-        fn drag_policy(&self) -> crate::plugin::DragPolicy {
-            crate::plugin::DragPolicy::Fixed
+        fn drag_policy(&self) -> DragPolicy {
+            DragPolicy::Fixed
         }
         fn instantiate(&self, resource: ResourceKey, bridge: HostBridge) -> Box<dyn PanelInstance> {
             Box::new(MockInstance {
@@ -1987,10 +1986,6 @@ fn closing_tabs_and_collapsing_splits_return_focus_cleanly() {
 
 #[test]
 fn frame_rolls_up_tab_and_provider_statuses_and_renders_accessible_tab_light() {
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_kit::style::StatusLight;
-
     struct StatusInstance {
         key: ResourceKey,
         status: Memo<StatusLight>,
@@ -2207,10 +2202,7 @@ fn restore_drops_rejected_persisted_resources_and_collapses_empty_splits() {
             Box::new(MockInstance {
                 key: resource,
                 recorder: Rc::new(Recorder::default()),
-                bridge: HostBridge::new(
-                    test_snapshot(),
-                    crate::plugin::HostDependencies::new(Rc::new(|_| {})),
-                ),
+                bridge: HostBridge::new(test_snapshot(), HostDependencies::new(Rc::new(|_| {}))),
                 title: None,
                 dirty: computed(|| false),
                 compact_hidden: computed(|| false),
@@ -2294,7 +2286,7 @@ fn switching_workspaces_with_same_active_drawer_remounts_drawer_with_live_visibi
             )
             .with_drawer(DrawerSpec::new(
                 "mock.drawer.probe",
-                octarium_i18n::message::MessageId::FilePanelHeading,
+                MessageId::FilePanelHeading,
                 "files",
                 10,
             ))
@@ -2603,9 +2595,7 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
         (tab_a.size.width.0 - tab_b.size.width.0).abs() <= 1.0,
         "drawer tabs must share equal width across the segmented track: a={tab_a:?}, b={tab_b:?}"
     );
-    let inner_track = tabs_frame.size.width.0
-        - 2.0 * octarium_ui_kit::design::dimension::SEGMENTED_TRACK_INSET
-        - octarium_ui_kit::design::dimension::SEGMENTED_GROUP_GAP;
+    let inner_track = tabs_frame.size.width.0 - 2.0 * SEGMENTED_TRACK_INSET - SEGMENTED_GROUP_GAP;
     assert!(
         ((tab_a.size.width.0 + tab_b.size.width.0) - inner_track).abs() <= 1.5,
         "drawer tabs must fill the segmented track without trailing dead space: a={tab_a:?}, b={tab_b:?}, track={tabs_frame:?}"
@@ -2654,9 +2644,6 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
 #[test]
 fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollup() {
     use nsh_core::{Core, MountItem, NodeId, Points, Size};
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_kit::style::StatusLight;
 
     struct CustomStatusInstance {
         key: ResourceKey,
@@ -2682,9 +2669,9 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
                 dirty: computed(|| false),
                 decoration: Rc::new(move || {
                     if renders_status {
-                        octarium_ui_kit::style::status_glyph(status, "terminal").into_element()
+                        ui_kit::style::status_glyph(status, "terminal").into_element()
                     } else {
-                        octarium_ui_kit::style::icon("bot").into_element()
+                        ui_kit::style::icon("bot").into_element()
                     }
                 }),
             })
@@ -2813,10 +2800,8 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
         let mut dots = 0;
         while let Some(node) = stack.pop() {
             if let Some(frame) = frames.get(&node)
-                && (frame.size.width.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
-                    < 0.01
-                && (frame.size.height.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
-                    < 0.01
+                && (frame.size.width.0 - STATUS_DOT).abs() < 0.01
+                && (frame.size.height.0 - STATUS_DOT).abs() < 0.01
             {
                 dots += 1;
             }
@@ -2842,7 +2827,6 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
 #[test]
 fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
     use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
-    use octarium_i18n::message::UiText;
 
     struct MenuTabInstance {
         key: ResourceKey,
@@ -2947,13 +2931,13 @@ fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
     core.run_component_tasks();
 
     let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
-    let mut context_hosts: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+    let mut context_hosts: HashSet<NodeId> = HashSet::new();
     let mut labels: HashMap<NodeId, String> = HashMap::new();
     let mut disabled_state: HashMap<NodeId, bool> = HashMap::new();
 
     let apply = |core: &mut Core<ApproxTextEngine>,
                  parents: &mut HashMap<NodeId, NodeId>,
-                 context_hosts: &mut std::collections::HashSet<NodeId>,
+                 context_hosts: &mut HashSet<NodeId>,
                  labels: &mut HashMap<NodeId, String>,
                  disabled_state: &mut HashMap<NodeId, bool>| {
         for item in core.commit().unwrap().items {
@@ -3104,12 +3088,7 @@ fn switching_drawer_tabs_mounts_only_active_drawer_and_disposes_on_close() {
     impl PanelProvider for CountingDrawerProvider {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new(self.id, SurfaceSlot::RightDrawer, MountMode::Inline).with_drawer(
-                DrawerSpec::new(
-                    self.id,
-                    octarium_i18n::message::MessageId::FilePanelHeading,
-                    "files",
-                    self.order,
-                ),
+                DrawerSpec::new(self.id, MessageId::FilePanelHeading, "files", self.order),
             )
         }
 
@@ -3631,8 +3610,8 @@ fn core_teardown_dropping_frame_from_key_handler_does_not_abort() {
 
     struct DemandAndGuardProvider;
     struct DemandAndGuardInstance {
-        _demand: crate::plugin::DemandHandle,
-        _guard: crate::plugin::GuardLease,
+        _demand: DemandHandle,
+        _guard: GuardLease,
     }
     impl PanelInstance for DemandAndGuardInstance {
         fn mount(&self) -> AnyElement {
@@ -4322,8 +4301,8 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
                 .primary_candidate(true)
         }
 
-        fn drag_policy(&self) -> crate::plugin::DragPolicy {
-            crate::plugin::DragPolicy::Fixed
+        fn drag_policy(&self) -> DragPolicy {
+            DragPolicy::Fixed
         }
 
         fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
@@ -4771,23 +4750,21 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
             })
         }
 
-        fn tab_inline_editor(&self) -> Option<crate::plugin::TabInlineEditor> {
+        fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
             let token_signal = self.token;
             let active = computed(move || token_signal.get());
             let value = self.value;
             let composing = self.composing;
             let mount: Rc<dyn Fn() -> AnyElement> = Rc::new(move || {
                 crate::frame::tab_inline_naming(
-                    crate::frame::NamingForm {
+                    NamingForm {
                         value,
                         composing,
                         title: Rc::new(|| "Rename".into()),
                         confirm_label: Rc::new(|| "Save".into()),
                         dismiss_label: Rc::new(|| "Cancel".into()),
                         check_label: Rc::new(|| "Check".into()),
-                        status: Rc::new(|| {
-                            (String::new(), octarium_ui_kit::style::ColorRole::Muted)
-                        }),
+                        status: Rc::new(|| (String::new(), ColorRole::Muted)),
                         editable: computed(|| true),
                         confirmable: computed(move || !value.get().trim().is_empty()),
                         cancellable: computed(|| true),
@@ -4804,7 +4781,7 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
                 )
                 .into_element()
             });
-            Some(crate::plugin::TabInlineEditor { active, mount })
+            Some(TabInlineEditor { active, mount })
         }
     }
 
@@ -4826,7 +4803,7 @@ fn tab_inline_editor_mounts_inside_tab_suppresses_drag_and_restores_on_exit() {
 
     #[component]
     fn InlineTabHarness() -> impl IntoElement {
-        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        nsh_core::element::set_tokens(ui_kit::style::tokens());
         let token = signal_with(None::<Rc<()>>, SignalEquals::Never);
         let mut registry = PluginRegistry::new();
         registry
@@ -5040,7 +5017,7 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
         // Switching layout resets queued commands and disposes ws-a's instance.
         workspace.set(Some("ws-b".to_owned()));
         let blank_b = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("ws-b".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -5086,7 +5063,7 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
 fn fast_drawer_tool_switch_and_interrupt_never_unmounts_new_tool_from_stale_close_callback() {
     use nsh_core::{Core, MountItem, Points, Size, time::Clock};
 
-    let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
 
     thread_local! {
@@ -5234,7 +5211,7 @@ fn fast_drawer_tool_switch_and_interrupt_never_unmounts_new_tool_from_stale_clos
     assert!(frame.borrow().layers().drawer.visible);
 
     // Advance past DRAWER_EXIT_MS and drain any queued commands: B must stay mounted and visible!
-    clock.advance_to(clock.now() + std::time::Duration::from_millis(500));
+    clock.advance_to(clock.now() + Duration::from_millis(500));
     core.run_component_tasks();
     core.commit();
     assert!(core.component_event(
@@ -5321,7 +5298,7 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
             [0.0, 0.0, 1200.0, 800.0],
         );
         let doc = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("workspace".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -5330,7 +5307,7 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
                 selected: None,
             }],
             active_leaf: Some(0),
-            drawer: crate::frame::DrawerSnapshot {
+            drawer: DrawerSnapshot {
                 active_id: Some("mock.unregistered.drawer".to_owned()),
                 visible: true,
                 width: Some(360.0),
@@ -5710,7 +5687,7 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
     let close_overlay_frame = core.measure(ids["top-tab-close-overlay"][0]).unwrap().frame;
     assert!(
         ((close_overlay_frame.origin.x.0 + close_overlay_frame.size.width.0)
-            - (solo_tab_frame.size.width.0 - octarium_ui_kit::design::dimension::BORDER))
+            - (solo_tab_frame.size.width.0 - ui_kit::design::dimension::BORDER))
             .abs()
             <= 1.5,
         "close overlay must align flush to the right edge of the standalone tab: tab={solo_tab_frame:?}, overlay={close_overlay_frame:?}"
@@ -5791,7 +5768,7 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
 
         // Documents without explicit stages are rejected.
         let invalid = FrameLayoutDocument {
-            schema_version: crate::frame::SCHEMA_VERSION,
+            schema_version: SCHEMA_VERSION,
             workspace_scope: Some("ws".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
             panes: vec![crate::frame::PaneSnapshot {
@@ -6098,8 +6075,6 @@ fn top_tab_strip_updates_rendered_titles_reactively_without_frame_sync() {
 
 #[test]
 fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
-    use std::collections::HashSet;
-
     use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
 
     use crate::plugin::PaneHeaderDivider;
@@ -6235,7 +6210,7 @@ fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
     let divider_id = *dividers.iter().next().unwrap();
     assert_eq!(
         frames[&divider_id].size.height.0,
-        octarium_ui_kit::design::dimension::BORDER
+        ui_kit::design::dimension::BORDER
     );
     assert_eq!(custom_wrappers.len(), 1);
     assert_eq!(custom_edges.len(), 1);
@@ -6604,7 +6579,7 @@ fn empty_split_leaf_mounts_placeholder_header_and_add_menu() {
     }
     core.mount_root(&Root::new::<PlaceholderFixture>(|| ()));
     core.run_component_tasks();
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = HashSet::new();
     for item in core.commit().unwrap().items {
         if let MountItem::ViewProps { props, .. } = item
             && let Some(id) = props.test_id
@@ -6857,7 +6832,7 @@ fn mobile_tab_controls_list_open_stages_and_switch_without_mutating_tree() {
                     }),
             )
     }
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
     core.mount_root(&Root::new::<MobileTabsFixture>(|| ()));
     let mut switcher_id = None;
@@ -6894,7 +6869,7 @@ fn mobile_tab_controls_list_open_stages_and_switch_without_mutating_tree() {
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
     for _ in 0..10 {
         let mut events = Vec::new();
         core.take_events(&mut events);
@@ -6988,7 +6963,7 @@ fn mobile_tab_items_left_align_content_inside_sheet_rows() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
     #[component]
     fn MobileLeftAlignTabsFixture() -> impl IntoElement {
@@ -7037,7 +7012,7 @@ fn mobile_tab_items_left_align_content_inside_sheet_rows() {
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
     for _ in 0..10 {
         let mut events = Vec::new();
         core.take_events(&mut events);
@@ -7089,10 +7064,7 @@ fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries()
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new("mock.list", SurfaceSlot::Tiling, MountMode::Inline)
                 .primary_candidate(true)
-                .with_launcher(
-                    octarium_i18n::message::MessageId::WorkspaceNewTab,
-                    "message-square",
-                )
+                .with_launcher(MessageId::WorkspaceNewTab, "message-square")
         }
         fn workspace_resources(&self) -> Vec<crate::plugin::WorkspaceResourceSummary> {
             self.resources.borrow().clone()
@@ -7136,7 +7108,7 @@ fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries()
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
     #[component]
     fn MobileOverflowFixture() -> impl IntoElement {
@@ -7146,14 +7118,14 @@ fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries()
                 resource: ResourceKey::new("mock.list", "active"),
                 title: "Active session".into(),
                 icon: "message-square",
-                status: octarium_ui_kit::style::StatusLight::Normal,
+                status: StatusLight::Normal,
                 attention: false,
             },
             crate::plugin::WorkspaceResourceSummary {
                 resource: ResourceKey::new("mock.list", "pending"),
                 title: "Pending approval session".into(),
                 icon: "message-square",
-                status: octarium_ui_kit::style::StatusLight::Running,
+                status: StatusLight::Running,
                 attention: true,
             },
         ]));
@@ -7219,7 +7191,7 @@ fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries()
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
     for _ in 0..10 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
@@ -7240,7 +7212,7 @@ fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries()
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    clock.advance_to(nsh_core::time::now() + Duration::from_millis(300));
     for _ in 0..10 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
@@ -7480,7 +7452,10 @@ fn mobile_empty_workspace_renders_centered_actions_and_dispatches_launch() {
         }
     }
     assert!(saw_root, "mobile empty workspace root should mount");
-    assert!(!saw_draft, "mobile empty workspace must not mount desktop draft composer");
+    assert!(
+        !saw_draft,
+        "mobile empty workspace must not mount desktop draft composer"
+    );
     let primary_id = primary_id.expect("primary launch action");
     let secondary_id = secondary_id.expect("secondary launch action");
     let drain_id = drain_id.expect("drain commands button");

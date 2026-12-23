@@ -2,6 +2,7 @@
 
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
+use serde_json::Value;
 
 use crate::{
     frame::{LeafId, SplitAxis, SplitEdge, StageId},
@@ -55,7 +56,7 @@ pub enum HostCommand {
     SendToPanel {
         resource: ResourceKey,
         action: String,
-        payload: serde_json::Value,
+        payload: Value,
     },
     FocusPanel(ResourceKey),
     /// Content inside the pane gained focus; the frame's generic boundary

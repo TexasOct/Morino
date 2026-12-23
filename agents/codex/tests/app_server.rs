@@ -1,4 +1,13 @@
 #![cfg(unix)]
+use std::{
+    fs::Permissions,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use tokio::runtime::Builder;
 #[path = "app_server/history_pages.rs"]
 mod history_pages;
 #[path = "app_server/hooks.rs"]
@@ -20,12 +29,6 @@ mod settings;
 #[path = "app_server/terminal.rs"]
 mod terminal;
 
-use std::{
-    os::unix::fs::PermissionsExt as _,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-
 use octarium_agent_protocol::{
     AgentCatalog, AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent,
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
@@ -42,14 +45,13 @@ use octarium_domain::{
 fn host(mode: &str) -> (tempfile::TempDir, CodexHost, SessionId, mpsc::Receiver<()>) {
     let root = tempfile::tempdir().unwrap();
     let launcher = root.path().join("codex fixture");
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
     std::fs::write(
         &launcher,
         format!("#!/bin/sh\nexec node '{}' '{}'\n", script.display(), mode),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     // Keep the bounded-startup test on its own short deadline.
     let timeout = if matches!(mode, "silent" | "unsafe-read-only") {
         2
@@ -324,9 +326,7 @@ fn unresolved_turn_abort_is_refused_and_oversized_input_is_never_admitted() {
     let response = events
         .iter()
         .find_map(|event| match &event.kind {
-            AgentEvent::Response(response)
-                if response.id.as_deref() == Some(accepted.as_str()) =>
-            {
+            AgentEvent::Response(response) if response.id.as_deref() == Some(accepted.as_str()) => {
                 Some(response)
             }
             _ => None,
@@ -372,7 +372,7 @@ fn stop_forces_only_the_owned_process_when_stdin_close_does_not_exit() {
 
 #[test]
 fn injected_runtime_drives_codex_worker_task_and_stops_cleanly() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("codex-test-injected")
         .enable_all()

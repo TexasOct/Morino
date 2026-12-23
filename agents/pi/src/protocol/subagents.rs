@@ -1,7 +1,12 @@
 //! Decode dedicated widgets before they reach the generic extension shelf.
-use octarium_domain::session::subagents::{
-    ChildSessionHistory, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, ObservationCompanion,
-    STATUS_KIND, SubagentCaps, SubagentEvent, SubagentNode, SubagentNodeKind, SubagentSnapshot,
+use std::collections::{HashMap, HashSet};
+
+use octarium_domain::session::{
+    history::HistoryBatch,
+    subagents::{
+        ChildSessionHistory, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, ObservationCompanion,
+        STATUS_KIND, SubagentCaps, SubagentEvent, SubagentNode, SubagentNodeKind, SubagentSnapshot,
+    },
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -254,7 +259,7 @@ mod tests;
 fn select_child_history(
     history: Option<&mut ChildSessionHistory>,
     wire_bounds: bool,
-) -> Result<Option<octarium_domain::session::history::HistoryBatch>, String> {
+) -> Result<Option<HistoryBatch>, String> {
     let Some(history) = history else {
         return Ok(None);
     };
@@ -298,7 +303,7 @@ fn select_child_history(
         &history.entries,
         history.leaf_id.as_deref(),
     )?;
-    let by_id: std::collections::HashMap<_, _> = history
+    let by_id: HashMap<_, _> = history
         .entries
         .iter()
         .filter(|entry| entry["type"] != "session")
@@ -313,7 +318,7 @@ fn select_child_history(
         })
         .collect();
     let mut selected = Vec::new();
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = HashSet::new();
     let mut current = history.leaf_id.clone();
     if current.is_none() && !by_id.is_empty() && history.error.is_none() {
         history.error = Some("Active child history leaf is unknown".into());
@@ -338,7 +343,7 @@ fn select_child_history(
     }
     selected.reverse();
     history.entries = selected;
-    Ok(Some(crate::pi::history::entry::decode_history_batch(
+    Ok(Some(crate::history::entry::decode_history_batch(
         serde_json::json!({"entries":history.entries,"leafId":history.leaf_id}),
     )))
 }

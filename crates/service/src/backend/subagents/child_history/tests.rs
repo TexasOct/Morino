@@ -1,15 +1,21 @@
-use std::io::Write;
+use std::{collections::VecDeque, fs::File, io::Write, sync::Mutex};
 
-use serde_json::json;
+use octarium_agent_protocol::{
+    AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef, SavedOpening,
+    SavedSession,
+};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_pi as pi;
+use serde_json::{Value, json};
 
 use super::*;
 
 // Most fixtures exercise legacy follow-current semantics; explicit attempt tests
 // call the production reader with a pinned execution leaf below.
 fn read_child(
-    catalog: &dyn octarium_agent_protocol::AgentCatalog,
+    catalog: &dyn AgentCatalog,
     root: &Path,
-    workspace: &octarium_domain::workspace::WorkspaceId,
+    workspace: &WorkspaceId,
     path: &Path,
     session: &SessionId,
 ) -> Result<HistoryBatch, String> {
@@ -20,9 +26,9 @@ fn read_child(
 fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shared.jsonl");
-    let workspace = octarium_domain::workspace::WorkspaceId::new();
+    let workspace = WorkspaceId::new();
     let session = SessionId("child".into());
-    let mut file = std::fs::File::create(&path).unwrap();
+    let mut file = File::create(&path).unwrap();
     writeln!(
         file,
         "{}",
@@ -32,7 +38,7 @@ fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit()
     writeln!(file, "{}", record(0)).unwrap();
     assert!(
         super::read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &pi::agent::catalog::PiCatalog::default(),
             dir.path(),
             &workspace,
             &path,
@@ -44,7 +50,7 @@ fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit()
     );
     writeln!(file, "{}", record(1)).unwrap();
     let original = super::read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &workspace,
         &path,
@@ -54,7 +60,7 @@ fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit()
     .unwrap();
     writeln!(file, "{}", record(2)).unwrap();
     let after_resume = super::read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &workspace,
         &path,
@@ -65,7 +71,7 @@ fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit()
     assert_eq!(after_resume, original);
     assert_eq!(after_resume.leaf_id.as_deref(), Some("m1"));
     let resumed = super::read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &workspace,
         &path,
@@ -77,14 +83,14 @@ fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit()
     assert_eq!(resumed.leaf_id.as_deref(), Some("m2"));
 }
 
-fn record(index: usize) -> serde_json::Value {
+fn record(index: usize) -> Value {
     json!({"type":"message","id":format!("m{index}"),"parentId": index.checked_sub(1).map(|n|format!("m{n}")),"message":{"role":"user","content":[{"type":"text","text":"x".repeat(2048)}]}})
 }
 #[test]
 fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("exact.jsonl");
-    let mut file = std::fs::File::create(&path).unwrap();
+    let mut file = File::create(&path).unwrap();
     writeln!(
         file,
         "{}",
@@ -95,9 +101,9 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
         writeln!(file, "{}", record(n)).unwrap();
     }
     assert!(file.metadata().unwrap().len() > 256 * 1024);
-    let workspace = octarium_domain::workspace::WorkspaceId::new();
+    let workspace = WorkspaceId::new();
     let first = read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &workspace,
         &path,
@@ -108,7 +114,7 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
     assert_eq!(first.entries[0].meta.id.as_deref(), Some("m0"));
     writeln!(file, "{}", record(300)).unwrap();
     let next = read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &workspace,
         &path,
@@ -120,7 +126,7 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
     assert_eq!(&next.entries[..300], first.entries.as_slice());
     assert!(
         read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &pi::agent::catalog::PiCatalog::default(),
             dir.path(),
             &workspace,
             &path,
@@ -132,7 +138,7 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
     write!(file, "{{").unwrap();
     assert!(
         read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &pi::agent::catalog::PiCatalog::default(),
             dir.path(),
             &workspace,
             &path,
@@ -148,10 +154,10 @@ fn child_history_refuses_outside_and_symlink_sources() {
     let outside = tempfile::tempdir().unwrap();
     let path = outside.path().join("child.jsonl");
     std::fs::write(&path, "{}").unwrap();
-    let workspace = octarium_domain::workspace::WorkspaceId::new();
+    let workspace = WorkspaceId::new();
     assert!(
         read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &pi::agent::catalog::PiCatalog::default(),
             root.path(),
             &workspace,
             &path,
@@ -165,7 +171,7 @@ fn child_history_refuses_outside_and_symlink_sources() {
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(
             read_child(
-                &crate::pi::agent::catalog::PiCatalog::default(),
+                &pi::agent::catalog::PiCatalog::default(),
                 root.path(),
                 &workspace,
                 &link,
@@ -192,14 +198,14 @@ fn pending(path: PathBuf) -> Pending {
             session: SessionKey {
                 workspace: WorkspaceKey {
                     backend,
-                    workspace: octarium_domain::workspace::WorkspaceId::new(),
+                    workspace: WorkspaceId::new(),
                 },
                 session: owner,
             },
             generation: 1,
         },
         request: SubagentInspectionRequest::Observation(
-            crate::pi::protocol::subagents::observation::new_inspection_request(
+            pi::protocol::subagents::observation::new_inspection_request(
                 serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap(),
                 100,
             ).unwrap(),
@@ -232,7 +238,7 @@ fn corrupt_native_records_partial_tail_foreign_replacement_and_repair_keep_last_
         "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}
     })).unwrap());
     p.complete(read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,
@@ -271,7 +277,7 @@ fn corrupt_native_records_partial_tail_foreign_replacement_and_repair_keep_last_
     ] {
         std::fs::write(&path, bad).unwrap();
         p.complete(read_child(
-            &crate::pi::agent::catalog::PiCatalog::default(),
+            &pi::agent::catalog::PiCatalog::default(),
             dir.path(),
             &p.lease.session.workspace.workspace,
             &path,
@@ -285,7 +291,7 @@ fn corrupt_native_records_partial_tail_foreign_replacement_and_repair_keep_last_
     }
     std::fs::remove_file(&path).unwrap();
     p.complete(read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,
@@ -295,7 +301,7 @@ fn corrupt_native_records_partial_tail_foreign_replacement_and_repair_keep_last_
     assert_eq!(history, good);
     std::fs::write(&path, format!("{content}{}\n", record(1))).unwrap();
     p.complete(read_child(
-        &crate::pi::agent::catalog::PiCatalog::default(),
+        &pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,
@@ -350,7 +356,7 @@ fn watcher_registration_failure_is_projected_and_manual_refresh_retries() {
 
 fn retained_batch(id: &str, text_len: usize) -> RetainedBatch {
     let fixture = pending(PathBuf::from(format!("/synthetic/{id}.jsonl")));
-    let batch = crate::pi::history::entry::decode_history_batch(json!({
+    let batch = pi::history::entry::decode_history_batch(json!({
         "leafId": id,
         "entries": [{
             "type": "message",
@@ -376,13 +382,13 @@ fn retained_bytes_track_payload_size_without_allocating_through_debug() {
     let small = retained_batch("small", 16);
     let large = retained_batch("large", 8_192);
     assert!(large.bytes > small.bytes + 8_000);
-    let empty = crate::pi::history::entry::decode_history_batch(json!({"entries": []}));
+    let empty = pi::history::entry::decode_history_batch(json!({"entries": []}));
     assert!(retained_bytes(&empty) < small.bytes);
 }
 
 #[test]
 fn retained_batches_evict_oldest_to_stay_within_the_byte_budget() {
-    let mut retained = std::collections::VecDeque::new();
+    let mut retained = VecDeque::new();
     for index in 0..6 {
         retain_child_batch(
             &mut retained,
@@ -408,7 +414,7 @@ fn retained_batches_evict_oldest_to_stay_within_the_byte_budget() {
 
 #[test]
 fn a_single_capture_over_the_byte_budget_is_still_retained() {
-    let mut retained = std::collections::VecDeque::new();
+    let mut retained = VecDeque::new();
     let batch = retained_batch("only", 8_192);
     let bytes = batch.bytes;
     retain_child_batch(&mut retained, batch, 1_024);
@@ -422,7 +428,7 @@ fn a_single_capture_over_the_byte_budget_is_still_retained() {
 
 #[test]
 fn retained_batches_still_apply_the_per_session_count_limit() {
-    let mut retained = std::collections::VecDeque::new();
+    let mut retained = VecDeque::new();
     for index in 0..12 {
         // Same lease/session, distinct retrieval path: identity keys differ, so
         // only the per-session count limit can evict here.
@@ -437,73 +443,48 @@ fn retained_batches_still_apply_the_per_session_count_limit() {
 
 /// A neutral adapter records the exact verified capture and explicitly refuses
 /// boundaries it cannot implement. It never invokes the Pi decoder.
-type BoundaryCapture = (
-    SessionId,
-    octarium_agent_protocol::NativeSessionRef,
-    Vec<u8>,
-    Option<String>,
-);
+type BoundaryCapture = (SessionId, NativeSessionRef, Vec<u8>, Option<String>);
 #[derive(Default)]
 struct BoundaryRefusingCatalog {
-    captured: std::sync::Mutex<Option<BoundaryCapture>>,
+    captured: Mutex<Option<BoundaryCapture>>,
 }
-impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
-    fn storage_root(
-        &self,
-        _: &Path,
-    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
-        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+impl AgentCatalog for BoundaryRefusingCatalog {
+    fn storage_root(&self, _: &Path) -> Result<PathBuf, AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
     }
-    fn saved_sessions(
-        &self,
-        _: &Path,
-        _: &Path,
-    ) -> Result<
-        Vec<octarium_agent_protocol::SavedSession>,
-        octarium_agent_protocol::AgentCatalogError,
-    > {
-        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+    fn saved_sessions(&self, _: &Path, _: &Path) -> Result<Vec<SavedSession>, AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
     }
     fn open_saved(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &octarium_agent_protocol::NativeSessionRef,
-    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
-    {
-        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+        _: &NativeSessionRef,
+    ) -> Result<SavedOpening, AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
     }
-    fn model_catalog(
-        &self,
-        _: &Path,
-    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
-    {
-        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+    fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
     }
     fn read_captured(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &octarium_agent_protocol::NativeSessionRef,
+        _: &NativeSessionRef,
         _: &[u8],
-    ) -> Result<octarium_agent_protocol::CapturedHistory, octarium_agent_protocol::AgentCatalogError>
-    {
-        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+    ) -> Result<CapturedHistory, AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
     }
-    fn native_ref(
-        &self,
-        _: &Path,
-        path: &Path,
-    ) -> Option<octarium_agent_protocol::NativeSessionRef> {
-        Some(octarium_agent_protocol::NativeSessionRef::file(path))
+    fn native_ref(&self, _: &Path, path: &Path) -> Option<NativeSessionRef> {
+        Some(NativeSessionRef::file(path))
     }
     fn read_child_history(
         &self,
         expected: &SessionId,
-        native: &octarium_agent_protocol::NativeSessionRef,
+        native: &NativeSessionRef,
         bytes: &[u8],
         leaf: Option<&str>,
-    ) -> Result<HistoryBatch, octarium_agent_protocol::AgentCatalogError> {
+    ) -> Result<HistoryBatch, AgentCatalogError> {
         *self.captured.lock().unwrap() = Some((
             expected.clone(),
             native.clone(),
@@ -511,7 +492,7 @@ impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
             leaf.map(str::to_owned),
         ));
         if leaf.is_some() {
-            return Err(octarium_agent_protocol::AgentCatalogError::Unsupported);
+            return Err(AgentCatalogError::Unsupported);
         }
         Ok(HistoryBatch {
             entries: vec![],
@@ -530,7 +511,7 @@ fn captured_catalog_receives_exact_boundary_and_unsupported_is_not_silently_foll
     let bytes = b"opaque adapter source\n";
     std::fs::write(&path, bytes).unwrap();
     let catalog = BoundaryRefusingCatalog::default();
-    let workspace = octarium_domain::workspace::WorkspaceId::new();
+    let workspace = WorkspaceId::new();
     let session = SessionId::new("neutral child");
     for leaf in [None, Some("exact attempt A"), Some("exact attempt B")] {
         let result = super::read_child(&catalog, dir.path(), &workspace, &path, &session, leaf);
@@ -558,7 +539,7 @@ fn pinned_capture_malformed_ancestry_keeps_last_good_and_independent_producer_er
     std::fs::write(&path, format!("{header}{good_records}")).unwrap();
     let mut p = pending(path.clone());
     p.execution_leaf = Some("m1".into());
-    let catalog = crate::pi::agent::catalog::PiCatalog::default();
+    let catalog = pi::agent::catalog::PiCatalog::default();
     let read = || {
         super::read_child(
             &catalog,

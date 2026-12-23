@@ -3,15 +3,15 @@ mod exchange;
 pub mod overview;
 use std::sync::Arc;
 
-use crate::port::{GitService, PreparedGit};
-use octarium_api::{BackendError, WorkspaceKey};
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-
 pub use exchange::GitCancellation;
 use exchange::GitError;
-use octarium_api::git::{
-    GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
+use octarium_api::{
+    BackendError, WorkspaceKey,
+    git::{GitOperation, GitOperationResult},
 };
+use octarium_ui_core::ipc::request::{RequestError, Requests};
+
+use crate::port::{GitService, PreparedGit};
 
 #[derive(Clone)]
 pub struct RemoteGit {
@@ -46,9 +46,9 @@ impl RemoteGit {
 
     pub fn execute(
         &self,
-        operation: RemoteGitOperation,
+        operation: GitOperation,
         cancel: &GitCancellation,
-    ) -> Result<RemoteGitResult, BackendError> {
+    ) -> Result<GitOperationResult, BackendError> {
         exchange::execute(self.requests.clone(), &self.workspace, operation, cancel).map_err(
             |error| match error {
                 GitError::Request(error) => (self.map_request_error)(error),

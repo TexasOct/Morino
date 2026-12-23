@@ -5,10 +5,11 @@
 //! the last durable facts instead of manufacturing `Unknown` or zero.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, CommandResult, ErrorCode, MessageKey, ServiceId, SessionReadState, UnreadCount,
 };
@@ -32,7 +33,7 @@ pub(in crate::backend) struct ResidentReadSource {
     pub(in crate::backend) membership_epoch: Option<u64>,
 }
 
-impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Choose an exclusive boundary a few canonical messages *after* the
     /// bookmark. Native adapters already support exclusive reads; strict
     /// callers also require the target in the returned page (never EOF fallback).
@@ -94,20 +95,20 @@ impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<
                 return Err(missing());
             }
         }
-        let pending: std::collections::HashSet<_> = body.pending_history_ids().collect();
-        let mut newer = std::collections::VecDeque::new();
+        let pending: HashSet<_> = body.pending_history_ids().collect();
+        let mut newer = VecDeque::new();
         let mut cursor = body.leaf_id.as_deref();
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = HashSet::new();
         while let Some(id) = cursor {
             if pending.contains(id) || !visited.insert(id) {
                 return Err(missing());
             }
             let meta = parents.get(id).ok_or_else(missing)?;
-            use octarium_domain::session::history::CanonicalEntryKind as Kind;
-            if meta.canonical_kind == Kind::Unknown {
+            use octarium_domain::session::history::CanonicalEntryKind;
+            if meta.canonical_kind == CanonicalEntryKind::Unknown {
                 return Err(missing());
             }
-            if meta.canonical_kind == Kind::Message {
+            if meta.canonical_kind == CanonicalEntryKind::Message {
                 if id == target.entry_id {
                     return Ok(newer.front().map(|id: &&str| (*id).to_owned()));
                 }
@@ -350,9 +351,7 @@ impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<
                 .registry
                 .sessions
                 .insert(session.clone(), committed);
-            if at_latest
-                && let Some(resource) = self.state.sessions.get_mut(&session)
-            {
+            if at_latest && let Some(resource) = self.state.sessions.get_mut(&session) {
                 resource.clear_unread_activity();
             }
         }

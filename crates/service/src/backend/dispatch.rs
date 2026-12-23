@@ -1,16 +1,19 @@
-use std::sync::PoisonError;
+use std::{sync::PoisonError, time::Instant};
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::RequestId,
     requests::{AdmittedRequest, RetainedOutcome},
 };
+use octarium_domain::session::subagents::SubagentInspectionRequest;
 
 use super::{LocalBackendWorker, OwnedQuery, queue};
-use crate::backend::queue::completion::CommandCompletion;
+use crate::backend::{
+    lifecycle::admission::SessionOperationKind, queue::completion::CommandCompletion,
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(super) fn execute_command(&mut self, admitted: AdmittedRequest<Command, CommandResult>) {
         let AdmittedRequest {
             payload,
@@ -34,12 +37,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         }
         self.collect_prompt_delivery();
-        self.advance_queue_controls(std::time::Instant::now());
+        self.advance_queue_controls(Instant::now());
         if let Err(error) = self.validate_close_owner(&payload, &completion) {
             self.refuse_preparation(&completion, error);
             return;
         }
-        if self.admit_preparation(&payload, completion.clone(), std::time::Instant::now()) {
+        if self.admit_preparation(&payload, completion.clone(), Instant::now()) {
             return;
         }
         // Pre-execution cancellation is settled here; an already-cancelled
@@ -67,8 +70,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::RenameWorkspace { workspace, .. } => self.validate_workspace(workspace),
             _ => Ok(()),
         };
-        let _classified_operation =
-            crate::backend::lifecycle::admission::SessionOperationKind::for_command(&payload);
+        let _classified_operation = SessionOperationKind::for_command(&payload);
         if let Err(error) = extension_scope.and_then(|()| self.queue_mutation_guard(&payload)) {
             completion.mark_no_effect();
             let result = Err(error.clone());
@@ -89,9 +91,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Command::InspectSubagentObservation { lease, request } = payload {
             self.admit_inspection(
                 lease,
-                octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
-                    request,
-                ),
+                SubagentInspectionRequest::Observation(request),
                 completion,
             );
             return;
@@ -197,8 +197,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion,
         } = admitted;
         let id = completion.id().clone();
-        let _classified_query =
-            crate::backend::lifecycle::admission::SessionOperationKind::for_query(&payload);
+        let _classified_query = SessionOperationKind::for_query(&payload);
         match completion.begin_execution() {
             Ok(true) => {}
             Ok(false) => {

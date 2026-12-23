@@ -4,7 +4,10 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
-    workspace::provisioning::{WireWorkspaceProvisioningReply, WireWorkspaceProvisioningRequest},
+    workspace::provisioning::{
+        OPERATION_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceProvisioningReply,
+        WireWorkspaceProvisioningRequest, WorkspaceProvisioningCommand,
+    },
 };
 
 use crate::{
@@ -21,8 +24,7 @@ pub(crate) fn answer_execution(state: &DaemonState, request: &OperationRequest) 
             )));
         }
     };
-    let images = request.name.as_str()
-        == octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION;
+    let images = request.name.as_str() == OPERATION_WORKSPACE_IMAGE_EXECUTION;
     match state.answer_workspace_execution(payload, images) {
         Ok(reply) => completed(&reply),
         Err(error) => failed(error),
@@ -44,14 +46,10 @@ pub(crate) fn answer(state: &DaemonState, request: &OperationRequest) -> Outcome
         Err(error) => return failed(error),
     };
     let operation = match &command {
-        octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Reserve {
-            request,
-            ..
-        } => request.intent.operation.as_str().to_owned(),
-        octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Inspect {
-            operation,
-            ..
-        } => operation.as_str().to_owned(),
+        WorkspaceProvisioningCommand::Reserve { request, .. } => {
+            request.intent.operation.as_str().to_owned()
+        }
+        WorkspaceProvisioningCommand::Inspect { operation, .. } => operation.as_str().to_owned(),
     };
     match state.answer_provisioning(command) {
         Ok(record) => completed(&WireWorkspaceProvisioningReply {

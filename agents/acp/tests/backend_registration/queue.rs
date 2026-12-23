@@ -1,11 +1,12 @@
 //! Actual Desktop registration → Backend queue custody → SDK peer controls.
 use octarium_api::{
+    BackendHandle, SessionKey,
     commands::{
         ModelChoice, QueueItemAction, QueueItemDisposition, SessionSettingsFence, SettingsChange,
         SettingsIntent,
     },
     identity::RuntimeLease,
-    snapshots::SessionSnapshot,
+    snapshots::{SessionSnapshot, SettingsSnapshot},
 };
 use octarium_domain::session::{
     conversation::TimelineItem,
@@ -15,10 +16,7 @@ use octarium_domain::session::{
 
 use super::*;
 
-fn snapshot(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> Box<SessionSnapshot> {
+fn snapshot(handle: &BackendHandle, session: &SessionKey) -> Box<SessionSnapshot> {
     let query = retry(|| {
         handle.query(Query::Session {
             session: session.clone(),
@@ -32,8 +30,8 @@ fn snapshot(
     snapshot
 }
 fn until(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
+    handle: &BackendHandle,
+    session: &SessionKey,
     ready: impl Fn(&SessionSnapshot) -> bool,
 ) -> Box<SessionSnapshot> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -74,10 +72,7 @@ fn users(snapshot: &SessionSnapshot) -> Vec<String> {
         })
         .collect()
 }
-fn connect(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> octarium_api::snapshots::SettingsSnapshot {
+fn connect(handle: &BackendHandle, session: &SessionKey) -> SettingsSnapshot {
     let request = retry(|| {
         handle.command(Command::EnsureSessionRuntime {
             session: session.clone(),
@@ -101,12 +96,7 @@ fn connect(
     assert!(users(&snapshot).is_empty(), "Connect never submits input");
     settings
 }
-fn send(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-    text: &str,
-    mode: PromptMode,
-) {
+fn send(handle: &BackendHandle, session: &SessionKey, text: &str, mode: PromptMode) {
     let request = retry(|| {
         handle.command(Command::Prompt {
             session: session.clone(),
@@ -245,7 +235,7 @@ fn one_registration_isolates_new_sessions_settings_history_and_physical_stop() {
         let lease_b = before_b.confirmed_lease.clone().unwrap();
         assert_eq!(&lease_a.session, a);
         assert_eq!(lease_b.session, b);
-        let model = |settings: &octarium_api::snapshots::SettingsSnapshot| {
+        let model = |settings: &SettingsSnapshot| {
             settings
                 .confirmed
                 .as_ref()

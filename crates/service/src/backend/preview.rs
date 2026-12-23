@@ -5,14 +5,17 @@
 //! only owner of the original envelope and its suffix.
 
 use octarium_agent_protocol::AgentObservation;
-use octarium_domain::session::presentation::ClosePhase;
+use octarium_domain::{
+    SessionId,
+    session::{
+        presentation::ClosePhase,
+        projection::{PreviewBudget, PreviewUsage},
+    },
+};
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, Logger};
 use octarium_sessions::resource::{HistorySource, RetainedOwner, SessionResource};
 
-use crate::{
-    domain::session::projection::{PreviewBudget, PreviewUsage},
-    runtime::RuntimeEvent,
-};
+use crate::runtime::AgentEnvelope;
 
 const PRESSURE_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("reason", FieldKind::Label(&["budget", "source_changed"])),
@@ -97,7 +100,7 @@ impl PreviewReceiptScope {
 /// delta, raw source entry or event copy.
 #[derive(Debug)]
 pub(in crate::backend) struct PreviewPressure {
-    pub(in crate::backend) session_id: crate::domain::SessionId,
+    pub(in crate::backend) session_id: SessionId,
     pub(in crate::backend) generation: u64,
     observation: AgentObservation,
     owner: RetainedOwner,
@@ -120,7 +123,7 @@ impl PreviewPressure {
     /// head refused by the receipt fence has no measurement and starts as a
     /// source change, sticky for this exact head.
     pub(in crate::backend) fn capture(
-        event: &RuntimeEvent,
+        event: &AgentEnvelope,
         resource: &SessionResource,
         required: Option<PreviewUsage>,
     ) -> Self {
@@ -146,7 +149,7 @@ impl PreviewPressure {
         }
     }
 
-    pub(in crate::backend) fn matches_head(&self, event: &RuntimeEvent) -> bool {
+    pub(in crate::backend) fn matches_head(&self, event: &AgentEnvelope) -> bool {
         self.session_id == event.session_id
             && self.generation == event.generation
             && self.observation == event.observation
@@ -237,10 +240,10 @@ impl PreviewPressure {
 }
 
 #[cfg(test)]
-pub(in crate::backend) fn is_preview_growth(event: &RuntimeEvent) -> bool {
+pub(in crate::backend) fn is_preview_growth(event: &AgentEnvelope) -> bool {
     matches!(
         &event.kind,
-        crate::runtime::RuntimeEventKind::Session(
+        crate::runtime::AgentEvent::Session(
             octarium_domain::session::event::SessionEvent::MessageStart { .. }
                 | octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
         )
@@ -249,9 +252,11 @@ pub(in crate::backend) fn is_preview_growth(event: &RuntimeEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
     use octarium_domain::{
-        SessionId, SessionSummary,
+        RuntimeState, SessionId, SessionSummary,
         session::{
             event::SessionEvent,
             message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -259,6 +264,7 @@ mod tests {
     };
     use octarium_logging::validate_inventory;
     use octarium_sessions::resource::SessionResource;
+    use serde_json::Value;
 
     use super::*;
 
@@ -275,12 +281,12 @@ mod tests {
         let summary = SessionSummary {
             id: SessionId::new("preview-pressure"),
             session_file: None,
-            workspace_root: std::path::PathBuf::from("/workspace"),
+            workspace_root: PathBuf::from("/workspace"),
             name: None,
             first_message: None,
             name_display: None,
             last_activity: 0,
-            runtime_state: crate::domain::RuntimeState::Idle,
+            runtime_state: RuntimeState::Idle,
             unread_activity: false,
         };
         let mut resource = SessionResource::new(summary);
@@ -293,7 +299,7 @@ mod tests {
                 message: NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text("secret-body-sentinel".into())],
-                    serde_json::Value::Null,
+                    Value::Null,
                 ),
             }),
         };
@@ -318,12 +324,12 @@ mod tests {
         let summary = SessionSummary {
             id: SessionId::new("preview-recheck"),
             session_file: None,
-            workspace_root: std::path::PathBuf::from("/workspace"),
+            workspace_root: PathBuf::from("/workspace"),
             name: None,
             first_message: None,
             name_display: None,
             last_activity: 0,
-            runtime_state: crate::domain::RuntimeState::Idle,
+            runtime_state: RuntimeState::Idle,
             unread_activity: false,
         };
         let mut resource = SessionResource::new(summary);
@@ -336,7 +342,7 @@ mod tests {
                 message: NormalizedMessage::new(
                     MessageRole::Assistant,
                     vec![ContentBlock::Text("recheck-body-sentinel".into())],
-                    serde_json::Value::Null,
+                    Value::Null,
                 ),
             }),
         };

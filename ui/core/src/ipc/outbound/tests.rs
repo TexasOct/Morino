@@ -1,31 +1,30 @@
 //! A pending probe gets a frame boundary without admitting another business batch.
-use crate::ipc::inbound::Reply;
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, Epoch, OperationName, OperationResult, Outcome,
-    RequestId, deserialize,
+    self as protocol, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkFrame, Epoch, OperationName,
+    OperationResult, Outcome, RequestId, deserialize,
 };
+use octarium_wire::catalog::OPERATION_QUERY;
+use serde_json::Value;
 
 use super::*;
+use crate::ipc::inbound::Reply;
 
 #[test]
 fn an_oversized_request_round_trips_through_chunk_frames() {
-    let limits = octarium_protocol::Limits::default();
+    let limits = protocol::Limits::default();
     let request = OperationRequest::new(
-        RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
+        RequestId::new("backend", Epoch(1), 7),
+        OperationName::new(OPERATION_QUERY).expect("a valid operation"),
     )
     .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
     let frames = request_frames(&request, &limits).expect("the chunked request frames");
     assert!(frames.len() > 1, "the request must span several chunks");
-    let mut assembler =
-        octarium_protocol::ChunkAssembler::new(1, octarium_protocol::CHUNK_REASSEMBLY_TIMEOUT);
+    let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
     let mut reassembled = None;
     for frame in frames {
-        let (header, payload) =
-            octarium_protocol::decode_payload(&frame, &limits).expect("a chunk frame");
+        let (header, payload) = protocol::decode_payload(&frame, &limits).expect("a chunk frame");
         assert_eq!(header.kind, FrameKind::Chunk);
-        let chunk: octarium_protocol::ChunkFrame =
-            octarium_protocol::decode_chunk(payload, &limits).expect("a chunk payload");
+        let chunk: ChunkFrame = protocol::decode_chunk(payload, &limits).expect("a chunk payload");
         assert_eq!(chunk.target, ChunkTarget::Request(request.id.clone()));
         if let Some(done) = assembler
             .push(chunk, std::time::Instant::now())
@@ -35,20 +34,19 @@ fn an_oversized_request_round_trips_through_chunk_frames() {
         }
     }
     let bytes = reassembled.expect("the completed upload");
-    let decoded: OperationRequest =
-        octarium_protocol::deserialize(&bytes).expect("the reassembled request");
+    let decoded: OperationRequest = protocol::deserialize(&bytes).expect("the reassembled request");
     assert_eq!(decoded, request);
 }
 
 #[test]
 fn request_chunking_respects_a_smaller_negotiated_object_limit() {
-    let limits = octarium_protocol::Limits {
+    let limits = protocol::Limits {
         max_chunked_bytes: 1 << 20,
         ..Default::default()
     };
     let request = OperationRequest::new(
-        RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
+        RequestId::new("backend", Epoch(1), 7),
+        OperationName::new(OPERATION_QUERY).expect("a valid operation"),
     )
     .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
     assert!(matches!(
@@ -68,8 +66,8 @@ struct ProbeDuringBatch {
 
 impl Transport for ProbeDuringBatch {
     fn send(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
-        let limits = octarium_protocol::Limits::default();
-        let (header, _) = octarium_protocol::decode_payload(bytes, &limits).unwrap();
+        let limits = protocol::Limits::default();
+        let (header, _) = protocol::decode_payload(bytes, &limits).unwrap();
         let mut frames = self.frames.lock_or_recover();
         frames.push(bytes.to_vec());
         if frames.len() == 1 {
@@ -133,10 +131,10 @@ fn writer_with_probe(
     (writer, fence, frames)
 }
 
-fn send(writer: &Outbound, arguments: serde_json::Value) -> Result<(), WriteError> {
+fn send(writer: &Outbound, arguments: Value) -> Result<(), WriteError> {
     let request = OperationRequest {
         id: RequestId::new("capture", Epoch(1), 501),
-        name: OperationName::new(octarium_wire::catalog::OPERATION_QUERY).unwrap(),
+        name: OperationName::new(OPERATION_QUERY).unwrap(),
         arguments,
     };
     writer.send(writer.prepare(&request)?)
@@ -168,15 +166,10 @@ fn pending_ping_is_sent_between_chunks_without_reordering_the_batch() {
     )
     .unwrap();
     let frames = frames.lock_or_recover();
-    let limits = octarium_protocol::Limits::default();
+    let limits = protocol::Limits::default();
     let kinds: Vec<_> = frames
         .iter()
-        .map(|bytes| {
-            octarium_protocol::decode_payload(bytes, &limits)
-                .unwrap()
-                .0
-                .kind
-        })
+        .map(|bytes| protocol::decode_payload(bytes, &limits).unwrap().0.kind)
         .collect();
     assert_eq!(kinds[0], FrameKind::Chunk);
     assert_eq!(
@@ -185,21 +178,17 @@ fn pending_ping_is_sent_between_chunks_without_reordering_the_batch() {
         "pending control must get the next complete-frame boundary"
     );
     assert!(kinds[2..].iter().all(|kind| *kind == FrameKind::Chunk));
-    let (_, nonce) = octarium_protocol::decode_payload(&frames[1], &limits).unwrap();
+    let (_, nonce) = protocol::decode_payload(&frames[1], &limits).unwrap();
     assert_eq!(nonce, [9; 16]);
     let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
     let mut completed = None;
     for frame in frames.iter().filter(|bytes| {
-        octarium_protocol::decode_payload(bytes, &limits)
-            .unwrap()
-            .0
-            .kind
-            == FrameKind::Chunk
+        protocol::decode_payload(bytes, &limits).unwrap().0.kind == FrameKind::Chunk
     }) {
-        let (_, payload) = octarium_protocol::decode_payload(frame, &limits).unwrap();
+        let (_, payload) = protocol::decode_payload(frame, &limits).unwrap();
         completed = assembler
             .push(
-                octarium_protocol::decode_chunk(payload, &limits).unwrap(),
+                protocol::decode_chunk(payload, &limits).unwrap(),
                 Instant::now(),
             )
             .unwrap();
@@ -211,7 +200,7 @@ fn pending_ping_is_sent_between_chunks_without_reordering_the_batch() {
 #[test]
 fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
     let (client, fence, frames) = writer_with_probe(true, false);
-    let original = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
+    let original = RequestId::new("capture", Epoch(1), 500);
     let receive = fence.inbox.register(original, None, false).unwrap();
     assert!(matches!(
         send(

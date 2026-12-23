@@ -1,12 +1,22 @@
-use octarium_api::commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent};
-use octarium_domain::session::{
-    history::{HistoryBatch, SessionEntryKind},
-    message::{ContentBlock, MessageRole},
+use std::{collections::BTreeMap, path::Path};
+
+use octarium_api::{
+    BackendHandle, SessionKey,
+    commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent},
+    snapshots::SettingsSnapshot,
 };
+use octarium_domain::{
+    RuntimeState,
+    session::{
+        history::{HistoryBatch, SessionEntryKind},
+        message::{ContentBlock, MessageRole},
+    },
+};
+use serde_json::Value;
 
 use super::*;
 
-fn logged_config(mode: &str, log: &std::path::Path) -> AcpAgentConfig {
+fn logged_config(mode: &str, log: &Path) -> AcpAgentConfig {
     AcpAgentConfig::new("python3")
         .args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -14,17 +24,14 @@ fn logged_config(mode: &str, log: &std::path::Path) -> AcpAgentConfig {
         ])
         .env("MORINO_ACP_FIXTURE_METHOD_LOG", log.to_str().unwrap())
 }
-fn methods(log: &std::path::Path) -> Vec<serde_json::Value> {
+fn methods(log: &Path) -> Vec<Value> {
     std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
-fn history(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> HistoryBatch {
+fn history(handle: &BackendHandle, session: &SessionKey) -> HistoryBatch {
     let request = retry(|| {
         handle.query(Query::History {
             session: session.clone(),
@@ -38,8 +45,8 @@ fn history(
     }
 }
 fn await_history(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
+    handle: &BackendHandle,
+    session: &SessionKey,
     ready: impl Fn(&HistoryBatch) -> bool,
 ) -> HistoryBatch {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -72,11 +79,7 @@ fn text(batch: &HistoryBatch, prefix: &str) -> Option<String> {
         _ => None,
     })
 }
-fn discover_open(
-    handle: &octarium_api::BackendHandle,
-    workspace: &WorkspaceKey,
-    log: &std::path::Path,
-) -> octarium_api::SessionKey {
+fn discover_open(handle: &BackendHandle, workspace: &WorkspaceKey, log: &Path) -> SessionKey {
     let discovered = retry(|| {
         handle.query(Query::DiscoverSessions {
             workspace: workspace.clone(),
@@ -117,7 +120,7 @@ fn discover_open(
         .filter(|frame| frame["method"] == "session/list")
         .collect();
     assert!(listed.len() >= 2);
-    let mut pages = std::collections::BTreeMap::<String, Vec<Option<&str>>>::new();
+    let mut pages = BTreeMap::<String, Vec<Option<&str>>>::new();
     for frame in listed {
         pages
             .entry(frame["pid"].to_string())
@@ -138,10 +141,7 @@ fn discover_open(
     );
     session
 }
-fn attach(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> octarium_api::snapshots::SettingsSnapshot {
+fn attach(handle: &BackendHandle, session: &SessionKey) -> SettingsSnapshot {
     let request = retry(|| {
         handle.command(Command::EnsureSessionRuntime {
             session: session.clone(),
@@ -183,9 +183,7 @@ fn saved_open_retains_the_session_when_the_peer_cannot_load() {
                     panic!("failed restore must leave the saved session open");
                 };
                 assert!(snapshot.generation.is_none());
-                if let octarium_domain::RuntimeState::Crashed { reason } =
-                    &snapshot.summary.runtime_state
-                {
+                if let RuntimeState::Crashed { reason } = &snapshot.summary.runtime_state {
                     assert!(
                         reason.contains("load"),
                         "startup failed for another reason: {reason}"

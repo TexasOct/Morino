@@ -1,14 +1,21 @@
 //! Per-window overlay custody. Popup-content owners retain leases through exit;
 //! native above-scene surfaces keep their runtime, input and focus ownership.
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
+use nsh_base::{MenuElement, MenuEvent};
 use nsh_core::prelude::*;
+
+use crate::design::{
+    ColorRole,
+    shape::CONTROL,
+    space::{SM, XS},
+};
 
 mod menu_motion;
 mod popup;
 
+pub(crate) use menu_motion::animated_select;
 pub use menu_motion::context_menu;
-pub(crate) use menu_motion::select as animated_select;
 pub use popup::{ExitState, Popup, PopupExit};
 
 #[derive(Clone, Copy)]
@@ -186,7 +193,7 @@ pub fn region(active: impl Fn() -> bool + 'static) -> ElementRef {
                     lease.set_region(bounds);
                 }
             }
-            timer(std::time::Duration::from_millis(16)).await;
+            timer(Duration::from_millis(16)).await;
         }
     });
     element
@@ -214,10 +221,10 @@ pub(crate) struct TooltipWithDelay(pub AnyElement, pub f64);
 impl nsh_core::element::IntoTooltip for TooltipWithDelay {
     fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
         let styled = view()
-            .bg(crate::style::color(crate::design::ColorRole::Overlay))
-            .rounded(px(crate::design::shape::CONTROL))
-            .px(px(crate::design::space::SM))
-            .py(px(crate::design::space::XS))
+            .bg(crate::style::color(ColorRole::Overlay))
+            .rounded(px(CONTROL))
+            .px(px(SM))
+            .py(px(XS))
             .max_w(px(280.0))
             .shadow_md()
             .child(self.0);
@@ -269,14 +276,14 @@ fn nothing_else_covers(occlusion: Option<Occlusion>) -> bool {
 /// The framework binds this owner before inserting the overlay, retains it
 /// through exit/reopen, and disposes it even when lifecycle Open was canceled.
 /// Each open hands the keyboard back from a native editor (see [`KeyboardRelease`]).
-pub fn menu() -> nsh_base::MenuElement {
+pub fn menu() -> MenuElement {
     let lease = Lease::make(use_context::<CoverageObserver>(), false);
     let positioned = lease.clone();
     let hand_off = use_context::<KeyboardRelease>();
     let placed_hand_off = hand_off.clone();
     let occlusion = use_context::<Occlusion>();
-    menu_motion::menu(move |event: &nsh_base::MenuEvent| {
-        if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
+    menu_motion::menu(move |event: &MenuEvent| {
+        if let MenuEvent::Position(_, bounds, _) = event {
             positioned.set_region(Some([
                 bounds.origin.x.0,
                 bounds.origin.y.0,

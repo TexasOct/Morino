@@ -1,14 +1,17 @@
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use std::path::Path;
+
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_domain::workspace::TerminalAgentKind;
 
 use crate::{
     adapter::{TerminalAgentAdapter, adapter},
     hooks::Frame,
+    names::{Source, Watch},
 };
 
 pub(crate) struct Codec {
     adapter: &'static dyn TerminalAgentAdapter,
-    configured_name_source: Option<crate::names::Source>,
+    configured_name_source: Option<Source>,
     kind: TerminalAgentKind,
     resume_enabled: bool,
     resume_observed: bool,
@@ -20,7 +23,7 @@ pub(crate) struct Codec {
     stream: String,
     retired_streams: Vec<String>,
     name: Option<String>,
-    name_watch: Option<crate::names::Watch>,
+    name_watch: Option<Watch>,
 }
 
 impl Codec {
@@ -49,19 +52,19 @@ impl Codec {
         self.enable_resume();
         self.expected_resume = Some(session);
     }
-    pub(crate) fn watch_resume_name(&mut self, transcript: Option<&std::path::Path>) {
+    pub(crate) fn watch_resume_name(&mut self, transcript: Option<&Path>) {
         // The validated saved target is enough to read display metadata. It is
         // not evidence that the CLI has loaded it or that observation is live.
         self.name_watch = self
             .adapter
             .session_name_source(transcript, self.configured_name_source.as_ref())
-            .map(crate::names::Watch::from_source);
+            .map(Watch::from_source);
     }
     fn observe_locator(
         &mut self,
         session: &str,
-        file: Option<&std::path::Path>,
-        result: &mut Vec<O>,
+        file: Option<&Path>,
+        result: &mut Vec<Observation>,
     ) {
         if !self.resume_enabled {
             return;
@@ -75,14 +78,14 @@ impl Codec {
         if !self.resume_observed || self.resume_locator != locator {
             self.resume_observed = true;
             self.resume_locator = locator.clone();
-            result.push(O::ResumeLocator { locator });
+            result.push(Observation::ResumeLocator { locator });
         }
     }
     pub(crate) fn expects_kilo_heartbeat(&self) -> bool {
         self.kind == TerminalAgentKind::Kilo
     }
 
-    pub fn decode(&mut self, frame: Frame) -> Vec<O> {
+    pub fn decode(&mut self, frame: Frame) -> Vec<Observation> {
         let mut result = Vec::new();
         if self.kind == TerminalAgentKind::Antigravity
             && matches!(
@@ -92,7 +95,7 @@ impl Codec {
         {
             if !self.connected {
                 self.connected = true;
-                result.push(O::Connected { complete: false });
+                result.push(Observation::Connected { complete: false });
             }
             if frame.event == "NativeNoConversation" || !frame.session.is_empty() {
                 self.select_session(
@@ -103,7 +106,7 @@ impl Codec {
             if let Some(name) = frame.name {
                 self.observe_name(name, &mut result);
             }
-            result.push(O::Lost);
+            result.push(Observation::Lost);
             return result;
         }
         if !frame.stream.is_empty() && frame.stream != self.stream {
@@ -123,7 +126,7 @@ impl Codec {
             // further resets rather than letting a delayed producer return.
             if !self.stream.is_empty() {
                 if self.retired_streams.len() >= 32 {
-                    return vec![O::Lost];
+                    return vec![Observation::Lost];
                 }
                 self.retired_streams.push(std::mem::take(&mut self.stream));
             }
@@ -140,7 +143,7 @@ impl Codec {
             return result;
         }
         if frame.event == "observer.restore_failed" {
-            return vec![O::StartFailed];
+            return vec![Observation::StartFailed];
         }
         if !frame.session.is_empty()
             && self.expected_resume.is_some()
@@ -150,13 +153,13 @@ impl Codec {
             ) || self.adapter.adopts_session(&frame.event))
             && self.expected_resume.as_deref() != Some(frame.session.as_str())
         {
-            return vec![O::StartFailed];
+            return vec![Observation::StartFailed];
         }
         if frame.event == "observer.lost" {
             if frame.seq.is_some() {
                 self.sequence = frame.seq;
             }
-            return vec![O::Lost];
+            return vec![Observation::Lost];
         }
         if frame.event == "observer.connected" {
             if let Some(seq) = frame.seq {
@@ -166,14 +169,14 @@ impl Codec {
                 self.select_session(Some(frame.session.clone()), &mut result);
             }
             self.connected = true;
-            result.push(O::Connected {
+            result.push(Observation::Connected {
                 complete: self.adapter.complete_on_connect(),
             });
             return result;
         }
         if frame.event == "observer.state" {
             let Some(state) = frame.state else {
-                return vec![O::Lost];
+                return vec![Observation::Lost];
             };
             // Full native state repairs gaps and explicitly selects the TUI's
             // session. Unlike a handshake it carries work and every pending wait.
@@ -182,7 +185,7 @@ impl Codec {
             }
             if !self.connected {
                 self.connected = true;
-                result.push(O::Connected {
+                result.push(Observation::Connected {
                     complete: self.adapter.complete_on_connect(),
                 });
             }
@@ -197,7 +200,7 @@ impl Codec {
                     &mut result,
                 );
             }
-            result.push(O::State {
+            result.push(Observation::State {
                 working: state.working,
                 input: state.input,
                 permission: state.permission,
@@ -208,7 +211,7 @@ impl Codec {
         if let Some(seq) = frame.seq {
             if self.sequence.is_some_and(|last| seq != last + 1) {
                 self.sequence = Some(seq);
-                result.push(O::Lost);
+                result.push(Observation::Lost);
                 return result;
             }
             self.sequence = Some(seq);
@@ -236,7 +239,7 @@ impl Codec {
         {
             // A new native locator owns its own current metadata. Checkpoint
             // only a name supplied by this frame, not a prior path's history.
-            self.name_watch = Some(crate::names::Watch::from_source(source));
+            self.name_watch = Some(Watch::from_source(source));
         }
         if let Some(name) = self.adapter.hook_session_name(&frame) {
             if let Some(watch) = &mut self.name_watch {
@@ -246,7 +249,7 @@ impl Codec {
         }
         if !self.connected {
             self.connected = true;
-            result.push(O::Connected { complete: false });
+            result.push(Observation::Connected { complete: false });
         }
         let request = if frame.request.is_empty() {
             "unidentified-request".to_string()
@@ -272,19 +275,19 @@ impl Codec {
         )
     }
 
-    fn select_session(&mut self, session: Option<String>, result: &mut Vec<O>) {
+    fn select_session(&mut self, session: Option<String>, result: &mut Vec<Observation>) {
         if self.session != session {
             let adopting_saved =
                 self.session.is_none() && session.is_some() && session == self.expected_resume;
             self.session = session;
             if self.uses_native_selection() {
-                result.push(O::SessionSelected);
+                result.push(Observation::SessionSelected);
             }
             if adopting_saved {
                 self.expected_resume = None;
             }
             if self.resume_enabled && self.resume_locator.take().is_some() {
-                result.push(O::ResumeLocator { locator: None });
+                result.push(Observation::ResumeLocator { locator: None });
             }
             if !adopting_saved {
                 self.name_watch = None;
@@ -293,14 +296,14 @@ impl Codec {
         }
     }
 
-    fn observe_name(&mut self, name: Option<String>, result: &mut Vec<O>) {
+    fn observe_name(&mut self, name: Option<String>, result: &mut Vec<Observation>) {
         if self.name != name {
             self.name = name.clone();
-            result.push(O::SessionName { name });
+            result.push(Observation::SessionName { name });
         }
     }
 
-    pub(crate) fn poll_name(&mut self) -> Vec<O> {
+    pub(crate) fn poll_name(&mut self) -> Vec<Observation> {
         let mut result = Vec::new();
         if let (Some(watch), Some(session)) = (
             &mut self.name_watch,
@@ -313,15 +316,15 @@ impl Codec {
     }
 }
 
-fn request_scoped(observation: O, request: &str) -> O {
+fn request_scoped(observation: Observation, request: &str) -> Observation {
     match observation {
-        O::WaitingForInput { .. } => O::WaitingForInput {
+        Observation::WaitingForInput { .. } => Observation::WaitingForInput {
             request: request.to_string(),
         },
-        O::WaitingForPermission { .. } => O::WaitingForPermission {
+        Observation::WaitingForPermission { .. } => Observation::WaitingForPermission {
             request: request.to_string(),
         },
-        O::RequestResolved { .. } => O::RequestResolved {
+        Observation::RequestResolved { .. } => Observation::RequestResolved {
             request: request.to_string(),
         },
         other => other,
@@ -330,9 +333,13 @@ fn request_scoped(observation: O, request: &str) -> O {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::terminal_agents::TerminalAgentTurn;
+    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
 
     use super::*;
+    use crate::{
+        hooks::{CurrentState, ObservedTurn},
+        names::Source,
+    };
 
     fn frame(event: &str, session: &str, seq: u64) -> Frame {
         Frame {
@@ -374,11 +381,11 @@ mod tests {
             codec.expect_resume("expected".into());
             assert_eq!(
                 codec.decode(hook_frame(event, "replacement")),
-                vec![O::StartFailed]
+                vec![Observation::StartFailed]
             );
             assert!(codec.session.is_none());
             let accepted = codec.decode(hook_frame(event, "expected"));
-            assert!(!accepted.contains(&O::StartFailed));
+            assert!(!accepted.contains(&Observation::StartFailed));
             assert_eq!(codec.session.as_deref(), Some("expected"));
             assert!(codec.expected_resume.is_none());
         }
@@ -394,13 +401,13 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, O::ResumeLocator { locator: Some(_) }))
+                .any(|event| matches!(event, Observation::ResumeLocator { locator: Some(_) }))
         );
         assert!(
             !codec
                 .decode(hook_frame("UserPromptSubmit", "one"))
                 .iter()
-                .any(|event| matches!(event, O::ResumeLocator { .. }))
+                .any(|event| matches!(event, Observation::ResumeLocator { .. }))
         );
         assert!(
             codec
@@ -410,14 +417,14 @@ mod tests {
         assert!(
             codec
                 .decode(hook_frame("SessionReady", "two"))
-                .contains(&O::ResumeLocator { locator: None })
+                .contains(&Observation::ResumeLocator { locator: None })
         );
         let mut next = hook_frame("UserPromptSubmit", "two");
         next.transcript = Some("/synthetic/two.jsonl".into());
         let events = codec.decode(next);
-        let O::ResumeLocator { locator: Some(raw) } = events
+        let Observation::ResumeLocator { locator: Some(raw) } = events
             .iter()
-            .find(|event| matches!(event, O::ResumeLocator { locator: Some(_) }))
+            .find(|event| matches!(event, Observation::ResumeLocator { locator: Some(_) }))
             .unwrap()
         else {
             panic!()
@@ -433,28 +440,28 @@ mod tests {
         let mut codec = Codec::new(TerminalAgentKind::OpenCode);
         assert_eq!(
             codec.decode(frame("observer.connected", "", 1)),
-            vec![O::Connected { complete: true }]
+            vec![Observation::Connected { complete: true }]
         );
         assert_eq!(
             codec.decode(frame("session.execution.started", "s1", 2)),
-            vec![O::Working]
+            vec![Observation::Working]
         );
         assert_eq!(
             codec.decode(frame("permission.asked", "s1", 3)),
-            vec![O::WaitingForPermission {
+            vec![Observation::WaitingForPermission {
                 request: "unidentified-request".into()
             }]
         );
         assert_eq!(
             codec.decode(frame("permission.replied", "s1", 4)),
-            vec![O::RequestResolved {
+            vec![Observation::RequestResolved {
                 request: "unidentified-request".into()
             }]
         );
         assert_eq!(
             codec.decode(frame("session.execution.succeeded", "s1", 5)),
-            vec![O::Ready {
-                turn: TerminalAgentTurn::Ended
+            vec![Observation::Ready {
+                turn: AgentTurn::Ended
             }]
         );
     }
@@ -464,39 +471,39 @@ mod tests {
         let mut codec = Codec::new(TerminalAgentKind::Pi);
         assert_eq!(
             codec.decode(frame("observer.connected", "p1", 1)),
-            vec![O::Connected { complete: false }]
+            vec![Observation::Connected { complete: false }]
         );
         assert_eq!(
             codec.decode(frame("PiAgentStart", "p1", 2)),
-            vec![O::Working]
+            vec![Observation::Working]
         );
         assert_eq!(
             codec.decode(frame("PiPromptStart", "p1", 3)),
-            vec![O::WaitingForInput {
+            vec![Observation::WaitingForInput {
                 request: "unidentified-request".into()
             }]
         );
         assert_eq!(
             codec.decode(frame("PiPromptEnd", "p1", 4)),
-            vec![O::RequestResolved {
+            vec![Observation::RequestResolved {
                 request: "unidentified-request".into()
             }]
         );
         assert_eq!(
             codec.decode(frame("PiSettledAborted", "p1", 5)),
-            vec![O::Ready {
-                turn: TerminalAgentTurn::Interrupted
+            vec![Observation::Ready {
+                turn: AgentTurn::Interrupted
             }]
         );
         assert_eq!(
             codec.decode(frame("PiSettled", "p1", 6)),
-            vec![O::Ready {
-                turn: TerminalAgentTurn::Ended
+            vec![Observation::Ready {
+                turn: AgentTurn::Ended
             }]
         );
         assert_eq!(
             codec.decode(frame("PiSessionEnd", "p1", 7)),
-            vec![O::SessionEnded]
+            vec![Observation::SessionEnded]
         );
     }
 
@@ -505,24 +512,30 @@ mod tests {
         let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
         assert_eq!(
             codec.decode(hook_frame("UserPromptSubmit", "s1")),
-            vec![O::Connected { complete: false }, O::Working]
+            vec![
+                Observation::Connected { complete: false },
+                Observation::Working
+            ]
         );
         assert_eq!(
             codec.decode(hook_frame("PermissionRequest", "s1")),
-            vec![O::WaitingForPermission {
+            vec![Observation::WaitingForPermission {
                 request: "unidentified-request".into()
             }]
         );
         assert_eq!(
             codec.decode(hook_frame("PermissionDenied", "s1")),
-            vec![O::RequestResolved {
+            vec![Observation::RequestResolved {
                 request: "unidentified-request".into()
             }]
         );
-        assert_eq!(codec.decode(hook_frame("Stop", "s1")), vec![O::StopAttempt]);
+        assert_eq!(
+            codec.decode(hook_frame("Stop", "s1")),
+            vec![Observation::StopAttempt]
+        );
         assert_eq!(
             codec.decode(hook_frame("SessionEnd", "s1")),
-            vec![O::SessionEnded]
+            vec![Observation::SessionEnded]
         );
     }
 
@@ -533,12 +546,12 @@ mod tests {
         codec.decode(frame("session.execution.started", "s1", 2));
         assert_eq!(
             codec.decode(frame("session.execution.succeeded", "s1", 4)),
-            vec![O::Lost]
+            vec![Observation::Lost]
         );
         assert_eq!(
             codec.decode(frame("session.execution.succeeded", "s1", 5)),
-            vec![O::Ready {
-                turn: TerminalAgentTurn::Ended
+            vec![Observation::Ready {
+                turn: AgentTurn::Ended
             }]
         );
     }
@@ -550,17 +563,17 @@ mod tests {
         codec.decode(frame("session.execution.started", "s1", 2));
         assert_eq!(
             codec.decode(frame("session.execution.succeeded", "s1", 3)),
-            vec![O::Ready {
-                turn: TerminalAgentTurn::Ended
+            vec![Observation::Ready {
+                turn: AgentTurn::Ended
             }]
         );
         assert_eq!(
             codec.decode(frame("observer.connected", "s2", 4)),
-            vec![O::Connected { complete: true }]
+            vec![Observation::Connected { complete: true }]
         );
         assert_eq!(
             codec.decode(frame("session.execution.started", "s2", 5)),
-            vec![O::Working]
+            vec![Observation::Working]
         );
     }
 
@@ -569,37 +582,37 @@ mod tests {
         for kind in [TerminalAgentKind::Pi, TerminalAgentKind::OpenCode] {
             let mut codec = Codec::new(kind);
             let mut state = frame("observer.state", "s1", 1);
-            state.state = Some(crate::hooks::CurrentState {
+            state.state = Some(CurrentState {
                 working: false,
                 input: vec![],
                 permission: vec![],
-                last_turn: crate::hooks::ObservedTurn::Unknown,
+                last_turn: ObservedTurn::Unknown,
                 session_name: None,
             });
             assert_eq!(
                 codec.decode(state).last(),
-                Some(&O::State {
+                Some(&Observation::State {
                     working: false,
                     input: vec![],
                     permission: vec![],
-                    last_turn: TerminalAgentTurn::Unknown
+                    last_turn: AgentTurn::Unknown
                 })
             );
             let mut state = frame("observer.state", "s2", 4);
-            state.state = Some(crate::hooks::CurrentState {
+            state.state = Some(CurrentState {
                 working: true,
                 input: vec!["prompt".into()],
                 permission: vec![],
-                last_turn: crate::hooks::ObservedTurn::InProgress,
+                last_turn: ObservedTurn::InProgress,
                 session_name: None,
             });
             assert_eq!(
                 codec.decode(state),
-                vec![O::State {
+                vec![Observation::State {
                     working: true,
                     input: vec!["prompt".into()],
                     permission: vec![],
-                    last_turn: TerminalAgentTurn::InProgress
+                    last_turn: AgentTurn::InProgress
                 }]
             );
             assert!(codec.decode(frame("PiSettled", "s1", 3)).is_empty());
@@ -612,14 +625,20 @@ mod tests {
             let mut codec = Codec::new(kind);
             assert_eq!(
                 codec.decode(hook_frame("SessionReady", "s1")),
-                vec![O::Connected { complete: false }, O::Idle]
+                vec![
+                    Observation::Connected { complete: false },
+                    Observation::Idle
+                ]
             );
             assert_eq!(
                 codec.decode(hook_frame("UserPromptSubmit", "s1")),
-                vec![O::Working]
+                vec![Observation::Working]
             );
             assert!(codec.decode(hook_frame("SessionStart", "s1")).is_empty());
-            assert_eq!(codec.decode(hook_frame("Stop", "s1")), vec![O::StopAttempt]);
+            assert_eq!(
+                codec.decode(hook_frame("Stop", "s1")),
+                vec![Observation::StopAttempt]
+            );
         }
     }
 
@@ -629,33 +648,29 @@ mod tests {
             let mut codec = Codec::new(kind);
             let named = |session: &str, seq: u64, name: Option<&str>| {
                 let mut value = frame("observer.state", session, seq);
-                value.state = Some(crate::hooks::CurrentState {
+                value.state = Some(CurrentState {
                     working: false,
                     input: vec![],
                     permission: vec![],
-                    last_turn: crate::hooks::ObservedTurn::Unknown,
+                    last_turn: ObservedTurn::Unknown,
                     session_name: Some(name.map(str::to_owned)),
                 });
                 value
             };
-            assert!(
-                codec
-                    .decode(named("s1", 1, Some(" First\n ")))
-                    .contains(&O::SessionName {
-                        name: Some("First".into()),
-                    })
-            );
-            assert!(
-                codec
-                    .decode(named("s1", 2, Some("Renamed")))
-                    .contains(&O::SessionName {
-                        name: Some("Renamed".into()),
-                    })
-            );
+            assert!(codec.decode(named("s1", 1, Some(" First\n "))).contains(
+                &Observation::SessionName {
+                    name: Some("First".into()),
+                }
+            ));
+            assert!(codec.decode(named("s1", 2, Some("Renamed"))).contains(
+                &Observation::SessionName {
+                    name: Some("Renamed".into()),
+                }
+            ));
             assert!(
                 codec
                     .decode(named("s2", 3, None))
-                    .contains(&O::SessionName { name: None })
+                    .contains(&Observation::SessionName { name: None })
             );
             assert!(codec.decode(named("s1", 2, Some("Stale"))).is_empty());
             assert_eq!(codec.name, None);
@@ -679,14 +694,14 @@ mod tests {
             !codec
                 .decode(state(2, value.clone()))
                 .iter()
-                .any(|o| matches!(o, O::SessionName { .. }))
+                .any(|o| matches!(o, Observation::SessionName { .. }))
         );
         assert_eq!(codec.name.as_deref(), Some("Known"));
         value["session_name"] = serde_json::Value::Null;
         assert!(
             codec
                 .decode(state(3, value))
-                .contains(&O::SessionName { name: None })
+                .contains(&Observation::SessionName { name: None })
         );
     }
 
@@ -729,7 +744,7 @@ mod tests {
         let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
         let mut initial = hook_frame("SessionReady", "s1");
         initial.transcript = Some(path);
-        assert!(codec.decode(initial).contains(&O::SessionName {
+        assert!(codec.decode(initial).contains(&Observation::SessionName {
             name: Some("First".into())
         }));
         assert!(
@@ -741,7 +756,7 @@ mod tests {
         assert!(
             codec
                 .decode(hook_frame("SessionReady", "s2"))
-                .contains(&O::SessionName { name: None })
+                .contains(&Observation::SessionName { name: None })
         );
         assert!(codec.name_watch.is_none());
         assert!(codec.poll_name().is_empty());
@@ -758,7 +773,7 @@ mod tests {
         .unwrap();
         let mut codec = Codec::new(TerminalAgentKind::Codex);
         codec.expect_resume("saved-codex".into());
-        codec.configured_name_source = Some(crate::names::Source::index(path));
+        codec.configured_name_source = Some(Source::index(path));
         codec.watch_resume_name(None);
         assert!(
             codec.name_watch.is_some(),
@@ -766,7 +781,7 @@ mod tests {
         );
         assert_eq!(
             codec.poll_name(),
-            vec![O::SessionName {
+            vec![Observation::SessionName {
                 name: Some("Name before first hook".into())
             }]
         );
@@ -775,7 +790,7 @@ mod tests {
         assert_eq!(codec.expected_resume.as_deref(), Some("saved-codex"));
         assert_eq!(
             codec.decode(hook_frame("SessionReady", "foreign")),
-            vec![O::StartFailed]
+            vec![Observation::StartFailed]
         );
         assert!(codec.session.is_none());
     }
@@ -794,12 +809,12 @@ mod tests {
         codec.watch_resume_name(Some(&path));
         assert_eq!(
             codec.poll_name(),
-            vec![O::SessionName {
+            vec![Observation::SessionName {
                 name: Some("Saved name".into())
             }]
         );
         let events = codec.decode(hook_frame("SessionReady", "saved"));
-        assert!(!events.contains(&O::SessionName { name: None }));
+        assert!(!events.contains(&Observation::SessionName { name: None }));
         assert_eq!(
             codec
                 .name_watch
@@ -826,12 +841,12 @@ mod tests {
             "t".into(),
         ));
         assert!(
-            observations.contains(&O::SessionName {
+            observations.contains(&Observation::SessionName {
                 name: Some("Native startup title".into()),
             }),
             "{observations:?}"
         );
-        assert!(observations.contains(&O::Idle));
+        assert!(observations.contains(&Observation::Idle));
         assert_eq!(codec.name.as_deref(), Some("Native startup title"));
     }
 
@@ -857,7 +872,7 @@ mod tests {
         codec.decode(initial);
         let mut moved = hook_frame("PreToolUse", "s1");
         moved.transcript = Some(second);
-        assert!(codec.decode(moved).contains(&O::SessionName {
+        assert!(codec.decode(moved).contains(&Observation::SessionName {
             name: Some("Moved".into()),
         }));
         assert_eq!(codec.name.as_deref(), Some("Moved"));

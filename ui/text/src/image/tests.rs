@@ -1,7 +1,9 @@
+use std::sync::Mutex;
+
 use super::*;
 
 // These semantic tests share production's one decoder counter.
-pub(super) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn pool(limit: usize) -> Arc<Budget> {
     Arc::new(Budget {

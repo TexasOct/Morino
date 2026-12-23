@@ -439,6 +439,7 @@ mod tests {
 
     use octarium_api::{
         BackendId, CommandResult, SessionKey, WorkspaceKey,
+        identity::RuntimeLease,
         requests::RequestQueue,
         snapshots::{OpeningSnapshot, SettingsSnapshot},
     };
@@ -539,7 +540,7 @@ mod tests {
             generation: Some(1),
         };
         let inventory = Arc::new(CommandInventory {
-            lease: octarium_api::identity::RuntimeLease {
+            lease: RuntimeLease {
                 service: service.clone(),
                 session: key.clone(),
                 generation: 1,

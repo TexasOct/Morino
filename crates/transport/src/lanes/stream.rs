@@ -1,12 +1,13 @@
 //! Shared framed-stream mechanics for OS socket lanes (Unix domain and TCP).
 use std::{
+    fmt::{Debug, Formatter},
     io::{self, Read, Write},
     net::{Shutdown, TcpStream},
     os::{fd::AsRawFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
+use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits, OUTPUT_PAYLOAD_BYTES};
 
 use crate::{
     lane::{DuplexTransport, FrameLane},
@@ -109,8 +110,8 @@ impl<S: StreamSocket> DuplexTransport for StreamTransport<S> {
     }
 }
 
-impl<S: StreamSocket> std::fmt::Debug for StreamTransport<S> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<S: StreamSocket> Debug for StreamTransport<S> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct(S::debug_label())
             .finish_non_exhaustive()
@@ -319,7 +320,7 @@ impl<S: StreamSocket> StreamTransport<S> {
             ))
         })?;
         let ceiling = if decoded.kind.is_output() {
-            octarium_protocol::OUTPUT_PAYLOAD_BYTES
+            OUTPUT_PAYLOAD_BYTES
         } else if decoded.channel.is_control() {
             Limits::CEILING.max_control_frame
         } else {

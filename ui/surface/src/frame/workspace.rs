@@ -1,14 +1,14 @@
 //! The assembled Workspace Frame: frame state, the one retained layer and
 //! every derived render projection.
 
-use crate::frame::{
-    DIVIDER_GAP, DRAG_GHOST_HANDLE_HEIGHT, DragAnchor, DragPreview, DrawerLayoutMode,
-    DrawerSegment, DrawerStage, FrameError, FrameLayoutDocument, FrameState, LeafId, PaneCardModel,
-    PersistError, ResizeLimits, RetainedLayerHost, RetainedProjection, SinglePaneReason, SplitAxis,
-    SplitHandle, SplitterLayout, StageId, TopStripGeometry, TuckedTab, pane_cards, pane_splitter,
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+    time::Duration,
 };
-use crate::plugin::{DragPolicy, HostCommand, InstanceKey, PaneHeaderDivider, ResourceKey};
-use nsh_base::{HandleEdge, resize_handle};
+
+use nsh_base::{HandleEdge, MenuEvent, resize_handle};
 use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition,
     geometry::Axis,
@@ -16,21 +16,33 @@ use nsh_core::{
     overlay::{Align, Placement},
     prelude::*,
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::menu::{
-    fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
-};
+use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_kit::{
     design::{dimension, motion},
-    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    menu::{
+        fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator,
+        reactive_menu_item,
+    },
+    occlusion::{Popup, context_menu, modal},
     style::{
-        self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space, typography, weight,
+        self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space,
+        surface::INACTIVE_PANE_HEADER_OPACITY, typography, weight,
     },
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
+
+use super::focus::FocusWindow;
+use crate::{
+    frame::{
+        DIVIDER_GAP, DRAG_GHOST_HANDLE_HEIGHT, DragAnchor, DragPreview, DrawerLayoutMode,
+        DrawerSegment, DrawerStage, FrameError, FrameLayoutDocument, FrameState, LeafId,
+        PaneCardModel, PersistError, ResizeLimits, RetainedLayerHost, RetainedProjection,
+        SinglePaneReason, SplitAxis, SplitHandle, SplitterLayout, StageId, TopStripGeometry,
+        TuckedTab, close::ClosePrompt, pane_cards, pane_splitter,
+    },
+    plugin::{
+        AddMenuService, DemandKey, DragPolicy, HostCommand, InstanceKey, PaneHeaderDivider,
+        PlacementHint, ResourceKey, SurfaceSlot,
+    },
 };
 
 /// Every layer the stage draws, in z order.
@@ -110,7 +122,7 @@ fn drawer_segment_structure_changed(current: &[DrawerSegment], next: &[DrawerSeg
 #[derive(Clone, PartialEq)]
 pub(super) struct FloatingGhostMeta {
     id: u64,
-    resource: crate::plugin::ResourceKey,
+    resource: ResourceKey,
     title: String,
     status: Option<StatusLight>,
     anchor: DragAnchor,
@@ -163,7 +175,7 @@ impl DragMotion {
 
     fn start(
         &self,
-        resource: crate::plugin::ResourceKey,
+        resource: ResourceKey,
         title: String,
         status: Option<StatusLight>,
         anchor: DragAnchor,
@@ -246,7 +258,7 @@ impl DragMotion {
         self.target.set(DragMotionTarget::default());
     }
 
-    pub(super) fn is_dragging_resource(&self, resource: &crate::plugin::ResourceKey) -> bool {
+    pub(super) fn is_dragging_resource(&self, resource: &ResourceKey) -> bool {
         self.ghost
             .with(|g| g.as_ref().is_some_and(|meta| &meta.resource == resource))
     }
@@ -289,7 +301,7 @@ fn drag_tilt_spring() -> Spring {
 
 #[derive(Clone)]
 pub(super) struct DragResponderSpec {
-    pub(super) resource: crate::plugin::ResourceKey,
+    pub(super) resource: ResourceKey,
     pub(super) leaf: LeafId,
     pub(super) tab_rect: Option<Rc<Cell<Option<[f32; 4]>>>>,
     pub(super) drag_motion: DragMotion,
@@ -634,7 +646,7 @@ impl WorkspaceFrame {
     pub fn sidebar_sections(frame: Rc<RefCell<Self>>) -> Vec<AnyElement> {
         let weak_entries = Rc::downgrade(&frame);
         let weak_rows = Rc::downgrade(&frame);
-        let service = crate::plugin::AddMenuService {
+        let service = AddMenuService {
             has_entries: Rc::new(move || {
                 weak_entries.upgrade().is_some_and(|frame| {
                     let f = frame.borrow();
@@ -770,13 +782,11 @@ impl WorkspaceFrame {
         Ok(())
     }
 
-    pub fn close_summary(&self) -> Option<crate::frame::close::ClosePrompt> {
+    pub fn close_summary(&self) -> Option<ClosePrompt> {
         self.state.close_queue().summary()
     }
 
-    pub fn demand_snapshot(
-        &self,
-    ) -> nsh_core::prelude::Memo<std::collections::HashSet<crate::plugin::DemandKey>> {
+    pub fn demand_snapshot(&self) -> nsh_core::prelude::Memo<HashSet<DemandKey>> {
         self.state.demands().snapshot()
     }
 }
@@ -866,7 +876,7 @@ impl WorkspaceFrame {
     /// Keep native bodies outside the changing chrome. A new projection
     /// updates the keyed row's geometry without adopting the element twice.
     pub fn mount(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
-        super::focus::FocusWindow::install();
+        FocusWindow::install();
         let compact = frame.borrow().state.snapshot().compact;
         provide_context(style::MobileSurface(compact));
         let drag_motion = {
@@ -1504,14 +1514,12 @@ impl WorkspaceFrame {
                                 floating_animating.set(false);
                                 floating_offset_x.set(slide_w);
                                 floating_scrim_opacity.set(0.0);
-                                *motion_enter.borrow_mut() = Some(set_timeout(
-                                    Duration::from_millis(16),
-                                    move || {
+                                *motion_enter.borrow_mut() =
+                                    Some(set_timeout(Duration::from_millis(16), move || {
                                         floating_animating.set(true);
                                         floating_offset_x.set(0.0);
                                         floating_scrim_opacity.set(1.0);
-                                    },
-                                ));
+                                    }));
                             }
                         }
                         DrawerLayoutMode::BottomSheet => {
@@ -1524,14 +1532,12 @@ impl WorkspaceFrame {
                                 floating_animating.set(false);
                                 floating_offset_y.set(sheet_h);
                                 floating_scrim_opacity.set(0.0);
-                                *motion_enter.borrow_mut() = Some(set_timeout(
-                                    Duration::from_millis(16),
-                                    move || {
+                                *motion_enter.borrow_mut() =
+                                    Some(set_timeout(Duration::from_millis(16), move || {
                                         floating_animating.set(true);
                                         floating_offset_y.set(0.0);
                                         floating_scrim_opacity.set(1.0);
-                                    },
-                                ));
+                                    }));
                             }
                         }
                     }
@@ -1565,12 +1571,12 @@ impl WorkspaceFrame {
                         });
                     }
                     DrawerLayoutMode::Overlay => {
-                        let slide_w =
-                            if compact.get_untracked() && floating_portal.get_untracked() {
-                                window().width.0.max(now.width).max(320.0)
-                            } else {
-                                now.width
-                            };
+                        let slide_w = if compact.get_untracked() && floating_portal.get_untracked()
+                        {
+                            window().width.0.max(now.width).max(320.0)
+                        } else {
+                            now.width
+                        };
                         floating_offset_x.set(slide_w);
                         floating_scrim_opacity.set(0.0);
                     }
@@ -2081,7 +2087,7 @@ impl WorkspaceFrame {
                     .disabled(move || blocked.get() || is_editing.get())
                     .popup_style(|s| s.modern_menu_card())
                     .trigger(row)
-                    .child(when(|| true, occlusion_modal))
+                    .child(when(|| true, modal))
                     .child(
                         reactive_menu_item(Some("close"), move || {
                             locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
@@ -2255,8 +2261,8 @@ impl WorkspaceFrame {
             options_popup
                 .menu()
                 .open(move || Some(options_open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(next, _) = event {
                         let next = *next && !blocked.get_untracked();
                         options_popup.open_change(next);
                         options_open.set(next);
@@ -2466,8 +2472,8 @@ impl WorkspaceFrame {
             switch_popup
                 .menu()
                 .open(move || Some(switch_open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(next, _) = event {
                         let next = *next && !blocked.get_untracked();
                         if next && !switch_open.get_untracked() {
                             switch_opening.update(|n| *n = n.wrapping_add(1));
@@ -2590,7 +2596,7 @@ impl WorkspaceFrame {
             .style_when(move || !header_visible.get(), |s| s.hidden())
             .opacity(move || {
                 if pane_count > 1 && !active_tab() {
-                    style::surface::INACTIVE_PANE_HEADER_OPACITY
+                    INACTIVE_PANE_HEADER_OPACITY
                 } else {
                     1.0_f32
                 }
@@ -2704,7 +2710,7 @@ impl WorkspaceFrame {
         frame_ref: Rc<RefCell<Self>>,
         revision: ReadSignal<u64>,
         blocked: Memo<bool>,
-        locale: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+        locale: ReadSignal<Rc<RefCell<I18n>>>,
         sink: Rc<dyn Fn(HostCommand)>,
     ) -> View {
         let focus_sink = sink.clone();
@@ -2773,8 +2779,8 @@ impl WorkspaceFrame {
         let add_menu = popup
             .menu()
             .open(move || Some(open.get()))
-            .on_open_change(move |event: &nsh_base::MenuEvent| {
-                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+            .on_open_change(move |event: &MenuEvent| {
+                if let MenuEvent::OpenChange(next, _) = event {
                     let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
                     if next && !open.get_untracked() {
                         opening.update(|n| *n = n.wrapping_add(1));
@@ -2802,7 +2808,7 @@ impl WorkspaceFrame {
                 move |_, _| {
                     let rows = crate::frame::tab_strip::add_menu_rows_with_placement(
                         &frame_ref.borrow().state,
-                        crate::plugin::PlacementHint::Leaf(leaf),
+                        PlacementHint::Leaf(leaf),
                         locale,
                         blocked,
                         sink.clone(),
@@ -3251,8 +3257,7 @@ impl WorkspaceFrame {
                     .state
                     .instances()
                     .filter(|instance| {
-                        instance.slot == crate::plugin::SurfaceSlot::RightDrawer
-                            && active == Some(instance.kind)
+                        instance.slot == SurfaceSlot::RightDrawer && active == Some(instance.kind)
                     })
                     .map(|instance| (generation, instance.key.clone()))
                     .collect();
@@ -3312,11 +3317,7 @@ impl WorkspaceFrame {
                             .pr(move || safe_area().right)
                             .pb(move || {
                                 let kb = keyboard_height().0;
-                                if kb > 0.0 {
-                                    px(kb)
-                                } else {
-                                    safe_area().bottom
-                                }
+                                if kb > 0.0 { px(kb) } else { safe_area().bottom }
                             })
                     })
                     .style_when(!portal_full_screen, |s| {

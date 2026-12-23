@@ -3,12 +3,22 @@
 //! The body renders custody; it never owns process authority. PaneHeader and tab
 //! chrome belong to the shell.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{ModernStyled, space, typography};
+use octarium_ui_kit::{
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone},
+    occlusion::Occlusion,
+    style::{ModernStyled, shape::DRAWER_GROUP, space, typography},
+};
+use serde_json::Value;
 
 use super::{
+    super::{
+        COMPOSITION_EVENT, FILE_OPEN_EVENT, TerminalBackgroundOpacity, TerminalFeedback,
+        nsh::Inputs, presentation::Theme,
+    },
     Observation,
     actions::{terminal_actions, terminal_input_recovery},
     observation, publish_composition,
@@ -18,7 +28,7 @@ use crate::{
     view::{
         COMPONENT, EVENT, FRAME_PROP, TerminalLeaf,
         page::{TerminalPageCopy, TerminalPageText, state_copy},
-        protocol,
+        protocol::{Event, Font},
     },
 };
 
@@ -48,7 +58,7 @@ pub fn terminal_body(
             || true,
             move || {
                 if alive.get() && restore.node().is_some() {
-                    restore.command("restoreFocus", serde_json::Value::Null);
+                    restore.command("restoreFocus", Value::Null);
                     return true;
                 }
                 false
@@ -113,16 +123,16 @@ pub fn terminal_body(
                 )
             })
     });
-    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
-    let background = use_context::<super::super::TerminalBackgroundOpacity>()
+    let occlusion = use_context::<Occlusion>();
+    let background = use_context::<TerminalBackgroundOpacity>()
         .map(|opacity| opacity.0)
-        .or_else(octarium_ui_kit::style::current_canvas_opacity);
+        .or_else(ui_kit::style::current_canvas_opacity);
     let shell_composing = leaf.composing;
     let composition_observation = observed.clone();
     let owner = observed.owner;
     let grid: AnyElement = match observed.worker.clone() {
         Some(worker) if super::super::in_tree_grid() => {
-            let grid = observed.nsh_grid(|| super::super::nsh::Inputs {
+            let grid = observed.nsh_grid(|| Inputs {
                 notice: observed.frame,
                 worker,
                 font: leaf.font.clone(),
@@ -164,7 +174,7 @@ pub fn terminal_body(
                     let has_host = file_open.is_some();
                     let visible = file_visible.clone();
                     move || {
-                        serde_json::Value::Bool(
+                        Value::Bool(
                             has_host
                                 && visible.as_ref().is_none_or(|visible| visible())
                                 && !occlusion.is_some_and(|o| o.blocked()),
@@ -179,9 +189,7 @@ pub fn terminal_body(
                     serde_json::json!(background.map_or(1.0, |opacity| opacity.get()))
                 })
                 .prop("theme", move || {
-                    let theme = super::super::presentation::Theme::for_current_preset(
-                        nsh_core::element::dark(),
-                    );
+                    let theme = Theme::for_current_preset(nsh_core::element::dark());
                     controller.set_default_colors(theme.foreground, theme.background);
                     serde_json::to_value(theme).expect("terminal theme")
                 })
@@ -189,19 +197,19 @@ pub fn terminal_body(
                     clipboard
                         .get()
                         .map(|(serial, text)| serde_json::json!({ "serial": serial, "text": text }))
-                        .unwrap_or(serde_json::Value::Null)
+                        .unwrap_or(Value::Null)
                 })
                 .prop("stroke", move || {
                     stroke
                         .get()
                         .and_then(|v| serde_json::to_value(v).ok())
-                        .unwrap_or(serde_json::Value::Null)
+                        .unwrap_or(Value::Null)
                 })
                 .prop("geometry", move || {
                     geometry
                         .get()
                         .and_then(|v| serde_json::to_value(v).ok())
-                        .unwrap_or(serde_json::Value::Null)
+                        .unwrap_or(Value::Null)
                 })
                 .prop("displayActive", {
                     let visible = leaf.visible.clone();
@@ -213,7 +221,7 @@ pub fn terminal_body(
                         // overlays) set it while covering nothing, so hiding on it
                         // made the grid invisible until an IME composition pinned it.
                         // Marked text still pins display during composition.
-                        serde_json::Value::Bool(
+                        Value::Bool(
                             composing.get() || visible.as_ref().is_none_or(|visible| visible()),
                         )
                     }
@@ -222,7 +230,7 @@ pub fn terminal_body(
                     frame
                         .get()
                         .and_then(|notice| serde_json::to_value(notice).ok())
-                        .unwrap_or(serde_json::Value::Null)
+                        .unwrap_or(Value::Null)
                 })
                 .on_native_event(move |event: &NativeEvent| {
                     if !alive.get() || !owner.is_live() {
@@ -231,15 +239,16 @@ pub fn terminal_body(
                     if event.name.as_ref() == "focused" {
                         return;
                     }
-                    if event.name.as_ref() == super::super::COMPOSITION_EVENT {
+                    if event.name.as_ref() == COMPOSITION_EVENT {
                         if let Some(marked) = event.data.as_bool() {
                             publish_composition(&composition_observation, shell_composing, marked);
                         }
                         return;
                     }
-                    if event.name.as_ref() == super::super::FILE_OPEN_EVENT {
-                        use super::super::{links, mailbox};
+                    if event.name.as_ref() == FILE_OPEN_EVENT {
                         use octarium_ui_kit::file_links::LinkTarget;
+
+                        use super::super::{links, mailbox};
                         if file_visible.as_ref().is_none_or(|visible| visible())
                             && !occlusion.is_some_and(|o| o.blocked())
                             && let Ok(click) =
@@ -274,7 +283,7 @@ pub fn terminal_body(
                     if event.name.as_ref() != EVENT {
                         return;
                     }
-                    let result = serde_json::from_value::<protocol::Event>(event.data.clone())
+                    let result = serde_json::from_value::<Event>(event.data.clone())
                         .map_err(|error| error.to_string())
                         .and_then(|event| worker.submit(event));
                     if let Err(error) = result
@@ -288,23 +297,23 @@ pub fn terminal_body(
             #[cfg(target_os = "macos")]
             let grid = if crate::view::termini_enabled() {
                 let tick = observed.termini_tick;
-                grid.prop("terminiTick", move || serde_json::Value::from(tick.get()))
+                grid.prop("terminiTick", move || Value::from(tick.get()))
             } else {
                 grid
             };
             let grid = match leaf.font.clone() {
                 Some(font) => grid.prop("font", move || {
                     let font = font();
-                    serde_json::to_value(protocol::Font {
+                    serde_json::to_value(Font {
                         size: Some(font.effective_size()),
                         family: font.family,
                         line_height_scale: font.line_height_scale,
                     })
-                    .unwrap_or(serde_json::Value::Null)
+                    .unwrap_or(Value::Null)
                 }),
                 None => grid,
             };
-            octarium_ui_kit::native::present(
+            ui_kit::native::present(
                 grid,
                 view().flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
                 |grid| grid.flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
@@ -319,8 +328,8 @@ pub fn terminal_body(
         .mx(px(space::SM))
         .mt(px(space::SM))
         .p(px(space::MD))
-        .rounded(px(octarium_ui_kit::style::shape::DRAWER_GROUP))
-        .bg(octarium_ui_kit::style::wash_surface())
+        .rounded(px(DRAWER_GROUP))
+        .bg(ui_kit::style::wash_surface())
         .style_when(
             move || external_confirmation || confirmation.get().is_none(),
             |s| s.hidden(),
@@ -344,9 +353,9 @@ pub fn terminal_body(
                 .flex_row()
                 .gap(px(space::SM))
                 .child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::Secondary,
-                        octarium_ui_kit::button::ButtonSize::Default,
+                    ui_kit::button::labeled_button(
+                        ButtonTone::Secondary,
+                        ButtonSize::Default,
                         "close",
                     )
                     .accessibility_label({
@@ -364,9 +373,9 @@ pub fn terminal_body(
                     })),
                 )
                 .child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::DangerSoft,
-                        octarium_ui_kit::button::ButtonSize::Default,
+                    ui_kit::button::labeled_button(
+                        ButtonTone::DangerSoft,
+                        ButtonSize::Default,
                         "square",
                     )
                     .accessibility_label({
@@ -384,8 +393,8 @@ pub fn terminal_body(
                     })),
                 ),
         );
-    let notify = use_context::<super::super::TerminalFeedback>();
-    let last = std::cell::RefCell::new(Vec::new());
+    let notify = use_context::<TerminalFeedback>();
+    let last = RefCell::new(Vec::new());
     effect({
         let copy = copy.clone();
         move || {
@@ -450,7 +459,7 @@ pub fn terminal_body(
                 .gap(px(space::SM))
                 .px(px(space::MD))
                 .py(px(space::SM))
-                .bg(octarium_ui_kit::style::wash_surface())
+                .bg(ui_kit::style::wash_surface())
                 .style_when(
                     move || external_input_recovery || failure_id.get().is_none(),
                     |s| s.hidden(),
@@ -463,9 +472,9 @@ pub fn terminal_body(
                     .modern_secondary(),
                 )
                 .child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::Secondary,
-                        octarium_ui_kit::button::ButtonSize::Default,
+                    ui_kit::button::labeled_button(
+                        ButtonTone::Secondary,
+                        ButtonSize::Default,
                         "refresh-cw",
                     )
                     .accessibility_label({
@@ -528,7 +537,7 @@ pub fn terminal_body(
     let notice = when(
         move || notice_text.get().is_some(),
         move || {
-            octarium_ui_kit::surface::empty_state(
+            ui_kit::surface::empty_state(
                 "terminal",
                 move || {
                     notice_text

@@ -2,13 +2,18 @@
 use std::{sync::Arc, time::Duration};
 
 use octarium_wire::error::{WireBackendError, WireErrorCode};
+use serde_json::Value;
 use tokio::{
     runtime::Handle,
     sync::{OwnedSemaphorePermit, Semaphore, oneshot},
+    task::JoinError,
 };
 
 use super::{command::CommandJob, ledger::ATTACH_TIMEOUT, query::QueryJob};
-use crate::backend::state::{DaemonState, OperationActivity};
+use crate::{
+    backend::state::{DaemonState, OperationActivity},
+    ipc::streams::task::STREAM_STEP_THREADS,
+};
 
 pub(crate) const BUSINESS_THREADS: usize = 4;
 const BUSINESS_CAPACITY: usize = BUSINESS_THREADS + 128;
@@ -28,7 +33,7 @@ pub(crate) const IPC_BLOCKING_THREADS: usize = BUSINESS_THREADS
     + ROUTE_THREADS
     + STREAM_SETUP_THREADS
     + ORIGIN_THREADS
-    + crate::ipc::streams::task::STREAM_STEP_THREADS;
+    + STREAM_STEP_THREADS;
 
 #[derive(Clone)]
 pub(crate) struct IpcTasks {
@@ -67,7 +72,7 @@ impl IpcTasks {
     pub(super) async fn route<T: Send + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, tokio::task::JoinError> {
+    ) -> Result<T, JoinError> {
         run_blocking(self.route_blocking.clone(), job).await
     }
 
@@ -76,14 +81,14 @@ impl IpcTasks {
     pub(super) async fn stream_setup<T: Send + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, tokio::task::JoinError> {
+    ) -> Result<T, JoinError> {
         run_blocking(self.stream_setup_blocking.clone(), job).await
     }
 
     pub(super) async fn origin(
         &self,
         job: impl FnOnce() + Send + 'static,
-    ) -> Result<(), tokio::task::JoinError> {
+    ) -> Result<(), JoinError> {
         run_blocking(self.origin_blocking.clone(), job).await
     }
 
@@ -147,8 +152,8 @@ impl IpcTasks {
 
     pub(super) fn attach(
         &self,
-        receiver: oneshot::Receiver<serde_json::Value>,
-        reply: impl FnOnce(Option<serde_json::Value>) + Send + 'static,
+        receiver: oneshot::Receiver<Value>,
+        reply: impl FnOnce(Option<Value>) + Send + 'static,
     ) -> bool {
         let Ok(slot) = self.attached.clone().try_acquire_owned() else {
             return false;
@@ -174,10 +179,7 @@ pub(super) struct CommandActivity {
     _business: OwnedSemaphorePermit,
 }
 
-async fn wait_for_attach(
-    receiver: oneshot::Receiver<serde_json::Value>,
-    timeout: Duration,
-) -> Option<serde_json::Value> {
+async fn wait_for_attach(receiver: oneshot::Receiver<Value>, timeout: Duration) -> Option<Value> {
     tokio::time::timeout(timeout, receiver).await.ok()?.ok()
 }
 
@@ -186,7 +188,7 @@ async fn wait_for_attach(
 pub(super) async fn run_blocking<T: Send + 'static>(
     slots: Arc<Semaphore>,
     job: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, tokio::task::JoinError> {
+) -> Result<T, JoinError> {
     let permit = slots
         .acquire_owned()
         .await
@@ -203,13 +205,15 @@ mod tests {
     use std::{num::NonZeroUsize, sync::mpsc, time::Instant};
 
     use octarium_api::{
-        Backend, BackendError, Cancellation, Capabilities, Command, CommandResult, Query,
-        QueryResult, RequestHandle, ServiceId, SessionHistoryPage, SessionKey,
+        Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
+        Query, QueryResult, RequestHandle, ServiceId, SessionHistoryPage, SessionKey,
         SnapshotSubscription, WorkspaceKey,
+        backend::HistoryPageOwner,
         events::Wake,
-        identity::{RequestId as BackendRequestId, ResourceKey},
+        identity::{self, ResourceKey},
         requests::{RequestQueue, RequestReceiver},
     };
+    use octarium_domain::{self as domain, SessionId};
     use octarium_protocol::{
         FrameKind, HistoryData, Limits, OPERATION_BACKEND_INFO, OperationName, OperationRequest,
         OperationResult, Outcome, RequestId, decode_payload, deserialize,
@@ -217,11 +221,14 @@ mod tests {
     use octarium_wire::{
         WIRE_SCHEMA_VERSION,
         catalog::{
-            OPERATION_QUERY, WireQuery, WireQueryRequest, WireQueryResult, WireWorkspacePoll,
+            OPERATION_COMMAND, OPERATION_QUERY, WireQuery, WireQueryRequest, WireQueryResult,
+            WireWorkspacePoll,
         },
         ids::{WireSessionKey, WireWorkspaceKey},
         session::WireMessageKey,
     };
+    use serde_json::Value;
+    use tokio::runtime::{Builder, Runtime};
 
     use super::*;
     use crate::{
@@ -237,9 +244,12 @@ mod tests {
     const ORIGIN: u64 = 17;
 
     mod commands {
-        use std::{collections::HashMap, sync::Mutex};
+        use std::{
+            collections::{BTreeSet, HashMap},
+            sync::Mutex,
+        };
 
-        use octarium_api::requests::Completion;
+        use octarium_api::{BackendHandle, requests::Completion};
         use octarium_transport::{Transport, TransportError};
         use octarium_wire::{
             catalog::{OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult},
@@ -250,13 +260,14 @@ mod tests {
             },
             registry::{OPERATION_SET_WORKSPACE_ARCHIVED, WireSetWorkspaceArchived},
         };
+        use serde_json::Value;
 
         use super::*;
 
         struct PendingCommands {
-            handle: octarium_api::BackendHandle,
+            handle: BackendHandle,
             queue: RequestQueue<Command, CommandResult>,
-            completions: Mutex<HashMap<BackendRequestId, Completion<CommandResult>>>,
+            completions: Mutex<HashMap<identity::RequestId, Completion<CommandResult>>>,
         }
 
         impl Backend for PendingCommands {
@@ -292,7 +303,7 @@ mod tests {
                 self.handle.snapshot_subscribe(resources, wake)
             }
 
-            fn cancel(&self, id: &BackendRequestId) -> Result<Cancellation, BackendError> {
+            fn cancel(&self, id: &identity::RequestId) -> Result<Cancellation, BackendError> {
                 self.completions.lock().unwrap()[id].cancel()
             }
         }
@@ -373,12 +384,7 @@ mod tests {
                 }
             }
 
-            submit(request(
-                &state,
-                100,
-                OPERATION_BACKEND_INFO,
-                serde_json::Value::Null,
-            ));
+            submit(request(&state, 100, OPERATION_BACKEND_INFO, Value::Null));
             let reply = receive(&replies);
             assert_eq!(reply.id.sequence, 100);
             assert!(matches!(reply.outcome, Outcome::Completed { .. }));
@@ -468,7 +474,7 @@ mod tests {
                         .unwrap()
                 );
             }
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for _ in 1..PARKED {
                 let reply = receive(&replies);
                 assert!(
@@ -504,7 +510,7 @@ mod tests {
     }
 
     struct PendingQueries {
-        handle: octarium_api::BackendHandle,
+        handle: BackendHandle,
         queue: RequestQueue<Query, QueryResult>,
     }
 
@@ -521,7 +527,7 @@ mod tests {
         fn history_page_query(
             &self,
             query: Query,
-            owner: octarium_api::backend::HistoryPageOwner,
+            owner: HistoryPageOwner,
         ) -> Result<RequestHandle<QueryResult>, BackendError> {
             assert!(owner.is_open());
             self.queue.submit(query)
@@ -536,7 +542,7 @@ mod tests {
         ) -> Result<SnapshotSubscription, BackendError> {
             panic!("unexpected subscription")
         }
-        fn cancel(&self, _: &BackendRequestId) -> Result<Cancellation, BackendError> {
+        fn cancel(&self, _: &identity::RequestId) -> Result<Cancellation, BackendError> {
             panic!("unexpected cancellation")
         }
     }
@@ -583,7 +589,7 @@ mod tests {
         state: &DaemonState,
         sequence: u64,
         name: &str,
-        arguments: serde_json::Value,
+        arguments: Value,
     ) -> OperationRequest {
         OperationRequest {
             id: RequestId::new(
@@ -602,8 +608,8 @@ mod tests {
         deserialize(payload).unwrap()
     }
 
-    fn runtime() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread()
+    fn runtime() -> Runtime {
+        Builder::new_multi_thread()
             .worker_threads(1)
             .max_blocking_threads(IPC_BLOCKING_THREADS)
             .enable_time()
@@ -640,7 +646,7 @@ mod tests {
             admit(&state, &tasks, ORIGIN, operation, writer.clone());
         }
 
-        let probe = request(&state, 100, OPERATION_BACKEND_INFO, serde_json::Value::Null);
+        let probe = request(&state, 100, OPERATION_BACKEND_INFO, Value::Null);
         admit(&state, &tasks, ORIGIN, probe, writer);
         let reply = receive(&replies);
         assert_eq!(reply.id.sequence, 100);
@@ -680,7 +686,7 @@ mod tests {
         let writer = Writer::for_test(send, limits);
         let session = SessionKey {
             workspace: workspace.clone(),
-            session: octarium_domain::SessionId("history-fixture".into()),
+            session: SessionId("history-fixture".into()),
         };
         let operation = request(
             &state,
@@ -749,7 +755,7 @@ mod tests {
         // The request ID owns the lane; a duplicate cannot force a priority receipt
         // by presenting the same ID as a command.
         let duplicate = OperationRequest {
-            name: OperationName::new(octarium_wire::catalog::OPERATION_COMMAND).unwrap(),
+            name: OperationName::new(OPERATION_COMMAND).unwrap(),
             ..operation
         };
         admit(&state, &tasks, ORIGIN, duplicate, writer);
@@ -770,7 +776,7 @@ mod tests {
         let writer = Writer::for_test(send, Limits::default());
         let session = SessionKey {
             workspace: workspace.clone(),
-            session: octarium_domain::SessionId("history-fixture".into()),
+            session: SessionId("history-fixture".into()),
         };
         let operation = request(
             &state,
@@ -793,7 +799,7 @@ mod tests {
         assert!(
             completion
                 .complete(Ok(QueryResult::History(
-                    octarium_domain::session::history::HistoryBatch {
+                    domain::session::history::HistoryBatch {
                         entries: Vec::new(),
                         leaf_id: None,
                         usage: None,
@@ -808,7 +814,7 @@ mod tests {
         let frame = replies.recv_timeout(WAIT).unwrap();
         let (header, payload) = decode_payload(&frame, &Limits::default()).unwrap();
         assert_eq!(header.kind, FrameKind::Result);
-        let value: serde_json::Value = deserialize(payload).unwrap();
+        let value: Value = deserialize(payload).unwrap();
         assert_eq!(value["outcome"]["status"], "completed");
         assert_eq!(value["outcome"]["body"]["kind"], "history");
         state.quiesce(WAIT);
@@ -821,7 +827,7 @@ mod tests {
             "no reply for the pending duplicate"
         );
         let duplicate = OperationRequest {
-            name: OperationName::new(octarium_wire::catalog::OPERATION_COMMAND).unwrap(),
+            name: OperationName::new(OPERATION_COMMAND).unwrap(),
             ..operation
         };
         admit(&state, &tasks, ORIGIN, duplicate, writer);
@@ -840,7 +846,7 @@ mod tests {
         let tasks = IpcTasks::new(runtime.handle().clone());
         let session = SessionKey {
             workspace: workspace.clone(),
-            session: octarium_domain::SessionId("history-fixture".into()),
+            session: SessionId("history-fixture".into()),
         };
         let (send, replies) = mpsc::sync_channel(16);
         let limits = Limits {
@@ -875,11 +881,9 @@ mod tests {
             service: completion.id().service.clone(),
             incarnation: 1,
             view: "test-view".into(),
-            entries: vec![octarium_domain::session::history::SessionEntry {
-                meta: octarium_domain::session::history::EntryMeta::new(None, None, None, raw),
-                kind: octarium_domain::session::history::SessionEntryKind::CustomState {
-                    custom_type: None,
-                },
+            entries: vec![domain::session::history::SessionEntry {
+                meta: domain::session::history::EntryMeta::new(None, None, None, raw),
+                kind: domain::session::history::SessionEntryKind::CustomState { custom_type: None },
             }],
             next_older: None,
             continuity: None,
@@ -941,15 +945,12 @@ mod tests {
         assert!(
             completion
                 .complete(Ok(QueryResult::History(
-                    octarium_domain::session::history::HistoryBatch {
-                        entries: vec![octarium_domain::session::history::SessionEntry {
-                            meta: octarium_domain::session::history::EntryMeta::new(
-                                None, None, None, raw,
-                            ),
-                            kind:
-                                octarium_domain::session::history::SessionEntryKind::CustomState {
-                                    custom_type: None,
-                                },
+                    domain::session::history::HistoryBatch {
+                        entries: vec![domain::session::history::SessionEntry {
+                            meta: domain::session::history::EntryMeta::new(None, None, None, raw,),
+                            kind: domain::session::history::SessionEntryKind::CustomState {
+                                custom_type: None,
+                            },
                         }],
                         leaf_id: None,
                         usage: None,

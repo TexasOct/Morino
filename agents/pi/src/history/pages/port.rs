@@ -1,11 +1,12 @@
 //! Adapter bridge: generic callers never see native offsets or file stamps.
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use octarium_agent_protocol::{
     AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryIndexLimits,
     HistoryOpenLimits, HistoryPage, HistoryPageError, HistoryPageLimits, HistoryPageSource,
     SavedHistoryWindow,
 };
+use octarium_domain::{SessionId, session::history::HistoryBatch};
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
 
 use super::{OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryIndex, SavedHistoryPages};
@@ -42,9 +43,9 @@ static NATIVE_FAILURE: EventSpec = EventSpec::new(
     ],
 );
 
-pub(crate) fn open(
+pub(crate) fn open_port(
     path: &Path,
-    expected: &octarium_domain::SessionId,
+    expected: &SessionId,
     workspace: &Path,
     limits: HistoryOpenLimits,
     logger: Option<Logger>,
@@ -59,9 +60,9 @@ pub(crate) fn open(
     }))
 }
 
-pub(crate) fn open_index(
+pub(crate) fn open_index_port(
     path: &Path,
-    expected: &octarium_domain::SessionId,
+    expected: &SessionId,
     workspace: &Path,
     limits: HistoryIndexLimits,
     logger: Option<Logger>,
@@ -87,7 +88,7 @@ pub(crate) fn open_index(
 
 struct IndexedSource {
     reader: SavedHistoryIndex,
-    owner: octarium_domain::SessionId,
+    owner: SessionId,
     cursors: HistoryCursorScope,
     logger: Option<Logger>,
 }
@@ -135,7 +136,7 @@ impl HistoryPageSource for IndexedSource {
     fn read_exact_history(
         &mut self,
         since: Option<&str>,
-    ) -> Result<octarium_domain::session::history::HistoryBatch, HistoryPageError> {
+    ) -> Result<HistoryBatch, HistoryPageError> {
         self.reader
             .read_exact_history(since)
             .map_err(|error| native_error(self.logger.as_ref(), "exact", error))
@@ -252,7 +253,7 @@ impl HistoryPageSource for Source {
 
 fn decode_cursor(
     cursors: &HistoryCursorScope,
-    owner: &std::sync::Arc<()>,
+    owner: &Arc<()>,
     before: Option<&HistoryContinuation>,
 ) -> Result<Option<OlderCursor>, HistoryPageError> {
     before

@@ -1,13 +1,17 @@
 use std::time::{Duration, Instant};
 
-use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
-use octarium_acp::{AcpStream, SessionOptions, StreamError, StreamEvent, StreamProjection};
+use agent_client_protocol::{
+    AcpAgentConfig,
+    v1::schema::{self, PromptResponse, SessionId, StopReason},
+};
+use octarium_acp::{AcpStream, Event, SessionOptions, StreamError, StreamEvent, StreamProjection};
 use octarium_domain::{
-    ConversationState,
+    ConversationState, TimelineItem,
     session::{
         activity::ActivityState,
         conversation::ConversationPhase,
         event::SessionEvent,
+        history::SessionEntryKind,
         message::{ContentBlock, MessageRole},
     },
 };
@@ -17,13 +21,14 @@ use serde_json::{Value, json};
 mod message_state;
 
 fn projector() -> (StreamProjection, ConversationState) {
-    let mut projection =
-        StreamProjection::new(acp::SessionId::new("session"), "attachment-1".into());
+    let mut projection = StreamProjection::new(SessionId::new("session"), "attachment-1".into());
     let mut state = ConversationState::default();
     for event in projection
         .begin_prompt(
             1,
-            &[acp::ContentBlock::Text(acp::TextContent::new("hello"))],
+            &[schema::ContentBlock::Text(schema::TextContent::new(
+                "hello",
+            ))],
         )
         .unwrap()
     {
@@ -116,7 +121,7 @@ fn cancellation_preserves_domain_abort_semantics_and_prompt_identity() {
         json!({"sessionUpdate":"agent_message_chunk","messageId":"message","content":{"type":"text","text":"partial"}}),
     );
     let events = projection
-        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)))
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::Cancelled)))
         .unwrap();
     let first_id = events
         .iter()
@@ -175,7 +180,7 @@ fn completed_snapshots_and_failed_receipts_enter_as_real_terminal_tool_events() 
             .iter()
             .filter_map(|event| match event {
                 SessionEvent::EntryAppended { entry } => match &entry.kind {
-                    octarium_domain::session::history::SessionEntryKind::Message(message)
+                    SessionEntryKind::Message(message)
                         if message.role == MessageRole::ToolResult =>
                     {
                         Some(message)
@@ -303,7 +308,7 @@ fn interleaved_message_ids_restore_the_correct_stream_and_commit_once() {
             json!({"sessionUpdate":if thought {"agent_thought_chunk"} else {"agent_message_chunk"},"messageId":id,"content":{"type":"text","text":value}}),
         );
     }
-    let response = Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
+    let response = Ok(PromptResponse::new(StopReason::EndTurn));
     let events = projection.finish_prompt(1, &response).unwrap();
     let messages: Vec<_> = events
         .iter()
@@ -345,7 +350,7 @@ fn settlement_cannot_finish_a_running_tool_and_late_updates_keep_its_identity() 
     );
     let id = state.activities.keys().next().unwrap().clone();
     for event in projection
-        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::EndTurn)))
         .unwrap()
     {
         state.apply(event);
@@ -373,7 +378,7 @@ fn settlement_cannot_finish_a_running_tool_and_late_updates_keep_its_identity() 
 #[test]
 fn session_usage_is_absolute_without_inventing_model_identity_or_consumption() {
     let mut projection =
-        StreamProjection::new(acp::SessionId::new("session"), "usage-attachment".into());
+        StreamProjection::new(SessionId::new("session"), "usage-attachment".into());
     let mut state = ConversationState::default();
     for (used, size) in [(42, 1000), (42, 1000), (0, 0)] {
         let events = update(
@@ -446,7 +451,7 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
         )
         .unwrap();
         stream
-            .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+            .prompt(vec![schema::ContentBlock::Text(schema::TextContent::new(
                 "hello",
             ))])
             .unwrap();
@@ -461,10 +466,9 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
                         state.apply(SessionEvent::EntryAppended { entry: *entry })
                     }
                     StreamEvent::Refused(error) => panic!("stream refused: {error}"),
-                    StreamEvent::Source(octarium_acp::Event::PromptFinished {
-                        result: Ok(_),
-                        ..
-                    }) => finished = true,
+                    StreamEvent::Source(Event::PromptFinished { result: Ok(_), .. }) => {
+                        finished = true
+                    }
                     _ => {}
                 }
             }
@@ -502,7 +506,7 @@ fn live_idless_chunks_segment_across_tool_calls_without_merging_segments() {
         json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"after tool"}}),
     );
     for event in projection
-        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::EndTurn)))
         .unwrap()
     {
         state.apply(event);
@@ -511,8 +515,7 @@ fn live_idless_chunks_segment_across_tool_calls_without_merging_segments() {
         .timeline
         .iter()
         .filter_map(|item| match item {
-            octarium_domain::TimelineItem::Message(msg)
-            | octarium_domain::TimelineItem::HistoryMessage(msg)
+            TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg)
                 if msg.role == MessageRole::Assistant
                     && msg
                         .blocks
@@ -546,7 +549,7 @@ fn reused_message_id_across_tool_calls_keeps_both_assistant_segments() {
         json!({"sessionUpdate":"agent_message_chunk","messageId":"m-1","content":{"type":"text","text":"after tool"}}),
     );
     for event in projection
-        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::EndTurn)))
         .unwrap()
     {
         state.apply(event);
@@ -555,8 +558,7 @@ fn reused_message_id_across_tool_calls_keeps_both_assistant_segments() {
         .timeline
         .iter()
         .filter_map(|item| match item {
-            octarium_domain::TimelineItem::Message(msg)
-            | octarium_domain::TimelineItem::HistoryMessage(msg)
+            TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg)
                 if msg.role == MessageRole::Assistant
                     && msg
                         .blocks
@@ -580,7 +582,7 @@ fn reused_tool_call_id_across_live_turns_creates_distinct_activities() {
         json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"First run","status":"completed"}),
     );
     for event in projection
-        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::EndTurn)))
         .unwrap()
     {
         state.apply(event);
@@ -589,7 +591,7 @@ fn reused_tool_call_id_across_live_turns_creates_distinct_activities() {
     for event in projection
         .begin_prompt(
             2,
-            &[acp::ContentBlock::Text(acp::TextContent::new(
+            &[schema::ContentBlock::Text(schema::TextContent::new(
                 "second turn",
             ))],
         )
@@ -603,7 +605,7 @@ fn reused_tool_call_id_across_live_turns_creates_distinct_activities() {
         json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Second run","status":"completed"}),
     );
     for event in projection
-        .finish_prompt(2, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .finish_prompt(2, &Ok(PromptResponse::new(StopReason::EndTurn)))
         .unwrap()
     {
         state.apply(event);

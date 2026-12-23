@@ -29,8 +29,7 @@ impl Drop for PowerGuard {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn install(emit: impl Fn(PlatformSignal) + 'static) -> PowerGuard {
-    use std::ptr::NonNull;
-    use std::rc::Rc;
+    use std::{ptr::NonNull, rc::Rc};
 
     use block2::RcBlock;
     use objc2_app_kit::{

@@ -5,7 +5,11 @@
 //! the root `activation-v1.json` manifest is atomically published, so an
 //! interrupted or partial write can never be adopted.
 
-use std::path::{Path, PathBuf};
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    path::{Path, PathBuf},
+};
 
 use octarium_api::BackendId;
 use serde::{Deserialize, Serialize};
@@ -79,13 +83,13 @@ pub enum ActivationError {
     InvalidGeneration,
 }
 
-impl std::fmt::Display for ActivationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ActivationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
-impl std::error::Error for ActivationError {}
+impl Error for ActivationError {}
 
 /// Filesystem layout for the split client/backend store.
 ///

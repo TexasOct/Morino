@@ -12,12 +12,12 @@ fn selected_startup_passes_separate_arguments_before_the_first_prompt() {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(script);
     let id = SessionId::new("selected");
-    let selection = crate::pi::history::saved::RecordedSelection {
-        model: Some(crate::pi::protocol::ModelIdentity {
+    let selection = crate::history::saved::RecordedSelection {
+        model: Some(crate::protocol::ModelIdentity {
             provider: "fixture provider".into(),
             id: "model with spaces/$literal".into(),
         }),
-        thinking: Some(crate::pi::protocol::ThinkingLevel::Max),
+        thinking: Some(crate::protocol::ThinkingLevel::Max),
         ..Default::default()
     };
     supervisor

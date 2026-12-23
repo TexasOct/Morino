@@ -3,12 +3,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::ObservationOrigin;
+use octarium_domain::SessionId;
+
 use super::{
     super::lifecycle::RuntimeStopOutcome, ExitReport, FORCED_STOP_TIMEOUT, GRACEFUL_STOP_TIMEOUT,
     MAX_KILL_AFTER, ProcessControl, RuntimeEvent, RuntimeEventKind, RuntimeSupervisor,
     StoppingRuntime,
 };
-use crate::domain::SessionId;
+use crate::instrumentation::{OUTPUT_TRUNCATED, STOP_REQUESTED};
 
 impl RuntimeSupervisor {
     /// Release a session runtime without blocking the caller.
@@ -25,7 +28,7 @@ impl RuntimeSupervisor {
         if let Some(handle) = self.runtimes.remove(session_id) {
             if let Some(logger) = &handle.events.logger {
                 logger.emit(
-                    &crate::instrumentation::STOP_REQUESTED,
+                    &STOP_REQUESTED,
                     &handle
                         .events
                         .producer
@@ -59,10 +62,10 @@ impl RuntimeSupervisor {
                 handle.worker.join();
                 let dropped = handle.worker.dropped_output.load(Ordering::Acquire);
                 if dropped > 0
-                    && let Some(logger) = &handle.events.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &handle.events.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
+                    && let Some(logger) = &handle.events.logger { logger.emit(&OUTPUT_TRUNCATED, &handle.events.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
                 if dropped > 0 && handle.deliver_exit {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(octarium_agent_protocol::ObservationOrigin::Supervisor),
+                        observation: handle.events.producer.observe(ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Stderr(format!(
@@ -74,7 +77,7 @@ session_id: session_id.clone(),
                     && let Some(report) = report
                 {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(octarium_agent_protocol::ObservationOrigin::Supervisor),
+                        observation: handle.events.producer.observe(ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Exited {
@@ -129,7 +132,7 @@ session_id: session_id.clone(),
         if let Some(handle) = self.runtimes.remove(session_id) {
             if let Some(logger) = &handle.events.logger {
                 logger.emit(
-                    &crate::instrumentation::STOP_REQUESTED,
+                    &STOP_REQUESTED,
                     &handle
                         .events
                         .producer

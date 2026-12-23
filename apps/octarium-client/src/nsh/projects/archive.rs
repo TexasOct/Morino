@@ -1,30 +1,31 @@
 //! Workspace archive actions and unified multi-host archive modal.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use nsh_core::{keymap::When, prelude::*};
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::{
     badge::host_dot,
     button::{ButtonSize, ButtonTone, pill_button, with_availability},
+    design::FeedbackLevel,
     dialog::{backdrop, card, close_button, notice, overlay},
     input::{search_field_frame, search_inner_input},
-};
-use octarium_ui_kit::{
-    occlusion::{modal as occlusion_modal, region},
+    occlusion::{self, region},
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
     viewport,
 };
 use octarium_ui_surface::{
     frame::dialog::{Action, action, gutter, marker},
-    plugin::{GuardKind, GuardLease},
+    plugin::{FailureDisposition, GuardKind, GuardLease, LinkPhase, RequestKind},
 };
-use octarium_ui_workspace::archive::{ArchiveProjection, ArchivedEntry};
+use octarium_ui_workspace::{
+    archive::{ArchiveProjection, ArchivedEntry},
+    hosts::HostConnectionPhase,
+};
 
 use crate::{
-    nsh::{app::Locale, shell::ShellState as Workspace},
+    nsh::{app::Locale, shell::ShellState},
     runtime::WorkspaceHandle,
 };
 
@@ -42,7 +43,7 @@ impl ArchiveState {
         }
     }
 
-    pub(in crate::nsh) fn open_modal(&self, state: &Workspace) {
+    pub(in crate::nsh) fn open_modal(&self, state: &ShellState) {
         if self.open.get_untracked() || state.blocked() {
             return;
         }
@@ -62,7 +63,7 @@ impl ArchiveState {
 }
 
 pub(in crate::nsh) fn can_archive(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: &Option<ServiceId>,
     project: &ProjectId,
@@ -72,7 +73,7 @@ pub(in crate::nsh) fn can_archive(
 }
 
 pub(in crate::nsh) fn can_archive_ignoring_ime(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: &Option<ServiceId>,
     project: &ProjectId,
@@ -82,7 +83,7 @@ pub(in crate::nsh) fn can_archive_ignoring_ime(
 }
 
 fn can_archive_with(
-    state: &Workspace,
+    state: &ShellState,
     blocked: bool,
     request: u64,
     service: &Option<ServiceId>,
@@ -100,7 +101,7 @@ fn can_archive_with(
 }
 
 pub(in crate::nsh) fn archive_workspace(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: Option<ServiceId>,
     project: &ProjectId,
@@ -123,7 +124,7 @@ pub(in crate::nsh) fn archive_workspace(
 }
 
 fn send(
-    state: &Workspace,
+    state: &ShellState,
     request: u64,
     service: ServiceId,
     change: Option<(WorkspaceKey, RegistryVersion, bool)>,
@@ -141,42 +142,33 @@ fn send(
         && let Err(error) = workspace.workspace_archive(request, service, change.clone())
     {
         let kind = if change.is_none() {
-            octarium_ui_surface::plugin::RequestKind::BackgroundRead
+            RequestKind::BackgroundRead
         } else {
-            octarium_ui_surface::plugin::RequestKind::Mutation
+            RequestKind::Mutation
         };
         let phase = state.link.model.with_untracked(|m| {
             match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                    octarium_ui_surface::plugin::LinkPhase::Connected
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                    octarium_ui_surface::plugin::LinkPhase::Syncing
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                    octarium_ui_surface::plugin::LinkPhase::Connecting
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                }
-                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                    octarium_ui_surface::plugin::LinkPhase::Disconnected
+                HostConnectionPhase::Connected => LinkPhase::Connected,
+                HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                HostConnectionPhase::Disconnected | HostConnectionPhase::Unsupported => {
+                    LinkPhase::Disconnected
                 }
             }
         });
         match octarium_ui_surface::plugin::evaluate_error_text(kind, &error, phase) {
-            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+            FailureDisposition::Silent => {}
+            FailureDisposition::WakeSilently => {
                 connection.probe_offline_daemons();
             }
-            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+            FailureDisposition::WakeAndNotify(text) => {
                 connection.probe_offline_daemons();
                 state
                     .notifications
                     .try_publish_at(text, FeedbackLevel::Error);
             }
-            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+            FailureDisposition::Notify(text) => {
                 state
                     .notifications
                     .try_publish_at(text, FeedbackLevel::Error);
@@ -186,13 +178,13 @@ fn send(
     }
 }
 
-pub(in crate::nsh) fn refresh_archives(state: &Workspace) {
+pub(in crate::nsh) fn refresh_archives(state: &ShellState) {
     if let Some((request, service)) = state.link.model.with_untracked(|m| m.archive_scope()) {
         send(state, request, service, None);
     }
 }
 
-pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement {
+pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
     let tr_args = move |id: MessageId, args: &[(&'static str, UiValue)]| {
         copy.with(|i| i.borrow_mut().tr(id, args))
@@ -210,42 +202,32 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                 let phase =
                     model.with_untracked(
                         |m| match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
-                                octarium_ui_surface::plugin::LinkPhase::Connected
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
-                                octarium_ui_surface::plugin::LinkPhase::Syncing
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Connecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
-                            }
-                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
-                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
-                                octarium_ui_surface::plugin::LinkPhase::Disconnected
-                            }
+                            HostConnectionPhase::Connected => LinkPhase::Connected,
+                            HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                            HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                            HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                            HostConnectionPhase::Disconnected
+                            | HostConnectionPhase::Unsupported => LinkPhase::Disconnected,
                         },
                     );
                 match octarium_ui_surface::plugin::evaluate_error_text(
-                    octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                    RequestKind::BackgroundRead,
                     error,
                     phase,
                 ) {
-                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                    FailureDisposition::Silent => {}
+                    FailureDisposition::WakeSilently => {
                         if let Some(connection) = &effect_connection {
                             connection.probe_offline_daemons();
                         }
                     }
-                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                    FailureDisposition::WakeAndNotify(text) => {
                         if let Some(connection) = &effect_connection {
                             connection.probe_offline_daemons();
                         }
                         notifications.try_publish_at(text, FeedbackLevel::Error);
                     }
-                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                    FailureDisposition::Notify(text) => {
                         notifications.try_publish_at(text, FeedbackLevel::Error);
                     }
                 }
@@ -311,13 +293,13 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                 });
             });
             search_composing.set(false);
-            let first_layout = std::cell::Cell::new(true);
+            let first_layout = Cell::new(true);
             let pending_close = state.clone();
             let restore_blocked = computed(move || pending_close.close_pending());
             overlay(40)
                 .test_id("archive-dialog")
                 .label(move || SharedString::from(tr(MessageId::NavigatorDaemonArchives)))
-                .child(when(|| true, occlusion_modal))
+                .child(when(|| true, occlusion::modal))
                 .child(backdrop().element_ref(&scrim_region).on_press(dismiss))
                 .child(
                     card(620.0)

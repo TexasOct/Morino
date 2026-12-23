@@ -1,4 +1,13 @@
 //! Native App Server with an isolated local Responses peer, not model-quality acceptance.
+use std::{fs::Permissions, panic::AssertUnwindSafe, path::Path};
+
+use octarium_codex::CodexCatalog;
+use octarium_domain::{
+    ConversationState, TimelineItem,
+    session::message::{ContentBlock, MessageDelta},
+};
+use serde_json::Value;
+
 use super::*;
 
 pub(super) fn native_wait(
@@ -28,8 +37,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
     let home = root.path().join("codex-home");
     let evidence = root.path().join("requests.jsonl");
     let launcher = root.path().join("codex-local-provider");
-    let provider =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
+    let provider = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
     let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(
@@ -43,7 +51,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     let config = CodexConfig::new(launcher)
         .with_read_only()
         .with_startup_timeout(Duration::from_secs(20));
@@ -53,7 +61,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
         let _ = tx.send(());
     })));
     let session = SessionId::new("codex-native-provider");
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let started = host
             .start(AgentLaunchRequest::new(session.clone(), root.path()))
             .unwrap();
@@ -67,11 +75,11 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             "{events:?}"
         );
         assert!(events.iter().any(|event| matches!(&event.kind,
-            AgentEvent::Session(SessionEvent::MessageUpdate { delta: octarium_domain::session::message::MessageDelta::Text { delta, .. } })
+            AgentEvent::Session(SessionEvent::MessageUpdate { delta: MessageDelta::Text { delta, .. } })
             if delta=="Native Codex fixture reply 1")), "native text was not streamed: {events:?}");
         assert!(events.iter().any(|event| matches!(&event.kind,
             AgentEvent::Session(SessionEvent::MessageEnd { message }) if message.blocks.iter().any(|block|
-                matches!(block,octarium_domain::session::message::ContentBlock::Thinking(text) if text=="Check the fixture.")))),
+                matches!(block,ContentBlock::Thinking(text) if text=="Check the fixture.")))),
             "native reasoning was not normalized: {events:?}");
         assert!(
             !events.iter().any(|event| matches!(
@@ -80,7 +88,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             )),
             "known native lifecycle must not become unknown transcript activity: {events:?}"
         );
-        let mut conversation = octarium_domain::ConversationState::default();
+        let mut conversation = ConversationState::default();
         for event in &events {
             if let AgentEvent::Session(event) = &event.kind {
                 conversation.apply(event.clone());
@@ -99,7 +107,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
         assert_eq!(usage.model.as_deref(), Some("gpt-5.4"));
         assert!(usage.observation.is_some());
         assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,
-            octarium_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Native Codex fixture reply 1")).count(),1,
+            TimelineItem::HistoryMessage(message) if message.plain_text()=="Native Codex fixture reply 1")).count(),1,
             "native live and canonical messages must reconcile: {:?}",conversation.timeline);
         let selection = host.send(&session, SessionIntent::ReadSelection).unwrap();
         let events = native_wait(&mut host, &wake, |events| {
@@ -109,7 +117,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
         assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Response(response) if matches!(&response.payload, ResponsePayload::Selection(Ok(selection)) if selection.session_id == started.native.session_id.0))));
         let native = started.native.locator.clone();
         assert!(host.stop(&session, Duration::from_secs(3)).is_terminal());
-        let catalog = octarium_codex::CodexCatalog::new(config);
+        let catalog = CodexCatalog::new(config);
         let mut source = catalog
             .open_history_pages(root.path(), &started.native, HistoryOpenLimits::default())
             .unwrap();
@@ -194,8 +202,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             2,
             "resumed turn must reach the native provider"
         );
-        let request: serde_json::Value =
-            serde_json::from_str(requests.lines().next().unwrap()).unwrap();
+        let request: Value = serde_json::from_str(requests.lines().next().unwrap()).unwrap();
         assert_eq!(request["path"], "/v1/responses");
         assert_eq!(request["request"]["model"], "gpt-5.4");
     }));

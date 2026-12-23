@@ -1,4 +1,6 @@
 //! Exercise the actual rich document binding and its task lifetime.
+use std::time::{Duration, SystemTime};
+
 use nsh_core::{MountItem, NodeId, time::Clock};
 
 use super::*;
@@ -137,7 +139,7 @@ fn mount() -> (Core<ApproxTextEngine>, Mounted) {
 
 #[test]
 fn single_append_keeps_painting_until_opaque() {
-    let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let initial = clock.now();
     let (mut core, mut mounted) = mount();
@@ -148,7 +150,7 @@ fn single_append_keeps_painting_until_opaque() {
     );
 
     for frame in 1..=100 {
-        clock.advance_to(initial + std::time::Duration::from_millis(frame * 16));
+        clock.advance_to(initial + Duration::from_millis(frame * 16));
         mounted.collect(&mut core);
     }
 
@@ -162,7 +164,7 @@ fn single_append_keeps_painting_until_opaque() {
 
 #[test]
 fn committed_refresh_is_complete_on_the_first_paint() {
-    let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let (mut core, mut mounted) = mount();
     mounted.press(&mut core, "append live");
@@ -181,7 +183,7 @@ fn committed_refresh_is_complete_on_the_first_paint() {
 
 #[test]
 fn unmounting_active_fade_cancels_timer() {
-    let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let (mut core, mut mounted) = mount();
     mounted.press(&mut core, "append live");

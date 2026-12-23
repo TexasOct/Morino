@@ -1,5 +1,7 @@
+use octarium_domain::SessionId;
+
 use super::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor};
-use crate::{domain::SessionId, pi::protocol::DecodedRecord};
+use crate::protocol::DecodedRecord;
 
 /// Remaining allowances of one raw poll.
 ///

@@ -1,20 +1,27 @@
 //! Shell titlebar chrome and platform window titlebar attributes.
 
+use std::rc::Rc;
+
+use nsh_base::{ButtonElement, MenuEvent};
 use nsh_core::{
     desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
     element::desktop,
     overlay::{Align, Placement},
     prelude::*,
 };
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::connection_dot,
-    design::motion,
+    button::{ButtonSize, ButtonTone},
+    design::{breakpoint::MOBILE_SHORT_HEIGHT, motion},
     menu::{fit_menu_body, fit_menu_popup_style},
     occlusion::Popup,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
+use octarium_ui_settings::surface::SETTINGS_KIND;
 use octarium_ui_surface::{frame::add_menu_rows_with_placement, plugin::PlacementHint};
+use octarium_ui_workspace::hosts::HostConnectionPhase;
 
 use super::ShellState;
 use crate::nsh::app::{Locale, tr};
@@ -42,7 +49,7 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
 pub(in crate::nsh) fn titlebar_height(compact: bool, height: f32, keyboard_visible: bool) -> f32 {
     if !compact {
         dimension::WINDOW_HEADER
-    } else if height <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
+    } else if height <= MOBILE_SHORT_HEIGHT {
         dimension::MOBILE_HEADER_SHORT
     } else if keyboard_visible {
         dimension::MOBILE_HEADER_TYPING
@@ -58,8 +65,8 @@ pub(in crate::nsh) fn titlebar(
     host_pill: impl Fn() -> AnyElement + 'static,
     rename_status: impl Fn() -> AnyElement + 'static,
 ) -> View {
-    let host_pill = std::rc::Rc::new(host_pill);
-    let rename_status = std::rc::Rc::new(rename_status);
+    let host_pill = Rc::new(host_pill);
+    let rename_status = Rc::new(rename_status);
     let compact = state.compact;
     let keyboard_visible = state.keyboard_visible;
     let height = state.height;
@@ -81,8 +88,7 @@ pub(in crate::nsh) fn titlebar(
     let back = state.clone();
     let page = computed(move || back.read(|s| s.main_page().map(|k| k.resource.kind)));
     let showing_page = computed(move || page.get().is_some());
-    let is_settings =
-        computed(move || page.get() == Some(octarium_ui_settings::surface::SETTINGS_KIND));
+    let is_settings = computed(move || page.get() == Some(SETTINGS_KIND));
     let settings_back = state.clone();
     let strip_state = state.clone();
     let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
@@ -130,9 +136,9 @@ pub(in crate::nsh) fn titlebar(
                                             tr(
                                                 copy,
                                                 if visible.get() {
-                                                    T::ShellHideSidebar
+                                                    MessageId::ShellHideSidebar
                                                 } else {
-                                                    T::ShellShowSidebar
+                                                    MessageId::ShellShowSidebar
                                                 },
                                             )
                                             .into(),
@@ -170,21 +176,23 @@ pub(in crate::nsh) fn titlebar(
                                         move || {
                                             let settings_back = settings_back.clone();
                                             view().window_drag(false).flex_none().child(
-                                                octarium_ui_kit::button::labeled_button(
-                                                    octarium_ui_kit::button::ButtonTone::Ghost,
-                                                    octarium_ui_kit::button::ButtonSize::Compact,
+                                                ui_kit::button::labeled_button(
+                                                    ButtonTone::Ghost,
+                                                    ButtonSize::Compact,
                                                     "chevron-left",
                                                 )
                                                 .accessibility_label(move || {
-                                                    Some(tr(copy, T::ShellBack).into())
+                                                    Some(tr(copy, MessageId::ShellBack).into())
                                                 })
                                                 .on_press(move || settings_back.close_page())
-                                                .child(text(move || tr(copy, T::ShellBack))),
+                                                .child(text(move || {
+                                                    tr(copy, MessageId::ShellBack)
+                                                })),
                                             )
                                         }
                                     }))
                                     .child(
-                                        text(move || tr(copy, T::SettingsTitle))
+                                        text(move || tr(copy, MessageId::SettingsTitle))
                                             .modern_type(typography::SETTINGS_NOTE)
                                             .font_weight(weight::EMPHASIS)
                                             .text_color(style::color(ColorRole::Muted))
@@ -221,7 +229,7 @@ pub(in crate::nsh) fn titlebar(
                                 view().window_drag(false).flex_none().child(
                                     style::glass_icon("chevron-left")
                                         .accessibility_label(move || {
-                                            Some(tr(copy, T::ShellBack).into())
+                                            Some(tr(copy, MessageId::ShellBack).into())
                                         })
                                         .on_press(move || inspect.close_page()),
                                 )
@@ -251,9 +259,9 @@ pub(in crate::nsh) fn titlebar(
                                                 tr(
                                                     copy,
                                                     if drawer_visible.get() {
-                                                        T::ShellHideInspector
+                                                        MessageId::ShellHideInspector
                                                     } else {
-                                                        T::ShellShowInspector
+                                                        MessageId::ShellShowInspector
                                                     },
                                                 )
                                                 .into(),
@@ -355,13 +363,11 @@ fn mobile_header_bar(
                     connected_host().unwrap_or_default()
                 } else {
                     match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                        octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                            tr(copy, T::ShellReconnecting)
+                        HostConnectionPhase::Reconnecting => tr(copy, MessageId::ShellReconnecting),
+                        HostConnectionPhase::Connecting => {
+                            tr(copy, MessageId::NavigatorHostConnecting)
                         }
-                        octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                            tr(copy, T::NavigatorHostConnecting)
-                        }
-                        _ => tr(copy, T::ShellNotConnected),
+                        _ => tr(copy, MessageId::ShellNotConnected),
                     }
                 };
                 return MobileHeaderInfo {
@@ -377,13 +383,9 @@ fn mobile_header_bar(
                 .unwrap_or_else(|| key.workspace.as_str().to_owned());
             let subtitle = if !connected {
                 match octarium_ui_workspace::hosts::selected_link_phase(m) {
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
-                        tr(copy, T::ShellReconnecting)
-                    }
-                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
-                        tr(copy, T::NavigatorHostConnecting)
-                    }
-                    _ => tr(copy, T::ShellNotConnected),
+                    HostConnectionPhase::Reconnecting => tr(copy, MessageId::ShellReconnecting),
+                    HostConnectionPhase::Connecting => tr(copy, MessageId::NavigatorHostConnecting),
+                    _ => tr(copy, MessageId::ShellNotConnected),
                 }
             } else {
                 let mut meta = Vec::new();
@@ -463,9 +465,9 @@ fn mobile_header_bar(
                     tr(
                         copy,
                         if showing_page.get() {
-                            T::ShellBack
+                            MessageId::ShellBack
                         } else {
-                            T::ShellShowSidebar
+                            MessageId::ShellShowSidebar
                         },
                     )
                     .into(),
@@ -522,7 +524,7 @@ fn mobile_header_bar(
                             .child(
                                 text(move || {
                                     if showing_page.get() {
-                                        tr(copy, T::SettingsTitle)
+                                        tr(copy, MessageId::SettingsTitle)
                                     } else if !overlay.get()
                                         && header_info.with(|info| info.has_workspace)
                                     {
@@ -616,7 +618,7 @@ fn mobile_header_bar(
                 s.bg(style::color(ColorRole::SelectedRow))
                     .text_color(style::color(ColorRole::Text))
             })
-            .accessibility_label(move || Some(tr(copy, T::ShellShowInspector).into()))
+            .accessibility_label(move || Some(tr(copy, MessageId::ShellShowInspector).into()))
             .style_when(move || showing_page.get() || overlay.get(), |s| s.hidden())
             .on_press(move || tools_state.toggle_drawer())
             .child(
@@ -664,9 +666,9 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                     .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(move |s| {
-                s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
+                s.opacity(move || ui_kit::style::availability_opacity(!has_entries, 1.0))
             })
-            .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
+            .accessibility_label(move || Some(tr(copy, MessageId::ShellAddTab).into()))
             .child(
                 style::icon("plus")
                     .size(px(dimension::FILE_TREE_ICON))
@@ -674,7 +676,7 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                     .flex_none(),
             )
             .child(
-                text(move || tr(copy, T::WorkspaceAddTitle))
+                text(move || tr(copy, MessageId::WorkspaceAddTitle))
                     .modern_type(typography::SECONDARY)
                     .font_weight(weight::MEDIUM)
                     .text_color(style::color(ColorRole::OnAccent)),
@@ -688,7 +690,7 @@ fn add_menu_with_trigger(
     copy: Locale,
     state: &ShellState,
     has_entries: bool,
-    trigger: nsh_base::ButtonElement,
+    trigger: ButtonElement,
 ) -> AnyElement {
     let add_popup = Popup::new();
     let add_open = signal(false);
@@ -705,8 +707,8 @@ fn add_menu_with_trigger(
     add_popup
         .menu()
         .open(move || Some(add_open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
                 let next = *next && !blocked.get_untracked() && has_entries;
                 if next && !add_open.get_untracked() {
                     add_opening.update(|n| *n = n.wrapping_add(1));
@@ -730,9 +732,7 @@ fn add_menu_with_trigger(
         .trigger(
             trigger
                 .disabled_style(move |s| {
-                    s.opacity(move || {
-                        octarium_ui_kit::style::availability_opacity(!has_entries, 1.0)
-                    })
+                    s.opacity(move || ui_kit::style::availability_opacity(!has_entries, 1.0))
                 })
                 .disabled(move || blocked.get() || !has_entries),
         )

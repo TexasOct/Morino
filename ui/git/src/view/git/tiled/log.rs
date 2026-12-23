@@ -20,7 +20,7 @@ use octarium_api::git::{
 };
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
-    badge,
+    self as ui_kit, badge,
     button::{ButtonSize, ButtonTone, button},
     design::dimension,
     occlusion::KeyboardYield,
@@ -1050,9 +1050,7 @@ fn log_column(
         )
         .child(when(
             move || loading_empty.get(),
-            move || {
-                octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading))
-            },
+            move || ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
         ))
         .child(when(
             move || empty_message.get().is_some(),
@@ -1221,7 +1219,7 @@ fn single_row_toolbar(
                 .border(px(0.0))
                 .modern_type(typography::TAB)
                 .text_color(style::color(ColorRole::Text))
-                .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
+                .placeholder_color(ui_kit::input::placeholder_quiet)
                 .label(move || tr(copy, MessageId::GitGraphSearch))
                 .placeholder(move || tr(copy, MessageId::GitGraphSearch))
                 .value({
@@ -2245,7 +2243,7 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                         move || {
                             nsh_core::element::svg(move || {
                                 nsh_core::element::ImageSrc::svg_markup(
-                                    octarium_ui_kit::icons::markup(row_icon()).unwrap_or_default(),
+                                    ui_kit::icons::markup(row_icon()).unwrap_or_default(),
                                 )
                             })
                             .size(px(14.0))

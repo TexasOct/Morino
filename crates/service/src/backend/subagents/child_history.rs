@@ -1,18 +1,32 @@
 //! Complete read-only child evidence on the existing backend worker pool.
 use std::{
+    collections::VecDeque,
+    fmt::Write,
     path::{Path, PathBuf},
     sync::mpsc,
+    time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_api::identity::RuntimeLease;
-use octarium_domain::session::{
-    history::HistoryBatch,
-    subagents::{ChildSessionHistory, SubagentInspectionRequest},
+use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost};
+use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        history::HistoryBatch,
+        subagents::{
+            ChildSessionHistory, SubagentInspectionRequest, SubagentInspectionTarget,
+            observation::ObservationInspectRequest,
+        },
+    },
+    workspace::WorkspaceId,
 };
 
-use crate::backend::LocalBackendWorker;
-use crate::domain::SessionId;
+use crate::{
+    backend::LocalBackendWorker,
+    files::WorkspaceService,
+    runtime::{AgentEnvelope, AgentEvent},
+};
 mod watch;
 use watch::HistoryWatch;
 
@@ -24,7 +38,7 @@ const MAX_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 
 /// Allocation-free byte sink for the retained-size estimate.
 struct ByteCount(usize);
-impl std::fmt::Write for ByteCount {
+impl Write for ByteCount {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         self.0 = self.0.saturating_add(text.len());
         Ok(())
@@ -46,7 +60,7 @@ fn retained_bytes(batch: &HistoryBatch) -> usize {
 /// Insert a withdrawn capture under the same identity and count limits as before,
 /// plus a byte budget. The newest capture is always kept.
 fn retain_child_batch(
-    retained: &mut std::collections::VecDeque<RetainedBatch>,
+    retained: &mut VecDeque<RetainedBatch>,
     batch: RetainedBatch,
     max_bytes: usize,
 ) {
@@ -88,11 +102,11 @@ pub(in crate::backend) struct ChildHistoryState {
     active: Vec<Pending>,
     serial: u64,
     readers: Vec<Reader>,
-    retained: std::collections::VecDeque<RetainedBatch>,
+    retained: VecDeque<RetainedBatch>,
 }
 struct RetainedBatch {
     lease: RuntimeLease,
-    target: octarium_domain::session::subagents::SubagentInspectionTarget,
+    target: SubagentInspectionTarget,
     path: PathBuf,
     session: SessionId,
     execution_leaf: Option<String>,
@@ -103,7 +117,7 @@ struct RetainedBatch {
 struct Reader {
     lease: RuntimeLease,
     request: SubagentInspectionRequest,
-    deadline: std::time::Instant,
+    deadline: Instant,
     received: bool,
 }
 struct Pending {
@@ -182,7 +196,7 @@ impl Default for ChildHistoryState {
             active: Vec::new(),
             serial: 0,
             readers: Vec::new(),
-            retained: std::collections::VecDeque::new(),
+            retained: VecDeque::new(),
         }
     }
 }
@@ -208,9 +222,9 @@ impl Candidate {
     }
 }
 fn read_child(
-    catalog: &dyn octarium_agent_protocol::AgentCatalog,
+    catalog: &dyn AgentCatalog,
     root: &Path,
-    workspace: &octarium_domain::workspace::WorkspaceId,
+    workspace: &WorkspaceId,
     path: &Path,
     session: &SessionId,
     execution_leaf: Option<&str>,
@@ -218,8 +232,8 @@ fn read_child(
     let relative = path
         .strip_prefix(root)
         .map_err(|_| "child history is outside session root")?;
-    let directory = crate::files::WorkspaceService::for_workspace(root, workspace.clone())
-        .map_err(|e| e.to_string())?;
+    let directory =
+        WorkspaceService::for_workspace(root, workspace.clone()).map_err(|e| e.to_string())?;
     // Verified regular handle, containment and race checks; complete file, no tail.
     let (path, bytes, _) = directory
         .capture_history_preview(relative, u64::MAX - 1)
@@ -234,7 +248,7 @@ fn read_child(
         .read_child_history(session, &native, &bytes, execution_leaf)
         .map_err(|error| error.to_string())
 }
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn has_child_reader(
         &self,
         lease: &RuntimeLease,
@@ -251,7 +265,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         lease: &RuntimeLease,
         request: &SubagentInspectionRequest,
-    ) -> Result<(), octarium_api::BackendError> {
+    ) -> Result<(), BackendError> {
         if self
             .state
             .sessions
@@ -263,15 +277,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(());
         }
         if self.state.sessions.child_history.readers.len() >= 256 {
-            return Err(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::Backpressure,
+            return Err(BackendError::new(
+                ErrorCode::Backpressure,
                 "child readers are full",
             ));
         }
         self.state.sessions.child_history.readers.push(Reader {
             lease: lease.clone(),
             request: request.clone(),
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(12),
+            deadline: Instant::now() + Duration::from_secs(12),
             received: false,
         });
         Ok(())
@@ -313,15 +327,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Dropping Pending always closes the old watcher and revokes its serial.
         }
     }
-    pub(in crate::backend) fn admit_child_reply(
-        &mut self,
-        event: &crate::runtime::RuntimeEvent,
-    ) -> bool {
+    pub(in crate::backend) fn admit_child_reply(&mut self, event: &AgentEnvelope) -> bool {
         use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
-        let crate::runtime::RuntimeEventKind::Session(pi) = &event.kind else {
+        let AgentEvent::Session(pi) = &event.kind else {
             return true;
         };
-        let octarium_domain::session::event::SessionEvent::Subagents(subagent) = pi else {
+        let SessionEvent::Subagents(subagent) = pi else {
             return true;
         };
         let matches = |request: &SubagentInspectionRequest| match (request, subagent) {
@@ -377,7 +388,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 return false;
             }
             if !r.received {
-                return std::time::Instant::now() < r.deadline;
+                return Instant::now() < r.deadline;
             }
             self.state
                 .sessions
@@ -410,12 +421,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 else {
                     continue;
                 };
-                let request =
-                    octarium_domain::session::subagents::observation::ObservationInspectRequest {
-                        request_id: inspection.reply.request_id.clone(),
-                        target: inspection.reply.target.clone(),
-                        limit: 100,
-                    };
+                let request = ObservationInspectRequest {
+                    request_id: inspection.reply.request_id.clone(),
+                    target: inspection.reply.target.clone(),
+                    limit: 100,
+                };
                 candidates.push(Candidate {
                     owner: owner.clone(),
                     lease: lease.clone(),

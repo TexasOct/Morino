@@ -1,12 +1,15 @@
 //! Context compaction has one transcript owner from start through saved replay.
 use serde_json::Value;
 
-use super::super::{
-    activity::{ActivityItem, ActivityKind, ActivityState},
-    conversation::{CompactionItem, ConversationPhase, TimelineItem, TimelineSource},
-    message::{MessageVisibility, NormalizedMessage},
+use super::{
+    super::{
+        activity::{ActivityItem, ActivityKind, ActivityState},
+        conversation::{CompactionItem, ConversationPhase, TimelineItem, TimelineSource},
+        message::{MessageVisibility, NormalizedMessage},
+    },
+    ConversationState,
 };
-use super::ConversationState;
+use crate::session::history::HistoryRaw;
 
 fn summary_matches(left: &NormalizedMessage, right: &NormalizedMessage) -> bool {
     match (&left.source_entry_id, &right.source_entry_id) {
@@ -95,9 +98,7 @@ impl ConversationState {
         appended: bool,
     ) {
         if summary.visibility == MessageVisibility::Hidden {
-            self.retain_hidden_history(crate::session::history::HistoryRaw::compact(
-                summary.raw.value().into_owned(),
-            ));
+            self.retain_hidden_history(HistoryRaw::compact(summary.raw.value().into_owned()));
             return;
         }
         let index = self.timeline.iter().rposition(|item| matches!(item,

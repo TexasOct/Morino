@@ -1,13 +1,16 @@
+use octarium_logging as logging;
+use octarium_protocol::{CodecError, FrameKind};
+
 use super::*;
 
 #[test]
 fn inventory_is_valid() {
-    octarium_logging::validate_inventory(INVENTORY).unwrap();
+    logging::validate_inventory(INVENTORY).unwrap();
 }
 
 #[test]
 fn subscription_inventory_is_valid() {
-    octarium_logging::validate_inventory(subscription::INVENTORY).unwrap();
+    logging::validate_inventory(subscription::INVENTORY).unwrap();
 }
 
 #[test]
@@ -82,10 +85,10 @@ fn handshake_reasons_are_bounded_labels() {
             total: 24,
         }),
         HandshakeError::Transport(TransportError::Backpressure),
-        HandshakeError::Protocol(octarium_protocol::CodecError::UnknownKind(255)),
+        HandshakeError::Protocol(CodecError::UnknownKind(255)),
         HandshakeError::UnexpectedFrame {
-            expected: octarium_protocol::FrameKind::Hello,
-            received: octarium_protocol::FrameKind::Cancel,
+            expected: FrameKind::Hello,
+            received: FrameKind::Cancel,
         },
         HandshakeError::Refused(Refusal {
             reason: RefusalReason::Unauthorized,
@@ -117,7 +120,7 @@ fn handshake_reasons_are_bounded_labels() {
 fn test_logger() -> &'static Logger {
     static GUARD: OnceLock<LoggingGuard> = OnceLock::new();
     let guard = GUARD.get_or_init(|| {
-        octarium_logging::start(LoggingOptions::new().with_files(false).with_stderr(false)).unwrap()
+        logging::start(LoggingOptions::new().with_files(false).with_stderr(false)).unwrap()
     });
     let _ = LOGGER.set(guard.logger());
     LOGGER.get().expect("test logger installed")

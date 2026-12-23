@@ -6,32 +6,32 @@ use std::sync::{
 };
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{
     outbound::WriteError,
     output::OutputStreamConnector,
     request::{RequestError, Requests},
 };
-pub(crate) use octarium_wire::pty::{
-    WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
-};
+pub(crate) use octarium_wire::pty::{WirePtyOutput, WirePtySize, WirePtyStatus};
 use octarium_wire::{
     ids::{WireServiceId, WireTerminalAgentSnapshot},
     pty::{
         OPERATION_PTY_OPEN, OPERATION_PTY_RESUME, PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent,
-        WirePtyAgentKind, WirePtyMapping, WirePtyOutputAttach, WirePtyTarget,
+        WirePtyAgentKind, WirePtyMapping, WirePtyOutputAttach, WirePtySummary, WirePtyTarget,
     },
+    schema_is_supported,
 };
 
 mod adapter;
 mod exchange;
-use exchange::{self as pty, output::attach::Attachments};
+use exchange::output::attach::Attachments;
 mod output;
 #[cfg(feature = "test-support")]
 #[path = "../tests/support/daemon_test_support.rs"]
 pub mod test_support;
 #[cfg(test)]
-pub(crate) use output::OutputScope;
+pub(crate) use output::LeaseScope;
 
 /// The request and output capabilities of one authenticated control lane.
 /// Each opener retains these handles and the workspace grant it was given.
@@ -59,14 +59,14 @@ pub struct PtyOpener {
     lane: PtyLane,
     workspace: WorkspaceKey,
     service: ServiceId,
-    scope: Arc<output::OutputScope>,
+    scope: Arc<output::LeaseScope>,
 }
 impl PtyOpener {
     pub fn new(
         lane: PtyLane,
         workspace: WorkspaceKey,
         service: ServiceId,
-        scope: Arc<output::OutputScope>,
+        scope: Arc<output::LeaseScope>,
     ) -> Self {
         Self {
             lane,
@@ -75,7 +75,7 @@ impl PtyOpener {
             scope,
         }
     }
-    pub fn open(&self, size: PtySize) -> Result<RemotePty, BackendError> {
+    pub fn open(&self, size: WirePtySize) -> Result<RemotePty, BackendError> {
         RemotePty::open(
             self.lane.clone(),
             self.workspace.clone(),
@@ -88,8 +88,8 @@ impl PtyOpener {
     /// same daemon process, including after the previous observer disconnected.
     pub fn open_terminal(
         &self,
-        size: PtySize,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        size: WirePtySize,
+        terminal: &WorkspaceTerminalId,
     ) -> Result<RemotePty, BackendError> {
         RemotePty::open_with(
             self.lane.clone(),
@@ -107,9 +107,9 @@ impl PtyOpener {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let staged = pty::stage_image(&self.lane.requests, &self.workspace, mime_type, bytes)
+        let staged = exchange::stage_image(&self.lane.requests, &self.workspace, mime_type, bytes)
             .map_err(request_failed)?;
-        if !octarium_wire::schema_is_supported(staged.schema) {
+        if !schema_is_supported(staged.schema) {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "PTY staged image schema mismatch",
@@ -130,10 +130,10 @@ impl PtyOpener {
     }
     pub fn open_agent(
         &self,
-        size: PtySize,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
-        kind: octarium_domain::workspace::TerminalAgentKind,
-        restore: Option<&octarium_domain::workspace::TerminalAgentRestore>,
+        size: WirePtySize,
+        terminal: &WorkspaceTerminalId,
+        kind: TerminalAgentKind,
+        restore: Option<&TerminalAgentRestore>,
     ) -> Result<RemotePty, BackendError> {
         if restore.is_some_and(|saved| saved.kind() != Some(kind)) {
             return Err(BackendError::new(
@@ -184,12 +184,12 @@ impl PtyOpener {
     }
     /// List daemon-known active PTY summaries for this workspace without
     /// spawning or mutating process state.
-    pub fn list_terminals(&self) -> Result<Vec<octarium_wire::pty::WirePtySummary>, BackendError> {
+    pub fn list_terminals(&self) -> Result<Vec<WirePtySummary>, BackendError> {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let reply = pty::list(&self.lane.requests, &self.workspace).map_err(request_failed)?;
-        if !octarium_wire::schema_is_supported(reply.schema) {
+        let reply = exchange::list(&self.lane.requests, &self.workspace).map_err(request_failed)?;
+        if !schema_is_supported(reply.schema) {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "PTY list schema mismatch",
@@ -201,14 +201,14 @@ impl PtyOpener {
     /// through to `pty.open` or `pty.resume`.
     pub fn lookup_existing(
         &self,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
-        agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+        terminal: &WorkspaceTerminalId,
+        agent: Option<TerminalAgentKind>,
     ) -> Result<RemotePty, BackendError> {
         self.lookup_terminal(terminal, agent.map(Into::into))
     }
     fn lookup_terminal(
         &self,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        terminal: &WorkspaceTerminalId,
         agent: Option<WirePtyAgentKind>,
     ) -> Result<RemotePty, BackendError> {
         let mapping = self.lookup_mapping(terminal, agent)?;
@@ -217,13 +217,13 @@ impl PtyOpener {
 
     fn lookup_mapping(
         &self,
-        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        terminal: &WorkspaceTerminalId,
         agent: Option<WirePtyAgentKind>,
     ) -> Result<WirePtyMapping, BackendError> {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        pty::lookup(
+        exchange::lookup(
             &self.lane.requests,
             &self.workspace,
             terminal.as_str(),
@@ -252,15 +252,15 @@ pub struct RemotePty {
     input: Arc<Mutex<output::InputWriter>>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     attach_seq: AtomicU64,
-    scope: Arc<output::OutputScope>,
+    scope: Arc<output::LeaseScope>,
 }
 impl RemotePty {
     pub(crate) fn open(
         lane: PtyLane,
         workspace: WorkspaceKey,
         service: ServiceId,
-        scope: Arc<output::OutputScope>,
-        size: PtySize,
+        scope: Arc<output::LeaseScope>,
+        size: WirePtySize,
     ) -> Result<Self, BackendError> {
         Self::open_with(
             lane,
@@ -276,15 +276,15 @@ impl RemotePty {
         lane: PtyLane,
         workspace: WorkspaceKey,
         service: ServiceId,
-        scope: Arc<output::OutputScope>,
-        size: PtySize,
+        scope: Arc<output::LeaseScope>,
+        size: WirePtySize,
         terminal: Option<String>,
         (operation, agent): (&str, Option<WirePtyAgent>),
     ) -> Result<Self, BackendError> {
         scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let mapping = pty::open(&lane.requests, &workspace, operation, size, terminal, agent)
+        let mapping = exchange::open(&lane.requests, &workspace, operation, size, terminal, agent)
             .map_err(request_failed)?;
         Self::from_mapping(lane, workspace, service, scope, mapping)
     }
@@ -292,20 +292,21 @@ impl RemotePty {
         lane: PtyLane,
         workspace: WorkspaceKey,
         service: ServiceId,
-        scope: Arc<output::OutputScope>,
+        scope: Arc<output::LeaseScope>,
         terminal: u64,
     ) -> Result<Self, BackendError> {
         scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let mapping = pty::mapping(&lane.requests, &workspace, terminal).map_err(request_failed)?;
+        let mapping =
+            exchange::mapping(&lane.requests, &workspace, terminal).map_err(request_failed)?;
         Self::from_mapping(lane, workspace, service, scope, mapping)
     }
     fn from_mapping(
         lane: PtyLane,
         workspace: WorkspaceKey,
         service: ServiceId,
-        scope: Arc<output::OutputScope>,
+        scope: Arc<output::LeaseScope>,
         mapping: WirePtyMapping,
     ) -> Result<Self, BackendError> {
         let (target, mapped_cursor) = mapped_target(mapping, &workspace)?;
@@ -371,7 +372,7 @@ impl RemotePty {
         *self.output.lock_or_recover() = Some(output);
         Ok(true)
     }
-    pub fn try_pull(&self) -> Result<Option<PtyOutput>, BackendError> {
+    pub fn try_pull(&self) -> Result<Option<WirePtyOutput>, BackendError> {
         let value = {
             let guard = self.output.lock_or_recover();
             let output = guard.as_ref().ok_or_else(|| {
@@ -398,12 +399,12 @@ impl RemotePty {
     }
     /// `gap` is explicit: reset/recover the client parser before consuming bytes.
     /// Never silently feed the returned tail into a parser expecting `cursor`.
-    pub fn read(&self, cursor: u64) -> Result<PtyOutput, BackendError> {
+    pub fn read(&self, cursor: u64) -> Result<WirePtyOutput, BackendError> {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         let output =
-            pty::read(&self.lane.requests, &self.target, cursor).map_err(request_failed)?;
+            exchange::read(&self.lane.requests, &self.target, cursor).map_err(request_failed)?;
         validate_output(&output, cursor)?;
         if let Some(agent) = &output.agent {
             validate_agent(
@@ -429,11 +430,11 @@ impl RemotePty {
         let writer = self.input.lock_or_recover().clone();
         writer.write(bytes)
     }
-    pub fn resize(&self, size: PtySize) -> Result<(), BackendError> {
+    pub fn resize(&self, size: WirePtySize) -> Result<(), BackendError> {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        pty::Control::Resize(size)
+        exchange::Control::Resize(size)
             .call(&self.lane.requests, self.target.clone())
             .map_err(request_failed)
     }
@@ -443,7 +444,7 @@ impl RemotePty {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        pty::Control::Close
+        exchange::Control::Close
             .call(&self.lane.requests, self.target.clone())
             .map_err(request_failed)
     }
@@ -453,7 +454,7 @@ fn mapped_target(
     workspace: &WorkspaceKey,
 ) -> Result<(WirePtyTarget, u64), BackendError> {
     mapping.validate().map_err(|e| e.to_api())?;
-    if !octarium_wire::schema_is_supported(mapping.schema)
+    if !schema_is_supported(mapping.schema)
         || mapping.workspace.to_api().map_err(|e| e.to_api())? != *workspace
     {
         return Err(BackendError::new(
@@ -479,8 +480,8 @@ fn validate_agent(
     Ok(())
 }
 
-fn validate_output(output: &PtyOutput, cursor: u64) -> Result<(), BackendError> {
-    if !octarium_wire::schema_is_supported(output.schema)
+fn validate_output(output: &WirePtyOutput, cursor: u64) -> Result<(), BackendError> {
+    if !schema_is_supported(output.schema)
         || output.bytes.len() > 64 << 10
         || output.replay_prelude.len() > PTY_REPLAY_PRELUDE_BYTES
         || (!output.replay_prelude.is_empty() && cursor > output.first)

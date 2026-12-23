@@ -1,8 +1,12 @@
-use std::time::Duration;
+use std::{io::Error, process::Command, time::Duration};
 
-use octarium_api::{BackendId, RequestId, ServiceId, WorkspaceKey, identity::RuntimeLease};
+use octarium_api::{
+    BackendId, RequestId, ServiceId, WorkspaceKey, identity::RuntimeLease, requests::RequestPoll,
+};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
+use serde_json::Value;
 use tempfile::tempdir;
+use tokio::runtime::Builder;
 
 use super::*;
 
@@ -109,7 +113,7 @@ fn directory_sync_retry_includes_existing_new_ancestors() {
         let first = private_directory_with_sync(&directory, &mut |path| {
             if directory.exists() && path == failed_at && !injected {
                 injected = true;
-                return Err(std::io::Error::other("injected directory fsync failure"));
+                return Err(Error::other("injected directory fsync failure"));
             }
             Ok(())
         });
@@ -167,13 +171,11 @@ fn accepted_worker_commit_survives_observer_and_port_drop() {
 
 #[test]
 fn blocked_document_preserves_fifo_across_ports_without_blocking_another_session() {
-    use octarium_api::requests::RequestPoll;
-
     let directory = tempdir().unwrap();
     let (store, a, receipt) = fixture(directory.path());
     let mut b = a.clone();
     b.session = SessionId::new("other-draft-session");
-    let blocked_runtime = tokio::runtime::Builder::new_multi_thread()
+    let blocked_runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .max_blocking_threads(1)
         .build()
@@ -222,11 +224,9 @@ fn blocked_document_preserves_fifo_across_ports_without_blocking_another_session
 
 #[test]
 fn stopped_executor_reports_original_failure_and_releases_document_lane() {
-    use octarium_api::requests::RequestPoll;
-
     let directory = tempdir().unwrap();
     let (store, key, _) = fixture(directory.path());
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .build()
         .unwrap();
@@ -290,7 +290,7 @@ fn another_process_lock_refuses_without_modifying_the_document() {
     let (store, key, receipt) = fixture(directory.path());
     store.commit(&key, 0, payload(), vec![receipt]).unwrap();
     let lock = lock_document(&store.document_path(&key).with_extension("lock")).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+    let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "controller::drafts::store::tests::child_lock_attempt",
@@ -334,7 +334,7 @@ fn child_lock_attempt() {
 fn a_process_killed_after_commit_leaves_payload_and_proof_together() {
     let directory = tempdir().unwrap();
     let marker = directory.path().join("committed");
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "controller::drafts::store::tests::child_commit_then_wait",
@@ -389,8 +389,7 @@ fn old_document_without_file_fields_hydrates_empty_files_and_upgrade_saves_in_sa
         .commit(&key, 0, old.clone(), vec![receipt.clone()])
         .unwrap();
     let path = store.document_path(&key);
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for name in ["prompt_files", "steer_files", "follow_up_files"] {
         document["drafts"].as_object_mut().unwrap().remove(name);
     }
@@ -457,7 +456,7 @@ fn explicit_receipt_and_claim_proofs_survive_legacy_writes_reload_and_validate_f
     );
     // Both additive fields can be absent in an old document; no invented origin.
     let path = reopened.document_path(&key);
-    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut json: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     json.as_object_mut().unwrap().remove("receipt_imported");
     json.as_object_mut().unwrap().remove("claimed_imported");
     fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();

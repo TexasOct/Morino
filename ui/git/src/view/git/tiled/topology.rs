@@ -9,6 +9,7 @@ use octarium_api::git::{
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone, button},
     style::{
@@ -455,7 +456,7 @@ pub(super) fn panel(
                 )
             });
             if rows.is_empty() {
-                return Some(octarium_ui_kit::surface::empty_state(
+                return Some(ui_kit::surface::empty_state(
                     "git-branch",
                     move || tr(copy, MessageId::GitTopologyTitle),
                     move || tr(copy, MessageId::GitTopologyDescription),
@@ -521,7 +522,7 @@ pub(super) fn panel(
                             .items_center()
                             .gap(px(space::XS))
                             .min_w(px(0.0))
-                            .child(octarium_ui_kit::badge::dot(move || role))
+                            .child(ui_kit::badge::dot(move || role))
                             .child(
                                 text(branch_name(&reference))
                                     .flex_1()
@@ -669,7 +670,7 @@ pub(super) fn panel(
                 }
                 if let Some(worktree) = worktree {
                     footer = footer.child(
-                        octarium_ui_kit::badge::chip(BadgeTone::Neutral)
+                        ui_kit::badge::chip(BadgeTone::Neutral)
                             .min_w(px(0.0))
                             .child(
                                 style::icon("worktree")
@@ -868,7 +869,7 @@ pub(super) fn panel(
                                 .flex_wrap()
                                 .items_center()
                                 .gap(px(space::SM))
-                                .child(octarium_ui_kit::badge::dot(move || role))
+                                .child(ui_kit::badge::dot(move || role))
                                 .child(
                                     text(name)
                                         .min_w(px(0.0))
@@ -936,7 +937,7 @@ pub(super) fn panel(
                             .items_center()
                             .gap(px(space::SM))
                             .min_w(px(0.0))
-                            .child(octarium_ui_kit::badge::icon_circle(
+                            .child(ui_kit::badge::icon_circle(
                                 "git-branch",
                                 BadgeTone::Neutral,
                                 dimension::COMPACT_CONTROL_HEIGHT,
@@ -1124,7 +1125,7 @@ pub(super) fn panel(
                             .flex_row()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitLoadingOlder))
                                     .modern_secondary(),
@@ -1160,7 +1161,7 @@ pub(super) fn panel(
                             .flex_row()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitLoadingOlder))
                                     .modern_secondary(),
@@ -1304,10 +1305,9 @@ pub(super) fn panel(
                         .child(when(
                             move || limited.get(),
                             move || {
-                                octarium_ui_kit::surface::pane_notice(
-                                    ColorRole::Warning,
-                                    move || tr(copy, MessageId::GitTopologyLimited),
-                                )
+                                ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+                                    tr(copy, MessageId::GitTopologyLimited)
+                                })
                             },
                         ))
                         .child(
@@ -1318,7 +1318,7 @@ pub(super) fn panel(
                                 .child(when(
                                     move || waiting_rail.get(),
                                     move || {
-                                        octarium_ui_kit::surface::loading_state(move || {
+                                        ui_kit::surface::loading_state(move || {
                                             tr(copy, MessageId::GitLoading)
                                         })
                                     },
@@ -1356,7 +1356,7 @@ pub(super) fn panel(
                                 .child(when(
                                     move || waiting.get(),
                                     move || {
-                                        octarium_ui_kit::surface::loading_state(move || {
+                                        ui_kit::surface::loading_state(move || {
                                             tr(copy, MessageId::GitLoading)
                                         })
                                     },
@@ -1565,7 +1565,7 @@ fn rail_heading(
                             .flex_none()
                             .items_center()
                             .gap(px(space::XS))
-                            .child(octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON))
+                            .child(ui_kit::surface::spinner(dimension::COMPACT_ICON))
                             .child(
                                 text(move || tr(copy, MessageId::GitTopologySyncing))
                                     .modern_secondary(),
@@ -1617,7 +1617,7 @@ fn inline_branch(label: String, role: ColorRole) -> View {
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .gap(px(space::XXS))
-        .child(octarium_ui_kit::badge::dot(move || role))
+        .child(ui_kit::badge::dot(move || role))
         .child(
             text(label)
                 .min_w(px(0.0))

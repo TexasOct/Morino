@@ -4,7 +4,10 @@
 //! keyed by [`InstanceKey`], and only projected: moving a tab between leaves
 //! changes its rectangle, never its mount. The host never keys by leaf.
 
-use std::{cell::Cell, collections::BTreeMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 
 use nsh_core::{
     element::{EngineId, engine_id, reactive::create_root},
@@ -20,7 +23,7 @@ use crate::{
 pub struct RetainedSlot {
     pub key: InstanceKey,
     /// Mounted once for the whole instance lifetime.
-    pub(super) element: std::cell::RefCell<Option<(Owner, AnyElement)>>,
+    pub(super) element: RefCell<Option<(Owner, AnyElement)>>,
     engine: Option<EngineId>,
     pub(super) mounts: Cell<u32>,
     pub leaf: LeafId,
@@ -105,7 +108,7 @@ impl RetainedLayerHost {
                     instance.key.clone(),
                     RetainedSlot {
                         key: instance.key.clone(),
-                        element: std::cell::RefCell::new(element),
+                        element: RefCell::new(element),
                         engine: engine_id(),
                         mounts: Cell::new(mounts),
                         leaf: instance.leaf,

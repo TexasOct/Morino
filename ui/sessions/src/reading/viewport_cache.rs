@@ -5,6 +5,7 @@
 //! window is what a switch paints and what the anchor positions inside; an
 //! element alone would restore a pinned row with blank space around it.
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     path::PathBuf,
     sync::{
@@ -17,8 +18,9 @@ use std::{
 
 use octarium_api::{SessionKey, snapshots::ViewportSource};
 use octarium_ui_core::store::private::{PrivateBlobStore, hex_digest};
-use octarium_ui_message::transcripts::CapturedViewport;
+use octarium_ui_message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
 use serde::{Deserialize, Serialize};
+use tokio::runtime::Handle;
 
 pub type Previews = HashMap<SessionKey, Preview>;
 pub type Handoffs = HashMap<SessionKey, Handoff>;
@@ -40,7 +42,7 @@ impl PartialEq for Preview {
 #[derive(Clone, PartialEq)]
 pub struct Handoff {
     pub since: Instant,
-    pub anchor: octarium_ui_message::navigation::ViewportAnchor,
+    pub anchor: ViewportAnchor,
 }
 
 const BUDGET: usize = 16 * 1024 * 1024;
@@ -179,7 +181,7 @@ impl Cache {
         }
     }
 
-    pub fn flush(&mut self, runtime: &tokio::runtime::Handle, now: Instant) {
+    pub fn flush(&mut self, runtime: &Handle, now: Instant) {
         if let Some(writing) = &self.writing {
             match writing.try_recv() {
                 Ok(Some(batch)) => {
@@ -225,7 +227,7 @@ impl Cache {
         self.writing = Some(result);
     }
 
-    pub fn finish(&mut self, runtime: &tokio::runtime::Handle) {
+    pub fn finish(&mut self, runtime: &Handle) {
         // Best effort on shutdown, off the UI and with a bounded wait even
         // when the filesystem stalls. This cache is never a durability gate.
         if let Some(writing) = &self.writing {
@@ -269,7 +271,7 @@ fn decode(bytes: Option<&[u8]>, markers: bool) -> HashMap<SessionKey, Arc<Excerp
 
 fn trim_memory(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) {
     let mut ordered: Vec<_> = entries.values().cloned().collect();
-    ordered.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    ordered.sort_unstable_by_key(|entry| Reverse(entry.saved));
     let mut bytes = 0usize;
     entries.clear();
     for entry in ordered.into_iter().take(MAX_ENTRIES) {
@@ -285,7 +287,7 @@ fn trim_memory(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) {
 /// JSON file (including escaping, keys and checksums).
 fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
     let mut sorted: Vec<_> = entries.values().cloned().collect();
-    sorted.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    sorted.sort_unstable_by_key(|entry| Reverse(entry.saved));
     let mut bytes = vec![b'['];
     entries.clear();
     for entry in sorted.into_iter().take(MAX_ENTRIES) {
@@ -343,18 +345,20 @@ fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Ins
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+
     use super::*;
-    use octarium_api::ServiceId;
 
     #[test]
     fn memory_cache_keeps_a_valid_viewport_excerpt_without_scheduling_disk_io() {
-        let backend = octarium_api::BackendId::parse("viewport-memory").unwrap();
+        let backend = BackendId::parse("viewport-memory").unwrap();
         let key = SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
             },
-            session: octarium_domain::SessionId::new("session"),
+            session: SessionId::new("session"),
         };
         let preview = fixture_preview(key.clone(), ServiceId { backend, epoch: 1 }, Instant::now());
         let mut cache = Cache::memory();

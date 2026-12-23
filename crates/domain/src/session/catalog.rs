@@ -1,8 +1,8 @@
-use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+use std::{cmp::Reverse, collections::HashMap, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use super::identity::SessionId;
+use super::{identity::SessionId, message::NormalizedMessage};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,8 +55,8 @@ pub struct SessionSummary {
     pub session_file: Option<PathBuf>,
     pub workspace_root: PathBuf,
     pub name: Option<String>,
-    pub name_display: Option<std::sync::Arc<str>>,
-    pub first_message: Option<std::sync::Arc<str>>,
+    pub name_display: Option<Arc<str>>,
+    pub first_message: Option<Arc<str>>,
     pub last_activity: u64,
     pub runtime_state: RuntimeState,
     pub unread_activity: bool,
@@ -106,7 +106,7 @@ pub fn explicit_name(name: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn first_user_text(message: &super::message::NormalizedMessage) -> Option<String> {
+pub fn first_user_text(message: &NormalizedMessage) -> Option<String> {
     use super::message::{ContentBlock, MessageRole};
     if message.role != MessageRole::User || !message.title_eligible {
         return None;
@@ -124,7 +124,7 @@ pub fn first_user_text(message: &super::message::NormalizedMessage) -> Option<St
 }
 
 /// Display projection of the first user turn; never feeds provider/history content.
-pub fn first_user_display_title(message: &super::message::NormalizedMessage) -> Option<String> {
+pub fn first_user_display_title(message: &NormalizedMessage) -> Option<String> {
     first_user_text(message)?;
     let text = message
         .blocks

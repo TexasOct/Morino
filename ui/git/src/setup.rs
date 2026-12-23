@@ -3,9 +3,10 @@
 //! Drafts live here; the displayed step is derived from observed facts on every
 //! render (see `GitView::setup_step`). Nothing records "the user has seen this
 //! before", so a refreshed probe always states the current truth.
-use octarium_api::git::{GitIdentity, GitStatus};
+use octarium_api::git::{GitIdentity, GitPath, GitStatus};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum SetupStep {
     /// The installed tool is missing or too old; the step explains only.
     Tool,
@@ -88,7 +89,7 @@ impl GitSetup {
 
 /// Everything the first commit will record: current changed paths, excluding
 /// conflicted entries, which Git would mark resolved instead of adding bytes.
-pub fn commit_paths(status: &GitStatus) -> Vec<octarium_api::git::GitPath> {
+pub fn commit_paths(status: &GitStatus) -> Vec<GitPath> {
     status
         .paths
         .iter()

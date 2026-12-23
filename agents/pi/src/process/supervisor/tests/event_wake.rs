@@ -1,6 +1,10 @@
 //! Event-ready wake coalescing and generation filtering.
 
-use super::*;
+use std::sync::{Mutex, mpsc::TrySendError};
+
+use octarium_agent_protocol::AgentObservation;
+
+use super::{super::CHANNEL_CAPACITY, *};
 
 #[test]
 fn a_late_event_wakes_after_a_confirmed_empty_poll_without_a_new_request() {
@@ -33,7 +37,7 @@ fn callback_runs_only_after_the_event_is_receivable() {
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
         queue: Arc::clone(&queue),
-        wake: Arc::new(std::sync::Mutex::new(Some(Arc::new(move || {
+        wake: Arc::new(Mutex::new(Some(Arc::new(move || {
             assert_eq!(probe.try_recv(), Ok(observed.clone()));
         })))),
     };
@@ -68,7 +72,7 @@ fn every_successful_send_invokes_the_wake_but_a_capacity_one_receiver_coalesces(
 fn failed_enqueue_does_not_wake_and_retry_wakes_only_after_delivery() {
     let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 1);
     let wake_rx = coalescing_wake(&mut supervisor);
-    for index in 0..super::super::CHANNEL_CAPACITY {
+    for index in 0..CHANNEL_CAPACITY {
         supervisor
             .event_tx
             .try_send(stderr_event(&session, 1, &index.to_string()))
@@ -81,7 +85,7 @@ fn failed_enqueue_does_not_wake_and_retry_wakes_only_after_delivery() {
         .try_send(stderr_event(&session, 1, "retry"))
     {
         Err(error) => match *error {
-            std::sync::mpsc::TrySendError::Full(event) => event,
+            TrySendError::Full(event) => event,
             error => panic!("expected full queue, got {error:?}"),
         },
         result => panic!("expected full queue, got {result:?}"),
@@ -146,7 +150,7 @@ fn stale_generation_events_are_dropped() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: session,
             generation: 1,
             kind: RuntimeEventKind::Exited { code: Some(1) },

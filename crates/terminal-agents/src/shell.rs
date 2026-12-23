@@ -2,23 +2,27 @@
 //! No output parsing and no user startup/configuration files are written.
 use std::{
     cell::RefCell,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::{Read, Write},
+    net::Shutdown,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation;
-use octarium_domain::workspace::TerminalAgentKind as Kind;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_domain::workspace::TerminalAgentKind;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use crate::{
     adapter::{LaunchContext, adapter},
-    hooks, probe_version_with_group, random_hex, resolve_program,
+    hooks,
+    inbox::Inbox,
+    probe_version_with_group, random_hex, resolve_program,
+    restore::Context,
 };
 
 /// Shell argv and environment edits, without changing global process state.
@@ -26,16 +30,16 @@ pub type ShellConfiguration = (Vec<OsString>, Vec<(OsString, OsString)>);
 
 const WRAPPER_MARKER: &str = ".morino-terminal-wrapper";
 const LIMIT: u64 = 4096;
-const KINDS: [(Kind, &str); 9] = [
-    (Kind::Pi, "pi"),
-    (Kind::ClaudeCode, "claude"),
-    (Kind::Codex, "codex"),
-    (Kind::OpenCode, "opencode"),
-    (Kind::Antigravity, "agy"),
-    (Kind::Kilo, "kilo"),
-    (Kind::Cursor, "cursor-agent"),
-    (Kind::Copilot, "copilot"),
-    (Kind::Droid, "droid"),
+const KINDS: [(TerminalAgentKind, &str); 9] = [
+    (TerminalAgentKind::Pi, "pi"),
+    (TerminalAgentKind::ClaudeCode, "claude"),
+    (TerminalAgentKind::Codex, "codex"),
+    (TerminalAgentKind::OpenCode, "opencode"),
+    (TerminalAgentKind::Antigravity, "agy"),
+    (TerminalAgentKind::Kilo, "kilo"),
+    (TerminalAgentKind::Cursor, "cursor-agent"),
+    (TerminalAgentKind::Copilot, "copilot"),
+    (TerminalAgentKind::Droid, "droid"),
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -44,7 +48,7 @@ struct Request {
     token: String,
     program: String,
     pid: u32,
-    restore_context: Option<crate::restore::Context>,
+    restore_context: Option<Context>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +75,7 @@ impl DirHandle {
 /// Other shells keep ordinary login behavior with PATH-based best-effort loading.
 pub struct ShellIntegration {
     directory: DirHandle,
-    inbox: RefCell<crate::inbox::Inbox>,
+    inbox: RefCell<Inbox>,
     token: String,
 }
 
@@ -85,7 +89,7 @@ impl ShellIntegration {
             .tempdir_in("/tmp")
             .map_err(|e| e.to_string())?;
         let socket = directory.path().join("launch");
-        let inbox = RefCell::new(crate::inbox::Inbox::bind(&socket, LIMIT as usize)?);
+        let inbox = RefCell::new(Inbox::bind(&socket, LIMIT as usize)?);
         let token = random_hex()?;
         let bin = directory.path().join("bin");
         fs::create_dir(&bin).map_err(|e| e.to_string())?;
@@ -117,13 +121,11 @@ impl ShellIntegration {
     /// Persist the overlay directory across daemon handoff so `Drop` leaves
     /// wrapper scripts and the launch socket path intact for the next daemon.
     pub fn retain_dir(&mut self) -> (PathBuf, String) {
-        let path = match std::mem::replace(
-            &mut self.directory,
-            DirHandle::Persistent(PathBuf::new()),
-        ) {
-            DirHandle::Ephemeral(temp) => temp.keep(),
-            DirHandle::Persistent(existing) => existing,
-        };
+        let path =
+            match std::mem::replace(&mut self.directory, DirHandle::Persistent(PathBuf::new())) {
+                DirHandle::Ephemeral(temp) => temp.keep(),
+                DirHandle::Persistent(existing) => existing,
+            };
         self.directory = DirHandle::Persistent(path.clone());
         (path, self.token.clone())
     }
@@ -136,11 +138,14 @@ impl ShellIntegration {
     /// Re-bind the launch inbox inside a previously retained overlay directory.
     pub fn reattach(dir: PathBuf, token: String) -> Result<Self, String> {
         if !dir.is_dir() {
-            return Err(format!("shell integration directory missing: {}", dir.display()));
+            return Err(format!(
+                "shell integration directory missing: {}",
+                dir.display()
+            ));
         }
         let socket = dir.join("launch");
         let _ = fs::remove_file(&socket);
-        let inbox = RefCell::new(crate::inbox::Inbox::bind(&socket, LIMIT as usize)?);
+        let inbox = RefCell::new(Inbox::bind(&socket, LIMIT as usize)?);
         Ok(Self {
             directory: DirHandle::Persistent(dir),
             inbox,
@@ -245,7 +250,7 @@ impl ShellIntegration {
     }
 
     /// The same invocation entry point a command typed in a shell would use.
-    fn profile_command(&self, kind: Kind) -> OsString {
+    fn profile_command(&self, kind: TerminalAgentKind) -> OsString {
         self.directory
             .path()
             .join("bin")
@@ -258,7 +263,7 @@ impl ShellIntegration {
         &self,
         shell: &Path,
         root: &Path,
-        kind: Kind,
+        kind: TerminalAgentKind,
     ) -> Option<ShellConfiguration> {
         self.configure_command(shell, root, &self.profile_command(kind), &[])
     }
@@ -269,8 +274,8 @@ impl ShellIntegration {
         &self,
         shell: &Path,
         root: &Path,
-        program: &std::ffi::OsStr,
-        rest: &[std::ffi::OsString],
+        program: &OsStr,
+        rest: &[OsString],
     ) -> Option<ShellConfiguration> {
         let (mut args, env) = self.configure(shell).ok()?;
         // Run the program as a foreground job, then reopen the login shell so
@@ -349,15 +354,15 @@ impl ShellIntegration {
 
 /// Parent-owned codec and native-event endpoint, never owned by a UI mount.
 pub struct ObservedShellAgent {
-    kind: Kind,
+    kind: TerminalAgentKind,
     pid: u32,
     started: (u64, u64),
     receiver: hooks::Receiver,
-    restore_context: Option<crate::restore::Context>,
+    restore_context: Option<Context>,
     _directory: TempDir,
 }
 impl ObservedShellAgent {
-    pub fn kind(&self) -> Kind {
+    pub fn kind(&self) -> TerminalAgentKind {
         self.kind
     }
     pub fn process_id(&self) -> u32 {
@@ -380,12 +385,12 @@ impl ObservedShellAgent {
     pub fn is_foreground(&self, shell: u32, group: Option<i32>) -> bool {
         self.is_alive(shell) && foreground_process(self.pid, shell, group)
     }
-    pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
+    pub fn drain(&mut self) -> Vec<Observation> {
         let mut events = self.receiver.drain();
         if let Some(context) = &self.restore_context {
             context.wrap(&mut events);
         } else {
-            events.retain(|event| !matches!(event, TerminalAgentObservation::ResumeLocator { .. }));
+            events.retain(|event| !matches!(event, Observation::ResumeLocator { .. }));
         }
         events
     }
@@ -459,7 +464,7 @@ fn prefixed_path(bin: &Path) -> Result<OsString, String> {
     ));
     std::env::join_paths(paths).map_err(|e| e.to_string())
 }
-fn quote(value: &std::ffi::OsStr) -> String {
+fn quote(value: &OsStr) -> String {
     // The caller rejects non-UTF8 startup paths before generating shell source.
     format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"))
 }
@@ -468,7 +473,7 @@ fn quote(value: &std::ffi::OsStr) -> String {
 /// launcher adds no prompt or tool payload to the observation channel.
 pub fn run_shell_helper() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--octarium-terminal-launch")) {
+    if args.next().as_deref() != Some(OsStr::new("--octarium-terminal-launch")) {
         return false;
     }
     let Some(socket) = args.next() else {
@@ -498,7 +503,7 @@ pub fn run_shell_helper() -> bool {
 }
 
 fn launch(
-    kind: Kind,
+    kind: TerminalAgentKind,
     socket: &Path,
     token: OsString,
     bin: &Path,
@@ -563,13 +568,13 @@ fn launch(
                 pid: std::process::id(),
                 restore_context: std::env::current_dir()
                     .ok()
-                    .and_then(|cwd| crate::restore::Context::capture(kind, &executable, &cwd).ok()),
+                    .and_then(|cwd| Context::capture(kind, &executable, &cwd).ok()),
             };
             stream
                 .write_all(&serde_json::to_vec(&request).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             stream
-                .shutdown(std::net::Shutdown::Write)
+                .shutdown(Shutdown::Write)
                 .map_err(|e| e.to_string())?;
             let endpoint: Endpoint = read_frame(&mut stream)?;
             let helper = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -598,7 +603,7 @@ fn launch(
     Err(command.exec().to_string())
 }
 
-fn interactive(kind: Kind, arguments: &[OsString]) -> bool {
+fn interactive(kind: TerminalAgentKind, arguments: &[OsString]) -> bool {
     // Unknown flags/subcommands can change the CLI grammar or disable native
     // extensions. Leave them untouched rather than guessing from a denylist.
     let mut args = arguments.iter();
@@ -607,15 +612,19 @@ fn interactive(kind: Kind, arguments: &[OsString]) -> bool {
             return false;
         };
         match (kind, arg) {
-            (Kind::Codex, "resume") => {
+            (TerminalAgentKind::Codex, "resume") => {
                 let Some(target) = args.next().and_then(|value| value.to_str()) else {
                     return false;
                 };
                 return (target == "--last" || (!target.is_empty() && !target.starts_with('-')))
                     && args.next().is_none();
             }
-            (Kind::Pi | Kind::ClaudeCode | Kind::OpenCode, "--continue") => (),
-            (Kind::ClaudeCode, "--resume") | (Kind::Pi | Kind::OpenCode, "--session") => {
+            (
+                TerminalAgentKind::Pi | TerminalAgentKind::ClaudeCode | TerminalAgentKind::OpenCode,
+                "--continue",
+            ) => (),
+            (TerminalAgentKind::ClaudeCode, "--resume")
+            | (TerminalAgentKind::Pi | TerminalAgentKind::OpenCode, "--session") => {
                 if !args.next().is_some_and(|value| {
                     !value.is_empty() && !value.to_string_lossy().starts_with('-')
                 }) {
@@ -630,7 +639,7 @@ fn interactive(kind: Kind, arguments: &[OsString]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{process::Stdio, time::Instant};
+    use std::{net::Shutdown, process::Stdio, time::Instant};
 
     use super::*;
 
@@ -638,10 +647,10 @@ mod tests {
     fn launcher_process() {
         if let Some(socket) = std::env::var_os("MORINO_TEST_LAUNCH_SOCKET") {
             let kind = match std::env::var("MORINO_TEST_LAUNCH_KIND").as_deref() {
-                Ok("codex") => Kind::Codex,
-                _ => Kind::Pi,
+                Ok("codex") => TerminalAgentKind::Codex,
+                _ => TerminalAgentKind::Pi,
             };
-            let args = if kind == Kind::Codex {
+            let args = if kind == TerminalAgentKind::Codex {
                 vec!["resume".into(), "thread-1".into()]
             } else {
                 vec!["--session".into(), "two words".into()]
@@ -721,14 +730,14 @@ mod tests {
         );
         let mut socket = UnixStream::connect(endpoint[0]).unwrap();
         socket.write_all(serde_json::to_string(&serde_json::json!({"token":endpoint[1],"event":"observer.state","state":{"working":true,"input":[],"permission":[],"session_name":"Dynamic"}})).unwrap().as_bytes()).unwrap();
-        socket.shutdown(std::net::Shutdown::Write).unwrap();
+        socket.shutdown(Shutdown::Write).unwrap();
         let events = native.drain();
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, TerminalAgentObservation::Connected { .. }))
+                .any(|event| matches!(event, Observation::Connected { .. }))
         );
-        assert!(events.iter().any(|event| matches!(event, TerminalAgentObservation::SessionName { name: Some(name) } if name == "Dynamic")));
+        assert!(events.iter().any(|event| matches!(event, Observation::SessionName { name: Some(name) } if name == "Dynamic")));
         assert!(native.is_foreground(shell, group));
         assert_eq!(native.process_id(), child.id());
         child.stdin.take().unwrap().write_all(b"done\n").unwrap();
@@ -751,16 +760,21 @@ mod tests {
             vec!["--no-extensions"],
         ] {
             assert!(!interactive(
-                Kind::Pi,
+                TerminalAgentKind::Pi,
                 &arguments.iter().map(OsString::from).collect::<Vec<_>>()
             ));
         }
-        assert!(interactive(Kind::Pi, &["--continue".into()]));
+        assert!(interactive(TerminalAgentKind::Pi, &["--continue".into()]));
         assert!(interactive(
-            Kind::ClaudeCode,
+            TerminalAgentKind::ClaudeCode,
             &["--resume".into(), "session".into()]
         ));
-        for kind in [Kind::Pi, Kind::ClaudeCode, Kind::Codex, Kind::OpenCode] {
+        for kind in [
+            TerminalAgentKind::Pi,
+            TerminalAgentKind::ClaudeCode,
+            TerminalAgentKind::Codex,
+            TerminalAgentKind::OpenCode,
+        ] {
             for args in [
                 vec!["auth"],
                 vec!["--print=hello"],
@@ -943,7 +957,9 @@ login
         let reattached = ShellIntegration::reattach(dir.clone(), token.clone()).unwrap();
         assert_eq!(reattached.dir_and_token(), (dir.clone(), token.clone()));
         let mut stream = UnixStream::connect(&socket).unwrap();
-        stream.set_write_timeout(Some(Duration::from_secs(1))).unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
         let payload = serde_json::to_vec(&Request {
             token,
             program: "pi".into(),

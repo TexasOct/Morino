@@ -1,19 +1,24 @@
 use std::collections::HashMap;
 
-use crate::backend::{session, subagents};
-use crate::domain::SessionId;
-use crate::sessions::resource::SessionResource;
+use octarium_domain::SessionId;
+use octarium_sessions::resource::SessionResource;
+
+use crate::backend::{
+    lifecycle::OpeningState,
+    provisioning::{Pending, Starting},
+    session, subagents,
+};
 
 /// Live session resources and their in-flight phase facts. All entries are
 /// keyed by session; opening, prompts and runtime intents exist only while a
 /// session is being opened or is attached.
 pub(in crate::backend) struct SessionsState {
     pub(in crate::backend) sessions: HashMap<SessionId, SessionResource>,
-    pub(in crate::backend) opening: crate::backend::lifecycle::OpeningState,
+    pub(in crate::backend) opening: OpeningState,
     pub(in crate::backend) prompts: HashMap<SessionId, session::PendingPrompt>,
     pub(in crate::backend) native_prompt_naming: Vec<session::NativePromptNaming>,
-    pub(in crate::backend) reserved_prompts: Vec<crate::backend::provisioning::Pending>,
-    pub(in crate::backend) reserved_starts: Vec<crate::backend::provisioning::Starting>,
+    pub(in crate::backend) reserved_prompts: Vec<Pending>,
+    pub(in crate::backend) reserved_starts: Vec<Starting>,
     pub(in crate::backend) runtime_intents: HashMap<SessionId, session::PendingRuntimeIntent>,
     pub(in crate::backend) child_history: subagents::ChildHistoryState,
 }

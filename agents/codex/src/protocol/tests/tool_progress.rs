@@ -1,3 +1,5 @@
+use octarium_domain::ConversationState;
+
 use super::*;
 
 fn start_turn(p: &mut Projection, turn: &str) -> Vec<SessionEvent> {
@@ -41,7 +43,7 @@ fn finish_turn(p: &mut Projection, turn: &str, status: &str) -> Vec<SessionEvent
 #[test]
 fn command_deltas_accumulate_and_interrupted_tool_retains_observed_output() {
     let mut p = projection();
-    let mut state = octarium_domain::ConversationState::default();
+    let mut state = ConversationState::default();
     for event in p.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"shell","type":"commandExecution","command":"fixture","status":"inProgress"}})).unwrap() { state.apply(event); }
     for text in ["first\n", "second\n"] {
         for event in p

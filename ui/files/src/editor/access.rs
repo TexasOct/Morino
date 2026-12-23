@@ -5,16 +5,15 @@
 use std::sync::Arc;
 
 use octarium_api::{files::FilesClientPersistence, identity::FileKey};
-use octarium_domain::files::FileDraft;
 use octarium_domain::{
     files::{
-        EditableText, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,
+        EditableText, FileDraft, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,
         FileSaveRequest, FileStatRequest, is_image_path,
     },
     workspace::WorkspaceFileId,
 };
 
-use super::source::SourceFiles;
+use super::{Execute, source::SourceFiles};
 
 pub(super) enum Operation {
     Resolve(WorkspaceFileId),
@@ -58,7 +57,7 @@ impl Operation {
 /// The editor's executor over one observation's source I/O. A separate
 /// acquisition remains owned by the editor/in-flight operation, independent of
 /// the connection worker's session observation.
-pub(super) fn execute(source: Arc<dyn SourceFiles>) -> super::Execute {
+pub(super) fn execute(source: Arc<dyn SourceFiles>) -> Execute {
     Arc::new(move |operation| match operation {
         Operation::Resolve(file) => source.resolve(file).map(Reply::Resolved),
         Operation::Load {

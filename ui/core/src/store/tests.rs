@@ -1,22 +1,18 @@
-use std::{num::NonZeroU64, path::Path, time::Duration};
+use std::{num::NonZeroU64, path::Path, sync::OnceLock, time::Duration};
 
 use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
 use octarium_domain::{
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
+use tokio::runtime::{Builder, Handle, Runtime};
 
 use super::{document::Document, *};
 
-pub(super) fn runtime() -> &'static tokio::runtime::Handle {
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+pub(super) fn runtime() -> &'static Handle {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-        })
+        .get_or_init(|| Builder::new_multi_thread().enable_all().build().unwrap())
         .handle()
 }
 

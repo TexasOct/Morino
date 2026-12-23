@@ -1,10 +1,32 @@
-use octarium_wire::{WIRE_SCHEMA_VERSION, ids::WireWorkspaceKey};
+use std::sync::{Arc, Mutex};
+
+use octarium_api::BackendId;
+use octarium_domain::workspace::{
+    TerminalAgentKind, TerminalAgentRestore, WorkspaceId, WorkspaceTerminalId,
+};
+use octarium_protocol::{
+    Epoch, ErrorBody, FrameHeader, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
+    ServerIdentity, decode,
+};
+use octarium_transport::{Transport, TransportError};
+use octarium_ui_core::ipc::{
+    control_lane::ControlLane, inbound::LaneInbox, outbound::Outbound, request::Requests,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::WireErrorCode,
+    ids::WireWorkspaceKey,
+    pty::{
+        OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_OPEN, OPERATION_PTY_RESUME,
+        WirePtyListReply, WirePtyStatus, WirePtySummary,
+    },
+};
 
 use super::*;
 
 #[test]
 fn replay_prelude_is_bounded_and_never_counts_as_stream_bytes() {
-    let mut output: PtyOutput = serde_json::from_value(serde_json::json!({
+    let mut output: WirePtyOutput = serde_json::from_value(serde_json::json!({
         "schema": WIRE_SCHEMA_VERSION, "first": 32, "next": 35,
         "gap": false, "bytes": [97, 98, 99], "status": { "state": "running" }
     }))
@@ -26,8 +48,8 @@ fn replay_prelude_is_bounded_and_never_counts_as_stream_bytes() {
 
 fn workspace() -> WorkspaceKey {
     WorkspaceKey {
-        backend: octarium_api::BackendId::parse("mapping-backend").unwrap(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("mapping-workspace").unwrap(),
+        backend: BackendId::parse("mapping-backend").unwrap(),
+        workspace: WorkspaceId::parse("mapping-workspace").unwrap(),
     }
 }
 
@@ -46,7 +68,7 @@ fn mapping_selects_the_retained_cursor_and_rejects_other_workspaces() {
     assert_eq!(cursor, 32);
 
     let mut other = workspace.clone();
-    other.workspace = octarium_domain::workspace::WorkspaceId::parse("other-workspace").unwrap();
+    other.workspace = WorkspaceId::parse("other-workspace").unwrap();
     let mapping = WirePtyMapping {
         schema: WIRE_SCHEMA_VERSION,
         workspace: WireWorkspaceKey::from(&other),
@@ -62,20 +84,15 @@ fn mapping_selects_the_retained_cursor_and_rejects_other_workspaces() {
 
 #[test]
 fn agent_metadata_is_fenced_by_acquired_workspace_service_not_daemon_epoch() {
-    use octarium_api::terminal_agents::TerminalAgentRunId;
-    use octarium_api::terminal_agents::TerminalAgentSnapshot;
-    use octarium_domain::workspace::TerminalAgentKind;
+    use octarium_api::terminal_agents::{TerminalAgentRunId, TerminalAgentSnapshot};
+
     let workspace = workspace();
     let service = ServiceId {
         backend: workspace.backend.clone(),
         epoch: 43,
     };
     let snapshot = TerminalAgentSnapshot::starting(
-        TerminalAgentRunId::new(
-            service.clone(),
-            octarium_domain::workspace::WorkspaceTerminalId::new(),
-            1,
-        ),
+        TerminalAgentRunId::new(service.clone(), WorkspaceTerminalId::new(), 1),
         workspace.clone(),
         TerminalAgentKind::Codex,
     );
@@ -90,7 +107,7 @@ fn agent_metadata_is_fenced_by_acquired_workspace_service_not_daemon_epoch() {
         ErrorCode::StaleService
     );
     let mut other = workspace;
-    other.workspace = octarium_domain::workspace::WorkspaceId::new();
+    other.workspace = WorkspaceId::new();
     assert_eq!(
         validate_agent(&wire, &other, &service).unwrap_err().code,
         ErrorCode::StaleService
@@ -115,21 +132,6 @@ fn mapping_rejects_a_reversed_retained_range() {
 
 #[test]
 fn open_agent_with_saved_locator_probes_lookup_before_open() {
-    use std::sync::{Arc, Mutex};
-
-    use octarium_domain::workspace::{
-        TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
-    };
-    use octarium_protocol::{
-        Epoch, FrameHeader, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
-        ServerIdentity, decode,
-    };
-    use octarium_transport::{Transport, TransportError};
-    use octarium_ui_core::ipc::{
-        control_lane::ControlLane, inbound::LaneInbox, outbound::Outbound, request::Requests,
-    };
-    use octarium_wire::pty::{OPERATION_PTY_LOOKUP, OPERATION_PTY_OPEN};
-
     struct WriterTransport {
         ops: Arc<Mutex<Vec<String>>>,
         inbox: Arc<LaneInbox>,
@@ -212,14 +214,14 @@ fn open_agent_with_saved_locator_probes_lookup_before_open() {
         PtyLane::new(requests, None),
         workspace,
         service,
-        Arc::new(OutputScope::default()),
+        Arc::new(LeaseScope::default()),
     );
     let terminal_id = WorkspaceTerminalId::new();
     let restore = TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some("saved-session-1".into()));
     let err = opener
         .open_agent(
-            PtySize {
+            WirePtySize {
                 rows: 24,
                 columns: 80,
                 pixel_width: 0,
@@ -237,25 +239,6 @@ fn open_agent_with_saved_locator_probes_lookup_before_open() {
 
 #[test]
 fn attach_existing_only_probes_lookup_and_list_terminals_uses_pty_list() {
-    use std::sync::{Arc, Mutex};
-
-    use octarium_domain::workspace::WorkspaceTerminalId;
-    use octarium_protocol::{
-        Epoch, ErrorBody, FrameHeader, FrameKind, Limits, OperationRequest, OperationResult,
-        Outcome, ServerIdentity, decode,
-    };
-    use octarium_transport::{Transport, TransportError};
-    use octarium_ui_core::ipc::{
-        control_lane::ControlLane, inbound::LaneInbox, outbound::Outbound, request::Requests,
-    };
-    use octarium_wire::{
-        error::WireErrorCode,
-        pty::{
-            OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_OPEN, OPERATION_PTY_RESUME,
-            WirePtyListReply, WirePtyStatus, WirePtySummary,
-        },
-    };
-
     use crate::runtime::TerminalSize;
 
     struct WriterTransport {
@@ -357,7 +340,7 @@ fn attach_existing_only_probes_lookup_and_list_terminals_uses_pty_list() {
             PtyLane::new(requests, None),
             workspace,
             service,
-            Arc::new(OutputScope::default()),
+            Arc::new(LeaseScope::default()),
         );
         (opener, ops)
     };

@@ -1,5 +1,5 @@
 //! `cargo run -p octarium-logging --example client --locked --offline`
-use std::time::Duration;
+use std::{error::Error, time::Duration};
 
 use octarium_logging::{
     BuildInfo, DiagnosticOptions, DiagnosticScope, EventSource, EventSpec, FieldKind, FieldSpec,
@@ -30,7 +30,7 @@ static APPLIED: EventSpec = EventSpec::new(
     )],
 );
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     let options =
         LoggingOptions::from_environment().with_build(BuildInfo::new(env!("CARGO_PKG_VERSION"))?);
     let guard = start(options)?;

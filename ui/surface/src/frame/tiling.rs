@@ -3,8 +3,7 @@
 
 use crate::{
     frame::state::{FrameState, LeafId},
-    plugin::ResourceKey,
-    plugin::{MountMode, SurfaceSlot},
+    plugin::{MountMode, ResourceKey, SurfaceSlot},
 };
 
 /// One tab as the strip draws it.

@@ -10,6 +10,7 @@ use std::{
 };
 
 use octarium_api::observe::{Control, Interest, Open};
+use octarium_domain::workspace::ClientFormFactor;
 use octarium_protocol::{FrameKind, OperationRequest, OperationResult};
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
@@ -119,7 +120,7 @@ pub(super) fn open(
 async fn run(
     state: Arc<DaemonState>,
     open: Open,
-    form_factor: octarium_domain::workspace::ClientFormFactor,
+    form_factor: ClientFormFactor,
     writer: Writer,
     stop: Arc<AtomicBool>,
     notify: Arc<Notify>,

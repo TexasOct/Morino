@@ -2,13 +2,18 @@
 
 use std::{ffi::OsString, fs};
 
-use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{
+    TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
+};
 use serde_json::{Value, json};
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
-use crate::version_at_least;
+use crate::{
+    restore::{Context, NativeSession},
+    version_at_least,
+};
 
 pub(super) struct OpenCode;
 
@@ -118,32 +123,28 @@ impl TerminalAgentAdapter for OpenCode {
         Ok(())
     }
 
-    fn validate_resume(
-        &self,
-        context: &crate::restore::Context,
-        session: &crate::restore::NativeSession,
-    ) -> Result<(), String> {
+    fn validate_resume(&self, context: &Context, session: &NativeSession) -> Result<(), String> {
         context.opencode_exists(&session.id)
     }
 
-    fn observation(&self, event: &str) -> Option<O> {
+    fn observation(&self, event: &str) -> Option<Observation> {
         match event {
-            "OpenCodeIdle" => Some(O::Idle),
-            "session.execution.started" => Some(O::Working),
-            "permission.asked" => Some(O::WaitingForPermission {
+            "OpenCodeIdle" => Some(Observation::Idle),
+            "session.execution.started" => Some(Observation::Working),
+            "permission.asked" => Some(Observation::WaitingForPermission {
                 request: String::new(),
             }),
-            "permission.replied" => Some(O::RequestResolved {
+            "permission.replied" => Some(Observation::RequestResolved {
                 request: String::new(),
             }),
-            "session.execution.succeeded" => Some(O::Ready {
-                turn: TerminalAgentTurn::Ended,
+            "session.execution.succeeded" => Some(Observation::Ready {
+                turn: AgentTurn::Ended,
             }),
-            "session.execution.failed" => Some(O::Ready {
-                turn: TerminalAgentTurn::Failed,
+            "session.execution.failed" => Some(Observation::Ready {
+                turn: AgentTurn::Failed,
             }),
-            "session.execution.interrupted" => Some(O::Ready {
-                turn: TerminalAgentTurn::Interrupted,
+            "session.execution.interrupted" => Some(Observation::Ready {
+                turn: AgentTurn::Interrupted,
             }),
             _ => None,
         }
@@ -185,30 +186,30 @@ mod tests {
         let adapter = adapter(TerminalAgentKind::OpenCode);
         assert_eq!(
             adapter.observation("session.execution.started"),
-            Some(O::Working)
+            Some(Observation::Working)
         );
         assert_eq!(
             adapter.observation("permission.asked"),
-            Some(O::WaitingForPermission {
+            Some(Observation::WaitingForPermission {
                 request: String::new()
             })
         );
         assert_eq!(
             adapter.observation("permission.replied"),
-            Some(O::RequestResolved {
+            Some(Observation::RequestResolved {
                 request: String::new()
             })
         );
         assert_eq!(
             adapter.observation("session.execution.succeeded"),
-            Some(O::Ready {
-                turn: TerminalAgentTurn::Ended
+            Some(Observation::Ready {
+                turn: AgentTurn::Ended
             })
         );
         assert_eq!(
             adapter.observation("session.execution.interrupted"),
-            Some(O::Ready {
-                turn: TerminalAgentTurn::Interrupted
+            Some(Observation::Ready {
+                turn: AgentTurn::Interrupted
             })
         );
         assert!(adapter.complete_on_connect());

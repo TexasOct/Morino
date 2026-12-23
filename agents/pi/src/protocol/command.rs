@@ -1,5 +1,5 @@
 use octarium_domain::session::PromptImage;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use super::ThinkingLevel;
 
@@ -84,7 +84,7 @@ impl PiCommand {
 pub struct PiPromptImage(PromptImage);
 
 impl Serialize for PiPromptImage {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Image<'a> {
             #[serde(rename = "type")]

@@ -1,4 +1,13 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
+use std::time::{Duration, Instant};
+
+use octarium_domain::{
+    DiagnosticOrigin,
+    session::{
+        activity::{ActivityTiming, ObservedToolTiming},
+        message::ExtensionNotificationLevel,
+    },
+};
 mod execution_state;
 mod groups;
 mod hooks;
@@ -15,16 +24,14 @@ mod tool_outputs;
 
 use std::{cell::Cell, collections::BTreeMap};
 
+use octarium_domain::{
+    ActivityItem, ConversationPhase, TimelineItem,
+    session::message::{ContentBlock, MessageRole, NormalizedMessage},
+};
 use serde_json::json;
 
 use super::{DisplayBody, InformationKind, Presentation};
-use crate::{
-    domain::{
-        ActivityItem, ConversationPhase, TimelineItem,
-        session::message::{ContentBlock, MessageRole, NormalizedMessage},
-    },
-    input::{TranscriptRead, TranscriptRevision},
-};
+use crate::input::{TranscriptRead, TranscriptRevision};
 
 thread_local! {
     pub(super) static FINGERPRINT_CALLS: Cell<usize> = const { Cell::new(0) };
@@ -188,7 +195,7 @@ fn compaction_summary_is_static_and_preserves_full_text() {
         )),
         TimelineItem::Notification {
             message: "Auto-compacted context during team run".into(),
-            level: crate::domain::session::message::ExtensionNotificationLevel::Info,
+            level: ExtensionNotificationLevel::Info,
         },
     ];
     let activities = BTreeMap::new();
@@ -265,9 +272,6 @@ fn source_designation_withdrawal_invalidates_cached_execution() {
 
 #[test]
 fn tool_timing_only_transition_preserves_source_and_format_cache() {
-    use std::time::{Duration, Instant};
-
-    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
     let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
@@ -326,7 +330,6 @@ fn tool_timing_only_transition_preserves_source_and_format_cache() {
 
 #[test]
 fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar() {
-    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
     let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
@@ -340,7 +343,7 @@ fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar
     let activities = BTreeMap::new();
     let mut p = Presentation::default();
     let timing = ActivityTiming::Completed {
-        elapsed: std::time::Duration::from_secs(12),
+        elapsed: Duration::from_secs(12),
     };
     let timings = BTreeMap::from([(
         "same".into(),
@@ -370,7 +373,7 @@ fn ansi_diagnostic_preview_is_visible_but_prepared_source_stays_exact() {
     let source = "\x1b[2m时间\x1b[0m \x1b[31mERROR\x1b[0m detail";
     let timeline = vec![TimelineItem::Diagnostic {
         message: source.into(),
-        origin: crate::domain::DiagnosticOrigin::Unspecified,
+        origin: DiagnosticOrigin::Unspecified,
     }];
     let activities = BTreeMap::new();
     let mut presentation = Presentation::default();
@@ -384,7 +387,7 @@ fn ansi_diagnostic_preview_is_visible_but_prepared_source_stays_exact() {
         timeline[0],
         TimelineItem::Diagnostic {
             message: source.into(),
-            origin: crate::domain::DiagnosticOrigin::Unspecified,
+            origin: DiagnosticOrigin::Unspecified,
         }
     );
 }

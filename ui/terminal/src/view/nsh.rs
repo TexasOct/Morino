@@ -6,28 +6,38 @@
 //! journal into `TerminalApi::write_bytes`, and the component's `Data`/`Resize`
 //! events back through the worker. A second alacritty parse in the controller
 //! still owns status, title and OSC 52; none of that is duplicated here.
+use std::{
+    cell::Cell,
+    fmt::Display,
+    fs::OpenOptions,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use nsh_base::{
+    Terminal, TerminalAnsi, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalPalette,
+    TerminalProps,
+};
+use octarium_ui_kit::file_links::{FileOpenSink, LinkTarget};
+
+use super::{
+    PanelFocus, TerminalFont,
+    emulator::{AlacrittyEmulator, ShellState},
+    links, mailbox,
+    observation::Worker,
+    presentation::GRID_INSET,
+    protocol::{self, Button, Command, Event, Frame, MouseKind},
+};
+use crate::{termini::Stream, view::presentation::Theme};
 mod paste;
 mod touch_keys;
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    sync::{Arc, Mutex},
-    time::Instant,
-};
-
 use alacritty_terminal::term::TermMode;
-use nsh_base::{Terminal, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalProps};
-use nsh_core::NodeId;
-use nsh_core::element::{ImageSrc, image};
 use nsh_core::{
-    element::{ComponentRef, Prop, component_ref},
+    NodeId,
+    element::{ComponentRef, ImageSrc, Prop, component_ref, image},
     prelude::*,
-};
-
-use super::{
-    TerminalFocus, TerminalFont, links, mailbox,
-    protocol::{self, Command, Frame},
 };
 
 pub(super) fn grid_container() -> View {
@@ -36,12 +46,12 @@ pub(super) fn grid_container() -> View {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .p(px(super::presentation::GRID_INSET))
+        .p(px(GRID_INSET))
 }
 
 /// How long a fresh grid waits for a compact snapshot before replaying raw
 /// journal bytes (for example when the emulator owner is already gone).
-const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_millis(750);
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(750);
 /// Upper bound for one replay turn; the journal itself is capped at 8 MiB.
 const CATCH_UP_BYTES: usize = 8 * 1024 * 1024;
 
@@ -81,17 +91,17 @@ fn rgb_hex(rgb: [u8; 3]) -> u32 {
     (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
 }
 
-fn nsh_terminal_palette(is_dark: bool) -> nsh_base::TerminalPalette {
-    let theme = crate::view::presentation::Theme::new(is_dark);
+fn nsh_terminal_palette(is_dark: bool) -> TerminalPalette {
+    let theme = Theme::new(is_dark);
     let colors = if is_dark {
         DARK_ANSI_COLORS
     } else {
         LIGHT_ANSI_COLORS
     };
-    let mut palette = nsh_base::TerminalPalette::default();
+    let mut palette = TerminalPalette::default();
     palette.foreground = Some(nsh_core::color::rgb(rgb_hex(theme.foreground)).into());
     palette.background = None;
-    palette.ansi = Some(nsh_base::TerminalAnsi::from(
+    palette.ansi = Some(TerminalAnsi::from(
         colors.map(|hex| nsh_core::color::rgb(hex).into()),
     ));
     palette
@@ -160,18 +170,14 @@ fn relayout_inset(measured: Memo<Metrics>) -> Signal<f32> {
     inset
 }
 
-fn debug_line(message: impl std::fmt::Display) {
+fn debug_line(message: impl Display) {
     if std::env::var_os("MORINO_TERMINAL_DEBUG").is_none() {
         return;
     }
     eprintln!("{message}");
     if let Some(path) = std::env::var_os("MORINO_TERMINAL_DEBUG_LOG") {
         use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{message}");
         }
     }
@@ -180,26 +186,26 @@ fn debug_line(message: impl std::fmt::Display) {
 /// Everything one mounted terminal binds at construction.
 pub(super) struct Inputs {
     pub notice: Signal<Option<mailbox::Notice>>,
-    pub worker: Rc<super::observation::Worker>,
+    pub worker: Rc<Worker>,
     pub font: Option<Rc<dyn Fn() -> TerminalFont>>,
-    pub focus: Option<TerminalFocus>,
+    pub focus: Option<PanelFocus>,
     pub clipboard: Signal<Option<(u64, String)>>,
     pub blocked: Rc<dyn Fn() -> bool>,
     pub active: Rc<dyn Fn() -> bool>,
-    pub file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
+    pub file_open: Option<FileOpenSink>,
 }
 
 pub(super) struct Grid {
     notice: Signal<Option<mailbox::Notice>>,
-    worker: Rc<super::observation::Worker>,
+    worker: Rc<Worker>,
     font: Option<Rc<dyn Fn() -> TerminalFont>>,
-    focus: Option<TerminalFocus>,
+    focus: Option<PanelFocus>,
     clipboard: Signal<Option<(u64, String)>>,
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
-    file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
+    file_open: Option<FileOpenSink>,
     terminal: ComponentRef<Terminal>,
-    stream: Option<Arc<crate::termini::Stream>>,
+    stream: Option<Arc<Stream>>,
     epoch: Cell<u64>,
     offset: Cell<usize>,
     consumed_clear: Cell<bool>,
@@ -233,7 +239,7 @@ pub(super) struct Grid {
     /// hidden input within a few ticks is its echo, not a second newline.
     suppress_enter: Cell<u8>,
     /// Shell metadata from OSC 7/133 (cwd, command boundaries).
-    shell: Arc<Mutex<super::emulator::ShellState>>,
+    shell: Arc<Mutex<ShellState>>,
     finished_serial: Cell<u64>,
     /// Fractional wheel steps carried between events (alt-screen arrows).
     wheel_leftover: Cell<f64>,
@@ -299,10 +305,10 @@ impl Grid {
             return;
         }
         match target {
-            octarium_ui_kit::file_links::LinkTarget::External(url) => {
+            LinkTarget::External(url) => {
                 drop(nsh_core::element::open_url(url));
             }
-            octarium_ui_kit::file_links::LinkTarget::File(file) => {
+            LinkTarget::File(file) => {
                 let cwd = self
                     .shell
                     .lock()
@@ -327,7 +333,7 @@ impl Grid {
         let Some(frame) = self.frame() else { return };
         let sequence = self.sequence.get().wrapping_add(1).max(1);
         self.sequence.set(sequence);
-        let event = protocol::Event {
+        let event = Event {
             mount: frame.mount,
             sequence,
             generation: frame.generation,
@@ -374,7 +380,7 @@ impl Grid {
 
     /// Whether this terminal holds the keyboard, as the window tracks it.
     fn terminal_focused(&self) -> bool {
-        self.focus.as_ref().is_none_or(TerminalFocus::has_keyboard)
+        self.focus.as_ref().is_none_or(PanelFocus::has_keyboard)
     }
 
     fn api(&self) -> Option<Rc<TerminalApi>> {
@@ -629,8 +635,8 @@ impl Grid {
         self.send(Command::Mouse {
             column,
             row,
-            kind: protocol::MouseKind::Press,
-            button: Some(protocol::Button::Left),
+            kind: MouseKind::Press,
+            button: Some(Button::Left),
             shift: event.modifiers.shift,
             alt: event.modifiers.alt,
             control: event.modifiers.ctrl,
@@ -648,8 +654,8 @@ impl Grid {
         self.send(Command::Mouse {
             column,
             row,
-            kind: protocol::MouseKind::Motion,
-            button: Some(protocol::Button::Left),
+            kind: MouseKind::Motion,
+            button: Some(Button::Left),
             shift: event.modifiers.shift,
             alt: event.modifiers.alt,
             control: event.modifiers.ctrl,
@@ -667,8 +673,8 @@ impl Grid {
         self.send(Command::Mouse {
             column,
             row,
-            kind: protocol::MouseKind::Release,
-            button: Some(protocol::Button::Left),
+            kind: MouseKind::Release,
+            button: Some(Button::Left),
             shift: event.modifiers.shift,
             alt: event.modifiers.alt,
             control: event.modifiers.ctrl,
@@ -782,7 +788,7 @@ impl Grid {
         }
         {
             let grid = self.clone();
-            let timer = set_interval(std::time::Duration::from_millis(16), move || {
+            let timer = set_interval(Duration::from_millis(16), move || {
                 grid.pump();
                 grid.suppress_enter
                     .set(grid.suppress_enter.get().saturating_sub(1));
@@ -906,7 +912,7 @@ impl Grid {
         let local_clear = self.local_clear.clone();
         provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
             Box::new(
-                super::emulator::AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
+                AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
                     .with_local_clear(local_clear.clone()),
             )
         }));
@@ -1041,7 +1047,7 @@ impl Grid {
                     if !(keep || blink.get()) {
                         return nsh_core::element::Style::default();
                     }
-                    let fg = crate::view::presentation::Theme::new(dark()).foreground;
+                    let fg = Theme::new(dark()).foreground;
                     nsh_core::element::Style::default().with(
                         nsh_core::StyleKey::BackgroundColor,
                         nsh_core::PropertyValue::Color(Some(nsh_core::Color::rgba(

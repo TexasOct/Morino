@@ -1,9 +1,10 @@
 //! Typed workspace backend queries and commands on the request queue's lane.
-use std::{future::poll_fn, task::Waker};
+use std::{future::poll_fn, task::Waker, time::Instant};
 
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, WorkspaceKey,
 };
+use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
 use octarium_wire::{
     catalog::{
         OPERATION_COMMAND, OPERATION_QUERY, WireCommand, WireCommandRequest, WireCommandResult,
@@ -12,8 +13,8 @@ use octarium_wire::{
     error::WireBackendError,
     ids::WireWorkspaceKey,
 };
-
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use serde::Serialize;
+use serde_json::Value;
 
 #[derive(Debug)]
 pub enum ExchangeError {
@@ -78,7 +79,7 @@ impl CommandReceipt {
         Ok(Self(receipt))
     }
 
-    pub fn deadline(&self) -> std::time::Instant {
+    pub fn deadline(&self) -> Instant {
         self.0.deadline()
     }
 
@@ -98,7 +99,7 @@ impl CommandReceipt {
     }
 }
 
-fn encode(value: impl serde::Serialize) -> Result<serde_json::Value, ExchangeError> {
+fn encode(value: impl Serialize) -> Result<Value, ExchangeError> {
     serde_json::to_value(value).map_err(|error| {
         ExchangeError::Encode(BackendError::new(
             ErrorCode::InvalidInput,

@@ -4,28 +4,36 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use octarium_agent_protocol::{
+    AgentEnvelope, AgentEvent, AgentKey, AgentObservation, AgentRegistry, NativeSessionIdentity,
+    NativeSessionRef,
+};
+use octarium_agents::AgentDirectory;
 use octarium_api::{
-    CommandResult, ErrorCode, MessageKey, SessionReadState, UnreadCount,
+    BackendError, CommandResult, ErrorCode, MessageKey, SessionReadState, UnreadCount,
     commands::Command,
     events::{BackendEvent, SubscriptionPoll},
-    identity::{ServiceId, SessionKey},
+    identity::{BackendId, ServiceId, SessionKey},
     requests::RequestPoll,
     snapshots::SessionSnapshot,
 };
 use octarium_domain::{
     HistoryApplyMode,
     session::{
+        event::SessionEvent,
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
+    workspace::WorkspaceId,
 };
-use serde_json::json;
+use octarium_pi::{agent::catalog::PiCatalog, process::RuntimeEventKind, protocol::decode_record};
+use octarium_store::persistence::BACKEND_REGISTRY_FILE_NAME;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::{
     persistence::{SessionBinding, SplitStorePaths},
-    pi::{process::RuntimeEventKind, protocol::decode_record},
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 fn bind_confirmed(h: &mut Harness, session: &SessionId) -> (u64, SessionId) {
@@ -49,15 +57,13 @@ fn bind_confirmed(h: &mut Harness, session: &SessionId) -> (u64, SessionId) {
         .unwrap();
     // Feed the durable identity through the real catalog -> runtime opening ->
     // retained-resource adoption path; registry facts alone are not residency.
-    let mut agents = octarium_agent_protocol::AgentRegistry::new();
+    let mut agents = AgentRegistry::new();
     let mut pi = octarium_pi::test_support::registration();
-    pi.catalog = Some(Arc::new(
-        octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-            Ok(local_catalog("a"))
-        })),
-    ));
+    pi.catalog = Some(Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
+        Ok(local_catalog("a"))
+    }))));
     agents.register(pi).unwrap();
-    let directory = octarium_agents::AgentDirectory::new(agents, AgentKey::new("pi"))
+    let directory = AgentDirectory::new(agents, AgentKey::new("pi"))
         .unwrap()
         .scoped(registry, h.workspace.clone());
     let runtime = std::mem::replace(
@@ -173,7 +179,7 @@ fn mark(
     h: &mut Harness,
     service: ServiceId,
     through: MessageKey,
-) -> Result<CommandResult, octarium_api::BackendError> {
+) -> Result<CommandResult, BackendError> {
     let request = h
         .backend
         .command(Command::MarkRead { service, through })
@@ -195,7 +201,7 @@ fn mark_entry(
     epoch: u64,
     native: &SessionId,
     entry: &str,
-) -> Result<CommandResult, octarium_api::BackendError> {
+) -> Result<CommandResult, BackendError> {
     let service = service(h);
     let through = message_key(h, session, epoch, native, entry);
     mark(h, service, through)
@@ -218,14 +224,14 @@ fn attach(h: &mut Harness, key: &SessionKey) -> u64 {
         .unwrap()
 }
 
-fn deliver(h: &mut Harness, key: &SessionKey, generation: u64, records: Vec<serde_json::Value>) {
+fn deliver(h: &mut Harness, key: &SessionKey, generation: u64, records: Vec<Value>) {
     h.worker.inner.pump();
     h.trace
         .lock()
         .unwrap()
         .events
         .extend(records.into_iter().map(|raw| RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
             kind: RuntimeEventKind::Record(decode_record(raw)),
@@ -441,7 +447,7 @@ fn mark_read_rejects_wrong_authority_and_source_identity() {
         ErrorCode::StaleService
     );
     let mut wrong_backend = service(&h);
-    wrong_backend.backend = octarium_api::identity::BackendId::parse("other").unwrap();
+    wrong_backend.backend = BackendId::parse("other").unwrap();
     assert_eq!(
         mark(&mut h, wrong_backend, target.clone())
             .unwrap_err()
@@ -450,7 +456,7 @@ fn mark_read_rejects_wrong_authority_and_source_identity() {
     );
     let current = service(&h);
     let mut wrong_workspace = target.clone();
-    wrong_workspace.session.workspace.workspace = octarium_domain::workspace::WorkspaceId::new();
+    wrong_workspace.session.workspace.workspace = WorkspaceId::new();
     assert_eq!(
         mark(&mut h, current.clone(), wrong_workspace)
             .unwrap_err()
@@ -634,7 +640,7 @@ fn find_state_file(root: &Path) -> Option<PathBuf> {
             }
         } else if path
             .file_name()
-            .is_some_and(|name| name == octarium_store::persistence::BACKEND_REGISTRY_FILE_NAME)
+            .is_some_and(|name| name == BACKEND_REGISTRY_FILE_NAME)
         {
             return Some(path);
         }
@@ -674,7 +680,7 @@ fn two_subscribers_and_an_independent_adapter_observe_refreshed_read_state() {
         assert_eq!(seen.unwrap().read_through, Some(first.clone()));
     }
 
-    let second = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+    let second = WorkspaceRegistryAdapter::open_published(
         SplitStorePaths::new(h._dir.path()),
         "gen-one",
         h.workspace.backend.clone(),
@@ -803,7 +809,7 @@ fn mark_read_cache_update_does_not_hide_another_residents_refresh() {
     branch(&mut h, &session_a);
     branch(&mut h, &session_b);
 
-    let second = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+    let second = WorkspaceRegistryAdapter::open_published(
         SplitStorePaths::new(h._dir.path()),
         "gen-one",
         h.workspace.backend.clone(),
@@ -880,13 +886,11 @@ fn mark_read_through_latest_clears_unread_activity_and_keeps_it_cleared() {
         .sessions
         .get_mut(&session)
         .unwrap()
-        .route_runtime_event(octarium_agent_protocol::AgentEnvelope {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        .route_runtime_event(AgentEnvelope {
+            observation: AgentObservation::synthetic(),
             session_id: session.clone(),
             generation,
-            kind: octarium_agent_protocol::AgentEvent::Session(
-                octarium_domain::session::event::SessionEvent::AgentSettled,
-            ),
+            kind: AgentEvent::Session(SessionEvent::AgentSettled),
         });
     assert_eq!(settled, octarium_sessions::resource::RoutedEvent::Applied);
     h.worker.publish_session(&session).unwrap();

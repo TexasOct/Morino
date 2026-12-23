@@ -7,7 +7,7 @@ use std::{
 
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSEvent, NSEventModifierFlags as Flags, NSEventType, NSView, NSWindow,
+    NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -70,7 +70,7 @@ impl Fixture {
         }
     }
 
-    fn event(&self, code: u16, flags: Flags, repeat: bool) -> Retained<NSEvent> {
+    fn event(&self, code: u16, flags: NSEventModifierFlags, repeat: bool) -> Retained<NSEvent> {
         let text = NSString::from_str(match code {
             115 => "\u{f729}",
             116 => "\u{f72c}",
@@ -83,12 +83,12 @@ impl Fixture {
             126 => "\u{f700}",
             _ => unreachable!(),
         });
-        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::new(0., 0.), Flags::NumericPad | Flags::Function | flags, 0., self.window.windowNumber(), None, &text, &text, repeat, code).unwrap()
+        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::new(0., 0.), NSEventModifierFlags::NumericPad | NSEventModifierFlags::Function | flags, 0., self.window.windowNumber(), None, &text, &text, repeat, code).unwrap()
     }
-    fn arrow(&mut self, code: u16, flags: Flags, repeat: bool, expected: &[u8]) {
+    fn arrow(&mut self, code: u16, flags: NSEventModifierFlags, repeat: bool, expected: &[u8]) {
         let count = self.lane.writes.lock().unwrap().len();
         let history = self.history.len();
-        assert!(keyboard::route(
+        assert!(keyboard::keyboard_route(
             &self.grid,
             &self.event(code, flags, repeat)
         ));
@@ -130,24 +130,24 @@ pub(super) fn run() {
         for (code, suffix) in [(123, b'D'), (124, b'C'), (125, b'B'), (126, b'A')] {
             f.arrow(
                 code,
-                Flags::empty(),
+                NSEventModifierFlags::empty(),
                 false,
                 &[0x1b, if application { b'O' } else { b'[' }, suffix],
             );
         }
     }
-    f.arrow(123, Flags::empty(), true, b"\x1b[D");
-    f.arrow(117, Flags::empty(), false, b"\x1b[3~");
-    f.arrow(115, Flags::empty(), false, b"\x1b[H");
-    f.arrow(119, Flags::empty(), false, b"\x1b[F");
-    f.arrow(124, Flags::Shift, false, b"\x1b[1;2C");
-    f.arrow(125, Flags::Option, false, b"\x1b[1;3B");
-    f.arrow(126, Flags::Control, false, b"\x1b[1;5A");
+    f.arrow(123, NSEventModifierFlags::empty(), true, b"\x1b[D");
+    f.arrow(117, NSEventModifierFlags::empty(), false, b"\x1b[3~");
+    f.arrow(115, NSEventModifierFlags::empty(), false, b"\x1b[H");
+    f.arrow(119, NSEventModifierFlags::empty(), false, b"\x1b[F");
+    f.arrow(124, NSEventModifierFlags::Shift, false, b"\x1b[1;2C");
+    f.arrow(125, NSEventModifierFlags::Option, false, b"\x1b[1;3B");
+    f.arrow(126, NSEventModifierFlags::Control, false, b"\x1b[1;5A");
     let count = f.lane.writes.lock().unwrap().len();
     let history = f.history.len();
-    assert!(keyboard::route(
+    assert!(keyboard::keyboard_route(
         &f.grid,
-        &f.event(123, Flags::Command, false)
+        &f.event(123, NSEventModifierFlags::Command, false)
     ));
     f.pump();
     assert_eq!(
@@ -158,17 +158,17 @@ pub(super) fn run() {
         0,
         "Command arrows must not be terminal keys"
     );
-    let left = f.event(123, Flags::empty(), false);
+    let left = f.event(123, NSEventModifierFlags::empty(), false);
     let foreign = Fixture::new(mtm);
-    assert!(!keyboard::route(&foreign.grid, &left));
+    assert!(!keyboard::keyboard_route(&foreign.grid, &left));
     let peer = NSView::initWithFrame(NSView::alloc(mtm), f.grid.frame());
     f.grid.addSubview(&peer);
-    assert!(!keyboard::route(&peer, &left));
+    assert!(!keyboard::keyboard_route(&peer, &left));
     f.grid.setHidden(true);
-    assert!(!keyboard::route(&f.grid, &left));
+    assert!(!keyboard::keyboard_route(&f.grid, &left));
     f.grid.setHidden(false);
     assert!(f.window.makeFirstResponder(Some(&f.window)));
-    assert!(!keyboard::route(&f.grid, &left));
+    assert!(!keyboard::keyboard_route(&f.grid, &left));
     assert!(f.window.makeFirstResponder(Some(&f.grid)));
     // Actual NSTextInputClient marked text must stay on interpretKeyEvents,
     // never become an additional raw terminal Key command.
@@ -178,7 +178,7 @@ pub(super) fn run() {
     }
     f.pump();
     let history = f.history.len();
-    assert!(keyboard::route(&f.grid, &left));
+    assert!(keyboard::keyboard_route(&f.grid, &left));
     f.pump();
     assert!(
         !f.history[history..]
@@ -191,7 +191,7 @@ pub(super) fn run() {
     f.pump();
     assert_eq!(f.lane.writes.lock().unwrap().len(), count);
     f.grid.removeFromSuperview();
-    assert!(!keyboard::route(&f.grid, &left));
+    assert!(!keyboard::keyboard_route(&f.grid, &left));
     let mut mount = None;
     let mut sequence = 0;
     for event in &f.history {

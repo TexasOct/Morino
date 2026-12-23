@@ -1,5 +1,3 @@
-#[cfg(not(unix))]
-use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::{
     io::{self, Read},
     sync::{
@@ -10,10 +8,12 @@ use std::{
 };
 #[cfg(not(unix))]
 use std::{
+    process::{ChildStderr, ChildStdin, ChildStdout},
     sync::mpsc::{Receiver, RecvTimeoutError},
     thread::{self, JoinHandle},
 };
 
+use octarium_domain::SessionId;
 use serde_json::Value;
 
 #[cfg(not(unix))]
@@ -24,10 +24,7 @@ use super::{
     super::transport::{count_decoder_tail, count_stderr_records},
     EventSender, RuntimeEvent, RuntimeEventKind, WORKER_POLL_INTERVAL, WorkerHandle, spawn_task,
 };
-use crate::{
-    domain::SessionId,
-    pi::protocol::{FrameResult, JsonlDecoder},
-};
+use crate::protocol::{FrameResult, JsonlDecoder};
 
 pub(super) fn command_has_images(command: &Value) -> bool {
     matches!(

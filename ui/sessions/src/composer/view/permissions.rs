@@ -5,6 +5,7 @@ use octarium_domain::session::permission::{
 };
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     button::ButtonTone,
     style::{
         self, ColorRole, ModernStyled, dimension,
@@ -406,7 +407,7 @@ fn operation(
                 )),
         )
         .child(
-            octarium_ui_kit::surface::code_box()
+            ui_kit::surface::code_box()
                 .flex_col()
                 .rounded(px(CONTROL))
                 .child(when(move || expanded.get(), {
@@ -454,7 +455,7 @@ fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
         )
     };
     // Keep the same button mounted across disclosure so keyboard focus stays put.
-    octarium_ui_kit::button::disclosure_toggle(
+    ui_kit::button::disclosure_toggle(
         move || expanded.get(),
         label,
         move || expanded.update(|open| *open = !*open),
@@ -480,7 +481,7 @@ fn choice_button(
     // All responses remain explicit peers; color distinguishes consequence, not
     // a preselected default.
     let accessible = label.clone();
-    octarium_ui_kit::button::compact_action_button(tone, icon, label)
+    ui_kit::button::compact_action_button(tone, icon, label)
         .accessibility_label(move || Some(accessible().into()))
         .disabled_style(move |s| {
             s.bg(AdaptiveColor::TRANSPARENT)

@@ -212,6 +212,8 @@ fn omit_success_default(spec: &EventSpec, name: &str, value: &SafeValue) -> bool
 mod tests {
     use std::io::Write;
 
+    use serde_json::Value;
+
     use super::{BoundedBuffer, color_stderr, render};
     use crate::{
         event::{EventFields, EventSpec, FieldKind, FieldSpec, Level, MAX_RECORD_BYTES},
@@ -317,7 +319,7 @@ mod tests {
         for default in ["reason=", "kind=", "phase=", "effect="] {
             assert!(!text.contains(default), "{text}");
         }
-        let json: serde_json::Value = serde_json::from_slice(&record.json).unwrap();
+        let json: Value = serde_json::from_slice(&record.json).unwrap();
         assert_eq!(json["context"]["operation_id"], request.as_str());
         assert_eq!(json["context"]["request_ref"], request.as_str());
         assert_eq!(json["fields"]["operation"], "open_session");
@@ -359,7 +361,7 @@ mod tests {
         let text = std::str::from_utf8(&record.text).unwrap();
         assert_eq!(text.matches(" action=").count(), 1);
         assert!(text.contains(" operation=\"open_session\""));
-        let json: serde_json::Value = serde_json::from_slice(&record.json).unwrap();
+        let json: Value = serde_json::from_slice(&record.json).unwrap();
         assert_eq!(json["fields"]["operation"], "open_session");
         assert_eq!(json["fields"]["action"], "retry");
     }
@@ -490,7 +492,7 @@ mod tests {
         );
         if let Some(record) = record {
             assert!(record.json.len() <= MAX_RECORD_BYTES);
-            serde_json::from_slice::<serde_json::Value>(&record.json).unwrap();
+            serde_json::from_slice::<Value>(&record.json).unwrap();
         }
         // A maximal safe context pushes the same schema over the 4 KiB envelope limit.
         let ids = Identities::new([1; 32]);

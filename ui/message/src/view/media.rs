@@ -4,6 +4,7 @@ use nsh_core::prelude::*;
 use octarium_domain::session::PromptFile;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, shape::MOBILE_MEDIA, space, typography},
     viewport,
@@ -81,7 +82,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
         .w(move || px(tile_width(width)))
         .h(px(edge))
         .child(
-            octarium_ui_kit::occlusion::menu()
+            ui_kit::occlusion::menu()
                 .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(px(space::XS))
@@ -102,7 +103,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                     })
                 })
                 .trigger(
-                    octarium_ui_kit::button::tile_button(edge)
+                    ui_kit::button::tile_button(edge)
                         .border(px(dimension::BORDER))
                         .border_color(style::line_border())
                         .element_ref(&trigger)
@@ -380,7 +381,7 @@ fn file_tile(
                 .w(move || px(tile_width(width)))
                 .h(px(edge))
                 .child(
-                    octarium_ui_kit::button::tile_button(edge)
+                    ui_kit::button::tile_button(edge)
                         .border(px(dimension::BORDER))
                         .border_color(style::line_border())
                         .element_ref(&trigger)
@@ -419,7 +420,7 @@ fn file_preview(
     copy: ViewCopy,
     close: impl Fn() + Clone + 'static,
 ) -> AnyElement {
-    octarium_ui_kit::occlusion::modal();
+    ui_kit::occlusion::modal();
     let name = file.name.clone();
     let cancel = close.clone();
     let dismissed = close.clone();
@@ -460,16 +461,13 @@ fn file_preview(
                                 .modern_type(typography::BODY),
                         )
                         .child(
-                            octarium_ui_kit::button::button(
-                                ButtonTone::Secondary,
-                                ButtonSize::Compact,
-                            )
-                            .on_press(close)
-                            .child(text(move || {
-                                copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::SessionImageClose, &[])
-                                })
-                            })),
+                            ui_kit::button::button(ButtonTone::Secondary, ButtonSize::Compact)
+                                .on_press(close)
+                                .child(text(move || {
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(MessageId::SessionImageClose, &[])
+                                    })
+                                })),
                         ),
                 )
                 .child(

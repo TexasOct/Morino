@@ -1,13 +1,18 @@
 //! Pi public extension adapter.
 
-use std::{ffi::OsString, fs};
+use std::{ffi::OsString, fs, path::Path};
 
-use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{
+    TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
+};
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
-use crate::version_at_least;
+use crate::{
+    restore::{Context, NativeSession},
+    version_at_least,
+};
 
 pub(super) struct Pi;
 
@@ -76,26 +81,20 @@ impl TerminalAgentAdapter for Pi {
         }
     }
 
-    fn validate_resume(
-        &self,
-        context: &crate::restore::Context,
-        session: &crate::restore::NativeSession,
-    ) -> Result<(), String> {
+    fn validate_resume(&self, context: &Context, session: &NativeSession) -> Result<(), String> {
         context.transcript(session, |record| {
             (record.get("type")?.as_str()? == "session")
                 .then(|| record.get("id")?.as_str())
                 .flatten()
         })
     }
-    fn resume_target(&self, session: &crate::restore::NativeSession) -> Result<String, String> {
+    fn resume_target(&self, session: &NativeSession) -> Result<String, String> {
         let file = session
             .file
             .as_ref()
             .and_then(|path| path.to_str())
             .ok_or("Pi resume requires a native session file")?;
-        if file.len() > 4096
-            || file.chars().any(char::is_control)
-            || !std::path::Path::new(file).is_absolute()
+        if file.len() > 4096 || file.chars().any(char::is_control) || !Path::new(file).is_absolute()
         {
             return Err("Pi resume requires a valid absolute native session path".into());
         }
@@ -112,23 +111,23 @@ impl TerminalAgentAdapter for Pi {
         Ok(())
     }
 
-    fn observation(&self, event: &str) -> Option<O> {
+    fn observation(&self, event: &str) -> Option<Observation> {
         match event {
-            "PiIdle" => Some(O::Idle),
-            "PiAgentStart" | "PiToolCall" => Some(O::Working),
-            "PiPromptStart" => Some(O::WaitingForInput {
+            "PiIdle" => Some(Observation::Idle),
+            "PiAgentStart" | "PiToolCall" => Some(Observation::Working),
+            "PiPromptStart" => Some(Observation::WaitingForInput {
                 request: String::new(),
             }),
-            "PiPromptEnd" => Some(O::RequestResolved {
+            "PiPromptEnd" => Some(Observation::RequestResolved {
                 request: String::new(),
             }),
-            "PiSettled" => Some(O::Ready {
-                turn: TerminalAgentTurn::Ended,
+            "PiSettled" => Some(Observation::Ready {
+                turn: AgentTurn::Ended,
             }),
-            "PiSettledAborted" => Some(O::Ready {
-                turn: TerminalAgentTurn::Interrupted,
+            "PiSettledAborted" => Some(Observation::Ready {
+                turn: AgentTurn::Interrupted,
             }),
-            "PiSessionEnd" => Some(O::SessionEnded),
+            "PiSessionEnd" => Some(Observation::SessionEnded),
             _ => None,
         }
     }
@@ -166,32 +165,38 @@ mod tests {
     #[test]
     fn settles_on_agent_settled_not_agent_end() {
         let adapter = adapter(TerminalAgentKind::Pi);
-        assert_eq!(adapter.observation("PiAgentStart"), Some(O::Working));
+        assert_eq!(
+            adapter.observation("PiAgentStart"),
+            Some(Observation::Working)
+        );
         assert_eq!(
             adapter.observation("PiPromptStart"),
-            Some(O::WaitingForInput {
+            Some(Observation::WaitingForInput {
                 request: String::new()
             })
         );
         assert_eq!(
             adapter.observation("PiPromptEnd"),
-            Some(O::RequestResolved {
+            Some(Observation::RequestResolved {
                 request: String::new()
             })
         );
         assert_eq!(
             adapter.observation("PiSettled"),
-            Some(O::Ready {
-                turn: TerminalAgentTurn::Ended
+            Some(Observation::Ready {
+                turn: AgentTurn::Ended
             })
         );
         assert_eq!(
             adapter.observation("PiSettledAborted"),
-            Some(O::Ready {
-                turn: TerminalAgentTurn::Interrupted
+            Some(Observation::Ready {
+                turn: AgentTurn::Interrupted
             })
         );
-        assert_eq!(adapter.observation("PiSessionEnd"), Some(O::SessionEnded));
+        assert_eq!(
+            adapter.observation("PiSessionEnd"),
+            Some(Observation::SessionEnded)
+        );
         assert!(adapter.adopts_session("PiAgentStart"));
         assert!(!adapter.adopts_session("agent_end"));
     }

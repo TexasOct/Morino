@@ -1,35 +1,39 @@
 //! Poll scheduling, producer accounting, burst drain, event routing and wakes.
 
 use std::{
+    collections::VecDeque,
+    panic::AssertUnwindSafe,
     sync::{Arc, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::{AgentDiagnostic, ExitReason};
 use octarium_api::{BackendError, ErrorCode};
+use octarium_telemetry::{RUNTIME_BACKPRESSURE_EXCEEDED, RUNTIME_EXIT_OBSERVED};
 
 use super::{
-    DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult, RoutedExecutionEvent,
-    RuntimeAdapter, RuntimeService, SessionId,
+    AgentRuntimeHost, DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult,
+    RoutedExecutionEvent, RuntimeService, SessionId,
     bounded::{BoundedPollFailure, run_bounded_poll},
     producer_lock_error,
 };
-use crate::runtime::{EventReadyWake, RuntimeEvent, RuntimeEventKind};
+use crate::runtime::{AgentEnvelope, AgentEvent, AgentWake};
 
 /// Result of one worker-owned poll turn. The legacy shape stays byte-identical
 /// to the previous channel payload; bounded results retain the adapter's
 /// envelope stream in order and carry a typed refusal when ownership cannot
 /// continue.
 pub(super) enum PollOutcome {
-    Legacy(Vec<RuntimeEvent>),
+    Legacy(Vec<AgentEnvelope>),
     Bounded {
-        envelopes: Vec<RuntimeEvent>,
+        envelopes: Vec<AgentEnvelope>,
         drained: bool,
         failure: Option<BoundedPollFailure>,
     },
     Blocked(BoundedPollFailure),
 }
 
-impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_producer_sequence(&mut self, next: u64) {
         let mut state = self
@@ -98,7 +102,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let weak_wake = Arc::downgrade(&self.event_ready_wake);
         let weak_epoch = Arc::downgrade(&self.event_wake_epoch);
         let weak_exhausted = Arc::downgrade(&self.event_wake_exhausted);
-        let event_wake: EventReadyWake = Arc::new(move || {
+        let event_wake: AgentWake = Arc::new(move || {
             let (Some(slot), Some(epoch), Some(exhausted)) = (
                 weak_wake.upgrade(),
                 weak_epoch.upgrade(),
@@ -240,9 +244,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             if submitted && let Some(wake) = wake {
                 // Even an empty completion needs one frame: its producer token
                 // may have been consumed before the result arrived.
-                if let Err(panic) =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()))
-                {
+                if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| wake())) {
                     if let Ok(mut state) = accounting.lock() {
                         state.broken = true;
                     }
@@ -263,8 +265,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(super) fn events_have_pending_exit(
-        events: &std::collections::VecDeque<RuntimeEvent>,
-        poll_batch: &std::collections::VecDeque<RuntimeEvent>,
+        events: &VecDeque<AgentEnvelope>,
+        poll_batch: &VecDeque<AgentEnvelope>,
         id: &SessionId,
         generation: u64,
     ) -> bool {
@@ -297,11 +299,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn test_retained_events(&self) -> impl Iterator<Item = &RuntimeEvent> {
+    pub fn test_retained_events(&self) -> impl Iterator<Item = &AgentEnvelope> {
         self.events.iter().chain(self.poll_batch.iter())
     }
 
-    fn session_event_is_current(&self, event: &RuntimeEvent) -> bool {
+    fn session_event_is_current(&self, event: &AgentEnvelope) -> bool {
         self.sessions.get(&event.session_id).is_some_and(|owned| {
             owned.generation == Some(event.generation)
                 && owned.host.quarantined != Some(event.generation)
@@ -545,8 +547,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// `admit` is caller-owned; the contract preflight is read-only.
     pub fn try_take_event<E>(
         &mut self,
-        admit: impl FnOnce(&RuntimeEvent) -> Result<(), E>,
-    ) -> Result<Option<RuntimeEvent>, E> {
+        admit: impl FnOnce(&AgentEnvelope) -> Result<(), E>,
+    ) -> Result<Option<AgentEnvelope>, E> {
         if self.event_dequeue_blocked() {
             return Ok(None);
         }
@@ -566,8 +568,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         now: Instant,
         budget: &mut usize,
-        mut source_matches: impl FnMut(&RuntimeEvent, &str) -> bool,
-    ) -> Option<RuntimeEvent> {
+        mut source_matches: impl FnMut(&AgentEnvelope, &str) -> bool,
+    ) -> Option<AgentEnvelope> {
         if self.retiring || self.events.is_empty() {
             return None;
         }
@@ -580,7 +582,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }?;
             *budget -= 1;
             let request = match &event.kind {
-                RuntimeEventKind::Response(reply) => reply.id.as_deref(),
+                AgentEvent::Response(reply) => reply.id.as_deref(),
                 _ => None,
             };
             let eligible = index != 0
@@ -622,11 +624,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// No ordinary polling or additional batch is admitted under pressure.
     pub fn probe_independent_history_response(
         &mut self,
-        session: &crate::domain::SessionId,
+        session: &octarium_domain::SessionId,
         generation: u64,
         request: &str,
         now: Instant,
-    ) -> Option<RuntimeEvent> {
+    ) -> Option<AgentEnvelope> {
         let owned = self.sessions.get(session)?;
         if self.retiring
             || self.poll_in_flight
@@ -655,7 +657,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Takes every queued event for the caller to route through
     /// [`RuntimeService::route_event`].
-    pub fn take_events(&mut self) -> Vec<RuntimeEvent> {
+    pub fn take_events(&mut self) -> Vec<AgentEnvelope> {
         if self.event_dequeue_blocked() {
             return Vec::new();
         }
@@ -665,7 +667,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Routes one drained event to the owning session, folding an exit into the
     /// service so ownership for that generation is released exactly once.
-    pub fn route_event(&mut self, event: RuntimeEvent) -> RoutedExecutionEvent {
+    pub fn route_event(&mut self, event: AgentEnvelope) -> RoutedExecutionEvent {
         let logger = self.logger.clone();
         let rejected = || {
             event.observation.trace(
@@ -677,15 +679,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ("unknown", "unknown"),
             )
         };
-        if let RuntimeEventKind::Exited { code } = event.kind {
+        if let AgentEvent::Exited { code } = event.kind {
             let expected = self.generation(&event.session_id);
             let reason = self
                 .sessions
                 .get(&event.session_id)
                 .and_then(|owned| owned.pending_exit_reason)
-                .or(Some(octarium_agent_protocol::ExitReason::ProcessExited));
+                .or(Some(ExitReason::ProcessExited));
             self.emit_runtime_lifecycle(
-                &crate::instrumentation::RUNTIME_EXIT_OBSERVED,
+                &RUNTIME_EXIT_OBSERVED,
                 &event.session_id,
                 expected,
                 Some(event.generation),
@@ -709,37 +711,29 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             rejected();
             return RoutedExecutionEvent::Rejected;
         }
-        if let crate::runtime::RuntimeEventKind::Diagnostic(
-            octarium_agent_protocol::AgentDiagnostic::Advisory { code, .. },
-        ) = &event.kind
+        if let AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) = &event.kind
             && let Some(owned) = self.sessions.get_mut(&event.session_id)
         {
             let diagnosed = match code.as_str() {
-                "acp_connection_closed" => {
-                    Some(octarium_agent_protocol::ExitReason::TransportClosed)
-                }
-                "acp_backpressure_exceeded" => {
-                    Some(octarium_agent_protocol::ExitReason::BackpressureExceeded)
-                }
+                "acp_connection_closed" => Some(ExitReason::TransportClosed),
+                "acp_backpressure_exceeded" => Some(ExitReason::BackpressureExceeded),
                 "acp_projection_refused" | "acp_command_inventory_refused" => {
-                    Some(octarium_agent_protocol::ExitReason::ProtocolFailure)
+                    Some(ExitReason::ProtocolFailure)
                 }
-                "acp_auth_required" => {
-                    Some(octarium_agent_protocol::ExitReason::AuthenticationRequired)
-                }
-                "acp_permission_lost" => Some(octarium_agent_protocol::ExitReason::PermissionLost),
+                "acp_auth_required" => Some(ExitReason::AuthenticationRequired),
+                "acp_permission_lost" => Some(ExitReason::PermissionLost),
                 _ => None,
             };
             if let Some(reason) = diagnosed
                 && !owned
                     .pending_exit_reason
-                    .is_some_and(octarium_agent_protocol::ExitReason::is_intentional_shutdown)
+                    .is_some_and(ExitReason::is_intentional_shutdown)
             {
                 owned.pending_exit_reason = Some(reason);
             }
-            if diagnosed == Some(octarium_agent_protocol::ExitReason::BackpressureExceeded) {
+            if diagnosed == Some(ExitReason::BackpressureExceeded) {
                 self.emit_runtime_lifecycle(
-                    &crate::instrumentation::RUNTIME_BACKPRESSURE_EXCEEDED,
+                    &RUNTIME_BACKPRESSURE_EXCEEDED,
                     &event.session_id,
                     Some(event.generation),
                     Some(event.generation),

@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::ConversationSnapshot;
+use super::{ConversationSnapshot, ConversationState};
 use crate::session::history::CanonicalEntryKind;
 
-impl super::ConversationState {
+impl ConversationState {
     /// Pending observations are not native-branch proof. Borrow only IDs;
     /// a bookmark lookup must not clone the conversation or pending bodies.
     pub fn pending_history_ids(&self) -> impl Iterator<Item = &str> {

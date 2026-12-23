@@ -3,8 +3,9 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     num::NonZeroU64,
+    rc::Rc,
     time::Duration,
 };
 
@@ -16,6 +17,7 @@ use octarium_ui_surface::{
     plugin::{PlacementHint, SurfaceSlot},
 };
 use octarium_ui_workspace::snapshot::Snapshot;
+use tokio::sync::watch::Sender;
 
 use super::ShellState;
 use crate::persistence::layout::{LayoutCheckpoint, SurfaceLayoutStore};
@@ -89,7 +91,7 @@ pub(super) fn install_effects(
     initial_active_workspace: Option<String>,
     initial_layouts: HashMap<String, FrameLayoutDocument>,
     empty: FrameLayoutDocument,
-    writer: Option<tokio::sync::watch::Sender<Option<LayoutCheckpoint>>>,
+    writer: Option<Sender<Option<LayoutCheckpoint>>>,
 ) {
     let layouts = shell.layouts.clone();
     *layouts.borrow_mut() = initial_layouts;
@@ -239,13 +241,13 @@ pub(super) fn install_effects(
     let prune_model = shell.link.model;
     effect(move || {
         let to_prune = prune_model.with(|m| {
-            let mut stale = std::collections::HashSet::new();
+            let mut stale = HashSet::new();
             if let Some(deselected) = &m.archive.deselected
                 && let Ok(key) = serde_json::to_string(deselected)
             {
                 stale.insert(key);
             }
-            let mut authoritative_backends = std::collections::HashSet::new();
+            let mut authoritative_backends = HashSet::new();
             if m.connected
                 && m.registry_request == Some(m.request)
                 && let Some(service) = &m.registry_service
@@ -342,7 +344,7 @@ fn install_startup_workspace_navigation(
     let model = shell.link.model;
     let restored = Cell::new(false);
     let wait_expired = signal(false);
-    let wait_task: std::rc::Rc<RefCell<Option<Spawned<()>>>> = std::rc::Rc::default();
+    let wait_task: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     let cleanup_task = wait_task.clone();
     cleanup(move || {
         if let Some(task) = cleanup_task.borrow_mut().take() {
@@ -507,30 +509,44 @@ impl ShellState {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 
     use nsh_core::{element::Root, prelude::*};
-    use octarium_api::{BackendId, SessionKey, WorkspaceKey};
-    use octarium_domain::{SessionId, settings::locale::SupportedLocale, workspace::WorkspaceId};
+    use octarium_api::{BackendId, ErrorCode, SessionKey, WorkspaceKey};
+    use octarium_domain::{
+        SessionId,
+        settings::locale::SupportedLocale,
+        workspace::{ProjectId, WorkspaceId},
+    };
+    use octarium_i18n::I18n;
+    use octarium_ui_kit::style::tokens;
+    use octarium_ui_sessions::surface::SESSION_KIND;
+    use octarium_ui_settings::view::panel::SettingsPanel;
     use octarium_ui_surface::{
         frame::{FrameLayoutDocument, PaneSnapshot, SCHEMA_VERSION, TilingSnapshot},
         plugin::{PlacementHint, ResourceKey, SurfaceSlot},
     };
-    use octarium_ui_workspace::snapshot::Snapshot;
+    use octarium_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow, Snapshot,
+        WorkspaceRow,
+    };
 
-    use crate::nsh::{
-        app::surface_shell,
-        app_host::{AppHost, ClientLink},
-        harness::Harness,
-        shell::ShellState,
+    use super::MAIN_WINDOW;
+    use crate::{
+        nsh::{
+            app::surface_shell,
+            app_host::{AppHost, ClientLink},
+            harness::Harness,
+            shell::{ShellState, notifications::WindowNotifications},
+        },
+        persistence::layout::SurfaceLayoutStore,
     };
 
     #[test]
     fn switching_workspaces_keeps_per_workspace_layouts_isolated_and_filters_poisoned_entries() {
         #[component]
         fn LayoutHarness() -> impl IntoElement {
-            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            nsh_core::element::set_tokens(tokens());
             let backend = BackendId::parse("local").unwrap();
             let ws_a = WorkspaceKey {
                 backend: backend.clone(),
@@ -550,28 +566,19 @@ mod tests {
                 workspace: ws_b.clone(),
                 session: SessionId::new("sb"),
             };
-            let res_a = ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
-                serde_json::to_string(&session_a).unwrap(),
-            );
-            let res_b = ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
-                serde_json::to_string(&session_b).unwrap(),
-            );
+            let res_a = ResourceKey::new(SESSION_KIND, serde_json::to_string(&session_a).unwrap());
+            let res_b = ResourceKey::new(SESSION_KIND, serde_json::to_string(&session_b).unwrap());
 
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                    SupportedLocale::EnUs,
-                ))),
+                Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
                 SignalEquals::Never,
             )
             .read_only();
-            let settings =
-                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let settings = SettingsPanel::new(Err("offline".into()));
             let selected_scope = signal(Some(scope_a.clone()));
             let shell = ShellState::new(
                 copy,
-                crate::nsh::shell::notifications::WindowNotifications::new(),
+                WindowNotifications::new(),
                 AppHost::new(settings),
                 |_, snapshot| {
                     snapshot.workspace_id = computed(move || selected_scope.get());
@@ -731,7 +738,7 @@ mod tests {
      {
         #[component]
         fn LayoutFlowHarness() -> impl IntoElement {
-            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            nsh_core::element::set_tokens(tokens());
             let backend = BackendId::parse("local").unwrap();
             let ws_a = WorkspaceKey {
                 backend: backend.clone(),
@@ -749,7 +756,7 @@ mod tests {
             let scope_b = serde_json::to_string(&ws_b).unwrap();
             let scope_c = serde_json::to_string(&ws_c).unwrap();
             let res_a = ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
+                SESSION_KIND,
                 serde_json::to_string(&SessionKey {
                     workspace: ws_a.clone(),
                     session: SessionId::new("sa"),
@@ -757,7 +764,7 @@ mod tests {
                 .unwrap(),
             );
             let res_a2 = ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
+                SESSION_KIND,
                 serde_json::to_string(&SessionKey {
                     workspace: ws_a.clone(),
                     session: SessionId::new("sa-2"),
@@ -765,7 +772,7 @@ mod tests {
                 .unwrap(),
             );
             let res_b = ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
+                SESSION_KIND,
                 serde_json::to_string(&SessionKey {
                     workspace: ws_b.clone(),
                     session: SessionId::new("sb"),
@@ -774,18 +781,15 @@ mod tests {
             );
 
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                    SupportedLocale::EnUs,
-                ))),
+                Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
                 SignalEquals::Never,
             )
             .read_only();
-            let settings =
-                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let settings = SettingsPanel::new(Err("offline".into()));
             let selected_scope = signal(Some(scope_a.clone()));
             let shell = ShellState::new(
                 copy,
-                crate::nsh::shell::notifications::WindowNotifications::new(),
+                WindowNotifications::new(),
                 AppHost::new(settings),
                 |_, snapshot| {
                     snapshot.workspace_id = computed(move || selected_scope.get());
@@ -1018,17 +1022,10 @@ mod tests {
             ServiceId,
             observe::summary::{Activity, WorkspaceActivity},
         };
-        use octarium_ui_workspace::snapshot::{
-            DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
-            WorkspaceRow,
-        };
 
         let primary_backend = BackendId::parse("primary").unwrap();
         let secondary_backend = BackendId::parse("secondary").unwrap();
-        let project = octarium_domain::workspace::ProjectId::from_persisted_path(
-            std::path::Path::new("/tmp/p"),
-        )
-        .unwrap();
+        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
         let ws_p1 = WorkspaceKey {
             backend: primary_backend.clone(),
             workspace: WorkspaceId::parse("p1").unwrap(),
@@ -1074,7 +1071,7 @@ mod tests {
                 naming: None,
             },
         ];
-        let mut activity = std::collections::HashMap::new();
+        let mut activity = HashMap::new();
         activity.insert(
             ws_p2.clone(),
             WorkspaceActivity {
@@ -1082,7 +1079,7 @@ mod tests {
                 running: 2,
             },
         );
-        model.member_activity = std::sync::Arc::new(activity);
+        model.member_activity = Arc::new(activity);
 
         assert_eq!(
             super::startup_workspace_decision(&model, Some(&ws_p1), false),
@@ -1190,8 +1187,9 @@ mod tests {
 
     #[test]
     fn mobile_restart_restores_last_focused_workspace_and_non_first_tab() {
-        use octarium_ui_core::store::{ClientStore, FlushOutcome, Patch, Selector};
         use std::time::Duration;
+
+        use octarium_ui_core::store::{ClientStore, FlushOutcome, Patch, Selector};
 
         let dir = tempfile::tempdir().unwrap();
         let backend = BackendId::parse("remote").unwrap();
@@ -1207,7 +1205,7 @@ mod tests {
         let scope_b = serde_json::to_string(&ws_b).unwrap();
         let session = |ws: &WorkspaceKey, id: &str| {
             ResourceKey::new(
-                octarium_ui_sessions::surface::SESSION_KIND,
+                SESSION_KIND,
                 serde_json::to_string(&SessionKey {
                     workspace: ws.clone(),
                     session: SessionId::new(id),
@@ -1243,12 +1241,12 @@ mod tests {
         });
 
         let open_store = |path: &std::path::Path| -> ClientStore {
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             loop {
                 match ClientStore::open_on(path, crate::async_runtime::runtime()) {
                     Ok(store) => return store,
                     Err(e)
-                        if e.code == octarium_api::ErrorCode::Busy
+                        if e.code == ErrorCode::Busy
                             && start.elapsed() < Duration::from_secs(2) =>
                     {
                         std::thread::sleep(Duration::from_millis(2));
@@ -1261,26 +1259,23 @@ mod tests {
         // Session 1: open ws-a (2 tabs), switch to ws-b (3 tabs), focus non-first tab (sb2), flush.
         #[component]
         fn SessionOne() -> impl IntoElement {
-            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            nsh_core::element::set_tokens(tokens());
             let dir = DIR.with(|s| s.borrow().clone().unwrap());
             let ws_a = WS_A.with(|s| s.borrow().clone().unwrap());
             let ws_b = WS_B.with(|s| s.borrow().clone().unwrap());
             let (ra1, ra2, rb1, rb2, rb3) = RES.with(|s| s.borrow().clone().unwrap());
             let store = ClientStore::open_on(&dir, crate::async_runtime::runtime()).unwrap();
-            let layout_store = crate::persistence::layout::SurfaceLayoutStore::open(&dir).unwrap();
+            let layout_store = SurfaceLayoutStore::open(&dir).unwrap();
             let selected = signal(Some(ws_a.clone()));
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                    SupportedLocale::EnUs,
-                ))),
+                Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
                 SignalEquals::Never,
             )
             .read_only();
-            let settings =
-                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let settings = SettingsPanel::new(Err("offline".into()));
             let shell = ShellState::with_presentation(
                 copy,
-                crate::nsh::shell::notifications::WindowNotifications::new(),
+                WindowNotifications::new(),
                 AppHost::new(settings),
                 Some(store.clone()),
                 |_, snapshot| {
@@ -1379,12 +1374,10 @@ mod tests {
                                     .unwrap();
                                 frame.state_mut().focus_resource(&rb2).unwrap();
                             });
-                            let expected = store
-                                .read(&Selector::navigation(super::MAIN_WINDOW))
-                                .revision;
+                            let expected = store.read(&Selector::navigation(MAIN_WINDOW)).revision;
                             store
                                 .submit(Patch::Navigate {
-                                    window: super::MAIN_WINDOW,
+                                    window: MAIN_WINDOW,
                                     expected,
                                     workspace: Some(ws_b.clone()),
                                 })
@@ -1413,14 +1406,13 @@ mod tests {
 
         // Session 2: cold restart from disk, verify startup picks ws-b AND active tab is sb2.
         let store2 = open_store(&dir_path);
-        let layout_store2 =
-            crate::persistence::layout::SurfaceLayoutStore::open(&dir_path).unwrap();
+        let layout_store2 = SurfaceLayoutStore::open(&dir_path).unwrap();
         let (active_ws, _) = layout_store2.load_all().unwrap();
         assert_eq!(active_ws.as_deref(), Some(scope_b.as_str()));
         assert_ne!(active_ws.as_deref(), Some(scope_a.as_str()));
         drop(layout_store2);
         let saved_nav = store2
-            .read(&Selector::navigation(super::MAIN_WINDOW))
+            .read(&Selector::navigation(MAIN_WINDOW))
             .value
             .workspace;
         assert_eq!(saved_nav, Some(ws_b.clone()));
@@ -1430,25 +1422,19 @@ mod tests {
         cold_model.connected = true;
         cold_model.registry_request = Some(1);
         cold_model.workspaces = vec![
-            octarium_ui_workspace::snapshot::WorkspaceRow {
+            WorkspaceRow {
                 key: ws_a.clone(),
                 title: "A".into(),
                 project: "P".into(),
-                project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
-                    std::path::Path::new("/tmp/p"),
-                )
-                .unwrap(),
+                project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap(),
                 checkout: None,
                 naming: None,
             },
-            octarium_ui_workspace::snapshot::WorkspaceRow {
+            WorkspaceRow {
                 key: ws_b.clone(),
                 title: "B".into(),
                 project: "P".into(),
-                project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
-                    std::path::Path::new("/tmp/p"),
-                )
-                .unwrap(),
+                project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap(),
                 checkout: None,
                 naming: None,
             },
@@ -1460,17 +1446,17 @@ mod tests {
 
         #[component]
         fn SessionTwo() -> impl IntoElement {
-            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            nsh_core::element::set_tokens(tokens());
             let dir = DIR.with(|s| s.borrow().clone().unwrap());
             let ws_b = WS_B.with(|s| s.borrow().clone().unwrap());
             let (_, _, rb1, rb2, rb3) = RES.with(|s| s.borrow().clone().unwrap());
             let store = {
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 loop {
                     match ClientStore::open_on(&dir, crate::async_runtime::runtime()) {
                         Ok(s) => break s,
                         Err(e)
-                            if e.code == octarium_api::ErrorCode::Busy
+                            if e.code == ErrorCode::Busy
                                 && start.elapsed() < Duration::from_secs(2) =>
                         {
                             std::thread::sleep(Duration::from_millis(2));
@@ -1480,12 +1466,12 @@ mod tests {
                 }
             };
             let layout_store = {
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 loop {
-                    match crate::persistence::layout::SurfaceLayoutStore::open(&dir) {
+                    match SurfaceLayoutStore::open(&dir) {
                         Ok(s) => break s,
                         Err(e)
-                            if e.code == octarium_api::ErrorCode::Busy
+                            if e.code == ErrorCode::Busy
                                 && start.elapsed() < Duration::from_secs(2) =>
                         {
                             std::thread::sleep(Duration::from_millis(2));
@@ -1495,17 +1481,14 @@ mod tests {
                 }
             };
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                    SupportedLocale::EnUs,
-                ))),
+                Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
                 SignalEquals::Never,
             )
             .read_only();
-            let settings =
-                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let settings = SettingsPanel::new(Err("offline".into()));
             let shell = ShellState::with_presentation(
                 copy,
-                crate::nsh::shell::notifications::WindowNotifications::new(),
+                WindowNotifications::new(),
                 AppHost::new(settings),
                 Some(store),
                 |_, snapshot| {
@@ -1582,8 +1565,6 @@ mod tests {
 
     #[test]
     fn startup_waits_for_connecting_secondary_when_primary_has_no_workspaces() {
-        use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
-
         let mut model = Snapshot::connecting(1);
         model.connected = true;
         model.registry_request = Some(1);

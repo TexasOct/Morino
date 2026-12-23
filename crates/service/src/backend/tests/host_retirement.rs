@@ -1,3 +1,8 @@
+use std::time::Instant;
+
+use octarium_api::{CommandResult, SubscriptionPoll, requests::RetainedOutcome};
+use octarium_sessions::service::STOP_TIMEOUT;
+
 use super::*;
 
 #[test]
@@ -60,9 +65,9 @@ fn host_retirement_waits_for_invalidated_removed_opening_producers_and_original_
     assert!(query.id().sequence > commit.id().sequence);
     assert!(matches!(
         query.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Command(Ok(_))
-        )))
+        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(RetainedOutcome::Command(
+            Ok(_)
+        ))))
     ));
 }
 
@@ -150,7 +155,7 @@ fn host_retirement_waits_for_late_physical_stop_after_retained_deadline_failure(
     let held = std::mem::take(&mut *h.jobs.lock().unwrap());
     h.worker
         .inner
-        .advance_releases(std::time::Instant::now() + crate::sessions::service::STOP_TIMEOUT);
+        .advance_releases(Instant::now() + STOP_TIMEOUT);
     assert!(matches!(
         release.try_poll().unwrap(),
         RequestPoll::Ready(Err(_))
@@ -216,7 +221,7 @@ fn host_retirement_unowned_zero_results_cannot_discharge_real_pending_producers(
     assert_eq!(h.jobs.lock().unwrap().len(), pending_jobs);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        octarium_api::SubscriptionPoll::Empty
+        SubscriptionPoll::Empty
     ));
     h.run_jobs();
     h.worker.pump();
@@ -301,7 +306,7 @@ fn host_retirement_producer_exhaustion_refuses_actual_launch_without_wrap_or_job
     h.worker.inner.pump();
     assert!(matches!(
         open.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(_)))
+        RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
     ));
     let rename = h
         .backend

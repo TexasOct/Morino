@@ -1,7 +1,10 @@
 //! Shared identity validation for client-owned file and session draft storage.
 
+use octarium_domain::{
+    files::DraftAdapterError, session::identity::SessionId, workspace::WorkspaceId,
+};
+
 use crate::identity::{BackendId, FileKey, SessionKey, WorkspaceKey};
-use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
 
 /// A draft adapter accepts only keys in its captured backend, workspace, and
 /// (when bound to file drafts) owning session.
@@ -67,5 +70,3 @@ impl DraftScope {
         self.validate_workspace_key(&key.workspace)
     }
 }
-
-use octarium_domain::files::DraftAdapterError;

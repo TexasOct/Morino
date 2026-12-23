@@ -1,19 +1,18 @@
 //! Secondary daemon connection slot, async dial admission, and health poll state.
 
-use std::time::Instant;
-
-use tokio::task::JoinHandle;
+use std::{path::Path, time::Instant};
 
 use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
 use octarium_ui_core::{
     ipc::outbound::{LinkHealth, LinkHealthSnapshot},
-    runtime::reconnect::ReconnectState,
+    runtime::{clock::ClockSample, reconnect::ReconnectState},
 };
 use octarium_ui_workspace::snapshot;
+use tokio::task::JoinHandle;
 
 use super::{commands::DialReply, registry_cache::CachedRegistry};
 use crate::{
-    daemon::{ProfileEndpoint, ProfileError, ProfileRecord},
+    daemon::{DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord},
     runtime::workspace::backend::BackendOwner,
 };
 
@@ -31,8 +30,8 @@ pub(super) struct SecondaryDaemon {
 }
 
 impl SecondaryDaemon {
-    pub(super) fn from_record(record: ProfileRecord, client_directory: &std::path::Path) -> Self {
-        let owner = crate::daemon::DaemonTarget::from_profile_record_in(&record, client_directory)
+    pub(super) fn from_record(record: ProfileRecord, client_directory: &Path) -> Self {
+        let owner = DaemonTarget::from_profile_record_in(&record, client_directory)
             .ok()
             .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
         let error = if record.configuration.endpoint.is_unsupported() {
@@ -197,7 +196,7 @@ pub(super) struct DialAdmission {
 
 pub(super) struct SecondaryDial {
     pub(super) attempted: ProfileRecord,
-    pub(super) started_clock: octarium_ui_core::runtime::clock::ClockSample,
+    pub(super) started_clock: ClockSample,
     // A canceled blocking dial may still be running. Keep its slot until it
     // finishes, but revoke its ability to bind or publish anything.
     pub(super) admission: Option<DialAdmission>,

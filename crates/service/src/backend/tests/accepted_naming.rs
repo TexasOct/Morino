@@ -1,10 +1,15 @@
 //! Ordinary prompt transport and native acceptance are different authorities.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionOperation};
-use octarium_api::{CommandResult, SessionKey};
+use octarium_agent_protocol::{
+    AgentLaunchRequest, AgentResponse, ResponsePayload, SessionOperation,
+};
+use octarium_api::{CommandResult, SessionKey, commands::PromptMode, identity::RuntimeLease};
+use octarium_pi::test_support::FixtureProfile;
+use octarium_sessions::resource::SessionResource;
 
 use super::*;
+use crate::persistence::SplitStorePaths;
 
 fn placeholder() -> Harness {
     harness_with_agent_and_placeholder_policy(
@@ -12,7 +17,7 @@ fn placeholder() -> Harness {
         None,
         None,
         None,
-        Arc::new(octarium_pi::test_support::FixtureProfile),
+        Arc::new(FixtureProfile),
         true,
     )
 }
@@ -235,10 +240,10 @@ fn owner_replacement_cannot_authorize_old_native_acceptance() {
     let summary = h.worker.state.sessions.sessions[&key.session]
         .summary()
         .clone();
-    h.worker.state.sessions.insert(
-        key.session.clone(),
-        crate::sessions::resource::SessionResource::new(summary),
-    );
+    h.worker
+        .state
+        .sessions
+        .insert(key.session.clone(), SessionResource::new(summary));
     assert!(!response(
         &mut h,
         &key,
@@ -279,7 +284,7 @@ fn persistence_uncertainty_retains_exact_first_evidence_and_never_replays() {
     let generation = h.worker.attached_generation(&key).unwrap();
     let first = h.issued("prompt");
     let later = prompt(&mut h, &key, "later cannot overtake");
-    let paths = crate::persistence::SplitStorePaths::new(h._dir.path());
+    let paths = SplitStorePaths::new(h._dir.path());
     let path = paths.backend_registry_path("gen-one");
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
@@ -323,7 +328,7 @@ fn naming_cleanup_never_waits_for_registry_or_drops_a_blocked_original_on_conten
     let key = open_and_attach(&mut h, "contended-naming-cleanup");
     let generation = h.worker.attached_generation(&key).unwrap();
     let receipt = h.issued("prompt");
-    let paths = crate::persistence::SplitStorePaths::new(h._dir.path());
+    let paths = SplitStorePaths::new(h._dir.path());
     let path = paths.backend_registry_path("gen-one");
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
@@ -435,7 +440,7 @@ fn image_only_acceptance_leaves_placeholder_eligible_for_later_original_text() {
             session: key.clone(),
             text: String::new(),
             images: vec![image_a_payload("YWJj")],
-            mode: octarium_api::commands::PromptMode::Steer,
+            mode: PromptMode::Steer,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -515,10 +520,7 @@ fn unsent_replacement_transfers_only_replacement_candidate() {
     assert_eq!(h.command_count("prompt"), 1);
 }
 
-fn reserve_automatic_retirement(
-    h: &mut Harness,
-    key: &SessionKey,
-) -> octarium_api::identity::RuntimeLease {
+fn reserve_automatic_retirement(h: &mut Harness, key: &SessionKey) -> RuntimeLease {
     let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
     // Drain physical poll ownership without a backend maintenance turn that
     // would submit another poll before the exact idle reservation.
@@ -616,10 +618,10 @@ fn automatic_retirement_startup_preserves_first_text_and_exact_ack_authority() {
             let summary = h.worker.state.sessions.sessions[&key.session]
                 .summary()
                 .clone();
-            h.worker.state.sessions.insert(
-                key.session.clone(),
-                crate::sessions::resource::SessionResource::new(summary),
-            );
+            h.worker
+                .state
+                .sessions
+                .insert(key.session.clone(), SessionResource::new(summary));
             assert!(!response(
                 &mut h,
                 &key,
@@ -680,7 +682,7 @@ fn bound_run_naming_rejects_unrelated_generation_replacement_before_delivery() {
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(octarium_agent_protocol::AgentLaunchRequest {
+        .start(AgentLaunchRequest {
             fresh_membership_epoch: None,
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
@@ -733,10 +735,10 @@ fn live_native_custody_is_bounded_and_owner_retirement_reclaims_it() {
     let summary = h.worker.state.sessions.sessions[&key.session]
         .summary()
         .clone();
-    h.worker.state.sessions.insert(
-        key.session.clone(),
-        crate::sessions::resource::SessionResource::new(summary),
-    );
+    h.worker
+        .state
+        .sessions
+        .insert(key.session.clone(), SessionResource::new(summary));
     h.worker.clean_prompt_naming();
     assert!(h.worker.state.sessions.native_prompt_naming.is_empty());
 }

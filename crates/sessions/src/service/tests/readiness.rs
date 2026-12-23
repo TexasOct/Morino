@@ -1,4 +1,6 @@
 //! Startup ownership boundaries for the resident readiness continuation.
+use octarium_domain::session::PromptImage;
+
 use super::*;
 
 #[test]
@@ -8,7 +10,7 @@ fn exhausted_start_token_refuses_before_runtime_and_preserves_unsent_payload() {
     h.open(&id.0);
     let root = h._root.path().join("unscheduled-session-root");
     h.service.session_root = root.clone();
-    let image = octarium_domain::session::PromptImage {
+    let image = PromptImage {
         mime_type: "image/png".into(),
         data: "YWJj".into(),
         display_name: Some("original.png".into()),

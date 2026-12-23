@@ -3,7 +3,15 @@
 //! Each test tree keeps its own harness and cases; only helpers with several
 //! consumers live here.
 
+use std::{path::PathBuf, sync::Arc};
+
+use octarium_agent_protocol::AgentRuntimeHost;
+use octarium_api::ServiceId;
+use octarium_pi::{agent::catalog::PiCatalog, test_support::FixtureProfile};
+
 /// The native identity a launch request resolves to before Pi answers.
+use crate::service::RuntimeService;
+use crate::service::WorkerSpawner;
 #[cfg(test)]
 pub(crate) fn native_identity(
     request: &octarium_agent_protocol::AgentLaunchRequest,
@@ -21,7 +29,7 @@ pub(crate) fn native_identity(
 pub(crate) fn decode_agent_selection(
     value: serde_json::Value,
 ) -> Result<octarium_agent_protocol::SessionSelection, String> {
-    crate::pi::protocol::decode_selection(value).map(Into::into)
+    octarium_pi::protocol::decode_selection(value).map(Into::into)
 }
 
 /// Records dropped by the bounded, non-blocking log sink (lock contention or a
@@ -37,23 +45,21 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
             .unwrap_or(0)
 }
 
-impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> crate::service::RuntimeService<A> {
+impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// The Pi-backed runtime a session test starts from.
     pub fn with_runtime(
-        service: octarium_api::ServiceId,
+        service: ServiceId,
         runtime: A,
-        workers: crate::service::WorkerSpawner,
-        root: std::path::PathBuf,
+        workers: WorkerSpawner,
+        root: PathBuf,
     ) -> Self {
         Self::with_catalog_runtime(
             service,
             runtime,
             workers,
             root,
-            std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
+            Arc::new(PiCatalog::default()),
         )
-        .with_agent_profile(Some(std::sync::Arc::new(
-            octarium_pi::test_support::FixtureProfile,
-        )))
+        .with_agent_profile(Some(Arc::new(FixtureProfile)))
     }
 }

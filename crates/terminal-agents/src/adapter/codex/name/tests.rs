@@ -1,3 +1,5 @@
+use std::{ffi::CString, io::BufReader, process::Child};
+
 use super::*;
 
 fn named(title: &str, name: Option<&str>) -> Option<CurrentName> {
@@ -138,7 +140,7 @@ fn independent_wal_writer_remains_writable_and_reader_leaves_no_files() {
         io::{BufRead as _, Write as _},
         process::{Command, Stdio},
     };
-    struct Writer(std::process::Child);
+    struct Writer(Child);
     impl Drop for Writer {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -173,7 +175,7 @@ for line in sys.stdin:
     let output = writer.0.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(output).lines() {
+        for line in BufReader::new(output).lines() {
             if tx.send(line).is_err() {
                 break;
             }
@@ -228,7 +230,7 @@ fn special_files_and_symlinks_are_not_native_databases() {
     symlink(&real, &path).unwrap();
     assert_eq!(read_database(&path, "s1").unwrap(), None);
     std::fs::remove_file(&path).unwrap();
-    let fifo = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let fifo = CString::new(path.as_os_str().as_bytes()).unwrap();
     // SAFETY: a fresh fixture path is NUL-terminated, and no reader has opened it.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let started = Instant::now();

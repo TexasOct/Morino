@@ -2,18 +2,21 @@
 //! original completion until the adapter reports the correlated outcome.
 use std::time::{Duration, Instant};
 
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
 use octarium_api::{
     BackendError, CommandResult, ErrorCode, identity::RuntimeLease, requests::RetainedOutcome,
 };
+use octarium_domain::{
+    ActivityState, SessionId, TimelineItem,
+    session::{event::SessionEvent, message::MessageRole},
+};
+use octarium_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
 
 use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::InspectionAttemptError;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) struct PendingCompact {
     lease: RuntimeLease,
-    owner: crate::sessions::resource::RetainedOwner,
+    owner: RetainedOwner,
     // New native work invalidates settlement authority even on the same lease.
     owns_work: bool,
     stream_item: Option<u64>,
@@ -26,7 +29,7 @@ pub(in crate::backend) struct CompactObserver {
     // Timeout consumes the observer once, while unknown native work remains owned.
     completion: Option<CommandCompletion>,
 }
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_compact(
         &mut self,
         lease: RuntimeLease,
@@ -42,7 +45,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 || self.state.sessions.runtime_intents.contains_key(id)
                 || !matches!(
                     self.state.sessions.sessions[id].runtime_state(),
-                    crate::domain::RuntimeState::Idle
+                    octarium_domain::RuntimeState::Idle
                 )
                 || !self.state.sessions.sessions[id].conversation().is_idle()
                 || self.state.sessions.sessions[id]
@@ -56,7 +59,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Stop current work with /abort before compacting",
                 ));
             }
-            let command = octarium_agent_protocol::SessionIntent::Compact { instructions };
+            let command = SessionIntent::Compact { instructions };
             self.state
                 .services
                 .runtime
@@ -100,9 +103,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        event: &octarium_domain::session::event::SessionEvent,
+        event: &SessionEvent,
     ) {
-        use octarium_domain::session::event::SessionEvent;
         let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
             return;
         };
@@ -113,9 +115,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .iter()
                 .rev()
                 .find_map(|item| match item {
-                    crate::domain::TimelineItem::Compaction(item)
-                        if item.state == crate::domain::ActivityState::Running =>
-                    {
+                    TimelineItem::Compaction(item) if item.state == ActivityState::Running => {
                         Some(item.id)
                     }
                     _ => None,
@@ -135,9 +135,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             SessionEvent::AgentStart
             | SessionEvent::TurnStart
             | SessionEvent::RetryStart { .. } => pending.owns_work = false,
-            SessionEvent::MessageStart { message }
-                if message.role == octarium_domain::session::message::MessageRole::Assistant =>
-            {
+            SessionEvent::MessageStart { message } if message.role == MessageRole::Assistant => {
                 pending.owns_work = false
             }
             SessionEvent::CompactionEnd {
@@ -171,7 +169,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         else {
             return;
         };
-        resource.apply_session_event(octarium_domain::session::event::SessionEvent::AgentSettled);
+        resource.apply_session_event(SessionEvent::AgentSettled);
         let id = lease.session.session.clone();
         self.note_applied_settlement(&id, lease.generation, true, self.settled_now());
     }
@@ -198,7 +196,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &octarium_agent_protocol::AgentResponse,
+        response: &AgentResponse,
     ) {
         if !self
             .state
@@ -243,7 +241,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // The matched producer response can end the observed operation even
             // after our request deadline. It never rewrites the original receipt.
             let summary = match &response.payload {
-                octarium_agent_protocol::ResponsePayload::Compaction(summary) => summary.clone(),
+                ResponsePayload::Compaction(summary) => summary.clone(),
                 _ => None,
             };
             let resource = self.state.sessions.get_mut(id).expect("validated owner");

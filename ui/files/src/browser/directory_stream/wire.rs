@@ -6,20 +6,21 @@ use std::{
 };
 
 use octarium_api::WorkspaceKey;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    files::{
-        MAX_FILE_WATCH_DIRECTORIES, OPERATION_FILES_TREE, WireDirectoryChange,
-        WireDirectoryInterest, WireFileFailure, WireFilesTreeAction, WireFilesTreeRequest,
-    },
-    ids::WirePath,
-    lifecycle::WireSubscriptionEventBody,
-};
-
 use octarium_ui_core::ipc::{
     inbound::SubscriptionFrame,
     request::{RequestError, Requests},
     subscription::BoundSubscription,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::WireBootstrap,
+    files::{
+        FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM, MAX_FILE_WATCH_DIRECTORIES,
+        OPERATION_FILES_TREE, WireDirectoryChange, WireDirectoryInterest, WireFileFailure,
+        WireFilesTreeAction, WireFilesTreeRequest,
+    },
+    ids::WirePath,
+    lifecycle::WireSubscriptionEventBody,
 };
 
 mod baseline;
@@ -32,7 +33,7 @@ impl DirectoryStream {
         workspace: &WorkspaceKey,
     ) -> Result<Self, RequestError> {
         let bound = BoundSubscription::reserve(requests);
-        open(bound.requests(), bound.id(), workspace).await?;
+        open_directory_stream(bound.requests(), bound.id(), workspace).await?;
         Ok(Self(bound))
     }
 
@@ -154,7 +155,7 @@ impl DirectoryBaselines {
     }
 }
 
-pub async fn open(
+pub async fn open_directory_stream(
     requests: &Requests,
     subscription: u64,
     workspace: &WorkspaceKey,
@@ -225,17 +226,14 @@ async fn send(
     }
     Ok(())
 }
-pub fn supports_directory_patches(bootstrap: &octarium_wire::catalog::WireBootstrap) -> bool {
-    [
-        octarium_wire::files::FEATURE_FILES_TREE_STREAM,
-        octarium_wire::files::FEATURE_FILES_TREE_DELTA,
-    ]
-    .into_iter()
-    .all(|required| {
-        bootstrap
-            .capabilities
-            .features
-            .iter()
-            .any(|feature| feature == required)
-    })
+pub fn supports_directory_patches(bootstrap: &WireBootstrap) -> bool {
+    [FEATURE_FILES_TREE_STREAM, FEATURE_FILES_TREE_DELTA]
+        .into_iter()
+        .all(|required| {
+            bootstrap
+                .capabilities
+                .features
+                .iter()
+                .any(|feature| feature == required)
+        })
 }

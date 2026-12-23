@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt,
     path::PathBuf,
     sync::{
@@ -15,16 +15,25 @@ use std::{
     thread::JoinHandle,
 };
 
+use octarium_agent_protocol::{
+    AgentObservation, AgentStartError, AgentStartResult, NativeSessionIdentity,
+    observation::ObservationProducer,
+    process_host::{HostedProcess, ProcessHost},
+};
+use octarium_domain::SessionId;
+use octarium_logging::{LogContext, Logger};
 use serde_json::Value;
+use tokio::runtime::{Builder, Handle, Runtime};
 
 pub use self::commands::RuntimeCommandError;
-#[cfg(test)]
-use self::stdio::command_has_images;
 #[cfg(not(unix))]
 use self::worker::run_process_worker;
 use self::worker::{ExitReport, ProcessControl};
 #[cfg(test)]
-use self::worker::{ProcessObservation, run_process_worker};
+use self::{
+    stdio::command_has_images,
+    worker::{ProcessObservation, run_process_worker},
+};
 use super::{
     event_queue::{EventQueue, EventReceiver},
     lifecycle::RuntimeStatus,
@@ -35,10 +44,7 @@ use super::{
     lifecycle::{RuntimeStartError, RuntimeStopOutcome},
     transport::{count_stderr_records, send_until_reaped},
 };
-use crate::{
-    domain::SessionId,
-    pi::protocol::{DecodedRecord, MAX_IMAGE_RPC_RECORD_BYTES},
-};
+use crate::protocol::{DecodedRecord, MAX_IMAGE_RPC_RECORD_BYTES};
 
 mod commands;
 mod custody;
@@ -81,7 +87,7 @@ pub enum RuntimeEventKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeEvent {
-    pub observation: octarium_agent_protocol::AgentObservation,
+    pub observation: AgentObservation,
     pub session_id: SessionId,
     pub generation: u64,
     pub kind: RuntimeEventKind,
@@ -124,8 +130,8 @@ pub(super) struct EventSender {
     wake: Arc<Mutex<Option<EventReadyWake>>>,
     queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
     producer_owner_alive: Arc<AtomicBool>,
-    producer: octarium_agent_protocol::observation::ObservationProducer,
-    logger: Option<octarium_logging::Logger>,
+    producer: ObservationProducer,
+    logger: Option<Logger>,
     rebind: Option<Arc<Mutex<Option<ReboundTarget>>>>,
     #[cfg(test)]
     emission_receipts: Option<Arc<EmissionReceipts>>,
@@ -134,11 +140,7 @@ pub(super) struct EventSender {
 #[cfg(test)]
 #[derive(Debug)]
 struct EmissionReceipts {
-    send: SyncSender<(
-        &'static str,
-        octarium_logging::LogContext,
-        octarium_logging::EmitOutcome,
-    )>,
+    send: SyncSender<(&'static str, LogContext, octarium_logging::EmitOutcome)>,
     overflow: AtomicBool,
 }
 #[cfg(test)]
@@ -146,7 +148,7 @@ impl EventSender {
     fn observe_emission(
         &self,
         event: &'static str,
-        context: octarium_logging::LogContext,
+        context: LogContext,
         outcome: octarium_logging::EmitOutcome,
     ) {
         if let Some(receipts) = &self.emission_receipts
@@ -163,7 +165,7 @@ impl fmt::Debug for EventSender {
 }
 
 impl EventSender {
-    pub(super) fn logger(&self) -> Option<&octarium_logging::Logger> {
+    pub(super) fn logger(&self) -> Option<&Logger> {
         self.logger.as_ref()
     }
     fn rebound(&self) -> Option<ReboundTarget> {
@@ -375,11 +377,11 @@ impl EventSender {
     }
 }
 
-fn standalone_runtime() -> &'static tokio::runtime::Handle {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+fn standalone_runtime() -> &'static Handle {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
+            Builder::new_multi_thread()
                 .worker_threads(1)
                 .thread_name("octarium-pi-tasks")
                 .enable_all()
@@ -395,7 +397,7 @@ pub(super) struct AsyncTaskHandle {
     done: Arc<(Mutex<bool>, Condvar)>,
 }
 
-pub(super) fn spawn_task<F>(runtime: &tokio::runtime::Handle, future: F) -> AsyncTaskHandle
+pub(super) fn spawn_task<F>(runtime: &Handle, future: F) -> AsyncTaskHandle
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -599,7 +601,7 @@ struct RuntimeHandle {
     command_capacity: usize,
     control_tx: ControlSender,
     worker: RuntimeWorker,
-    hosted: Option<Arc<dyn octarium_agent_protocol::process_host::HostedProcess>>,
+    hosted: Option<Arc<dyn HostedProcess>>,
     workspace: PathBuf,
     bridge_dir: Option<PathBuf>,
 }
@@ -654,7 +656,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
 }
 
 #[derive(Clone, Default)]
-struct ProcessHostSlot(Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>);
+struct ProcessHostSlot(Option<Arc<dyn ProcessHost>>);
 
 impl fmt::Debug for ProcessHostSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -668,7 +670,7 @@ impl fmt::Debug for ProcessHostSlot {
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
     shared_runtime: bool,
-    task_runtime: Option<tokio::runtime::Handle>,
+    task_runtime: Option<Handle>,
     process_host: ProcessHostSlot,
     #[cfg(test)]
     resolved_runtime: Option<crate::runtime::ResolvedRuntime>,
@@ -682,9 +684,8 @@ pub struct RuntimeSupervisor {
     generations: HashMap<SessionId, u64>,
     pending: HashMap<(SessionId, String), String>,
     pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
-    pub(crate) native_sessions:
-        HashMap<(SessionId, u64), octarium_agent_protocol::NativeSessionIdentity>,
-    deferred_events: std::collections::VecDeque<(RuntimeEvent, usize)>,
+    pub(crate) native_sessions: HashMap<(SessionId, u64), NativeSessionIdentity>,
+    deferred_events: VecDeque<(RuntimeEvent, usize)>,
     /// Sum of the charges of the deferred events; kept in step with the deque by
     /// `defer_runtime_event` and `pop_deferred_runtime_event`.
     deferred_event_bytes: usize,
@@ -700,7 +701,7 @@ pub struct RuntimeSupervisor {
     /// poll after actual reader/writer join and draining their shared receiver.
     queue_response_custody: HashMap<(SessionId, u64), bool>,
     /// One-shot binding consumed by the next start, including failure paths.
-    next_session_identity: Option<(SessionId, octarium_logging::LogContext)>,
+    next_session_identity: Option<(SessionId, LogContext)>,
 }
 
 impl RuntimeSupervisor {
@@ -754,36 +755,29 @@ impl RuntimeSupervisor {
     }
 
     /// Share the caller's Tokio runtime for Pi child stdio and process supervision tasks.
-    pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+    pub fn with_runtime(mut self, runtime: Handle) -> Self {
         self.task_runtime = Some(runtime);
         self
     }
 
     /// Delegate Pi subprocess custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
-    pub fn with_process_host(
-        mut self,
-        host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
-    ) -> Self {
+    pub fn with_process_host(mut self, host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = ProcessHostSlot(Some(host));
         self
     }
 
-    fn task_runtime(&self) -> &tokio::runtime::Handle {
+    fn task_runtime(&self) -> &Handle {
         self.task_runtime
             .as_ref()
             .unwrap_or_else(|| standalone_runtime())
     }
 
-    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<Logger>) {
         self.event_tx.logger = logger;
     }
 
     /// Logging-only canonical identity for the next matching start; no authority.
-    pub fn bind_session_identity(
-        &mut self,
-        session: &SessionId,
-        context: octarium_logging::LogContext,
-    ) {
+    pub fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
         self.next_session_identity = Some((session.clone(), context.session_identity()));
     }
 
@@ -879,8 +873,8 @@ impl RuntimeSupervisor {
 
     pub(crate) fn clone_for_prepare(
         &self,
-        logger: Option<octarium_logging::Logger>,
-        identity: Option<(SessionId, octarium_logging::LogContext)>,
+        logger: Option<Logger>,
+        identity: Option<(SessionId, LogContext)>,
     ) -> (Self, Arc<Mutex<Option<ReboundTarget>>>) {
         let mut temp = Self::new(self.pi_path.clone());
         temp.shared_runtime = self.shared_runtime;
@@ -904,16 +898,15 @@ impl RuntimeSupervisor {
         &mut self,
         session_id: SessionId,
         mut temp: Self,
-        native: octarium_agent_protocol::NativeSessionIdentity,
+        native: NativeSessionIdentity,
         rebind: &Mutex<Option<ReboundTarget>>,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
-    {
+    ) -> Result<AgentStartResult, AgentStartError> {
         self.abandon_start_identity();
         self.retire_exited(&session_id);
         self.reap_stopping();
         if let Some(handle) = self.stopping.get(&session_id) {
             let _ = temp.stop(&session_id, Duration::from_millis(300));
-            return Err(octarium_agent_protocol::AgentStartError::Stopping {
+            return Err(AgentStartError::Stopping {
                 session_id,
                 generation: handle.generation,
             });
@@ -921,7 +914,7 @@ impl RuntimeSupervisor {
         if let Some(handle) = self.runtimes.get(&session_id) {
             let _ = temp.stop(&session_id, Duration::from_millis(300));
             if handle.worker.finished_without_consuming() {
-                return Err(octarium_agent_protocol::AgentStartError::Stopping {
+                return Err(AgentStartError::Stopping {
                     session_id,
                     generation: handle.generation,
                 });
@@ -930,12 +923,9 @@ impl RuntimeSupervisor {
                 .native_sessions
                 .get(&(session_id.clone(), handle.generation))
             {
-                return Ok(octarium_agent_protocol::AgentStartResult::new(
-                    handle.generation,
-                    existing.clone(),
-                ));
+                return Ok(AgentStartResult::new(handle.generation, existing.clone()));
             }
-            return Err(octarium_agent_protocol::AgentStartError::Stopping {
+            return Err(AgentStartError::Stopping {
                 session_id,
                 generation: handle.generation,
             });
@@ -944,13 +934,13 @@ impl RuntimeSupervisor {
             - usize::from(self.completions.contains_key(&session_id));
         if occupied >= MAX_RUNTIME_SLOTS {
             let _ = temp.stop(&session_id, Duration::from_millis(300));
-            return Err(octarium_agent_protocol::AgentStartError::Capacity {
+            return Err(AgentStartError::Capacity {
                 capacity: MAX_RUNTIME_SLOTS,
             });
         }
         let Some(mut handle) = temp.runtimes.remove(&session_id) else {
             let _ = temp.stop(&session_id, Duration::from_millis(300));
-            return Err(octarium_agent_protocol::AgentStartError::Transport {
+            return Err(AgentStartError::Transport {
                 detail: "Prepared Pi runtime exited before installation".into(),
                 phase: "handshake",
                 reason: "exited",
@@ -993,16 +983,14 @@ impl RuntimeSupervisor {
         if transferred {
             self.event_tx.notify();
         }
-        Ok(octarium_agent_protocol::AgentStartResult::new(
-            generation, native,
-        ))
+        Ok(AgentStartResult::new(generation, native))
     }
 }
 
 pub(crate) struct PreparedPi {
     pub(crate) session: SessionId,
     pub(crate) supervisor: Option<RuntimeSupervisor>,
-    pub(crate) native: octarium_agent_protocol::NativeSessionIdentity,
+    pub(crate) native: NativeSessionIdentity,
     pub(crate) rebind: Arc<Mutex<Option<ReboundTarget>>>,
 }
 

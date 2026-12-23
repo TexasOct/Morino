@@ -1,4 +1,9 @@
-use octarium_domain::session::history::CanonicalEntryKind;
+use std::collections::BTreeMap;
+
+use octarium_domain::{
+    ConversationPhase,
+    session::{history::CanonicalEntryKind, projection::StreamingMessage, provenance::StreamEpoch},
+};
 
 use super::*;
 use crate::navigation::{MAX_VIEWPORT_ROWS, ViewportAnchor, ViewportSample};
@@ -200,20 +205,15 @@ fn unconfirmed_transformed_live_and_ambiguous_rows_cannot_anchor() {
         unreachable!()
     };
     *item = TimelineItem::Message(message.clone());
-    snapshot.conversation.streaming =
-        Some(octarium_domain::session::projection::StreamingMessage {
-            message: Some(NormalizedMessage::new(
-                MessageRole::Assistant,
-                Vec::new(),
-                json!({}),
-            )),
-            blocks: std::collections::BTreeMap::from([(
-                0,
-                ContentBlock::Text("partial stream".into()),
-            )])
-            .into(),
-            ..Default::default()
-        });
+    snapshot.conversation.streaming = Some(StreamingMessage {
+        message: Some(NormalizedMessage::new(
+            MessageRole::Assistant,
+            Vec::new(),
+            json!({}),
+        )),
+        blocks: BTreeMap::from([(0, ContentBlock::Text("partial stream".into()))]).into(),
+        ..Default::default()
+    });
     let mut owner = Transcripts::with_viewport_capture();
     let rows = owner.project(&service, &snapshot);
     assert!(rows.len() >= 6);
@@ -240,8 +240,6 @@ fn unconfirmed_transformed_live_and_ambiguous_rows_cannot_anchor() {
 
 #[test]
 fn a_stream_only_update_keeps_committed_prose_but_retires_the_old_measurement() {
-    use octarium_domain::session::{projection::StreamingMessage, provenance::StreamEpoch};
-
     let (service, mut snapshot) = committed(2);
     let mut owner = Transcripts::with_viewport_capture();
     let before = owner.project(&service, &snapshot);
@@ -260,11 +258,10 @@ fn a_stream_only_update_keeps_committed_prose_but_retires_the_old_measurement() 
         .0
         .clone();
     snapshot.conversation.streaming = Some(StreamingMessage {
-        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("unfinished".into()))])
-            .into(),
+        blocks: BTreeMap::from([(0, ContentBlock::Text("unfinished".into()))]).into(),
         ..Default::default()
     });
-    snapshot.conversation.phase = octarium_domain::ConversationPhase::Streaming;
+    snapshot.conversation.phase = ConversationPhase::Streaming;
     snapshot.transcript.active = Some(StreamEpoch {
         epoch: 1,
         generation: Some(1),

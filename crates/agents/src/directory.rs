@@ -16,9 +16,12 @@ use std::{
 use octarium_agent_protocol::{
     AgentAvailability, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
     AgentRegistration, AgentRegistry, AgentStartError, ModelCatalog, NativeSessionIdentity,
-    PreparedStart, RegistryError, StartPreparation,
+    PreparedStart, RegistryError, SettingsDiscovery, StartPreparation,
 };
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    snapshots::{AgentOption, ProjectAgentSettings, SettingsSnapshot},
+};
 use octarium_domain::{SessionId, workspace::ProjectId};
 use octarium_store::workspaces::WorkspaceRegistryAdapter;
 use octarium_sync::PoisonExt;
@@ -80,7 +83,7 @@ impl AgentDirectory {
             .profile(&AgentKey::new(key))
             .is_ok_and(|profile| !matches!(profile.availability(), AgentAvailability::Unknown))
     }
-    pub fn descriptors(&self) -> Vec<octarium_api::snapshots::AgentOption> {
+    pub fn descriptors(&self) -> Vec<AgentOption> {
         let mut options = self
             .registry
             .keys()
@@ -97,7 +100,7 @@ impl AgentDirectory {
                     ),
                     _ => None,
                 };
-                octarium_api::snapshots::AgentOption::new(
+                AgentOption::new(
                     identity.key.as_str(),
                     identity.display_name,
                     !matches!(availability, AgentAvailability::Unavailable(_)),
@@ -204,25 +207,25 @@ impl AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
         agent: Option<&str>,
-    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, String> {
+    ) -> Result<ProjectAgentSettings, String> {
         let selected = registry
             .project_agent(project, self.default_agent.as_str())
             .map_err(|e| e.to_string())?;
         let key = agent.unwrap_or(&selected);
         let registration = self.registration(key).map_err(|e| e.to_string())?;
-        let session_settings_required = registration.profile.settings_discovery()
-            == octarium_agent_protocol::SettingsDiscovery::Session;
+        let session_settings_required =
+            registration.profile.settings_discovery() == SettingsDiscovery::Session;
         let settings = match self.read_project_catalog(project, key) {
             Ok(catalog) => settings_snapshot(&catalog),
-            Err(error) => octarium_api::snapshots::SettingsSnapshot {
+            Err(error) => SettingsSnapshot {
                 catalog_error: Some(error.to_string()),
                 ..Default::default()
             },
         };
-        Ok(octarium_api::snapshots::ProjectAgentSettings::new(
+        Ok(ProjectAgentSettings::new(
             self.descriptors(),
             key,
-            octarium_api::snapshots::SettingsSnapshot {
+            SettingsSnapshot {
                 agent: Some(key.into()),
                 project_agent: Some(selected.clone()),
                 project: Some(project.clone()),

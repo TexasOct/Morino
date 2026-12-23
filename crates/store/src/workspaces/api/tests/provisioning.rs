@@ -1,13 +1,19 @@
 //! Registry-only first-Send reservation regressions, not executor tests.
-mod dispatch;
-mod native_ack;
+use std::path::Path;
+
 use octarium_api::{
-    ErrorCode,
+    BackendError, ErrorCode,
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceNameProvenance};
+use octarium_domain::workspace::{
+    ProjectId, TerminalAgentKind, WorkspaceDefinition, WorkspaceNameProvenance,
+};
+use serde_json::Value;
 
-use super::*;
+use super::{super::REGISTRY_WRITE_FAULT, *};
+mod dispatch;
+mod native_ack;
+
 use crate::persistence::decode_backend_state;
 
 struct Policy;
@@ -17,7 +23,7 @@ impl WorkspaceReservationPreflight for Policy {
         agent: &str,
         settings: &WorkspaceDraftSettings,
         payload: &WorkspaceDraftPayload,
-    ) -> Result<(), octarium_api::BackendError> {
+    ) -> Result<(), BackendError> {
         if agent != "pi"
             || settings.thinking.as_deref().is_some_and(|s| s != "low")
             || settings.model.is_some()
@@ -26,7 +32,7 @@ impl WorkspaceReservationPreflight for Policy {
                 .iter()
                 .any(|a| matches!(a, WorkspaceDraftAttachment::Image { .. }))
         {
-            return Err(octarium_api::BackendError::new(
+            return Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "unsupported cached agent/settings/payload",
             ));
@@ -107,7 +113,7 @@ fn reservation_identity_boundaries_preserve_durable_sessions_and_refuse_atomical
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             panic!("invalid identity must be refused before host preflight")
         }
     }
@@ -199,7 +205,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             panic!("duplicate must be an original read, not a fresh preflight");
         }
     }
@@ -240,7 +246,7 @@ fn reservation_atomically_retains_original_destination_epoch_settings_and_restar
             4 => conflict.session = SessionId::new("different"),
             5 => {
                 conflict.intent.target.project =
-                    ProjectId::from_persisted_path(std::path::Path::new("/elsewhere")).unwrap()
+                    ProjectId::from_persisted_path(Path::new("/elsewhere")).unwrap()
             }
             _ => conflict.intent.payload.attachments.reverse(),
         }
@@ -269,7 +275,7 @@ fn preflight_rejection_after_concurrent_commit_returns_only_the_exact_original()
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             let adapter = self.adapter;
             let competing = self.competing.clone();
             std::thread::scope(|scope| {
@@ -279,7 +285,7 @@ fn preflight_rejection_after_concurrent_commit_returns_only_the_exact_original()
                     .unwrap()
                     .unwrap();
             });
-            Err(octarium_api::BackendError::new(
+            Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "policy unavailable after another observer committed",
             ))
@@ -328,7 +334,7 @@ fn preflight_reentrant_snapshot_and_rejection_never_publish_or_write() {
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             // The reservation must not hold registry locks here: this call
             // previously reported `WouldBlock` instead of reading a snapshot.
             assert!(self.adapter.try_snapshot().is_ok());
@@ -339,7 +345,7 @@ fn preflight_reentrant_snapshot_and_rejection_never_publish_or_write() {
                     .iter()
                     .any(|workspace| workspace.project_id == self.project)
             );
-            Err(octarium_api::BackendError::new(
+            Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "policy refused after reading authority",
             ))
@@ -376,10 +382,10 @@ fn preflight_authority_mutation_is_revalidated_before_commit() {
             _: &str,
             _: &WorkspaceDraftSettings,
             _: &WorkspaceDraftPayload,
-        ) -> Result<(), octarium_api::BackendError> {
+        ) -> Result<(), BackendError> {
             assert!(self.adapter.try_snapshot().is_ok());
             self.adapter
-                .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
+                .register_workspace(WorkspaceDefinition {
                     id: self.workspace.clone(),
                     project_id: self.project.clone(),
                     checkout: None,
@@ -432,13 +438,13 @@ fn preflight_refusals_missing_foreign_project_and_terminal_have_no_effects() {
             }
             1 => {
                 original.intent.target.agent = WorkspaceDraftAgent::Terminal {
-                    product: octarium_domain::workspace::TerminalAgentKind::ClaudeCode,
+                    product: TerminalAgentKind::ClaudeCode,
                 }
             }
             2 => original.intent.target.settings.thinking = Some("invalid".into()),
             3 => {
                 original.intent.target.project =
-                    ProjectId::from_persisted_path(std::path::Path::new("/missing")).unwrap()
+                    ProjectId::from_persisted_path(Path::new("/missing")).unwrap()
             }
             4 => original.intent.target.backend = BackendId::parse("foreign").unwrap(),
             5 => original.intent.payload.text = "x".repeat(4 * 1024 * 1024 + 1),
@@ -467,7 +473,7 @@ fn uncertain_write_before_and_after_publication_never_changes_proposed_identity(
         let (_dir, adapter, paths, project) = setup("uncertain");
         let original = request(project, 1);
         let before = shard_bytes(&paths, "uncertain");
-        super::super::REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
+        REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
         assert!(
             adapter
                 .reserve_workspace_original(original.clone(), &Policy)
@@ -609,7 +615,7 @@ fn corrupt_original_is_not_repaired_and_foreign_client_cannot_claim_it() {
             .is_err()
     );
     let path = paths.backend_bindings_path("corrupt-original");
-    let mut corrupt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut corrupt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     corrupt["provisioning"][0]["membership_epoch"] = (record.membership_epoch + 1).into();
     let damaged = serde_json::to_vec(&corrupt).unwrap();
     fs::write(&path, &damaged).unwrap();

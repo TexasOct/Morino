@@ -1,6 +1,6 @@
 //! Exclusive file-create vocabulary, separate from editor Save/Recreate.
 //! Object evidence is correlation only; live directory grants stay in the daemon.
-use octarium_api::{self as api, files::operations};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, files::operations};
 use octarium_domain::workspace::WorkspaceId;
 use serde::{Deserialize, Serialize};
 
@@ -22,22 +22,21 @@ pub struct WireFileCreateScope {
     pub workspace: String,
 }
 impl WireFileCreateScope {
-    pub fn to_api(&self) -> Result<(api::ServiceId, api::WorkspaceKey), WireBackendError> {
+    pub fn to_api(&self) -> Result<(ServiceId, WorkspaceKey), WireBackendError> {
         if self.epoch == 0 {
             return Err(WireBackendError::invalid(
                 "file create service epoch is zero",
             ));
         }
-        let backend =
-            api::BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?;
+        let backend = BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?;
         let workspace = WorkspaceId::parse(&self.workspace)
             .map_err(|error| WireBackendError::invalid(error.to_string()))?;
         Ok((
-            api::ServiceId {
+            ServiceId {
                 backend: backend.clone(),
                 epoch: self.epoch,
             },
-            api::WorkspaceKey { backend, workspace },
+            WorkspaceKey { backend, workspace },
         ))
     }
 }
@@ -52,8 +51,7 @@ pub struct WireFileOperationKey {
 impl WireFileOperationKey {
     pub fn to_api(&self) -> Result<operations::FileOperationKey, WireBackendError> {
         Ok(operations::FileOperationKey {
-            backend: api::BackendId::parse(self.backend.clone())
-                .map_err(WireBackendError::invalid)?,
+            backend: BackendId::parse(self.backend.clone()).map_err(WireBackendError::invalid)?,
             workspace: WorkspaceId::parse(&self.workspace)
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?,
             operation: operations::FileOperationId::parse(self.operation.clone())
@@ -436,6 +434,7 @@ impl WireFileCreateReply {
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::BackendId;
     use serde_json::{Value, json};
 
     use super::*;
@@ -443,7 +442,7 @@ mod tests {
     fn intent() -> operations::FileOperationIntent {
         operations::FileOperationIntent {
             key: operations::FileOperationKey {
-                backend: api::BackendId::parse("file-create").unwrap(),
+                backend: BackendId::parse("file-create").unwrap(),
                 workspace: WorkspaceId::new(),
                 operation: operations::FileOperationId::parse("12".repeat(24)).unwrap(),
             },

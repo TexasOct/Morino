@@ -3,9 +3,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
-use octarium_api::git::GitHead;
-use octarium_i18n::format::SystemTimeZone;
-use octarium_i18n::message::MessageId;
+use octarium_api::git::{GitHead, GitStatus};
+use octarium_i18n::{format::SystemTimeZone, message::MessageId};
 
 use super::{GitCopy, GitView, tr};
 
@@ -95,8 +94,5 @@ pub(super) fn commit_time(copy: GitCopy, committed_at: i64) -> String {
 }
 
 pub(super) fn clean(model: Prop<GitView>) -> bool {
-    model.with(|m| {
-        m.displayed_status()
-            .is_some_and(octarium_api::git::GitStatus::is_clean)
-    })
+    model.with(|m| m.displayed_status().is_some_and(GitStatus::is_clean))
 }

@@ -7,6 +7,7 @@
 use octarium_agent_protocol::{AgentCatalogError, AgentKey, NativeSessionIdentity};
 use octarium_api::{BackendError, ErrorCode};
 use octarium_domain::SessionId;
+use octarium_store::persistence::SessionBinding;
 use octarium_sync::PoisonExt;
 
 use super::AgentDirectory;
@@ -74,7 +75,7 @@ impl AgentDirectory {
             .validate_identity(&native)
             .map_err(|e| BackendError::new(ErrorCode::Rejected, e.to_string()))?;
         if let Some((registry, scope)) = &self.scope {
-            let binding = octarium_store::persistence::SessionBinding::new(
+            let binding = SessionBinding::new(
                 id.clone(),
                 scope.workspace.clone(),
                 key.clone(),

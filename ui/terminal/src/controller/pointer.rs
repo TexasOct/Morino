@@ -1,5 +1,9 @@
 //! One controller-generation pointer custody, independent of native mounts.
-use std::sync::{Arc, Mutex};
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+    sync::{Arc, Mutex},
+};
 
 use octarium_sync::PoisonExt;
 
@@ -13,8 +17,8 @@ pub enum PointerClaimError {
     PendingOperation,
     OwnedByOtherMount,
 }
-impl std::fmt::Display for PointerClaimError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for PointerClaimError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::GenerationChanged => "Terminal pointer generation changed",
             Self::PendingOperation => "An original terminal pointer operation is still settling",
@@ -22,7 +26,7 @@ impl std::fmt::Display for PointerClaimError {
         })
     }
 }
-impl std::error::Error for PointerClaimError {}
+impl Error for PointerClaimError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemotePointer {
@@ -195,7 +199,7 @@ impl Settlement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::operation::Completion, *};
 
     fn id(mount: u64, sequence: u64) -> OperationId {
         OperationId {
@@ -317,7 +321,7 @@ mod tests {
             .unwrap()
             .admit(id(3, 3), PointerEffect::Press(Button::Left))
             .unwrap();
-        let (completion, mut result) = super::super::operation::Completion::channel(id(3, 3));
+        let (completion, mut result) = Completion::channel(id(3, 3));
         drop(completion.with_pointer(Settlement {
             custody: custody.clone(),
             id: id(3, 3),

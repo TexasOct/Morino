@@ -1,6 +1,9 @@
 //! Source-preserving encoded images for native painting.
 //! Raster decoding and mounted image resources belong to the native adapter.
-use std::sync::Arc;
+use std::{
+    fmt::{Debug, Formatter},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageFormat {
@@ -66,8 +69,8 @@ impl PreparedImage {
         self.format
     }
 }
-impl std::fmt::Debug for PreparedImage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for PreparedImage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedImage")
             .field("format", &self.format)
             .field("bytes", &self.bytes.len())

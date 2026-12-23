@@ -1,20 +1,26 @@
 //! Directory outcomes supplied by the desktop adapter.
-pub use crate::browser::{DirectoryUpdate, WorkspaceError, WorkspaceNode};
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use octarium_domain::workspace::{IdentityError, WorkspaceId};
+
+pub use crate::browser::{DirectoryEntry, DirectoryFailure, DirectoryUpdate};
 
 pub trait DirectoryReplica: Send {
     /// Replace the complete interest set. A changed token requests a fresh snapshot.
     fn set_interest(&mut self, directories: Vec<(PathBuf, u64)>);
     /// Memory-only, with a terminal error on an invalidated replica.
     fn take_updates(&mut self) -> Result<Vec<DirectoryUpdate>, String>;
-    fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>);
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>);
 }
 
 #[derive(Clone)]
 pub struct WorkspaceService {
-    workspace: octarium_domain::workspace::WorkspaceId,
-    list: std::sync::Arc<DirectoryList>,
-    watch: Option<std::sync::Arc<WatchFactory>>,
+    workspace: WorkspaceId,
+    list: Arc<DirectoryList>,
+    watch: Option<Arc<WatchFactory>>,
     root: Option<PathBuf>,
 }
 /// Native monitoring is composed by Desktop; `poll` must stay memory-only.
@@ -23,7 +29,7 @@ pub trait DirectoryWatch: Send {
     /// Register a coalesced mailbox wake, never a filesystem operation.
     /// Publishing adapters must implement this (including already-ready mail);
     /// the default is suitable only for inert watches. Consumers do not poll.
-    fn set_wake(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+    fn set_wake(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
     /// Replace expanded-directory interest. Native registration runs off-thread.
     fn set_directories(&mut self, _directories: Vec<PathBuf>) {}
 }
@@ -44,19 +50,15 @@ impl DirectoryChanges {
     }
 }
 type WatchFactory = dyn Fn() -> Result<Box<dyn DirectoryWatch>, String> + Send + Sync;
-type DirectoryList =
-    dyn Fn(&std::path::Path) -> Result<Vec<WorkspaceNode>, WorkspaceError> + Send + Sync;
+type DirectoryList = dyn Fn(&Path) -> Result<Vec<DirectoryEntry>, DirectoryFailure> + Send + Sync;
 impl WorkspaceService {
     pub fn new(
-        workspace: octarium_domain::workspace::WorkspaceId,
-        list: impl Fn(&std::path::Path) -> Result<Vec<WorkspaceNode>, WorkspaceError>
-        + Send
-        + Sync
-        + 'static,
+        workspace: WorkspaceId,
+        list: impl Fn(&Path) -> Result<Vec<DirectoryEntry>, DirectoryFailure> + Send + Sync + 'static,
     ) -> Self {
         Self {
             workspace,
-            list: std::sync::Arc::new(list),
+            list: Arc::new(list),
             watch: None,
             root: None,
         }
@@ -65,7 +67,7 @@ impl WorkspaceService {
         self.root = Some(root);
         self
     }
-    pub fn root(&self) -> Option<&std::path::Path> {
+    pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
     }
     /// Factory admission is nonblocking; native registration belongs on its worker.
@@ -73,7 +75,7 @@ impl WorkspaceService {
         mut self,
         watch: impl Fn() -> Result<Box<dyn DirectoryWatch>, String> + Send + Sync + 'static,
     ) -> Self {
-        self.watch = Some(std::sync::Arc::new(watch));
+        self.watch = Some(Arc::new(watch));
         self
     }
     /// Obtain the workspace's directory watch, if this service was built with one.
@@ -81,13 +83,10 @@ impl WorkspaceService {
     pub fn watch(&self) -> Result<Option<Box<dyn DirectoryWatch>>, String> {
         self.watch.as_ref().map(|watch| watch()).transpose()
     }
-    pub fn workspace_id(
-        &self,
-    ) -> Result<octarium_domain::workspace::WorkspaceId, octarium_domain::workspace::IdentityError>
-    {
+    pub fn workspace_id(&self) -> Result<WorkspaceId, IdentityError> {
         Ok(self.workspace.clone())
     }
-    pub fn list_dir(&self, path: &std::path::Path) -> Result<Vec<WorkspaceNode>, WorkspaceError> {
+    pub fn list_dir(&self, path: &Path) -> Result<Vec<DirectoryEntry>, DirectoryFailure> {
         (self.list)(path)
     }
 }

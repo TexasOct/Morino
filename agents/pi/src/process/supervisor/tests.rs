@@ -1,4 +1,5 @@
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -7,8 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::AgentObservation;
 use serde_json::{Value, json};
 mod daily_identity;
+
+use octarium_domain::SessionId;
 
 use super::{
     super::event_queue::EventQueue, CommandSender, ControlSender, EventSender, ExitReport,
@@ -17,11 +21,8 @@ use super::{
     count_stderr_records, send_until_reaped,
 };
 use crate::{
-    domain::SessionId,
-    pi::{
-        process::lifecycle::RuntimeStopResult,
-        protocol::{DecodedRecord, RpcResponse},
-    },
+    process::lifecycle::RuntimeStopResult,
+    protocol::{DecodedRecord, RpcResponse},
 };
 
 /// A runtime backed by a bounded command channel with no process behind it.
@@ -39,14 +40,14 @@ fn channel_runtime(generation: u64, capacity: usize) -> (RuntimeHandle, Receiver
         worker: RuntimeWorker {
             done_rx,
             report: None,
-            reaped: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            dropped_output: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            reaped: Arc::new(AtomicBool::new(false)),
+            dropped_output: Arc::new(AtomicUsize::new(0)),
             handle: None,
             readers: Vec::new(),
             writer: None,
         },
         hosted: None,
-        workspace: std::path::PathBuf::new(),
+        workspace: PathBuf::new(),
         bridge_dir: None,
     };
     (handle, command_rx)
@@ -76,7 +77,7 @@ fn response_record(id: &str) -> RuntimeEventKind {
 
 fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr(line.to_owned()),
@@ -147,7 +148,10 @@ mod fake_process {
         time::{Duration, Instant},
     };
 
-    use crate::{domain::SessionId, pi::process::RuntimeSupervisor};
+    use octarium_domain::SessionId;
+
+    use super::super::RuntimeWorker;
+    use crate::process::RuntimeSupervisor;
 
     /// Script name inside the per-test temporary directory.
     const SCRIPT_NAME: &str = "fake-pi.sh";
@@ -340,7 +344,7 @@ mod fake_process {
         format!("{process} {worker}")
     }
 
-    fn worker_state(worker: &super::super::RuntimeWorker) -> String {
+    fn worker_state(worker: &RuntimeWorker) -> String {
         let writer_finished = worker
             .writer
             .as_ref()
@@ -429,7 +433,7 @@ fn stop_completes_with_an_undrained_full_event_queue() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr(format!("preexisting-{index}")),

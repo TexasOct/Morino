@@ -5,13 +5,18 @@
 //! only then is the root activation manifest published by a synced temp-file
 //! rename.
 
-use std::{fs, path::Path};
+use std::{
+    fmt::{Display, Formatter},
+    fs,
+    io::ErrorKind,
+    path::Path,
+};
 
-use octarium_api::BackendId;
+use octarium_api::{BackendId, workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES};
 
 use crate::persistence::{
-    ActivationV1, BackendState, BackendStateError, ClientStateError, MAX_METADATA_BYTES,
-    SplitStorePaths, valid_generation_name,
+    ActivationV1, BackendState, BackendStateError, BackendStateShards, ClientStateError,
+    MAX_METADATA_BYTES, SplitStorePaths, valid_generation_name,
 };
 
 /// A fully validated published backend generation.
@@ -33,8 +38,8 @@ pub enum MigrationError {
     Io(String),
 }
 
-impl std::fmt::Display for MigrationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for MigrationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(detail) => write!(formatter, "store I/O failed: {detail}"),
             Self::SourceUnreadable(detail) => {
@@ -162,7 +167,7 @@ fn read_optional_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, M
     use std::io::Read as _;
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(error)),
     };
     if file.metadata().map_err(io_error)?.len() > limit as u64 {
@@ -227,7 +232,7 @@ pub fn read_generation_backend_state(
     if !valid_generation_name(generation) {
         return Err(MigrationError::InvalidGeneration);
     }
-    let limit = octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES;
+    let limit = MAX_BACKEND_REGISTRY_BYTES;
     let reg_bytes = read_optional_bounded(&paths.backend_registry_path(generation), limit)?;
     let bind_bytes = read_optional_bounded(&paths.backend_bindings_path(generation), limit)?;
     let naming_bytes = read_optional_bounded(&paths.backend_naming_path(generation), limit)?;
@@ -236,7 +241,7 @@ pub fn read_generation_backend_state(
         + usize::from(bind_bytes.is_some())
         + usize::from(naming_bytes.is_some());
     if present_shards == 3 {
-        let shards = crate::persistence::BackendStateShards {
+        let shards = BackendStateShards {
             registry: crate::persistence::decode_registry_shard(reg_bytes.as_deref().unwrap())?,
             bindings: crate::persistence::decode_bindings_shard(bind_bytes.as_deref().unwrap())?,
             naming: crate::persistence::decode_naming_shard(naming_bytes.as_deref().unwrap())?,
@@ -292,7 +297,7 @@ type BackendShardBytes = (Vec<u8>, Vec<u8>, Vec<u8>);
 
 fn encode_backend_shards(state: &BackendState) -> Result<BackendShardBytes, MigrationError> {
     let shards = crate::persistence::shards_from_backend_state(state);
-    let limit = octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES;
+    let limit = MAX_BACKEND_REGISTRY_BYTES;
     let reg = serde_json::to_vec_pretty(&shards.registry)
         .map_err(|error| MigrationError::Encoding(error.to_string()))?;
     let bind = serde_json::to_vec_pretty(&shards.bindings)

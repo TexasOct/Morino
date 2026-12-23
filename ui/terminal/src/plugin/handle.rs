@@ -1,6 +1,12 @@
 //! UI-facing handle for Terminal bindings.
 
-use std::sync::{Arc, atomic::AtomicU64};
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTerminalId;
@@ -60,7 +66,7 @@ impl<O: BindingOwner> TerminalHandle<O> {
 
     pub fn prepare(&self) -> Result<Binding<Arc<O>>, String> {
         if let Some(current) = self.current()
-            && !current.retired.load(std::sync::atomic::Ordering::Acquire)
+            && !current.retired.load(Ordering::Acquire)
             && current
                 .controller
                 .latest()
@@ -91,7 +97,7 @@ impl<O: BindingOwner> TerminalHandle<O> {
         &self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
-    ) -> Option<std::collections::HashSet<WorkspaceTerminalId>> {
+    ) -> Option<HashSet<WorkspaceTerminalId>> {
         self.retained
             .authoritative_live_terminals(workspace, service)
     }

@@ -13,13 +13,16 @@ use std::{
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::files::FileOperationError;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{
-    prewarm::{PrewarmEntry, Prewarms},
-    scope::{ScopeAttachment, ScopeStamp},
-    tasks::TaskKey,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    ipc::request::Requests,
+    runtime::{
+        prewarm::{PrewarmEntry, Prewarms},
+        scope::{PrewarmTarget, ScopeAttachment, ScopeStamp},
+        tasks::TaskKey,
+        worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
+    store::{ClientStore, Selector},
 };
-use octarium_ui_core::store::{ClientStore, Selector};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestCreateState;
@@ -31,15 +34,14 @@ use super::{
 use crate::{
     browser::{
         DirectoryLane, FilesScope, FilesView,
-        workspace::{
-            Foreground, Prewarm as FilesPrewarm, Projection, Runtime as FilesRuntime, TreeCacheKey,
-        },
+        workspace::{Foreground, Prewarm, Projection, Runtime, TreeCacheKey},
     },
     create::coordinator::{AcquiredDirectory, Coordinator},
     editor::{
         DraftReaders, Editor, WorkspaceRegistration,
         source::{CapturedSource, SourceFiles},
     },
+    mutate::MutationLease,
     runtime::{
         DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
     },
@@ -66,11 +68,10 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pub(super) env: RuntimeEnv,
     pub(super) host: H,
     pub(super) commands: Receiver<FilesCommand<O>>,
-    pub(super) files: FilesRuntime,
+    pub(super) files: Runtime,
     pub(super) file_creates: Coordinator,
     pub(super) editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-    pub(super) requests:
-        Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
+    pub(super) requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<Requests>>>>,
     pub(super) preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
     pub(super) view: FilesView,
@@ -83,16 +84,16 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pending_editor: Option<PendingEditor<O, H::Control>>,
     pending_seed: Option<SeedOutcome<H::Seed>>,
     seed_outcomes: Arc<Mutex<VecDeque<SeedOutcome<H::Seed>>>>,
-    prewarms: Prewarms<FilesPrewarm>,
+    prewarms: Prewarms<Prewarm>,
 }
 
-impl PrewarmEntry for FilesPrewarm {
+impl PrewarmEntry for Prewarm {
     fn is_settled(&self) -> bool {
-        FilesPrewarm::is_settled(self)
+        Prewarm::is_settled(self)
     }
 
     fn cancel(&mut self) {
-        FilesPrewarm::cancel(self);
+        Prewarm::cancel(self);
     }
 }
 
@@ -104,7 +105,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         commands: Receiver<FilesCommand<O>>,
         file_creates: Coordinator,
         editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
+        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<Requests>>>>,
         preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
         publisher: Publisher,
     ) -> Self {
@@ -112,7 +113,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             env,
             host,
             commands,
-            files: FilesRuntime::default(),
+            files: Runtime::default(),
             file_creates,
             editors,
             requests,
@@ -340,7 +341,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                         target.register(
                             mutation,
                             &service,
-                            crate::mutate::MutationLease {
+                            MutationLease {
                                 workspace: workspace_key,
                                 service: service.clone(),
                                 requests: attached.owner.requests().clone(),
@@ -647,25 +648,15 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         }
     }
 
-    fn on_scope_detached(
-        &mut self,
-        reason: octarium_ui_core::runtime::worker::DetachReason,
-        host: &mut dyn WorkerHost,
-    ) {
+    fn on_scope_detached(&mut self, reason: DetachReason, host: &mut dyn WorkerHost) {
         let retain_view = matches!(
             reason,
-            octarium_ui_core::runtime::worker::DetachReason::LinkLost
-                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
-                | octarium_ui_core::runtime::worker::DetachReason::Parked
+            DetachReason::LinkLost | DetachReason::Reconnect | DetachReason::Parked
         );
         self.withdraw_foreground(host.request(), host, retain_view);
     }
 
-    fn on_prewarm_start(
-        &mut self,
-        target: &octarium_ui_core::runtime::scope::PrewarmTarget<'_>,
-        host: &mut dyn WorkerHost,
-    ) {
+    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, host: &mut dyn WorkerHost) {
         let Some(preferences) = self
             .preferences
             .lock_or_recover()
@@ -684,11 +675,9 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             workspace: target.workspace.clone(),
             root: target.root.to_path_buf(),
         };
-        if let Some(prewarm) =
-            FilesPrewarm::register(cache_key, directory, preferences, move || {
-                wake.wake_by_ref()
-            })
-        {
+        if let Some(prewarm) = Prewarm::register(cache_key, directory, preferences, move || {
+            wake.wake_by_ref()
+        }) {
             self.prewarms
                 .insert(target.workspace.clone(), target.service.clone(), prewarm);
         }

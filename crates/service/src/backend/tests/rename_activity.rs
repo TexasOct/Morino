@@ -1,5 +1,6 @@
+use octarium_domain::RuntimeState;
+
 use super::*;
-use crate::domain::RuntimeState;
 
 #[test]
 fn rename_only_attachment_becomes_idle_after_confirmed_state_without_a_turn() {

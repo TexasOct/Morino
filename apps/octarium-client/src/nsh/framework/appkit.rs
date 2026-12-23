@@ -3,15 +3,18 @@
 
 use std::{process::ExitCode, rc::Rc, sync::Once};
 
-use nsh_platform_macos as platform;
+use nsh_platform_macos::{Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use octarium_ui_terminal::view;
-use platform::{Components, NativeComponent};
 use serde_json::Value;
 
-use super::native::{NativeView, composer, terminal};
-use super::{Host, startup};
+use super::{
+    Host,
+    native::{NativeView, composer, terminal},
+    startup,
+};
+use crate::nsh::App;
 
 const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 static NATIVE_INIT: Once = Once::new();
@@ -48,14 +51,14 @@ pub(crate) fn run() -> ExitCode {
     if let Some(code) = init_for_runner() {
         return code;
     }
-    platform::set_components(register_components);
-    let code = platform::run_app(
-        platform::AppSource::Rust(
-            platform::Root::of::<crate::nsh::App>()
+    nsh_platform_macos::set_components(register_components);
+    let code = nsh_platform_macos::run_app(
+        nsh_platform_macos::AppSource::Rust(
+            nsh_platform_macos::Root::of::<App>()
                 .tokens(octarium_ui_kit::style::tokens())
                 .main_window(crate::nsh::app::main_window_options()),
         ),
-        platform::AppOptions {
+        nsh_platform_macos::AppOptions {
             title: "Morino".into(),
             size: (1180, 780),
             data_dir: Some(crate::nsh::app::shell_storage_directory()),
@@ -72,7 +75,7 @@ pub(crate) fn run() -> ExitCode {
 pub(crate) fn register_components(components: &Components) {
     #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
     components.register(
-        crate::nsh::chromium::COMPONENT,
+        crate::nsh::chromium::CHROMIUM_COMPONENT,
         Rc::new(|context| {
             Box::new(Component(crate::nsh::chromium::native_host(
                 move |name, value| {
@@ -82,7 +85,7 @@ pub(crate) fn register_components(components: &Components) {
         }),
     );
     components.register(
-        composer::NAME,
+        composer::NATIVE_COMPONENT,
         Rc::new(|context| {
             Box::new(Component(composer::native_host(move |name, value| {
                 context.emit(name, value);

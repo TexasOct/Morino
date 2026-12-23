@@ -5,24 +5,25 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api as api;
 use octarium_api::{
     queries::SessionCommand,
-    snapshots::{AgentOption, RegistrySnapshot, SessionRecord},
+    snapshots::{AgentOption, RegistrySnapshot, RegistryVersion, SessionRecord},
 };
 use octarium_domain::{
     SessionId,
     session::catalog::{RuntimeState, SessionSummary},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
+    WIRE_SCHEMA_VERSION,
     error::WireBackendError,
-    ids::{WirePath, WireSessionKey, WireWorkspaceKey},
+    ids::{WirePath, WireServiceId, WireSessionKey, WireWorkspaceKey},
     workspace::naming::WireWorkspaceNaming,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRegistrySnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<WireRegistryVersion>,
@@ -35,7 +36,7 @@ pub struct WireRegistrySnapshot {
     pub workspace_naming: HashMap<String, WireWorkspaceNaming>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRegistryVersion {
     pub generation: String,
@@ -120,13 +121,10 @@ impl WireRegistrySnapshot {
             }
         }
         Ok(RegistrySnapshot {
-            version: self
-                .version
-                .as_ref()
-                .map(|version| api::snapshots::RegistryVersion {
-                    generation: version.generation.clone(),
-                    revision: version.revision,
-                }),
+            version: self.version.as_ref().map(|version| RegistryVersion {
+                generation: version.generation.clone(),
+                revision: version.revision,
+            }),
             projects,
             archived_projects,
             host_name: self.host_name.clone(),
@@ -136,7 +134,7 @@ impl WireRegistrySnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectMetadata {
     pub id: WirePath,
     pub display_name: String,
@@ -166,7 +164,7 @@ impl WireProjectMetadata {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceDefinition {
     pub id: String,
     pub project: WirePath,
@@ -235,7 +233,7 @@ impl WireWorkspaceDefinition {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAgentOption {
     pub key: String,
     pub name: String,
@@ -266,7 +264,7 @@ impl WireAgentOption {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionCommand {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,7 +307,7 @@ impl WireSessionCommand {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireRuntimeState {
     Dormant,
@@ -361,7 +359,7 @@ impl From<&WireRuntimeState> for RuntimeState {
 
 /// Display projection of a discovered session. Native display metadata is
 /// copied, never used as an execution identity.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionSummary {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -426,7 +424,7 @@ impl From<&WireSessionSummary> for SessionSummary {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireSessionRecord {
     pub key: WireSessionKey,
     pub summary: WireSessionSummary,
@@ -451,7 +449,7 @@ impl WireSessionRecord {
 }
 
 /// The daemon's answer to `workspace.acquire`/`workspace.poll`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WireWorkspacePoll {
     /// Retained, accepted, still composing. The client asks again.
@@ -459,7 +457,7 @@ pub enum WireWorkspacePoll {
     /// Composed. The client may send business operations for this workspace.
     Ready {
         ticket: u64,
-        service: crate::ids::WireServiceId,
+        service: WireServiceId,
         workspace: WireWorkspaceKey,
     },
     Failed {
@@ -469,41 +467,41 @@ pub enum WireWorkspacePoll {
 }
 
 /// Resolve a registered project root to its workspace identity.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceResolveRequest {
     pub schema: u32,
     pub root: WirePath,
 }
 
 /// Retain (or reattach to) a workspace slot.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceAcquireRequest {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
 
 /// Poll a workspace slot retained by `workspace.acquire`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspacePollRequest {
     pub schema: u32,
     pub ticket: u64,
 }
 
 /// Release a workspace slot after its last client operation.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceRetireRequest {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
 
 /// Empty acknowledgement for `workspace.retire`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRetired {
     pub workspace: WireWorkspaceKey,
 }
 
 /// Register a project root before any workspace exists.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRegisterProjectRequest {
     pub schema: u32,
     pub root: WirePath,
@@ -519,7 +517,7 @@ impl WireRegisterProjectRequest {
         description: Option<String>,
     ) -> Self {
         Self {
-            schema: crate::WIRE_SCHEMA_VERSION,
+            schema: WIRE_SCHEMA_VERSION,
             root,
             display_name: display_name.into(),
             description,
@@ -528,13 +526,13 @@ impl WireRegisterProjectRequest {
 }
 
 /// The project row a registration produced.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireProjectRegistered {
     pub project: WireProjectMetadata,
 }
 
 /// Register the first workspace of a project.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireRegisterWorkspaceRequest {
     pub schema: u32,
     pub definition: WireWorkspaceDefinition,
@@ -545,7 +543,7 @@ pub struct WireRegisterWorkspaceRequest {
 impl WireRegisterWorkspaceRequest {
     pub fn new(definition: WireWorkspaceDefinition) -> Self {
         Self {
-            schema: crate::WIRE_SCHEMA_VERSION,
+            schema: WIRE_SCHEMA_VERSION,
             definition,
             worktree_base: None,
         }
@@ -553,7 +551,7 @@ impl WireRegisterWorkspaceRequest {
 }
 
 /// The workspace identity a registration produced.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWorkspaceRegistered {
     pub workspace: WireWorkspaceKey,
 }

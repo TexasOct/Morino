@@ -13,15 +13,45 @@ use octarium_protocol::{ErrorBody, OPERATION_BACKEND_INFO, OperationRequest, Out
 use octarium_wire::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_BOOTSTRAP, OPERATION_REGISTRY_REGISTER_PROJECT,
-        OPERATION_REGISTRY_REGISTER_WORKSPACE, OPERATION_WORKSPACE_ACQUIRE,
-        OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
+        OPERATION_BOOTSTRAP, OPERATION_REGISTRY_COMMAND, OPERATION_REGISTRY_PROJECT_BRANCHES,
+        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
+        OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RELEASE,
+        OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
     },
     error::{WireBackendError, WireErrorCode},
+    files::{OPERATION_FILE_ACCESS, create::OPERATION_FILE_CREATE},
+    git::{OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, OPERATION_GIT_SUMMARIES},
+    host_paths::{
+        OPERATION_HOST_BROWSE_DIRECTORIES, OPERATION_HOST_CLONE_REPOSITORY,
+        OPERATION_HOST_CREATE_DIRECTORY,
+    },
     lifecycle::{
         OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-        OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
-        OPERATION_REQUEST_OUTCOME,
+        OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE,
+        OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
+    },
+    local_tls::{OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS},
+    pairing::{
+        OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
+        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS,
+    },
+    pty::{
+        OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
+        OPERATION_PTY_OPEN, OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_RESUME,
+        OPERATION_PTY_STAGE_IMAGE, OPERATION_PTY_WRITE,
+    },
+    registry::{
+        OPERATION_PROJECT_VALIDATE, OPERATION_REGISTRY_AUTHORITY, OPERATION_REGISTRY_REMOVE,
+        OPERATION_REMOVE_PROJECT, OPERATION_SET_HOST_NAME, OPERATION_SET_PROJECT_ARCHIVED,
+        OPERATION_SET_WORKSPACE_ARCHIVED, OPERATION_WORKSPACE_ARCHIVES,
+    },
+    surface::OPERATION_SURFACE_MUTATE,
+    workspace::{
+        browser_links::OPERATION,
+        provisioning::{
+            OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
+            OPERATION_WORKSPACE_PROVISIONING,
+        },
     },
 };
 
@@ -53,112 +83,71 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
     match request.name.as_str() {
         OPERATION_BACKEND_INFO => completed(&state.info()),
         OPERATION_BOOTSTRAP => completed(&state.bootstrap_for_origin(origin)),
-        octarium_wire::workspace::browser_links::OPERATION => {
-            registry::browser_links(state, origin, request)
-        }
-        octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_PROVISIONING => {
-            crate::backend::provisioning::answer(state, request)
-        }
-        octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_EXECUTION
-        | octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION => {
+        OPERATION => registry::browser_links(state, origin, request),
+        OPERATION_WORKSPACE_PROVISIONING => crate::backend::provisioning::answer(state, request),
+        OPERATION_WORKSPACE_EXECUTION | OPERATION_WORKSPACE_IMAGE_EXECUTION => {
             crate::backend::provisioning::answer_execution(state, request)
         }
-        octarium_wire::files::create::OPERATION_FILE_CREATE => {
-            crate::backend::files::answer_create(state, origin, request)
-        }
-        octarium_wire::files::OPERATION_FILE_ACCESS => {
-            crate::backend::files::answer(state, origin, request)
-        }
-        octarium_wire::surface::OPERATION_SURFACE_MUTATE => state.surface.answer_mutate(request),
-        octarium_wire::git::OPERATION_GIT_BEGIN
-        | octarium_wire::git::OPERATION_GIT_RUN
-        | octarium_wire::git::OPERATION_GIT_CANCEL
-        | octarium_wire::git::OPERATION_GIT_SUMMARIES => git::answer(state, origin, request),
-        octarium_wire::pty::OPERATION_PTY_OPEN
-        | octarium_wire::pty::OPERATION_PTY_RESUME
-        | octarium_wire::pty::OPERATION_PTY_MAPPING
-        | octarium_wire::pty::OPERATION_PTY_LOOKUP
-        | octarium_wire::pty::OPERATION_PTY_READ
-        | octarium_wire::pty::OPERATION_PTY_WRITE
-        | octarium_wire::pty::OPERATION_PTY_RESIZE
-        | octarium_wire::pty::OPERATION_PTY_CLOSE
-        | octarium_wire::pty::OPERATION_PTY_LIST
-        | octarium_wire::pty::OPERATION_PTY_STAGE_IMAGE => pty::answer(state, origin, request),
+        OPERATION_FILE_CREATE => crate::backend::files::answer_create(state, origin, request),
+        OPERATION_FILE_ACCESS => crate::backend::files::answer(state, origin, request),
+        OPERATION_SURFACE_MUTATE => state.surface.answer_mutate(request),
+        OPERATION_GIT_BEGIN
+        | OPERATION_GIT_RUN
+        | OPERATION_GIT_CANCEL
+        | OPERATION_GIT_SUMMARIES => git::answer(state, origin, request),
+        OPERATION_PTY_OPEN
+        | OPERATION_PTY_RESUME
+        | OPERATION_PTY_MAPPING
+        | OPERATION_PTY_LOOKUP
+        | OPERATION_PTY_READ
+        | OPERATION_PTY_WRITE
+        | OPERATION_PTY_RESIZE
+        | OPERATION_PTY_CLOSE
+        | OPERATION_PTY_LIST
+        | OPERATION_PTY_STAGE_IMAGE => pty::answer(state, origin, request),
         OPERATION_REGISTRY_REGISTER_PROJECT => registry::register_project(state, request),
         OPERATION_REGISTRY_REGISTER_WORKSPACE => registry::register_workspace(state, request),
-        octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES => {
-            registry::project_branches(state, request)
-        }
+        OPERATION_REGISTRY_PROJECT_BRANCHES => registry::project_branches(state, request),
         OPERATION_REGISTRY_SNAPSHOT => registry::registry_snapshot(state, request),
-        octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
-            registry::registry_authority(state, request)
-        }
-        octarium_wire::registry::OPERATION_WORKSPACE_ARCHIVES => {
-            registry::workspace_archives(state, request)
-        }
-        octarium_wire::registry::OPERATION_REMOVE_PROJECT => {
-            registry::remove_project(state, origin, request)
-        }
-        octarium_wire::registry::OPERATION_SET_WORKSPACE_ARCHIVED => {
+        OPERATION_REGISTRY_AUTHORITY => registry::registry_authority(state, request),
+        OPERATION_WORKSPACE_ARCHIVES => registry::workspace_archives(state, request),
+        OPERATION_REMOVE_PROJECT => registry::remove_project(state, origin, request),
+        OPERATION_SET_WORKSPACE_ARCHIVED => {
             registry::set_workspace_archived(state, origin, request)
         }
-        octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED => {
-            registry::set_project_archived(state, request)
-        }
-        octarium_wire::registry::OPERATION_SET_HOST_NAME => registry::set_host_name(state, request),
-        octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS => {
-            crate::local_tls::settings(state, request)
-        }
-        octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL => {
-            crate::local_tls::enroll(state, request)
-        }
-        octarium_wire::pairing::OPERATION_PAIRING_BEGIN => {
-            crate::remote_tls::begin(state, origin, request)
-        }
-        octarium_wire::pairing::OPERATION_PAIRING_STATUS => {
-            crate::remote_tls::status(state, request)
-        }
-        octarium_wire::pairing::OPERATION_PAIRING_DECIDE => {
-            crate::remote_tls::decide(state, origin, request)
-        }
-        octarium_wire::pairing::OPERATION_PAIRING_CANCEL => {
-            crate::remote_tls::cancel(state, origin, request)
-        }
-        octarium_wire::pairing::OPERATION_PAIRING_REVOKE => {
-            crate::remote_tls::revoke(state, request)
-        }
-        octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES => {
+        OPERATION_SET_PROJECT_ARCHIVED => registry::set_project_archived(state, request),
+        OPERATION_SET_HOST_NAME => registry::set_host_name(state, request),
+        OPERATION_LOCAL_TLS_SETTINGS => crate::local_tls::settings(state, request),
+        OPERATION_LOCAL_TLS_ENROLL => crate::local_tls::enroll(state, request),
+        OPERATION_PAIRING_BEGIN => crate::remote_tls::begin(state, origin, request),
+        OPERATION_PAIRING_STATUS => crate::remote_tls::status(state, request),
+        OPERATION_PAIRING_DECIDE => crate::remote_tls::decide(state, origin, request),
+        OPERATION_PAIRING_CANCEL => crate::remote_tls::cancel(state, origin, request),
+        OPERATION_PAIRING_REVOKE => crate::remote_tls::revoke(state, request),
+        OPERATION_HOST_BROWSE_DIRECTORIES => {
             crate::backend::host_paths::browse_directories(state, request)
         }
-        octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY => {
+        OPERATION_HOST_CREATE_DIRECTORY => {
             crate::backend::host_paths::create_directory(state, request)
         }
-        octarium_wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY => {
+        OPERATION_HOST_CLONE_REPOSITORY => {
             crate::backend::host_paths::clone_repository(state, request)
         }
-        octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
-            registry::remove_registry(state, request)
-        }
-        octarium_wire::catalog::OPERATION_REGISTRY_COMMAND => {
-            registry::registry_command(state, request)
-        }
-        octarium_wire::registry::OPERATION_PROJECT_VALIDATE => registry::validate_project(request),
+        OPERATION_REGISTRY_REMOVE => registry::remove_registry(state, request),
+        OPERATION_REGISTRY_COMMAND => registry::registry_command(state, request),
+        OPERATION_PROJECT_VALIDATE => registry::validate_project(request),
         OPERATION_PROJECT_SETTINGS => registry::project_settings(state, request),
         OPERATION_PROJECT_SELECT_AGENT => registry::select_project_agent(state, request),
         OPERATION_REQUEST_OUTCOME => retained::request_outcome(state, origin, request),
         OPERATION_REQUEST_CANCEL => retained::request_cancel(state, origin, request),
         OPERATION_PERMISSION_ACQUIRE => grants::permission_acquire(state, origin, request),
         OPERATION_PERMISSION_RELEASE => grants::permission_release(state, origin, request),
-        octarium_wire::lifecycle::OPERATION_RECOVERY_ACQUIRE => {
-            grants::recovery_acquire(state, origin, request)
-        }
-        octarium_wire::lifecycle::OPERATION_RECOVERY_RELEASE => {
-            grants::recovery_release(state, origin, request)
-        }
+        OPERATION_RECOVERY_ACQUIRE => grants::recovery_acquire(state, origin, request),
+        OPERATION_RECOVERY_RELEASE => grants::recovery_release(state, origin, request),
         OPERATION_WORKSPACE_RESOLVE => workspace::resolve(state, request),
         OPERATION_WORKSPACE_ACQUIRE => workspace::acquire(state, origin, request),
         OPERATION_WORKSPACE_POLL => workspace::poll(state, origin, request),
-        OPERATION_WORKSPACE_RETIRE | octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE => {
+        OPERATION_WORKSPACE_RETIRE | OPERATION_WORKSPACE_RELEASE => {
             workspace::retire(state, origin, request)
         }
         name => Outcome::failed(ErrorBody::new(

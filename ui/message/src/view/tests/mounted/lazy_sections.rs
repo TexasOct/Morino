@@ -1,12 +1,16 @@
 //! Collapsed disclosable rows defer section trees (`TextDocument`/`TextView`/toolbars)
 //! until expanded, and plain/settled rows avoid mounting unused header/wave branches.
+use std::{cell::RefCell, rc::Rc};
+
+use octarium_domain::ActivityState;
+
 use super::*;
 
 fn tool_fixture(section_count: usize) -> impl IntoElement {
     let mut tool = row(3100, 1, "line 0");
     tool.presentation = RowPresentation::Inset;
     tool.activity_visual = ActivityVisual::Tool;
-    tool.activity_state = Some(crate::domain::ActivityState::Succeeded);
+    tool.activity_state = Some(ActivityState::Succeeded);
     tool.disclosure = true;
     tool.expandable = true;
     tool.title = "Run".into();
@@ -46,7 +50,7 @@ fn TwoAssistantRowsNoFooterCopyOnFirst() -> impl IntoElement {
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let reading = Reading::new(current);

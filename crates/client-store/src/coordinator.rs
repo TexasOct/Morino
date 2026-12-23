@@ -4,9 +4,21 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
+};
+
+use octarium_api::{WorkspaceKey, commands::CapturedRegistryAuthority};
+use octarium_domain::settings::{
+    file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
+    shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
+};
+use octarium_logging::{IdentityKind, LogContext, Logger};
+use tokio::{
+    runtime::Handle,
+    sync::mpsc::{UnboundedReceiver, UnboundedSender},
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -15,6 +27,7 @@ use crate::{
     finalization::{
         AsyncWorkerHandle, ClientPreferenceFinalization, WorkerHandle, WriterRetirement,
     },
+    instrumentation::{PREFERENCES_FAILED, PREFERENCES_FLUSHED, WRITER_SNAPSHOT},
     preferences::{
         ClientNavigation, ClientPreferenceError, ClientPreferenceStore, ClientPreferences,
         ClientStateUpdate, ClientWorkspaceRemoval, FileLanguagePatch,
@@ -55,41 +68,38 @@ pub enum PersistenceFinalizeOutcome {
 
 #[derive(Clone)]
 pub struct WriterEvidence {
-    pub logger: Option<octarium_logging::Logger>,
+    pub logger: Option<Logger>,
     owner: u64,
     pub persisted_revision: u64,
 }
 
 impl Default for WriterEvidence {
     fn default() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             logger: None,
-            owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            owner: NEXT.fetch_add(1, Ordering::Relaxed),
             persisted_revision: 0,
         }
     }
 }
 
 impl WriterEvidence {
-    pub fn context(&self, logger: &octarium_logging::Logger) -> octarium_logging::LogContext {
+    pub fn context(&self, logger: &Logger) -> LogContext {
         let reference = logger
             .reference(
-                octarium_logging::IdentityKind::Operation,
+                IdentityKind::Operation,
                 None,
                 &format!("preference-writer:{}", self.owner),
             )
             .expect("bounded writer");
-        octarium_logging::LogContext::new()
-            .with_reference(octarium_logging::IdentityKind::Operation, reference)
+        LogContext::new().with_reference(IdentityKind::Operation, reference)
     }
 }
 
 /// Optional write fence supplied by backend-side split-store tests in `octarium-store`.
 pub trait WriteFence: Send + Sync {
-    fn capture_current_authority(
-        &self,
-    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, String>;
+    fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, String>;
     fn run_client_write(&self, write: &mut dyn FnMut()) -> Result<(), String>;
 }
 
@@ -108,23 +118,23 @@ pub enum ClientPreferenceCommand {
     },
     ScheduleSyntaxTheme {
         revision: u64,
-        patch: octarium_domain::settings::syntax::SyntaxThemePatch,
+        patch: SyntaxThemePatch,
     },
     ScheduleMaterials {
         revision: u64,
-        materials: octarium_domain::settings::material::MaterialPreferences,
+        materials: MaterialPreferences,
     },
     ScheduleFileTree {
         revision: u64,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+        preferences: FileTreePreferences,
     },
     ScheduleShortcutPatch {
         revision: u64,
-        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+        patch: ShortcutPatch,
     },
     ScheduleFonts {
         revision: u64,
-        fonts: octarium_domain::settings::fonts::FontPreferences,
+        fonts: FontPreferences,
     },
     ScheduleFileLanguage {
         revision: u64,
@@ -139,7 +149,7 @@ pub enum ClientPreferenceCommand {
         revision: u64,
         snapshot: Box<WorkspaceSnapshot>,
         owned_sessions: Vec<octarium_domain::SessionId>,
-        authority: Option<octarium_api::commands::CapturedRegistryAuthority>,
+        authority: Option<CapturedRegistryAuthority>,
         fence: Option<Arc<dyn WriteFence>>,
     },
     ScheduleNavigation {
@@ -148,7 +158,7 @@ pub enum ClientPreferenceCommand {
     },
     ScheduleActiveWorkspace {
         revision: u64,
-        key: octarium_api::WorkspaceKey,
+        key: WorkspaceKey,
     },
     Flush(Sender<Result<u64, String>>),
     Shutdown(Sender<Result<u64, String>>),
@@ -157,7 +167,7 @@ pub enum ClientPreferenceCommand {
 pub enum ClientCommandSender {
     #[cfg(feature = "test-support")]
     Sync(Sender<ClientPreferenceCommand>),
-    Async(tokio::sync::mpsc::UnboundedSender<ClientPreferenceCommand>),
+    Async(UnboundedSender<ClientPreferenceCommand>),
 }
 
 impl ClientCommandSender {
@@ -173,7 +183,7 @@ impl ClientCommandSender {
 pub struct ClientPreferenceCoordinator {
     #[cfg(any(test, feature = "test-support"))]
     snapshot_fence: Option<Arc<dyn WriteFence>>,
-    pub logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
+    pub logger: Arc<Mutex<WriterEvidence>>,
     pub(crate) commands: Option<ClientCommandSender>,
     events: Receiver<PersistenceEvent>,
     worker: Option<WorkerHandle>,
@@ -222,17 +232,13 @@ impl ClientPreferenceCoordinator {
     }
 
     /// Memory-only admitted/receipt state, not a new persistence request.
-    pub fn log_diagnostic_snapshot(
-        &self,
-        logger: &octarium_logging::Logger,
-        context: &octarium_logging::LogContext,
-    ) {
+    pub fn log_diagnostic_snapshot(&self, logger: &Logger, context: &LogContext) {
         let evidence = self
             .logger
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        logger.emit(&crate::instrumentation::WRITER_SNAPSHOT, context, |f| {
+        logger.emit(&WRITER_SNAPSHOT, context, |f| {
             f.unsigned("admitted_revision", self.next_revision.saturating_sub(1));
             f.unsigned("persisted_revision", evidence.persisted_revision);
             f.boolean(
@@ -252,7 +258,7 @@ impl ClientPreferenceCoordinator {
         });
     }
 
-    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<Logger>) {
         self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
     }
     /// Transfer the original writer, including an existing shutdown receipt,
@@ -321,10 +327,7 @@ impl ClientPreferenceCoordinator {
         })
     }
     /// Independent appearance patch on the existing coalesced client writer.
-    pub fn schedule_syntax_theme(
-        &mut self,
-        patch: octarium_domain::settings::syntax::SyntaxThemePatch,
-    ) -> Result<u64, String> {
+    pub fn schedule_syntax_theme(&mut self, patch: SyntaxThemePatch) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
             .as_ref()
@@ -384,7 +387,7 @@ impl ClientPreferenceCoordinator {
         Self::with_debounce(store, DEFAULT_PERSISTENCE_DEBOUNCE)
     }
 
-    pub fn new_on(store: ClientPreferenceStore, runtime: &tokio::runtime::Handle) -> Self {
+    pub fn new_on(store: ClientPreferenceStore, runtime: &Handle) -> Self {
         Self::with_debounce_on(store, DEFAULT_PERSISTENCE_DEBOUNCE, runtime)
     }
 
@@ -399,9 +402,9 @@ impl ClientPreferenceCoordinator {
     pub fn with_debounce_on(
         store: ClientPreferenceStore,
         debounce: Duration,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Self {
-        let logger = std::sync::Arc::new(std::sync::Mutex::new(WriterEvidence::default()));
+        let logger = Arc::new(Mutex::new(WriterEvidence::default()));
         let worker_logger = logger.clone();
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::channel();
@@ -450,10 +453,7 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
-    pub fn schedule_materials(
-        &mut self,
-        materials: octarium_domain::settings::material::MaterialPreferences,
-    ) -> Result<u64, String> {
+    pub fn schedule_materials(&mut self, materials: MaterialPreferences) -> Result<u64, String> {
         let revision = self.next_revision;
         let next = revision
             .checked_add(1)
@@ -470,10 +470,7 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
-    pub fn schedule_file_tree(
-        &mut self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
-    ) -> Result<u64, String> {
+    pub fn schedule_file_tree(&mut self, preferences: FileTreePreferences) -> Result<u64, String> {
         let revision = self.next_revision;
         let next = revision
             .checked_add(1)
@@ -490,10 +487,7 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
-    pub fn schedule_shortcut_patch(
-        &mut self,
-        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
-    ) -> Result<u64, String> {
+    pub fn schedule_shortcut_patch(&mut self, patch: ShortcutPatch) -> Result<u64, String> {
         let revision = self.next_revision;
         let next = revision
             .checked_add(1)
@@ -507,10 +501,7 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
-    pub fn schedule_fonts(
-        &mut self,
-        fonts: octarium_domain::settings::fonts::FontPreferences,
-    ) -> Result<u64, String> {
+    pub fn schedule_fonts(&mut self, fonts: FontPreferences) -> Result<u64, String> {
         if !fonts.is_valid() {
             return Err("Invalid font preferences".into());
         }
@@ -544,10 +535,7 @@ impl ClientPreferenceCoordinator {
     }
 
     /// Save a selection without replacing the current project or workspace order.
-    pub fn schedule_active_workspace(
-        &mut self,
-        key: octarium_api::WorkspaceKey,
-    ) -> Result<u64, String> {
+    pub fn schedule_active_workspace(&mut self, key: WorkspaceKey) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
             .as_ref()
@@ -721,11 +709,11 @@ impl Drop for ClientPreferenceCoordinator {
 async fn client_preference_worker_async(
     mut store: ClientPreferenceStore,
     debounce: Duration,
-    mut commands: tokio::sync::mpsc::UnboundedReceiver<ClientPreferenceCommand>,
+    mut commands: UnboundedReceiver<ClientPreferenceCommand>,
     mut events: Sender<PersistenceEvent>,
     mut logger: Arc<Mutex<WriterEvidence>>,
     wake: tokio::sync::watch::Sender<u64>,
-    runtime: tokio::runtime::Handle,
+    runtime: Handle,
     done: Arc<(Mutex<bool>, Condvar)>,
 ) {
     struct CompletionGuard {
@@ -773,12 +761,8 @@ async fn client_preference_worker_async(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 match patch {
-                    octarium_domain::settings::syntax::SyntaxThemePatch::Light(id) => {
-                        update.syntax_light = Some(id)
-                    }
-                    octarium_domain::settings::syntax::SyntaxThemePatch::Dark(id) => {
-                        update.syntax_dark = Some(id)
-                    }
+                    SyntaxThemePatch::Light(id) => update.syntax_light = Some(id),
+                    SyntaxThemePatch::Dark(id) => update.syntax_dark = Some(id),
                 }
                 deadline = Some(tokio::time::Instant::now() + debounce);
             }
@@ -949,7 +933,7 @@ fn persist_client_preferences(
     events: &Sender<PersistenceEvent>,
     pending: &mut Option<(u64, ClientStateUpdate)>,
     last_persisted: &mut u64,
-    logger: &std::sync::Mutex<WriterEvidence>,
+    logger: &Mutex<WriterEvidence>,
 ) -> Result<u64, String> {
     let Some((revision, preferences)) = pending.as_ref() else {
         return Ok(*last_persisted);
@@ -972,9 +956,9 @@ fn persist_client_preferences(
     if let Some(logger) = &evidence.logger {
         logger.emit(
             if result.is_ok() {
-                &crate::instrumentation::PREFERENCES_FLUSHED
+                &PREFERENCES_FLUSHED
             } else {
-                &crate::instrumentation::PREFERENCES_FAILED
+                &PREFERENCES_FAILED
             },
             &evidence.context(logger),
             |f| {

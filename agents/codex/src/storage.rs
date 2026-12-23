@@ -1,7 +1,7 @@
 //! Native authority/thread locators and process-lifetime claims. No transcript
 //! descriptors or snapshots are written by Octarium.
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
 };
 
@@ -53,7 +53,7 @@ pub(crate) fn claim_key(native: &NativeSessionIdentity) -> &[u8] {
     value.as_bytes()
 }
 /// Native (CODEX_HOME, threadId) exclusion, independent of transcript inodes.
-pub(crate) struct Claim(std::fs::File);
+pub(crate) struct Claim(File);
 impl Claim {
     #[cfg(unix)]
     pub(crate) fn acquire(identity: &[u8]) -> Result<Self, String> {

@@ -1,5 +1,6 @@
 //! Registry actions against a captured project, independent of selected workspace.
-use octarium_api::{Command, ServiceId};
+use octarium_api::{Command, ServiceId, snapshots::RegistryVersion};
+use octarium_domain::workspace::ProjectId;
 
 use super::validate_registry_name;
 use crate::registry::ProjectRow;
@@ -8,9 +9,9 @@ use crate::registry::ProjectRow;
 pub struct ProjectCapture {
     pub request: u64,
     pub service: ServiceId,
-    pub project: octarium_domain::workspace::ProjectId,
+    pub project: ProjectId,
     pub title: String,
-    pub version: octarium_api::snapshots::RegistryVersion,
+    pub version: RegistryVersion,
 }
 
 impl ProjectCapture {

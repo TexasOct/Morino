@@ -1,8 +1,13 @@
 //! Sidebar unified search input and cross-workspace result projection.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 use nsh_core::prelude::*;
+use octarium_api::BackendId;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
@@ -16,7 +21,7 @@ use octarium_ui_kit::{
 use octarium_ui_surface::plugin::{GuardKind, GuardLease, SearchEntry};
 
 use super::{
-    model::{Row, Target},
+    model::{NavigatorTarget, Row},
     rows::directory_empty,
     tr,
 };
@@ -97,7 +102,7 @@ pub(super) fn search_bar(
 
     let input_ref = element_ref();
     let focus_seq = state.sidebar_search_focus_seq;
-    let last_focus_seq = std::cell::Cell::new(focus_seq.get_untracked());
+    let last_focus_seq = Cell::new(focus_seq.get_untracked());
     effect(move || {
         let next = focus_seq.get();
         if next != last_focus_seq.replace(next) {
@@ -161,7 +166,7 @@ pub(super) fn search_results(
     rows: Memo<Vec<Row>>,
     state: ShellState,
     copy: Locale,
-    on_pick_project: Rc<dyn Fn(Option<octarium_api::BackendId>, ProjectId)>,
+    on_pick_project: Rc<dyn Fn(Option<BackendId>, ProjectId)>,
 ) -> AnyElement {
     let compact = state.compact;
     let workspace_matches = computed(move || {
@@ -208,10 +213,7 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .style_when(
-                        move || compact.get(),
-                        |s| s.gap(px(space::MOBILE_LIST_GAP)),
-                    )
+                    .style_when(move || compact.get(), |s| s.gap(px(space::MOBILE_LIST_GAP)))
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupWorkspaces)
                     }))
@@ -231,14 +233,14 @@ pub(super) fn search_results(
                             let on_pick_project = on_pick_project.clone();
                             workspace_result_row(row, copy, compact, move || {
                                 match &captured.target {
-                                    Target::Project(id) => {
+                                    NavigatorTarget::Project(id) => {
                                         on_pick_project(
                                             captured.service.as_ref().map(|s| s.backend.clone()),
                                             id.clone(),
                                         );
                                         query.set(String::new());
                                     }
-                                    Target::Workspace(_, key) => {
+                                    NavigatorTarget::Workspace(_, key) => {
                                         ws_state.select_workspace(key.clone());
                                         query.set(String::new());
                                     }
@@ -257,10 +259,7 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .style_when(
-                        move || compact.get(),
-                        |s| s.gap(px(space::MOBILE_LIST_GAP)),
-                    )
+                    .style_when(move || compact.get(), |s| s.gap(px(space::MOBILE_LIST_GAP)))
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupSessions)
                     }))
@@ -306,7 +305,7 @@ fn workspace_result_row(
             let mut parts = Vec::new();
             if let Some(project) = &summary.project {
                 parts.push(project.clone());
-            } else if matches!(row.target, Target::Workspace(..))
+            } else if matches!(row.target, NavigatorTarget::Workspace(..))
                 && !summary.project_title.is_empty()
             {
                 parts.push(summary.project_title.clone());
@@ -330,8 +329,8 @@ fn workspace_result_row(
         })
     });
     let icon_name = row.with_untracked(|r| match r.target {
-        Target::Project(_) => "folder",
-        Target::Workspace(_, _) => "layers",
+        NavigatorTarget::Project(_) => "folder",
+        NavigatorTarget::Workspace(_, _) => "layers",
     });
 
     nsh_base::button()
@@ -496,7 +495,7 @@ fn session_result_row(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use octarium_api::{BackendId, ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
@@ -517,7 +516,7 @@ mod tests {
         worktree_path: &str,
     ) -> Row {
         let backend_id = BackendId::parse(backend).unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new(project_path)).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new(project_path)).unwrap();
         let key = WorkspaceKey {
             backend: backend_id.clone(),
             workspace: WorkspaceId::parse(ws_id).unwrap(),
@@ -528,7 +527,7 @@ mod tests {
                 epoch: 1,
             }),
             request: 1,
-            target: Target::Workspace(project, key),
+            target: NavigatorTarget::Workspace(project, key),
             occurrence: 0,
             title: ws_title.into(),
             diagnostic: None,

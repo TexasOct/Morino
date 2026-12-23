@@ -9,19 +9,19 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::{AgentRuntimeHost, RecordedSelection};
 use octarium_api::{
     BackendError, ErrorCode,
     commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
     identity::{RuntimeLease, ServiceId, SessionKey},
     workspace::provisioning::WorkspaceReservationRecord,
 };
+use octarium_domain::SessionId;
+use octarium_sessions::{resource::RetainedOwner, service::START_TIMEOUT};
 use octarium_store::workspaces::WorkspaceDispatchWinner;
 
 use super::{ACK_DEADLINE, Destination, Intake, ReservedPromptAcceptance, unknown};
 use crate::backend::{LocalBackend, LocalBackendWorker, lifecycle};
-use crate::domain::SessionId;
-use crate::sessions::resource::RetainedOwner;
 
 pub(in crate::backend) struct Starting {
     intake: Intake,
@@ -72,7 +72,7 @@ impl LocalBackend {
                 destination: Destination::Fresh,
                 winner,
                 completion,
-                deadline: Instant::now() + crate::sessions::service::START_TIMEOUT + ACK_DEADLINE,
+                deadline: Instant::now() + START_TIMEOUT + ACK_DEADLINE,
                 seat,
             })
             .map_err(|error| match error {
@@ -102,10 +102,7 @@ fn validate_record(record: &WorkspaceReservationRecord) -> Result<(), BackendErr
     Ok(())
 }
 
-fn selection_matches(
-    selection: &octarium_agent_protocol::RecordedSelection,
-    record: &WorkspaceReservationRecord,
-) -> bool {
+fn selection_matches(selection: &RecordedSelection, record: &WorkspaceReservationRecord) -> bool {
     selection.model.as_ref().is_some_and(|model| {
         record
             .effective_settings
@@ -118,7 +115,7 @@ fn selection_matches(
     })
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn reserved_start_pending(&self, id: &SessionId) -> bool {
         self.state
             .sessions

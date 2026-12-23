@@ -19,7 +19,10 @@ use octarium_wire::{
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
     observe::{WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireGitOverview},
 };
-use tokio::sync::{Notify, oneshot};
+use tokio::{
+    runtime::Handle,
+    sync::{Notify, oneshot},
+};
 
 use super::{StreamRegistry, task};
 use crate::{
@@ -95,7 +98,7 @@ pub(super) fn open(
             WireBackendError::new(WireErrorCode::Backpressure, "Git overview slot unavailable"),
         );
     }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+    let Ok(runtime) = Handle::try_current() else {
         streams.remove(subscription);
         return writer.send_failed(
             id,
@@ -363,6 +366,8 @@ fn step_failed(detail: &str) -> WireBackendError {
 mod tests {
     use std::sync::mpsc::sync_channel;
 
+    use octarium_protocol::Limits;
+
     use super::*;
 
     /// The producer parks on [`task::wait`] between samples. A connection
@@ -371,7 +376,7 @@ mod tests {
     #[tokio::test]
     async fn slot_teardown_wakes_the_producer_wait() {
         let (sender, _receiver) = sync_channel(1);
-        let writer = Writer::for_test(sender, octarium_protocol::Limits::CEILING);
+        let writer = Writer::for_test(sender, Limits::CEILING);
         let streams = StreamRegistry::new();
         let stop = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(Notify::new());

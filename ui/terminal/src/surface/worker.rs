@@ -24,15 +24,15 @@ use octarium_ui_surface::{
         WorkerCx, WorkerHandle, WorkerRegistry,
     },
 };
+use tokio::runtime::Handle;
 
+use super::{TERMINAL_KIND, TerminalPlugin};
 use crate::{
     binding::{BindingOwner, BindingView, SavedTerminal},
     controller::TerminalState,
     plugin::TerminalHandle,
-    view::{ActivityScope, WindowMounts, tab_activity as terminal_activity},
+    view::{ActivityScope, WindowMounts, activity},
 };
-
-use super::{TERMINAL_KIND, TerminalPlugin};
 
 pub(super) type SharedState = Rc<OnceCell<Rc<TerminalBinding>>>;
 
@@ -200,7 +200,7 @@ impl TerminalBinding {
                 .map(|(&request, projection)| {
                     let agent = projection.agent.get();
                     let program = projection.program_status.and_then(|status| status.get());
-                    let obs = terminal_activity(agent.as_deref(), program.as_ref());
+                    let obs = activity(agent.as_deref(), program.as_ref());
                     (request, projection.workspace.clone(), obs)
                 })
                 .collect()
@@ -257,9 +257,10 @@ impl TerminalBinding {
             }
             let workspace = binding.scope.workspace().clone();
             next.workspaces.insert(binding.request, workspace);
-            let obs = binding.controller.latest().and_then(|view| {
-                terminal_activity(view.agent.as_deref(), view.program_status.as_ref())
-            });
+            let obs = binding
+                .controller
+                .latest()
+                .and_then(|view| activity(view.agent.as_deref(), view.program_status.as_ref()));
             let is_reading = reading.contains(&binding.request);
             match obs {
                 Some(obs) => next.ledger.observe(binding.request, obs, is_reading),
@@ -401,7 +402,7 @@ impl<O: BindingOwner + Send + Sync + 'static> Worker for TerminalWorker<O> {
             .services
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
-        if let Ok(runtime_handle) = tokio::runtime::Handle::try_current() {
+        if let Ok(runtime_handle) = Handle::try_current() {
             crate::install_background_runtime(runtime_handle);
         }
         let (handle, feature) = crate::plugin::build::<O>(env);

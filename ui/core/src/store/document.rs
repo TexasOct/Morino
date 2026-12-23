@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     num::NonZeroU64,
 };
 
@@ -150,8 +150,8 @@ pub enum Patch {
     Disclosure {
         workspace: WorkspaceKey,
         epoch: LayoutEpoch,
-        opened: Vec<octarium_domain::workspace::WorkspaceFileId>,
-        closed: Vec<octarium_domain::workspace::WorkspaceFileId>,
+        opened: Vec<WorkspaceFileId>,
+        closed: Vec<WorkspaceFileId>,
     },
     /// Clear persisted local references after the controller receives a valid lifecycle event.
     /// Checks epoch, not revision, so current geometry is kept even if another window edited it.
@@ -588,8 +588,7 @@ impl Document {
                 }
                 let mut value = old.map(|v| v.value.clone()).unwrap_or_default();
                 let layout = &mut value.layout;
-                let mut paths: std::collections::BTreeSet<_> =
-                    layout.expanded_directories.iter().cloned().collect();
+                let mut paths: BTreeSet<_> = layout.expanded_directories.iter().cloned().collect();
                 for path in closed {
                     paths.remove(&path);
                 }

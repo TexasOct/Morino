@@ -7,9 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use octarium_domain::files::FileOperationError;
+
 #[cfg(not(unix))]
 use super::snapshot::same_directory;
-use octarium_domain::files::FileOperationError;
 
 #[cfg(not(unix))]
 pub(super) struct PortableGuard {
@@ -166,9 +167,10 @@ pub(super) fn portable_temporary(
 #[cfg(unix)]
 pub(super) mod unix_file {
     use std::{
-        ffi::{CString, OsStr, OsString},
+        ffi::{CStr, CString, OsStr, OsString},
         fs::File,
         io,
+        mem::MaybeUninit,
         os::{
             fd::{AsRawFd, FromRawFd},
             unix::ffi::{OsStrExt, OsStringExt},
@@ -185,7 +187,6 @@ pub(super) mod unix_file {
     }
 
     pub fn open_root(path: &Path) -> io::Result<File> {
-        use std::os::unix::ffi::OsStrExt;
         let path = CString::new(path.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))?;
         let fd = unsafe {
@@ -252,7 +253,7 @@ pub(super) mod unix_file {
                     Err(error) => return Err(error),
                 }
             }
-            let bytes = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            let bytes = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
             if bytes != b"." && bytes != b".." {
                 names.push(OsString::from_vec(bytes.to_vec()));
             }
@@ -269,7 +270,7 @@ pub(super) mod unix_file {
     }
 
     pub fn entry_stat(parent: &File, value: &OsStr) -> io::Result<libc::stat> {
-        let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+        let mut metadata = MaybeUninit::<libc::stat>::uninit();
         let result = unsafe {
             libc::fstatat(
                 parent.as_raw_fd(),
@@ -349,7 +350,7 @@ pub(super) mod unix_file {
             if !self.armed {
                 return;
             }
-            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            let mut stat = MaybeUninit::<libc::stat>::uninit();
             let result = unsafe {
                 libc::fstatat(
                     self.parent.as_raw_fd(),

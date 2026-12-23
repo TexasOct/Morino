@@ -5,11 +5,12 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, encode, serialize,
-    split_borrowed,
+    ChannelId, ChunkError, ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, encode,
+    serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
+use tokio::sync::Notify;
 
 mod heartbeat;
 pub use heartbeat::{HeartbeatEvents, LinkHealth, LinkHealthSnapshot};
@@ -36,7 +37,7 @@ pub struct Outbound {
     limits: Limits,
     lane: Arc<ControlLane>,
     heartbeat: HeartbeatEvents,
-    probe_wake: Arc<tokio::sync::Notify>,
+    probe_wake: Arc<Notify>,
 }
 
 impl Outbound {
@@ -46,7 +47,7 @@ impl Outbound {
             limits,
             lane,
             heartbeat: HeartbeatEvents::new(),
-            probe_wake: Arc::new(tokio::sync::Notify::new()),
+            probe_wake: Arc::new(Notify::new()),
         }
     }
 
@@ -181,10 +182,7 @@ fn write_failure() -> Invalidation {
     }
 }
 
-fn request_frames(
-    request: &OperationRequest,
-    limits: &octarium_protocol::Limits,
-) -> Result<Vec<Vec<u8>>, WriteError> {
+fn request_frames(request: &OperationRequest, limits: &Limits) -> Result<Vec<Vec<u8>>, WriteError> {
     match encode(FrameKind::Request, ChannelId::CONTROL, request, limits) {
         Ok(frame) => Ok(vec![frame]),
         Err(CodecError::FrameTooLarge { .. }) => {
@@ -198,9 +196,7 @@ fn request_frames(
             let chunks =
                 split_borrowed(&target, request.id.sequence, &bytes).map_err(
                     |error| match error {
-                        octarium_protocol::ChunkError::Oversized { limit, .. } => {
-                            WriteError::Oversized { limit }
-                        }
+                        ChunkError::Oversized { limit, .. } => WriteError::Oversized { limit },
                         other => WriteError::Unsupported(format!(
                             "the request could not be chunked: {other}"
                         )),

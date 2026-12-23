@@ -4,12 +4,12 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::badge::{connection_dot, count_badge};
-use octarium_ui_kit::button::with_availability;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight,
+use octarium_ui_kit::{
+    badge::{connection_dot, count_badge},
+    button::with_availability,
+    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight},
+    surface::item_card,
 };
-use octarium_ui_kit::surface::item_card;
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::{
     hosts::{HostConnectionPhase, host_connection_phase},
@@ -367,15 +367,15 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             let current_device_id = row
                 .and_then(|r| r.endpoint.paired_device_id())
                 .map(str::to_owned);
-            body = body.child(style::divider()).child(
-                manager.host_pairing.paired_devices_section(
+            body = body
+                .child(style::divider())
+                .child(manager.host_pairing.paired_devices_section(
                     state,
                     current_device_id,
                     copy,
                     blocked,
                     None,
-                ),
-            );
+                ));
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {
             body = body.child(text(error.clone()).modern_secondary());
@@ -571,22 +571,20 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                 manager.show_archived.set(!archived);
                             },
                         ))
-                        .child(
-                            add_project_key
-                                .zip(add_project_trigger)
-                                .map(|(host_key, trigger)| {
-                                    action(
-                                        copy,
-                                        MessageId::NavigatorAddProjectFolder,
-                                        blocked,
-                                        move || manager.busy.get(),
-                                        move || {
-                                            manager.close();
-                                            (trigger.0)(Some(host_key.clone()));
-                                        },
-                                    )
-                                }),
-                        ),
+                        .child(add_project_key.zip(add_project_trigger).map(
+                            |(host_key, trigger)| {
+                                action(
+                                    copy,
+                                    MessageId::NavigatorAddProjectFolder,
+                                    blocked,
+                                    move || manager.busy.get(),
+                                    move || {
+                                        manager.close();
+                                        (trigger.0)(Some(host_key.clone()));
+                                    },
+                                )
+                            },
+                        )),
                 ),
         )
     }

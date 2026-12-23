@@ -11,8 +11,8 @@ use octarium_ui_surface::{
     frame::{WorkspaceStatusRollup, activity::combine_status},
     plugin::WorkspaceVcsSummary,
 };
-pub(in crate::nsh) use octarium_ui_workspace::navigator::NavigatorMode as Mode;
-pub(in crate::nsh::sidebar) use octarium_ui_workspace::navigator::NavigatorTarget as Target;
+pub(in crate::nsh) use octarium_ui_workspace::navigator::NavigatorMode;
+pub(in crate::nsh::sidebar) use octarium_ui_workspace::navigator::NavigatorTarget;
 use octarium_ui_workspace::{
     navigator::{ActivityLevel, NavigatorRow, WorkspaceNavigator},
     snapshot::Snapshot,
@@ -59,7 +59,7 @@ pub(in crate::nsh::sidebar) struct Summary {
 pub(in crate::nsh::sidebar) struct Row {
     pub(super) service: Option<ServiceId>,
     pub(super) request: u64,
-    pub(super) target: Target,
+    pub(super) target: NavigatorTarget,
     pub(super) occurrence: usize,
     pub(super) title: String,
     pub(super) diagnostic: Option<&'static str>,
@@ -111,7 +111,7 @@ impl SidebarProjection {
         &mut self,
         model: &Snapshot,
         facts: RowFacts,
-        mode: Mode,
+        mode: NavigatorMode,
         store: Option<&ClientStore>,
         host_filter: Option<&str>,
     ) -> Vec<Row> {
@@ -202,8 +202,8 @@ impl SidebarProjection {
             section_start,
         } = row;
         let workspace_key = match &target {
-            Target::Workspace(_, key) => Some(key),
-            Target::Project(_) => None,
+            NavigatorTarget::Workspace(_, key) => Some(key),
+            NavigatorTarget::Project(_) => None,
         };
         let summary = summary.map(|summary| {
             let valid = diagnostic.is_none();
@@ -236,7 +236,7 @@ impl SidebarProjection {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_workspace::snapshot::{
@@ -257,7 +257,7 @@ mod tests {
             backend: backend.clone(),
             epoch: 2,
         };
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
         let ws = WorkspaceKey {
             backend,
             workspace: WorkspaceId::parse("ws-1").unwrap(),
@@ -294,7 +294,7 @@ mod tests {
                 vcs_observed: Some((ws.clone(), summary.clone())),
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -308,7 +308,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -317,16 +317,15 @@ mod tests {
 
     #[test]
     fn sidebar_rolls_up_active_tab_decay_background_done_and_member_activity_fallback() {
-        use octarium_api::{
-            BackendId,
-            observe::summary::{Activity as MemberActivity, WorkspaceActivity},
-        };
-        use octarium_domain::workspace::WorkspaceId;
-        use octarium_ui_workspace::snapshot::{ProjectRow, WorkspaceRow};
         use std::sync::Arc;
 
+        use octarium_api::{
+            BackendId,
+            observe::summary::{Activity, WorkspaceActivity},
+        };
+
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
         let ws_active = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("ws-active").unwrap(),
@@ -344,14 +343,14 @@ mod tests {
         member_activity.insert(
             ws_active.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Error,
+                activity: Activity::Error,
                 running: 0,
             },
         );
         member_activity.insert(
             ws_bg_running.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Active,
+                activity: Activity::Active,
                 running: 1,
             },
         );
@@ -411,7 +410,7 @@ mod tests {
                     ]),
                 },
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
@@ -434,7 +433,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
@@ -452,7 +451,7 @@ mod tests {
                     background: HashMap::from([(ws_active.clone(), StatusLight::Done)]),
                 },
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
@@ -466,7 +465,7 @@ mod tests {
         running_model.member_activity = Arc::new(HashMap::from([(
             ws_active.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Active,
+                activity: Activity::Active,
                 running: 1,
             },
         )]));
@@ -480,7 +479,7 @@ mod tests {
                     background: HashMap::new(),
                 },
             },
-            Mode::Activity,
+            NavigatorMode::Activity,
             None,
             None,
         );
@@ -507,8 +506,8 @@ mod tests {
             backend: remote_backend.clone(),
             epoch: 2,
         };
-        let p_local = ProjectId::from_persisted_path(std::path::Path::new("/tmp/local")).unwrap();
-        let p_remote = ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -625,7 +624,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -646,7 +645,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );
@@ -675,7 +674,7 @@ mod tests {
                 vcs_observed: None,
                 workspace_statuses: WorkspaceStatusRollup::default(),
             },
-            Mode::Projects,
+            NavigatorMode::Projects,
             None,
             None,
         );

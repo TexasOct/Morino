@@ -250,8 +250,8 @@ pub fn prepare_accept(
 #[cfg(test)]
 mod tests {
     use octarium_protocol::{
-        ChannelId, CodecError, FrameKind, Hello, Limits, PROTOCOL_VERSION, Refusal, RefusalReason,
-        ServerIdentity, WireSchemaRange, encode,
+        ChannelId, ClientIdentity, CodecError, Epoch, FrameHeader, FrameKind, Hello, Limits,
+        PROTOCOL_VERSION, Refusal, RefusalReason, ServerIdentity, WireSchemaRange, encode,
     };
 
     use super::{HandshakeError, accept, connect};
@@ -262,7 +262,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             wire_schema_min: 9,
             wire_schema_max: 9,
-            client: octarium_protocol::ClientIdentity {
+            client: ClientIdentity {
                 name: "octarium-desktop".to_owned(),
                 version: "0.1.0".to_owned(),
             },
@@ -274,7 +274,7 @@ mod tests {
     fn server() -> ServerIdentity {
         ServerIdentity {
             backend_id: "local".to_owned(),
-            epoch: octarium_protocol::Epoch(1),
+            epoch: Epoch(1),
             hostname: None,
         }
     }
@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn an_oversized_declared_frame_is_refused_before_its_payload() {
         let (mut client_lane, server_lane) = duplex(4);
-        let header = octarium_protocol::FrameHeader::new(
+        let header = FrameHeader::new(
             FrameKind::Hello,
             ChannelId::CONTROL,
             Limits::default().max_control_frame + 1,

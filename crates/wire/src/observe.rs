@@ -1,14 +1,23 @@
 //! DTOs for typed observation; not registered as served operations by this crate.
 use std::num::NonZeroU64;
 
-use octarium_api::observe::{
-    Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
-    Interest, InterestGeneration, Open, ResyncReason, StreamId, StreamState, SubscriptionId,
+use octarium_api::{
+    SessionKey,
+    identity::RuntimeLease,
+    observe::{
+        Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
+        Interest, InterestGeneration, ObservationError, Open, ResyncReason, StreamId, StreamState,
+        SubscriptionId,
+    },
+    snapshots::SessionSnapshot,
 };
-use octarium_domain::session::{
-    conversation::{TimelineItem, TimelineSource},
-    history::CanonicalEntryKind,
-    projection::ConversationSnapshot,
+use octarium_domain::{
+    session::{
+        conversation::{TimelineItem, TimelineSource},
+        history::CanonicalEntryKind,
+        projection::ConversationSnapshot,
+    },
+    workspace::ClientFormFactor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +71,7 @@ pub enum WireInterest {
     },
     SurfaceState {
         backend: WireBackendId,
-        form_factor: octarium_domain::workspace::ClientFormFactor,
+        form_factor: ClientFormFactor,
     },
 }
 
@@ -377,12 +386,12 @@ impl Receiver {
     }
 }
 
-fn invalid(error: octarium_api::observe::ObservationError) -> WireBackendError {
+fn invalid(error: ObservationError) -> WireBackendError {
     WireBackendError::invalid(error.to_string())
 }
 
-impl From<octarium_api::observe::ObservationError> for WireBackendError {
-    fn from(error: octarium_api::observe::ObservationError) -> Self {
+impl From<ObservationError> for WireBackendError {
+    fn from(error: ObservationError) -> Self {
         invalid(error)
     }
 }
@@ -572,12 +581,12 @@ fn starts_at_provisional_boundary(conversation: &ConversationSnapshot) -> bool {
 }
 
 fn validate_session(
-    snapshot: &octarium_api::snapshots::SessionSnapshot,
+    snapshot: &SessionSnapshot,
     stream: &StreamId,
-    session: &octarium_api::SessionKey,
+    session: &SessionKey,
     limit: NonZeroU64,
 ) -> Result<(), WireBackendError> {
-    let check_lease = |lease: &octarium_api::identity::RuntimeLease| {
+    let check_lease = |lease: &RuntimeLease| {
         lease.session == *session
             && lease.service == stream.service
             && Some(lease.generation) == snapshot.generation

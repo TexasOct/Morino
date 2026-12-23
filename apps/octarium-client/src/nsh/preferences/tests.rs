@@ -1,5 +1,6 @@
-use super::resolve_locale;
 use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+
+use super::resolve_locale;
 
 #[test]
 fn explicit_locale_overrides_system_languages() {

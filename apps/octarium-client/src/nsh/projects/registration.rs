@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
+use octarium_api::BackendId;
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button, toolbar_icon_button, with_availability},
     menu::tooltip,
@@ -13,18 +14,18 @@ use octarium_ui_kit::{
     },
 };
 
-pub(in crate::nsh) use super::add_dialog::{AddProjectModal, modal as add_project_modal};
+pub(in crate::nsh) use super::add_dialog::{AddProjectModal, add_project_modal};
 use crate::nsh::{
     app::{Locale, tr},
-    shell::ShellState as Workspace,
+    shell::ShellState,
 };
 
 /// Direct per-project `+` button: creates a default-named workspace under
 /// `project` and queues an initial session once observed.
 pub(in crate::nsh) fn create(
-    state: Workspace,
+    state: ShellState,
     copy: Locale,
-    backend: Option<octarium_api::BackendId>,
+    backend: Option<BackendId>,
     project: ProjectId,
 ) -> impl IntoElement {
     let model = state.link.model;
@@ -37,16 +38,18 @@ pub(in crate::nsh) fn create(
     let disabled_state = state.clone();
     let unavailable = computed(move || pending.get() || available.get().is_none());
     view()
-        .tooltip(tooltip(move || tr(copy, T::NavigatorNewWorkspace)))
+        .tooltip(tooltip(move || tr(copy, MessageId::NavigatorNewWorkspace)))
         .child(with_availability(
             toolbar_icon_button("plus", dimension::TITLEBAR_ACTION)
-                .accessibility_label(move || Some(tr(copy, T::NavigatorNewWorkspace).into()))
+                .accessibility_label(move || {
+                    Some(tr(copy, MessageId::NavigatorNewWorkspace).into())
+                })
                 .disabled(move || unavailable.get() || disabled_state.blocked())
                 .on_press(move || {
                     state.create_default_workspace(
                         backend.clone(),
                         project.clone(),
-                        tr(copy, T::WorkspaceCreateTitle),
+                        tr(copy, MessageId::WorkspaceCreateTitle),
                         Some(pending),
                     );
                 }),
@@ -56,7 +59,7 @@ pub(in crate::nsh) fn create(
 
 /// Top sidebar toolbar action to add a project folder (which starts empty).
 pub(in crate::nsh) fn add_project_button(
-    state: Workspace,
+    state: ShellState,
     host_filter: ReadSignal<Option<String>>,
     copy: Locale,
     on_added: Rc<dyn Fn()>,
@@ -75,7 +78,9 @@ pub(in crate::nsh) fn add_project_button(
     view()
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .tooltip(tooltip(move || tr(copy, T::NavigatorAddProjectFolder)))
+        .tooltip(tooltip(move || {
+            tr(copy, MessageId::NavigatorAddProjectFolder)
+        }))
         .child(
             button(ButtonTone::Ghost, ButtonSize::Compact)
                 .test_id("sidebar-add-project")
@@ -102,7 +107,7 @@ pub(in crate::nsh) fn add_project_button(
                 .min_w(px(0.0))
                 .flex_shrink(1.0)
                 .disabled_style(|s| s.opacity(1.0))
-                .accessibility_label(move || Some(tr(copy, T::NavigatorAddProject).into()))
+                .accessibility_label(move || Some(tr(copy, MessageId::NavigatorAddProject).into()))
                 .disabled(move || disabled.get())
                 .on_press(move || {
                     if state.blocked() {
@@ -120,7 +125,7 @@ pub(in crate::nsh) fn add_project_button(
                     .accessibility_elements_hidden(true),
                 )
                 .child(
-                    text(move || tr(copy, T::NavigatorAddProject))
+                    text(move || tr(copy, MessageId::NavigatorAddProject))
                         .min_w(px(0.0))
                         .truncate(),
                 ),
@@ -129,15 +134,14 @@ pub(in crate::nsh) fn add_project_button(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::ServiceId;
-
+    use octarium_api::{BackendId, ServiceId};
     use octarium_ui_workspace::snapshot::Snapshot;
 
     #[test]
     fn registration_requires_a_verified_local_registry() {
         let mut m = Snapshot::connecting(1);
         let service = ServiceId {
-            backend: octarium_api::BackendId::parse("local").unwrap(),
+            backend: BackendId::parse("local").unwrap(),
             epoch: 2,
         };
         m.connected = true;

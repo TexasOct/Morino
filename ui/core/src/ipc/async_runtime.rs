@@ -3,11 +3,12 @@
 //! The host can install its ambient Tokio handle before starting workers.
 //! Standalone callers lazily fall back to a process-local runtime.
 
-use std::{future::Future, sync::OnceLock};
+use std::{future::Future, sync::OnceLock, time::Duration};
 
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     task::JoinHandle,
+    time::error::Elapsed,
 };
 
 struct SharedRuntime {
@@ -97,10 +98,7 @@ where
     runtime().spawn_blocking(f)
 }
 
-pub fn spawn_with_timeout<F>(
-    timeout: std::time::Duration,
-    future: F,
-) -> JoinHandle<Result<F::Output, tokio::time::error::Elapsed>>
+pub fn spawn_with_timeout<F>(timeout: Duration, future: F) -> JoinHandle<Result<F::Output, Elapsed>>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,

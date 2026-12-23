@@ -269,6 +269,8 @@ pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_api::{ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
     use octarium_ui_core::runtime::profile::ProfileId;
@@ -344,7 +346,7 @@ mod tests {
             key: model.selected.clone().unwrap(),
             title: "W".into(),
             project: "P".into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap(),
             checkout: None,
             naming: None,
         });
@@ -464,7 +466,7 @@ mod tests {
             },
             title: "RemoteWs".into(),
             project: "IMSWeb".into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims")).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/ims")).unwrap(),
             checkout: None,
             naming: None,
         });
@@ -500,7 +502,7 @@ mod tests {
             },
             title: "StaleWs".into(),
             project: "IMSWeb".into(),
-            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims")).unwrap(),
+            project_id: ProjectId::from_persisted_path(Path::new("/tmp/ims")).unwrap(),
             checkout: None,
             naming: None,
         });

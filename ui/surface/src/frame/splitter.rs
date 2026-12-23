@@ -3,17 +3,16 @@
 //! The host owns admission and applies the proposed ratio to its tiling; this
 //! module only turns gestures into a clamped ratio.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_kit::{
     menu::{menu_separator, reactive_menu_item},
-    occlusion::{context_menu, modal as occlusion_modal},
+    occlusion::{context_menu, modal},
     style::{self, ModernStyled, dimension},
 };
-use std::cell::RefCell;
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,7 +88,7 @@ pub fn pane_splitter(
         .disabled(move || blocked.get())
         .popup_style(|s| s.modern_menu_card())
         .trigger(grip)
-        .child(when(|| true, occlusion_modal))
+        .child(when(|| true, modal))
         .child(
             reactive_menu_item(Some("refresh-cw"), move || {
                 locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceFlipSplit, &[]))

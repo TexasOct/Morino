@@ -1,9 +1,13 @@
 use octarium_api::{
-    BackendId, ServiceId, SessionKey, WorkspaceKey,
+    BackendId, MessageKey, ServiceId, SessionKey, WorkspaceKey,
     identity::EventCursor,
     snapshots::{BackendSnapshot, SessionCommandInventory, SessionSnapshot},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_domain::{
+    ConversationState, RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId,
+};
+use octarium_protocol::OperationRequest;
+use octarium_transport::UnixTransport;
 use octarium_wire::session::WireSessionUpdate;
 
 use super::*;
@@ -19,7 +23,7 @@ pub(super) fn snapshot() -> SessionSnapshot {
     SessionSnapshot {
         reading_window: None,
         read_state: Default::default(),
-        summary: octarium_domain::SessionSummary {
+        summary: SessionSummary {
             id: key.session.clone(),
             session_file: None,
             workspace_root: "/tmp/session-update".into(),
@@ -27,7 +31,7 @@ pub(super) fn snapshot() -> SessionSnapshot {
             name_display: None,
             first_message: None,
             last_activity: 0,
-            runtime_state: octarium_domain::RuntimeState::Idle,
+            runtime_state: RuntimeState::Idle,
             unread_activity: false,
         },
         key,
@@ -42,9 +46,9 @@ pub(super) fn snapshot() -> SessionSnapshot {
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&octarium_domain::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         settings: Default::default(),
-        runtime: octarium_domain::RuntimeState::Idle,
+        runtime: RuntimeState::Idle,
         queue: vec![],
         queue_state: None,
     }
@@ -107,37 +111,35 @@ fn exercise_control_patch_recovery(at_capacity: bool) {
     let (refresh_requested, observed_refresh) = std::sync::mpsc::channel();
     let (finish, finished) = std::sync::mpsc::channel();
     let (client, server) = pair(move |mut lane, link| {
-        let send_snapshot = |lane: &mut octarium_transport::UnixTransport,
-                             call: octarium_protocol::OperationRequest,
-                             revision,
-                             row: &SessionSnapshot| {
-            assert_eq!(call.name.as_str(), OPERATION_SUBSCRIBE);
-            assert_eq!(call.arguments["mode"], "workspace_control");
+        let send_snapshot =
+            |lane: &mut UnixTransport, call: OperationRequest, revision, row: &SessionSnapshot| {
+                assert_eq!(call.name.as_str(), OPERATION_SUBSCRIBE);
+                assert_eq!(call.arguments["mode"], "workspace_control");
 
-            let id = call.arguments["subscription"].as_u64().unwrap();
-            reply(
-                lane,
-                &link,
-                call,
-                serde_json::to_value(WireSubscribeReply {
-                    subscription: id,
-                    result: WireSubscribeResult::Snapshot {
-                        snapshot: Box::new(WireSubscriptionSnapshot {
-                            subscription: id,
-                            workspace: workspace(),
-                            service: (&seed.cursor.service).into(),
-                            revision,
-                            registry: WireRegistrySnapshot::from(&seed.registry),
-                            terminal_agents: vec![],
-                            queue_recoveries: vec![],
-                            sessions: vec![WireSessionSnapshot::try_from(row).unwrap()],
-                        }),
-                    },
-                })
-                .unwrap(),
-            );
-            id
-        };
+                let id = call.arguments["subscription"].as_u64().unwrap();
+                reply(
+                    lane,
+                    &link,
+                    call,
+                    serde_json::to_value(WireSubscribeReply {
+                        subscription: id,
+                        result: WireSubscribeResult::Snapshot {
+                            snapshot: Box::new(WireSubscriptionSnapshot {
+                                subscription: id,
+                                workspace: workspace(),
+                                service: (&seed.cursor.service).into(),
+                                revision,
+                                registry: WireRegistrySnapshot::from(&seed.registry),
+                                terminal_agents: vec![],
+                                queue_recoveries: vec![],
+                                sessions: vec![WireSessionSnapshot::try_from(row).unwrap()],
+                            }),
+                        },
+                    })
+                    .unwrap(),
+                );
+                id
+            };
         let call = request(&mut lane, &link);
         let id = send_snapshot(&mut lane, call, 10, &before);
         lane.send(
@@ -430,7 +432,7 @@ fn workspace_control_accepts_composite_entry_ids_above_256_utf16_units() {
         "b".repeat(160)
     );
     assert!(long_id.encode_utf16().count() > 256);
-    after.read_state.latest = Some(octarium_api::MessageKey {
+    after.read_state.latest = Some(MessageKey {
         session: after.key.clone(),
         source_epoch: 1,
         native_session: SessionId::new("01a2191f-6b10-7e53-8b3b-da5d5a208936"),

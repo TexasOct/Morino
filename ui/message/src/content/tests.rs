@@ -1,9 +1,17 @@
+use std::sync::Arc;
+
+use octarium_ui_text::native::ReadingKind;
 use serde_json::json;
+
+use super::{Content, ContentKind, MAX_ENCODED_IMAGE};
+use crate::{
+    presentation::DisplayKey,
+    rows::{RowId, Section, SectionPresentation},
+};
 
 mod coverage;
 
-use super::{Content, ContentKind};
-use crate::domain::{MarkerKind, session::message::ContentBlock};
+use octarium_domain::{MarkerKind, session::message::ContentBlock};
 
 #[test]
 fn marker_values_are_complete_plain_text_and_other_markers_keep_raw() {
@@ -174,7 +182,7 @@ fn image(mime_type: Option<&str>, data: Option<&str>) -> ContentBlock {
 
 #[test]
 fn oversized_wire_image_is_not_decoded_into_another_large_buffer() {
-    let data = "A".repeat(super::MAX_ENCODED_IMAGE.div_ceil(3) * 4 + 4);
+    let data = "A".repeat(MAX_ENCODED_IMAGE.div_ceil(3) * 4 + 4);
     assert!(super::decode_image(Some("image/png"), &data).is_none());
 }
 
@@ -188,7 +196,7 @@ fn image_payload_prepares_bytes_and_keeps_the_placeholder_when_unusable() {
     // collapsed preview, the accessible label and Copy keep their wording.
     assert_eq!(contents[0].text.as_ref(), "[image: image/png]");
     let prepared = contents[0].image_payload().expect("prepared image");
-    assert_eq!(prepared.format(), super::PreparedImageFormat::Png);
+    assert_eq!(prepared.format(), super::ImageFormat::Png);
     assert_eq!(&prepared.bytes()[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(super::image_decodes(), decoded + 1);
     assert!(contents[0].has_surface());
@@ -227,19 +235,14 @@ fn json_content_defers_formatted_copy_until_section_display_request() {
     assert_eq!(content.kind, ContentKind::Json);
     assert!(content.formatted().is_none());
 
-    let section = crate::rows::Section {
-        key: (
-            crate::rows::RowId::new(1, crate::presentation::DisplayKey(1)),
-            None,
-            0,
-            0,
-        ),
-        presentation: crate::rows::SectionPresentation::Code,
+    let section = Section {
+        key: (RowId::new(1, DisplayKey(1)), None, 0, 0),
+        presentation: SectionPresentation::Code,
         streaming: false,
         label: String::new(),
         text: content.text.clone(),
-        kind: octarium_ui_text::native::ReadingKind::Code(Some("json".into())),
-        formatted: content.formatted().map(std::sync::Arc::from),
+        kind: ReadingKind::Code(Some("json".into())),
+        formatted: content.formatted().map(Arc::from),
         markdown_context: None,
         image: None,
         file: None,

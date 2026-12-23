@@ -95,7 +95,12 @@ impl Heartbeat {
         self.tick_at(now, self.last_clock, nonce)
     }
 
-    fn tick_at(&mut self, now: Instant, clock_now: ClockSample, nonce: [u8; 16]) -> Option<[u8; 16]> {
+    fn tick_at(
+        &mut self,
+        now: Instant,
+        clock_now: ClockSample,
+        nonce: [u8; 16],
+    ) -> Option<[u8; 16]> {
         let awake_delta = clock_now.awake.saturating_sub(self.last_clock.awake);
         let continuous_delta = clock_now
             .continuous

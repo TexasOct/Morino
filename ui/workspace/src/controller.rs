@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use octarium_api::{BackendId, WorkspaceKey};
+use octarium_api::{BackendId, WorkspaceKey, workspace::drafts::ClientWindowId};
 use octarium_domain::workspace::ProjectId;
 
 pub mod layout;
@@ -34,7 +34,7 @@ pub enum Refusal {
 #[derive(Default)]
 pub struct WorkspaceController {
     serial: u64,
-    navigation: HashMap<octarium_api::workspace::drafts::ClientWindowId, navigation::Selection>,
+    navigation: HashMap<ClientWindowId, navigation::Selection>,
     lifecycle: HashMap<WorkspaceKey, lifecycle::WorkspaceLifetime>,
     layout_pending: HashMap<WorkspaceKey, layout::Pending>,
 }

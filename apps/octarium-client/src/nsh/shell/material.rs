@@ -10,7 +10,7 @@ use nsh_core::element::{run_on_main_thread, timer};
 use nsh_core::{
     MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
     desktop::{Backdrop, WindowAttributes, WindowMode},
-    element::desktop as window,
+    element::desktop,
     prelude::*,
 };
 use octarium_domain::settings::material::MaterialPreferences;
@@ -71,7 +71,7 @@ fn install(
     reduce_transparency: ReadSignal<bool>,
     preferences: Memo<MaterialPreferences>,
 ) -> Memo<bool> {
-    let native_window = window::current_window();
+    let native_window = desktop::current_window();
     let observed_window = native_window.clone();
     let enabled = computed(move || {
         material_enabled(
@@ -162,7 +162,10 @@ mod tests {
         platform::{Idiom, Os},
     };
     use octarium_domain::settings::material::MaterialIntensity;
-    use octarium_ui_kit::style::{self, ModernStyled, SurfaceRole};
+    use octarium_ui_kit::{
+        self as ui_kit,
+        style::{self, ModernStyled, SurfaceRole},
+    };
 
     use super::*;
     use crate::nsh::harness::Harness;
@@ -279,10 +282,7 @@ mod tests {
         let content = app.labels["Card material"];
         let alpha = |app: &Harness| app.styles[&shell].background_color.0 & 0xff;
         let expected_byte = |percent: u8, dark: bool| {
-            let a = octarium_ui_kit::design::material::appkit_shell_opacity(
-                percent as f32 / 100.0,
-                dark,
-            );
+            let a = ui_kit::design::material::appkit_shell_opacity(percent as f32 / 100.0, dark);
             nsh_core::Color::from(nsh_core::color::rgb(0).to_hsla().alpha(a)).0 & 0xff
         };
         for dark in [false, true] {
@@ -303,12 +303,9 @@ mod tests {
             };
             for (percent, expected) in cases {
                 assert_eq!(expected, expected_byte(percent, dark));
-                let gpui_alpha =
-                    octarium_ui_kit::design::material::shell_opacity(percent as f32 / 100.0);
-                let appkit_alpha = octarium_ui_kit::design::material::appkit_shell_opacity(
-                    percent as f32 / 100.0,
-                    dark,
-                );
+                let gpui_alpha = ui_kit::design::material::shell_opacity(percent as f32 / 100.0);
+                let appkit_alpha =
+                    ui_kit::design::material::appkit_shell_opacity(percent as f32 / 100.0, dark);
                 assert!(
                     ((1.0 - backdrop_alpha) * (1.0 - appkit_alpha) - (1.0 - gpui_alpha)).abs()
                         <= 1e-5

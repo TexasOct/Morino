@@ -6,6 +6,13 @@ mod state;
 mod surface_state;
 mod validation;
 
+pub use durable_history::{
+    DEFAULT_SINGLE_ENTRY_MAX_BYTES, DEFAULT_SOFT_PAGE_BYTES, DURABLE_HISTORY_DIR_NAME,
+    DURABLE_HISTORY_SCHEMA_VERSION, DurableHistoryMeta, DurableHistoryStore, DurablePageOutcome,
+    DurablePageQuery, DurablePageResult, DurableTailWindow, MAX_DURABLE_HISTORY_ENTRIES,
+    MAX_DURABLE_HISTORY_FILES, MAX_WHOLE_TURN_EXTRA_ENTRIES,
+};
+pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use octarium_client_store::{
     CLIENT_STATE_VERSION, ClientBackendState, ClientFlushReceipt, ClientNavigation,
     ClientPreferenceCoordinator, ClientPreferenceError, ClientPreferenceFinalization,
@@ -25,14 +32,6 @@ pub use octarium_client_store::{
     },
     valid_workspace_reference, write_client_state_atomic,
 };
-
-pub use durable_history::{
-    DEFAULT_SINGLE_ENTRY_MAX_BYTES, DEFAULT_SOFT_PAGE_BYTES, DURABLE_HISTORY_DIR_NAME,
-    DURABLE_HISTORY_SCHEMA_VERSION, DurableHistoryMeta, DurableHistoryStore, DurablePageOutcome,
-    DurablePageQuery, DurablePageResult, DurableTailWindow, MAX_DURABLE_HISTORY_ENTRIES,
-    MAX_DURABLE_HISTORY_FILES, MAX_WHOLE_TURN_EXTRA_ENTRIES,
-};
-pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use split_store::migration::{
     MigrationError, PublishedGeneration, initialize_generation, load_activation, read_generation,
     read_generation_backend_state, write_generation_backend_state,

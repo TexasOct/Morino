@@ -1,6 +1,6 @@
 //! Publish the exact staged directory with an exclusive, handle-relative rename.
 use std::{
-    ffi::{CStr, CString},
+    ffi::{CStr, CString, OsStr},
     fs::File,
     io,
     os::{fd::AsRawFd, unix::fs::MetadataExt},
@@ -20,7 +20,7 @@ impl StagedDirectory {
         if root.metadata()?.dev() != parent.metadata()?.dev() {
             return Err(io::Error::from_raw_os_error(libc::EXDEV));
         }
-        let name = unix_file::name(std::ffi::OsStr::new(name))?;
+        let name = unix_file::name(OsStr::new(name))?;
         // SAFETY: the private journal FD and NUL-terminated single leaf are live.
         if unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
             return Err(io::Error::last_os_error());

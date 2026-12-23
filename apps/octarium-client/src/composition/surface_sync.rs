@@ -9,14 +9,18 @@ use octarium_domain::workspace::{
     WorkspaceTabsState, WorkspaceTerminalId,
 };
 use octarium_ui_browser::{surface::BROWSER_KIND, window::BrowserWindowState};
-use octarium_ui_files::{plugin::identity as file_identity, surface::FILE_KIND};
+use octarium_ui_files::{plugin::identity::tab_key, surface::FILE_KIND};
 use octarium_ui_git::surface::GIT_KIND;
-use octarium_ui_sessions::{surface::SESSION_KIND, window::identity as session_identity};
+use octarium_ui_sessions::{
+    surface::SESSION_KIND,
+    window::identity::{resource, session},
+};
 use octarium_ui_surface::plugin::{ResourceKey, ServiceContainer};
 use octarium_ui_terminal::surface::{
     SyncedTerminalInfo, SyncedTerminalMetadata, TERMINAL_KIND, encode_saved_terminal_label,
 };
-use octarium_wire::surface::WireSurfaceMutation;
+use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
+use serde::Deserialize;
 
 pub(crate) type BrowserNavSyncCallback =
     Rc<dyn Fn(WorkspaceKey, BrowserTabId, Option<String>, Option<String>)>;
@@ -37,14 +41,14 @@ pub(crate) fn resource_key_for_synced_tab(
     key: &SyncedTabKey,
 ) -> ResourceKey {
     match key {
-        SyncedTabKey::Session { session } => session_identity::resource(&SessionKey {
+        SyncedTabKey::Session { session } => resource(&SessionKey {
             workspace: workspace.clone(),
             session: session.clone(),
         }),
         SyncedTabKey::Terminal { terminal } => {
             ResourceKey::new(TERMINAL_KIND, terminal.as_str().to_owned())
         }
-        SyncedTabKey::File { file } => file_identity::tab_key(workspace, file),
+        SyncedTabKey::File { file } => tab_key(workspace, file),
         SyncedTabKey::Git => ResourceKey::new(
             GIT_KIND,
             serde_json::to_string(workspace).unwrap_or_default(),
@@ -53,7 +57,7 @@ pub(crate) fn resource_key_for_synced_tab(
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct FileResourcePayload {
     #[serde(default)]
     workspace: Option<WorkspaceKey>,
@@ -63,7 +67,7 @@ struct FileResourcePayload {
     identity: Option<FileIdentityPayload>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct FileIdentityPayload {
     workspace: WorkspaceKey,
     file: WorkspaceFileId,
@@ -75,7 +79,7 @@ pub(crate) fn synced_tab_key_for_resource(
 ) -> Option<SyncedTabKey> {
     match resource.kind {
         SESSION_KIND => {
-            let key = session_identity::session(resource)?;
+            let key = session(resource)?;
             (key.workspace == *workspace).then_some(SyncedTabKey::Session {
                 session: key.session,
             })
@@ -122,7 +126,7 @@ pub(crate) fn open_tab_mutation(
     services: &ServiceContainer,
     focus: bool,
 ) -> Option<WireSurfaceMutation> {
-    let wire_ws = octarium_wire::ids::WireWorkspaceKey::from(workspace);
+    let wire_ws = WireWorkspaceKey::from(workspace);
     match key {
         SyncedTabKey::File { file } => {
             let relative_path = file.as_path().to_string_lossy().into_owned();

@@ -5,7 +5,9 @@ use nsh_core::prelude::*;
 use octarium_domain::session::subagents::{SubagentActivity, SubagentNodeKind, SubagentState};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
+    self as ui_kit,
     button::{ButtonSize, ButtonTone},
+    design::FeedbackLevel,
     style::{
         self, ColorRole, ModernStyled, dimension,
         shape::DRAWER_GROUP,
@@ -158,7 +160,7 @@ impl Details {
             .px(px(INSPECTOR_TOOLBAR_INSET_X))
             .pb(px(INSPECTOR_TOOLBAR_INSET_BOTTOM))
             .child(
-                octarium_ui_kit::button::labeled_button(
+                ui_kit::button::labeled_button(
                     ButtonTone::Secondary,
                     ButtonSize::Default,
                     "refresh-cw",
@@ -239,29 +241,25 @@ impl Details {
                 if !next.1.is_empty()
                     && let Some(notify) = &notify
                 {
-                    let level =
-                        self.current.get().map_or(
-                            octarium_ui_kit::design::FeedbackLevel::Info,
-                            |current| {
-                                use octarium_ui_kit::design::FeedbackLevel;
-                                let inspection = &current.source.view.inspection;
-                                if self.local_error.get().is_some_and(
-                                    |(identity, generation, _)| {
-                                        identity == current.selected
-                                            && generation == inspection.generation
-                                    },
-                                ) || inspection.error.as_ref().is_some_and(|(target, _)| {
-                                    current.selected.target.as_ref() == Some(target)
-                                }) {
-                                    FeedbackLevel::Error
-                                } else if !inspection_available(&current.source, &current.selected)
-                                {
-                                    FeedbackLevel::Warning
-                                } else {
-                                    FeedbackLevel::Info
-                                }
-                            },
-                        );
+                    let level = self.current.get().map_or(FeedbackLevel::Info, |current| {
+                        let inspection = &current.source.view.inspection;
+                        if self
+                            .local_error
+                            .get()
+                            .is_some_and(|(identity, generation, _)| {
+                                identity == current.selected && generation == inspection.generation
+                            })
+                            || inspection.error.as_ref().is_some_and(|(target, _)| {
+                                current.selected.target.as_ref() == Some(target)
+                            })
+                        {
+                            FeedbackLevel::Error
+                        } else if !inspection_available(&current.source, &current.selected) {
+                            FeedbackLevel::Warning
+                        } else {
+                            FeedbackLevel::Info
+                        }
+                    });
                     (notify.0)(next.1.clone(), level);
                 }
                 *last.borrow_mut() = Some(next);
@@ -387,11 +385,11 @@ impl Details {
                 },
             ))
             .child(
-                octarium_ui_kit::style::quiet_scroll()
+                ui_kit::style::quiet_scroll()
                     .horizontal()
                     .min_w(px(0.0))
                     .child(
-                        octarium_ui_kit::control::segmented_track()
+                        ui_kit::control::segmented_track()
                             .child(segment(
                                 copy,
                                 composing,
@@ -446,7 +444,7 @@ impl Details {
                     .child(reading::child_conversation(conversation, copy)),
             )
             .child(
-                octarium_ui_kit::surface::code_box()
+                ui_kit::surface::code_box()
                     .mt(px(SM))
                     .style_when(
                         move || self.tab.get() == Tab::Transcript,
@@ -477,7 +475,7 @@ impl Details {
     }
 
     fn fact(self, copy: SubagentsCopy, label: MessageId) -> impl IntoElement {
-        octarium_ui_kit::row::key_value_row(
+        ui_kit::row::key_value_row(
             move || tr(copy, label),
             move || {
                 self.current

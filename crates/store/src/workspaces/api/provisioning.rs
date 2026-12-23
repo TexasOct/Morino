@@ -1,17 +1,24 @@
 //! Blocking trusted-backend reservation port; deliberately not Backend/wire API.
+use std::{
+    fmt::{Debug, Formatter},
+    path::PathBuf,
+};
+
 use octarium_api::{
     BackendError, ErrorCode,
+    identity::RuntimeLease,
     workspace::{
         drafts::{WorkspaceDraftAgent, WorkspaceProvisioningId},
         provisioning::{
-            WorkspaceDispatchArmed, WorkspaceProvisioningClient, WorkspaceReservationPreflight,
-            WorkspaceReservationRecord, WorkspaceReservationRequest,
+            WorkspaceDispatchArmed, WorkspaceNativeAckReceipt, WorkspaceProvisioningClient,
+            WorkspaceReservationPreflight, WorkspaceReservationRecord, WorkspaceReservationRequest,
         },
     },
 };
 use octarium_sync::PoisonExt;
 
-use super::WorkspaceRegistryAdapter;
+use super::{RegistryMutation, WorkspaceRegistryAdapter};
+use crate::persistence::{BackendStateError, SPLIT_STORE_WRITE_LOCK};
 
 /// Only the call whose new marker received a durable write acknowledgment wins.
 /// Observation, duplicate admission, token drop and restart never recreate it.
@@ -70,7 +77,7 @@ impl WorkspaceDispatchWinner {
     /// authorize recording. No IO may be performed by the bounded callback.
     pub fn with_current_member_recording(
         self,
-        lease: octarium_api::identity::RuntimeLease,
+        lease: RuntimeLease,
         dispatch: impl FnOnce(&WorkspaceReservationRecord) -> Result<String, BackendError>,
     ) -> Result<WorkspaceNativeAckRecorder, BackendError> {
         if lease.session != self.reservation.destination
@@ -110,11 +117,9 @@ impl WorkspaceDispatchWinner {
         let guard = self.source.state.lock().map_err(|_| {
             BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
         })?;
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .write()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         if guard.generation != self.generation {
             return Err(BackendError::new(
                 ErrorCode::StaleService,
@@ -139,8 +144,8 @@ impl WorkspaceDispatchWinner {
         dispatch(&self.reservation)
     }
 }
-impl std::fmt::Debug for WorkspaceDispatchWinner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for WorkspaceDispatchWinner {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkspaceDispatchWinner")
             .field("generation", &self.generation)
             .field("armed", &self.armed)
@@ -158,18 +163,18 @@ pub struct WorkspaceNativeAckRecorder {
     generation: String,
     reservation: Box<WorkspaceReservationRecord>,
     armed: WorkspaceDispatchArmed,
-    lease: octarium_api::identity::RuntimeLease,
+    lease: RuntimeLease,
     request_id: String,
 }
-impl std::fmt::Debug for WorkspaceNativeAckRecorder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for WorkspaceNativeAckRecorder {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkspaceNativeAckRecorder")
             .field("armed", &self.armed)
             .finish_non_exhaustive()
     }
 }
 impl WorkspaceNativeAckRecorder {
-    pub fn lease(&self) -> &octarium_api::identity::RuntimeLease {
+    pub fn lease(&self) -> &RuntimeLease {
         &self.lease
     }
     pub fn request_id(&self) -> &str {
@@ -182,11 +187,10 @@ impl WorkspaceNativeAckRecorder {
     pub fn record(
         self,
         opening_incarnation: u64,
-    ) -> Result<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt, BackendError>
-    {
+    ) -> Result<WorkspaceNativeAckReceipt, BackendError> {
         self.source.mutate(|state| {
             if state.generation != self.generation {
-                return Err(crate::persistence::BackendStateError::InvalidGeneration);
+                return Err(BackendStateError::InvalidGeneration);
             }
             state.record_workspace_native_ack(
                 &self.reservation,
@@ -206,16 +210,11 @@ impl WorkspaceRegistryAdapter {
         &self,
         client: &WorkspaceProvisioningClient,
         operation: &WorkspaceProvisioningId,
-    ) -> Result<
-        Option<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt>,
-        BackendError,
-    > {
+    ) -> Result<Option<WorkspaceNativeAckReceipt>, BackendError> {
         let guard = self.state.lock_or_recover();
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .read()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.read().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         Ok(self
             .read_current(&guard.generation)?
             .provisioning_native_acks
@@ -258,7 +257,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         request: WorkspaceReservationRequest,
         preflight: &dyn WorkspaceReservationPreflight,
-        allocate: impl FnOnce(&str) -> Result<std::path::PathBuf, BackendError>,
+        allocate: impl FnOnce(&str) -> Result<PathBuf, BackendError>,
     ) -> Result<(WorkspaceReservationRecord, bool), BackendError> {
         // Exact retained originals are historical reads, not live-resource
         // authority, and never depend on current host policy.
@@ -309,9 +308,9 @@ impl WorkspaceRegistryAdapter {
             let before = state.provisioning.len();
             let record = state.reserve_workspace_original(request, checkout)?;
             if before == state.provisioning.len() {
-                Ok(super::RegistryMutation::Unchanged((record, false)))
+                Ok(RegistryMutation::Unchanged((record, false)))
             } else {
-                Ok(super::RegistryMutation::Written((record, true)))
+                Ok(RegistryMutation::Written((record, true)))
             }
         })
     }
@@ -351,11 +350,9 @@ impl WorkspaceRegistryAdapter {
         operation: &WorkspaceProvisioningId,
     ) -> Result<Option<WorkspaceDispatchArmed>, BackendError> {
         let guard = self.state.lock_or_recover();
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .read()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.read().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         Ok(self
             .read_current(&guard.generation)?
             .provisioning_dispatch
@@ -371,11 +368,9 @@ impl WorkspaceRegistryAdapter {
         operation: &WorkspaceProvisioningId,
     ) -> Result<Option<WorkspaceReservationRecord>, BackendError> {
         let guard = self.state.lock_or_recover();
-        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .read()
-            .map_err(|_| {
-                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
-            })?;
+        let _write_guard = SPLIT_STORE_WRITE_LOCK.read().map_err(|_| {
+            BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+        })?;
         Ok(self
             .read_current(&guard.generation)?
             .provisioning

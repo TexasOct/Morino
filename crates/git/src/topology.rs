@@ -1,6 +1,6 @@
 //! Bounded branch ancestry observations. Git has no branch creation history:
 //! parents here are inferred from shared commit ancestry, not reflog guesses.
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use octarium_api::{
     BackendError,
@@ -18,7 +18,7 @@ const FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%an%x00%s";
 
 pub(super) fn read_commit(
     op: &Operation<'_>,
-    root: &std::path::Path,
+    root: &Path,
     oid: &str,
 ) -> Result<GitCommit, BackendError> {
     parse::log(&op.read(
@@ -44,7 +44,7 @@ pub(super) fn read_commit(
 /// The branch's first-parent history from its tip, newest first.
 fn read_timeline(
     op: &Operation<'_>,
-    root: &std::path::Path,
+    root: &Path,
     oid: &str,
 ) -> Result<Vec<GitCommit>, BackendError> {
     let limit = format!("--max-count={TIMELINE_PREVIEW}");

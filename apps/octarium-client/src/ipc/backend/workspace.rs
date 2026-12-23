@@ -1,17 +1,24 @@
 //! Connection-scoped `RemoteWorkspace` handle, lease acquisition, and retirement.
 
 use std::{
+    any::{Any, TypeId},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, BackendHandle, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, ErrorCode, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{ProjectId, WorkspaceId};
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::lease::LeaseScope;
+use octarium_ui_core::{
+    ipc::{lease::LeaseScope, request::Requests},
+    runtime::scope::{SharedResourceInit, WorkspaceAccess},
+};
+use octarium_ui_workspace::{WorkspaceLease, shared_observation::Lease};
 use octarium_wire::{
-    catalog::WireBootstrap, ids::WireWorkspaceKey, lifecycle::WireSubscribeResult,
+    catalog::WireBootstrap,
+    ids::WireWorkspaceKey,
+    lifecycle::{WireSubscribeReply, WireSubscribeResult},
 };
 
 use super::{remote_backend::RemoteBackend, shared_observation};
@@ -28,7 +35,7 @@ pub struct RemoteWorkspace {
     pub(super) root: PathBuf,
     connector: Arc<dyn BusinessConnector>,
     retired: bool,
-    pub(super) shared: Option<octarium_ui_workspace::shared_observation::Lease<Self>>,
+    pub(super) shared: Option<Lease<Self>>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,7 +57,7 @@ pub(super) fn log_selection_result<T>(
     }
 }
 
-impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
+impl WorkspaceLease for RemoteWorkspace {
     type Error = RemoteError;
 
     fn key(&self) -> &WorkspaceKey {
@@ -64,7 +71,7 @@ impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
     }
 }
 
-impl octarium_ui_core::runtime::scope::WorkspaceAccess for RemoteWorkspace {
+impl WorkspaceAccess for RemoteWorkspace {
     fn key(&self) -> &WorkspaceKey {
         self.key()
     }
@@ -93,11 +100,11 @@ impl octarium_ui_core::runtime::scope::WorkspaceAccess for RemoteWorkspace {
         self.invalidation().is_some()
     }
 
-    fn output_scope(&self) -> &Arc<octarium_ui_core::ipc::lease::LeaseScope> {
+    fn output_scope(&self) -> &Arc<LeaseScope> {
         self.output_scope()
     }
 
-    fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+    fn requests(&self) -> &Arc<Requests> {
         self.requests()
     }
 
@@ -109,15 +116,15 @@ impl octarium_ui_core::runtime::scope::WorkspaceAccess for RemoteWorkspace {
         self.backend()
     }
 
-    fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+    fn cached_session_keys(&self) -> Vec<SessionKey> {
         self.cached_session_keys()
     }
 
     fn client_shared_resource(
         &self,
-        type_id: std::any::TypeId,
-        init: octarium_ui_core::runtime::scope::SharedResourceInit,
-    ) -> Arc<dyn std::any::Any + Send + Sync> {
+        type_id: TypeId,
+        init: SharedResourceInit,
+    ) -> Arc<dyn Any + Send + Sync> {
         self.client().shared_resource_any(type_id, init)
     }
 }
@@ -148,7 +155,7 @@ impl RemoteWorkspace {
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
-    pub fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+    pub fn requests(&self) -> &Arc<Requests> {
         &self.client.requests
     }
 
@@ -425,10 +432,7 @@ impl RemoteWorkspace {
         root: PathBuf,
         connector: Arc<dyn BusinessConnector>,
         service: ServiceId,
-        subscribed: (
-            octarium_wire::lifecycle::WireSubscribeReply,
-            RemoteSubscription,
-        ),
+        subscribed: (WireSubscribeReply, RemoteSubscription),
     ) -> Result<Self, RemoteError> {
         let (reply, subscription) = subscribed;
         let snapshot = match reply.result {
@@ -483,7 +487,7 @@ impl RemoteWorkspace {
 
     /// Read session ownership from the acquired lane without waiting for UI
     /// projection or opening a second subscription.
-    pub(crate) fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+    pub(crate) fn cached_session_keys(&self) -> Vec<SessionKey> {
         let snapshot = self.backend.snapshot.lock_or_recover();
         let mut keys: Vec<_> = snapshot
             .sessions
@@ -503,7 +507,7 @@ impl RemoteWorkspace {
                 .session_ids
                 .iter()
                 .filter(|id| !keys.iter().any(|key| &key.session == *id))
-                .map(|id| octarium_api::SessionKey {
+                .map(|id| SessionKey {
                     workspace: self.key.clone(),
                     session: id.clone(),
                 })

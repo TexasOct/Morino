@@ -4,12 +4,22 @@
 //! request addressed to another daemon epoch; it maps to `StaleService` in the
 //! API. A client branches on the code, never on the detail string.
 
-use octarium_api as api;
+use std::{
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
+use octarium_api::{
+    BackendError, ErrorCode,
+    error::{LimitExceeded, LimitUnit},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{files::WireFileConflict, ids::WireResourceKey};
 
 /// Every code the daemon can report. One spelling per concept, stable strings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireErrorCode {
     QueueFull,
@@ -57,115 +67,113 @@ pub enum WireErrorCode {
 impl WireErrorCode {
     /// Parse a stable wire spelling. Unknown codes are not guessed.
     pub fn from_name(name: &str) -> Option<Self> {
-        serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
+        serde_json::from_value(Value::String(name.to_owned())).ok()
     }
 }
 
-impl From<api::ErrorCode> for WireErrorCode {
-    fn from(value: api::ErrorCode) -> Self {
-        use api::ErrorCode as E;
+impl From<ErrorCode> for WireErrorCode {
+    fn from(value: ErrorCode) -> Self {
         match value {
-            E::QueueFull => Self::QueueFull,
-            E::Closed => Self::Closed,
-            E::Busy => Self::Busy,
-            E::InvalidInput => Self::InvalidInput,
-            E::Unsupported => Self::Unsupported,
-            E::WrongBackend => Self::WrongBackend,
-            E::StaleService => Self::StaleService,
-            E::StaleGeneration => Self::StaleGeneration,
-            E::StaleRevision => Self::StaleRevision,
-            E::NotFound => Self::NotFound,
-            E::SourceMissing => Self::SourceMissing,
-            E::Denied => Self::Denied,
-            E::NotOpen => Self::NotOpen,
-            E::NotRunning => Self::NotRunning,
-            E::Starting => Self::Starting,
-            E::Stopping => Self::Stopping,
-            E::Backpressure => Self::Backpressure,
-            E::Cancelled => Self::Cancelled,
-            E::DeadlineExceeded => Self::DeadlineExceeded,
-            E::Rejected => Self::Rejected,
-            E::ReadFailed => Self::ReadFailed,
-            E::HistoryResetRequired => Self::HistoryResetRequired,
-            E::WriteFailed => Self::WriteFailed,
-            E::SynchronizationFailed => Self::SynchronizationFailed,
-            E::UnknownOutcome => Self::UnknownOutcome,
-            E::ExpiredExtension => Self::ExpiredExtension,
-            E::Conflict => Self::Conflict,
-            E::ChangedDuringOperation => Self::ChangedDuringOperation,
-            E::PartialTeardown => Self::PartialTeardown,
-            E::WorkerFailed => Self::WorkerFailed,
-            E::UnsupportedEncoding => Self::UnsupportedEncoding,
-            E::Binary => Self::Binary,
-            E::Oversized => Self::Oversized,
-            E::TooManyLines => Self::TooManyLines,
-            E::NotRegularFile => Self::NotRegularFile,
+            ErrorCode::QueueFull => Self::QueueFull,
+            ErrorCode::Closed => Self::Closed,
+            ErrorCode::Busy => Self::Busy,
+            ErrorCode::InvalidInput => Self::InvalidInput,
+            ErrorCode::Unsupported => Self::Unsupported,
+            ErrorCode::WrongBackend => Self::WrongBackend,
+            ErrorCode::StaleService => Self::StaleService,
+            ErrorCode::StaleGeneration => Self::StaleGeneration,
+            ErrorCode::StaleRevision => Self::StaleRevision,
+            ErrorCode::NotFound => Self::NotFound,
+            ErrorCode::SourceMissing => Self::SourceMissing,
+            ErrorCode::Denied => Self::Denied,
+            ErrorCode::NotOpen => Self::NotOpen,
+            ErrorCode::NotRunning => Self::NotRunning,
+            ErrorCode::Starting => Self::Starting,
+            ErrorCode::Stopping => Self::Stopping,
+            ErrorCode::Backpressure => Self::Backpressure,
+            ErrorCode::Cancelled => Self::Cancelled,
+            ErrorCode::DeadlineExceeded => Self::DeadlineExceeded,
+            ErrorCode::Rejected => Self::Rejected,
+            ErrorCode::ReadFailed => Self::ReadFailed,
+            ErrorCode::HistoryResetRequired => Self::HistoryResetRequired,
+            ErrorCode::WriteFailed => Self::WriteFailed,
+            ErrorCode::SynchronizationFailed => Self::SynchronizationFailed,
+            ErrorCode::UnknownOutcome => Self::UnknownOutcome,
+            ErrorCode::ExpiredExtension => Self::ExpiredExtension,
+            ErrorCode::Conflict => Self::Conflict,
+            ErrorCode::ChangedDuringOperation => Self::ChangedDuringOperation,
+            ErrorCode::PartialTeardown => Self::PartialTeardown,
+            ErrorCode::WorkerFailed => Self::WorkerFailed,
+            ErrorCode::UnsupportedEncoding => Self::UnsupportedEncoding,
+            ErrorCode::Binary => Self::Binary,
+            ErrorCode::Oversized => Self::Oversized,
+            ErrorCode::TooManyLines => Self::TooManyLines,
+            ErrorCode::NotRegularFile => Self::NotRegularFile,
         }
     }
 }
 
-impl From<WireErrorCode> for api::ErrorCode {
+impl From<WireErrorCode> for ErrorCode {
     fn from(value: WireErrorCode) -> Self {
-        use WireErrorCode as W;
         match value {
-            W::QueueFull => Self::QueueFull,
-            W::Closed => Self::Closed,
-            W::Busy => Self::Busy,
-            W::InvalidInput => Self::InvalidInput,
-            W::Unsupported => Self::Unsupported,
-            W::WrongBackend => Self::WrongBackend,
-            W::StaleService => Self::StaleService,
-            W::StaleEpoch => Self::StaleService,
-            W::StaleGeneration => Self::StaleGeneration,
-            W::StaleRevision => Self::StaleRevision,
-            W::NotFound => Self::NotFound,
-            W::SourceMissing => Self::SourceMissing,
-            W::Denied => Self::Denied,
-            W::NotOpen => Self::NotOpen,
-            W::NotRunning => Self::NotRunning,
-            W::Starting => Self::Starting,
-            W::Stopping => Self::Stopping,
-            W::Backpressure => Self::Backpressure,
-            W::Cancelled => Self::Cancelled,
-            W::DeadlineExceeded => Self::DeadlineExceeded,
-            W::Rejected => Self::Rejected,
-            W::ReadFailed => Self::ReadFailed,
-            W::HistoryResetRequired => Self::HistoryResetRequired,
-            W::WriteFailed => Self::WriteFailed,
-            W::SynchronizationFailed => Self::SynchronizationFailed,
-            W::UnknownOutcome => Self::UnknownOutcome,
-            W::ResultNotRetained => Self::Unsupported,
-            W::ExpiredExtension => Self::ExpiredExtension,
-            W::Conflict => Self::Conflict,
-            W::ChangedDuringOperation => Self::ChangedDuringOperation,
-            W::PartialTeardown => Self::PartialTeardown,
-            W::WorkerFailed => Self::WorkerFailed,
-            W::UnsupportedEncoding => Self::UnsupportedEncoding,
-            W::Binary => Self::Binary,
-            W::Oversized => Self::Oversized,
-            W::TooManyLines => Self::TooManyLines,
-            W::NotRegularFile => Self::NotRegularFile,
+            WireErrorCode::QueueFull => Self::QueueFull,
+            WireErrorCode::Closed => Self::Closed,
+            WireErrorCode::Busy => Self::Busy,
+            WireErrorCode::InvalidInput => Self::InvalidInput,
+            WireErrorCode::Unsupported => Self::Unsupported,
+            WireErrorCode::WrongBackend => Self::WrongBackend,
+            WireErrorCode::StaleService => Self::StaleService,
+            WireErrorCode::StaleEpoch => Self::StaleService,
+            WireErrorCode::StaleGeneration => Self::StaleGeneration,
+            WireErrorCode::StaleRevision => Self::StaleRevision,
+            WireErrorCode::NotFound => Self::NotFound,
+            WireErrorCode::SourceMissing => Self::SourceMissing,
+            WireErrorCode::Denied => Self::Denied,
+            WireErrorCode::NotOpen => Self::NotOpen,
+            WireErrorCode::NotRunning => Self::NotRunning,
+            WireErrorCode::Starting => Self::Starting,
+            WireErrorCode::Stopping => Self::Stopping,
+            WireErrorCode::Backpressure => Self::Backpressure,
+            WireErrorCode::Cancelled => Self::Cancelled,
+            WireErrorCode::DeadlineExceeded => Self::DeadlineExceeded,
+            WireErrorCode::Rejected => Self::Rejected,
+            WireErrorCode::ReadFailed => Self::ReadFailed,
+            WireErrorCode::HistoryResetRequired => Self::HistoryResetRequired,
+            WireErrorCode::WriteFailed => Self::WriteFailed,
+            WireErrorCode::SynchronizationFailed => Self::SynchronizationFailed,
+            WireErrorCode::UnknownOutcome => Self::UnknownOutcome,
+            WireErrorCode::ResultNotRetained => Self::Unsupported,
+            WireErrorCode::ExpiredExtension => Self::ExpiredExtension,
+            WireErrorCode::Conflict => Self::Conflict,
+            WireErrorCode::ChangedDuringOperation => Self::ChangedDuringOperation,
+            WireErrorCode::PartialTeardown => Self::PartialTeardown,
+            WireErrorCode::WorkerFailed => Self::WorkerFailed,
+            WireErrorCode::UnsupportedEncoding => Self::UnsupportedEncoding,
+            WireErrorCode::Binary => Self::Binary,
+            WireErrorCode::Oversized => Self::Oversized,
+            WireErrorCode::TooManyLines => Self::TooManyLines,
+            WireErrorCode::NotRegularFile => Self::NotRegularFile,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireLimitUnit {
     Bytes,
     LogicalLines,
 }
 
-impl From<api::error::LimitUnit> for WireLimitUnit {
-    fn from(value: api::error::LimitUnit) -> Self {
+impl From<LimitUnit> for WireLimitUnit {
+    fn from(value: LimitUnit) -> Self {
         match value {
-            api::error::LimitUnit::Bytes => Self::Bytes,
-            api::error::LimitUnit::LogicalLines => Self::LogicalLines,
+            LimitUnit::Bytes => Self::Bytes,
+            LimitUnit::LogicalLines => Self::LogicalLines,
         }
     }
 }
 
-impl From<WireLimitUnit> for api::error::LimitUnit {
+impl From<WireLimitUnit> for LimitUnit {
     fn from(value: WireLimitUnit) -> Self {
         match value {
             WireLimitUnit::Bytes => Self::Bytes,
@@ -174,7 +182,7 @@ impl From<WireLimitUnit> for api::error::LimitUnit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireLimit {
     pub actual: u64,
     pub limit: u64,
@@ -182,7 +190,7 @@ pub struct WireLimit {
 }
 
 /// One failure, complete enough that a client does not need the daemon's logs.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireBackendError {
     pub code: WireErrorCode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,8 +221,8 @@ impl WireBackendError {
         Self::new(WireErrorCode::Unsupported, detail)
     }
 
-    pub fn to_api(&self) -> api::BackendError {
-        api::BackendError {
+    pub fn to_api(&self) -> BackendError {
+        BackendError {
             code: self.code.into(),
             resource: self
                 .resource
@@ -227,7 +235,7 @@ impl WireBackendError {
                 .as_deref()
                 .map(|conflict| Box::new(conflict.to_api())),
             limit: self.limit.as_deref().map(|limit| {
-                Box::new(api::error::LimitExceeded {
+                Box::new(LimitExceeded {
                     actual: limit.actual,
                     limit: limit.limit,
                     unit: limit.unit.into(),
@@ -237,8 +245,8 @@ impl WireBackendError {
     }
 }
 
-impl From<&api::BackendError> for WireBackendError {
-    fn from(value: &api::BackendError) -> Self {
+impl From<&BackendError> for WireBackendError {
+    fn from(value: &BackendError) -> Self {
         Self {
             code: value.code.into(),
             resource: value
@@ -261,10 +269,10 @@ impl From<&api::BackendError> for WireBackendError {
     }
 }
 
-impl std::fmt::Display for WireBackendError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for WireBackendError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{:?}: {}", self.code, self.detail)
     }
 }
 
-impl std::error::Error for WireBackendError {}
+impl Error for WireBackendError {}

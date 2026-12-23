@@ -1,9 +1,14 @@
-use std::{io::Write, path::Path};
+use std::{
+    fs::{File, OpenOptions},
+    io::{BufWriter, Write},
+    path::Path,
+};
 
 use octarium_api::{
     BackendError, BackendHandle, ErrorCode, Query, QueryResult, SessionHistoryPage,
     commands::SessionOpenSource,
 };
+use octarium_domain::{SessionId, session::history::SessionEntry};
 
 use super::*;
 
@@ -17,7 +22,7 @@ fn pi_history_pages_bound_source_bytes_and_never_skip_an_oversized_record() {
     let root = directory.path().join("project").canonicalize().unwrap();
     let key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("native-page-budget"),
+        session: SessionId::new("native-page-budget"),
     };
     let source = root.join("session.jsonl");
     let header = serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":root});
@@ -109,10 +114,10 @@ fn pi_deep_bookmark_opens_independent_views_over_unix_until_the_source_changes()
     let root = directory.path().join("project").canonicalize().unwrap();
     let key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("indexed-bookmark"),
+        session: SessionId::new("indexed-bookmark"),
     };
     let path = root.join("indexed.jsonl");
-    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut writer = BufWriter::new(File::create(&path).unwrap());
     writeln!(
         writer,
         "{}",
@@ -307,10 +312,10 @@ fn two_unix_clients_page_pi_history_in_a_linked_checkout() {
     assert!(root.join(".git").is_file());
     let key = SessionKey {
         workspace: workspace.clone(),
-        session: octarium_domain::SessionId::new("two-history-readers"),
+        session: SessionId::new("two-history-readers"),
     };
     let path = root.join("two-history-readers.jsonl");
-    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut writer = BufWriter::new(File::create(&path).unwrap());
     writeln!(
         writer,
         "{}",
@@ -393,8 +398,7 @@ fn two_unix_clients_page_pi_history_in_a_linked_checkout() {
             _ => panic!("expected a history page"),
         })
     };
-    let id =
-        |entry: &octarium_domain::session::history::SessionEntry| entry.meta.id.clone().unwrap();
+    let id = |entry: &SessionEntry| entry.meta.id.clone().unwrap();
     let left = read(&a, None, None, false).unwrap();
     let right = read(&b, None, None, false).unwrap();
     assert_ne!(left.view, right.view);
@@ -479,7 +483,7 @@ fn query(backend: &BackendHandle, query: Query) -> Result<QueryResult, BackendEr
 }
 
 fn append(path: &Path, id: &str, parent: &str, size_mib: usize) {
-    let mut writer = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    let mut writer = OpenOptions::new().append(true).open(path).unwrap();
     let raw = serde_json::json!({
         "type": "custom", "customType": "page-budget-test",
         "id": id, "parentId": parent, "data": "x".repeat(size_mib * MIB),

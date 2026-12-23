@@ -10,7 +10,10 @@ use std::{
 use octarium_api::events::Wake;
 use octarium_protocol::ChunkTarget;
 use octarium_wire::error::{WireBackendError, WireErrorCode};
-use tokio::sync::{Notify, Semaphore};
+use tokio::{
+    sync::{Notify, Semaphore},
+    time::Instant,
+};
 
 use crate::ipc::control::writer::{CloseReason, PreparedPayload, RESULT_DELIVERY_TIMEOUT, Writer};
 
@@ -82,7 +85,7 @@ impl Delivery<'_> {
         timeout: Duration,
         mut attempt: impl FnMut(&mut Option<Vec<u8>>) -> Result<(), WireBackendError>,
     ) -> Result<(), WireBackendError> {
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = Instant::now() + timeout;
         let mut pending = Some(frame);
         loop {
             if self.stop.load(Ordering::Acquire) || self.writer.is_closed() {
@@ -97,7 +100,7 @@ impl Delivery<'_> {
                 Err(error) if error.code == WireErrorCode::Busy => {}
                 Err(error) => return Err(error),
             }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(WireBackendError::new(
                     WireErrorCode::Backpressure,

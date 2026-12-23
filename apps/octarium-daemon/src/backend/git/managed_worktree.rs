@@ -6,9 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{super::state::DaemonState, WireBackendError};
 use octarium_api::git::{GitMutation, GitWorktreeCheckout};
 use octarium_git::GitController;
+
+use super::{super::state::DaemonState, WireBackendError};
 
 pub(in crate::backend) fn resolve(
     daemon: &DaemonState,
@@ -90,8 +91,9 @@ const WORDS: [&str; 32] = [
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
 
     #[test]
     fn allocates_in_an_existing_broad_worktrees_directory_after_tightening_it() {

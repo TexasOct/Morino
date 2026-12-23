@@ -14,10 +14,14 @@ use octarium_wire::{
     lifecycle::{WireSubscribeReply, WireSubscriptionEvent, WireSubscriptionSnapshot},
     session::WireSessionSnapshot,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::permission_tests::{pair, reply, request, workspace};
-use super::{observation::bootstrap, session_updates::snapshot, *};
+use super::{
+    observation::bootstrap,
+    permission_tests::{pair, reply, request, workspace},
+    session_updates::snapshot,
+    *,
+};
 
 #[test]
 fn a_slow_session_preserves_its_fifo_without_blocking_events_or_another_session() {
@@ -39,7 +43,7 @@ fn a_slow_session_preserves_its_fifo_without_blocking_events_or_another_session(
         .push(TimelineItem::Message(NormalizedMessage::new(
             MessageRole::Assistant,
             vec![ContentBlock::Text("arrived before receipt".into())],
-            serde_json::Value::Null,
+            Value::Null,
         )));
     after.conversation.timeline_sequences.push(Some(1));
     let expected = after.conversation.timeline.clone();

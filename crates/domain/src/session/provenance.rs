@@ -1,9 +1,11 @@
 //! Transient transcript revisions and verified stream-to-history correspondence.
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::message::{MessageBlock, MessageRole};
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BlockIdentity {
     Text,
     Thinking,
@@ -22,7 +24,7 @@ impl BlockIdentity {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamEpoch {
     pub epoch: u64,
     pub generation: Option<u64>,
@@ -32,7 +34,7 @@ pub struct StreamEpoch {
     pub tool_name: Option<String>,
     pub is_error: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompletionHandoff {
     pub stream: StreamEpoch,
     pub timeline_index: usize,
@@ -40,7 +42,7 @@ pub struct CompletionHandoff {
     #[serde(with = "crate::numeric_map")]
     pub blocks: BTreeMap<usize, BlockIdentity>,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptSnapshot {
     pub sources: u64,
     pub stream: u64,

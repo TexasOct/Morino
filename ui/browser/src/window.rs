@@ -1,6 +1,10 @@
 //! Window-scoped URL state and narrow host port for client-owned browser tabs.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
@@ -29,7 +33,7 @@ pub struct BrowserWindowState {
     pub urls: Signal<BrowserUrls>,
     pub titles: Signal<BrowserTitles>,
     pub remote_loads: Signal<BrowserRemoteLoads>,
-    remote_seq: Rc<std::cell::Cell<u64>>,
+    remote_seq: Rc<Cell<u64>>,
     local_nav_handler: Rc<RefCell<Option<BrowserNavCallback>>>,
 }
 
@@ -39,7 +43,7 @@ impl Default for BrowserWindowState {
             urls: signal(BrowserUrls::default()),
             titles: signal(BrowserTitles::default()),
             remote_loads: signal(BrowserRemoteLoads::default()),
-            remote_seq: Rc::new(std::cell::Cell::new(0)),
+            remote_seq: Rc::new(Cell::new(0)),
             local_nav_handler: Rc::new(RefCell::new(None)),
         }
     }
@@ -193,8 +197,7 @@ pub struct BrowserScope {
 }
 
 /// The client's workspace-links query.
-pub type RequestLinks =
-    std::rc::Rc<dyn Fn(&WorkspaceKey, BrowserLinksAction) -> Option<PendingRpc>>;
+pub type RequestLinks = Rc<dyn Fn(&WorkspaceKey, BrowserLinksAction) -> Option<PendingRpc>>;
 
 /// What a browser view reads and asks of the window.
 ///
@@ -204,16 +207,16 @@ pub type RequestLinks =
 #[derive(Clone)]
 pub struct BrowserApi {
     pub window: BrowserWindowState,
-    pub selected_workspace: std::rc::Rc<dyn Fn() -> Option<WorkspaceKey>>,
-    pub current_scope: std::rc::Rc<dyn Fn() -> Option<BrowserScope>>,
-    pub is_scope_valid: std::rc::Rc<dyn Fn(&BrowserScope) -> bool>,
+    pub selected_workspace: Rc<dyn Fn() -> Option<WorkspaceKey>>,
+    pub current_scope: Rc<dyn Fn() -> Option<BrowserScope>>,
+    pub is_scope_valid: Rc<dyn Fn(&BrowserScope) -> bool>,
     pub leaf_id: LeafId,
-    pub is_browser_selected: std::rc::Rc<dyn Fn() -> bool>,
-    pub should_save_url: std::rc::Rc<dyn Fn(&BrowserTabId) -> bool>,
-    pub open_browser_at: std::rc::Rc<dyn Fn(LeafId, Option<BrowserUrl>)>,
+    pub is_browser_selected: Rc<dyn Fn() -> bool>,
+    pub should_save_url: Rc<dyn Fn(&BrowserTabId) -> bool>,
+    pub open_browser_at: Rc<dyn Fn(LeafId, Option<BrowserUrl>)>,
     pub request_links: RequestLinks,
     pub link_phase: Memo<LinkPhase>,
-    pub request_reconnect: std::rc::Rc<dyn Fn()>,
+    pub request_reconnect: Rc<dyn Fn()>,
 }
 
 impl BrowserApi {

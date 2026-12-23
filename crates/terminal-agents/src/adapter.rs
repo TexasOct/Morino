@@ -4,11 +4,20 @@
 //! owns its executable, version line, observation injection, event vocabulary
 //! and resume syntax. No native CLI schema escapes this module.
 
-use std::{ffi::OsString, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    path::Path,
+};
 
-use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_domain::workspace::TerminalAgentKind;
 use serde_json::{Value, json};
+
+use crate::{
+    hooks::Frame,
+    names::{Cache, CurrentName, Name, Source},
+    restore::{Context, NativeSession},
+};
 
 mod claude_code;
 mod codex;
@@ -151,13 +160,9 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
         arguments.extend(self.resume_arguments(&TerminalAgentResume::Session(target.into()))?);
         Ok(())
     }
-    fn observation(&self, event: &str) -> Option<O>;
-    fn validate_resume(
-        &self,
-        context: &crate::restore::Context,
-        session: &crate::restore::NativeSession,
-    ) -> Result<(), String>;
-    fn resume_target(&self, session: &crate::restore::NativeSession) -> Result<String, String> {
+    fn observation(&self, event: &str) -> Option<Observation>;
+    fn validate_resume(&self, context: &Context, session: &NativeSession) -> Result<(), String>;
+    fn resume_target(&self, session: &NativeSession) -> Result<String, String> {
         ensure_resume_id(&session.id)
     }
     fn complete_on_connect(&self) -> bool {
@@ -167,34 +172,25 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn selects_session(&self, event: &str) -> bool {
         event == "SessionReady"
     }
-    fn hook_session_name(&self, _frame: &crate::hooks::Frame) -> crate::names::Name {
+    fn hook_session_name(&self, _frame: &Frame) -> Name {
         None
     }
     /// Capture explicit display-metadata authority once per launch. Native
     /// session evidence can supply a different source without guessing a home.
-    fn configured_name_source(&self) -> Option<crate::names::Source> {
+    fn configured_name_source(&self) -> Option<Source> {
         None
     }
     fn session_name_source(
         &self,
         _transcript: Option<&Path>,
-        configured: Option<&crate::names::Source>,
-    ) -> Option<crate::names::Source> {
+        configured: Option<&Source>,
+    ) -> Option<Source> {
         configured.cloned()
     }
-    fn current_session_name(
-        &self,
-        _source: &crate::names::Source,
-        _session: &str,
-    ) -> Option<crate::names::CurrentName> {
+    fn current_session_name(&self, _source: &Source, _session: &str) -> Option<CurrentName> {
         None
     }
-    fn session_name(
-        &self,
-        _bytes: &[u8],
-        _session: &str,
-        _cache: &mut crate::names::Cache,
-    ) -> crate::names::Name {
+    fn session_name(&self, _bytes: &[u8], _session: &str, _cache: &mut Cache) -> Name {
         None
     }
 }
@@ -220,7 +216,7 @@ fn ensure_resume_id(id: &str) -> Result<String, String> {
     Ok(id.to_string())
 }
 
-fn quote(value: &std::ffi::OsStr) -> String {
+fn quote(value: &OsStr) -> String {
     format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"))
 }
 

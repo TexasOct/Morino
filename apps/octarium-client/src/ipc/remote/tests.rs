@@ -1,15 +1,27 @@
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU64, Ordering},
-    mpsc,
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
 };
 
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{
-    ChunkFrame, ChunkTarget, ErrorBody, FrameKind, OperationRequest, OperationResult, Outcome,
-    deserialize,
+    self as protocol, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkFrame, ChunkTarget, Epoch,
+    ErrorBody, FrameKind, Limits, OperationRequest, OperationResult, Outcome, deserialize,
 };
+use octarium_transport::Session;
 use octarium_ui_core::ipc::inbound::{Reply, SubscriptionQueue};
-use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::OPERATION_QUERY,
+    error::WireBackendError,
+    ids::{WireBackendId, WireResourceKey},
+    lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
+};
 
 use super::*;
 
@@ -17,13 +29,13 @@ fn event(revision: u64) -> SubscriptionFrame {
     SubscriptionFrame::Event(WireSubscriptionEvent {
         subscription: 1,
         revision,
-        event: octarium_wire::lifecycle::WireSubscriptionEventBody::Diagnostic {
-            resource: octarium_wire::ids::WireResourceKey::Backend {
-                backend: octarium_wire::ids::WireBackendId {
+        event: WireSubscriptionEventBody::Diagnostic {
+            resource: WireResourceKey::Backend {
+                backend: WireBackendId {
                     value: "test".to_owned(),
                 },
             },
-            error: octarium_wire::error::WireBackendError::invalid(format!("revision {revision}")),
+            error: WireBackendError::invalid(format!("revision {revision}")),
         },
     })
 }
@@ -151,14 +163,14 @@ fn test_client_with_lane(
     control_lane: Arc<ControlLane>,
     output_scopes: Arc<LeaseScopes>,
 ) -> RemoteClient {
-    let session = octarium_transport::Session {
+    let session = Session {
         server: ServerIdentity {
             backend_id: "capture".to_owned(),
-            epoch: octarium_protocol::Epoch(1),
+            epoch: Epoch(1),
             hostname: None,
         },
-        limits: octarium_protocol::Limits::default(),
-        wire_schema: octarium_wire::WIRE_SCHEMA_VERSION,
+        limits: Limits::default(),
+        wire_schema: WIRE_SCHEMA_VERSION,
     };
     let outbound = Arc::new(Outbound::new(
         Box::new(writer),
@@ -170,7 +182,7 @@ fn test_client_with_lane(
         outbound,
         output_scopes,
         output_connector: None,
-        shared_resources: std::sync::Mutex::new(std::collections::HashMap::new()),
+        shared_resources: Mutex::new(HashMap::new()),
         session,
         requests,
         control_lane,
@@ -196,10 +208,7 @@ fn disconnect_does_not_wait_for_the_writer_lock() {
     let sender = client.clone();
     let writer = thread::spawn(move || {
         sender
-            .send_without_wait(
-                octarium_wire::catalog::OPERATION_QUERY,
-                serde_json::json!({}),
-            )
+            .send_without_wait(OPERATION_QUERY, serde_json::json!({}))
             .unwrap();
     });
     writing.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -226,25 +235,19 @@ fn send_without_wait_chunks_a_large_supported_request() {
     let client = test_client(CapturedFrames(frames.clone()));
     let text = "x".repeat(1_100_000);
     client
-        .send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({ "text": text.clone() }),
-        )
+        .send_without_wait(OPERATION_QUERY, serde_json::json!({ "text": text.clone() }))
         .expect("the supported large send entry");
 
     let frames = frames.lock().expect("captured frames mutex poisoned");
     assert!(frames.len() > 1, "the request must span several chunks");
-    let mut assembler =
-        octarium_protocol::ChunkAssembler::new(1, octarium_protocol::CHUNK_REASSEMBLY_TIMEOUT);
+    let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
     let mut reassembled = None;
     for frame in frames.iter() {
         let (header, payload) =
-            octarium_protocol::decode_payload(frame, &octarium_protocol::Limits::default())
-                .expect("a chunk frame");
+            protocol::decode_payload(frame, &Limits::default()).expect("a chunk frame");
         assert_eq!(header.kind, FrameKind::Chunk);
         let chunk: ChunkFrame =
-            octarium_protocol::decode_chunk(payload, &octarium_protocol::Limits::default())
-                .expect("a chunk payload");
+            protocol::decode_chunk(payload, &Limits::default()).expect("a chunk payload");
         assert!(matches!(chunk.target, ChunkTarget::Request(_)));
         if let Some(done) = assembler
             .push(chunk, Instant::now())
@@ -256,10 +259,7 @@ fn send_without_wait_chunks_a_large_supported_request() {
     let request: OperationRequest =
         deserialize(&reassembled.expect("the completed send_without_wait upload"))
             .expect("the reassembled request");
-    assert_eq!(
-        request.name.as_str(),
-        octarium_wire::catalog::OPERATION_QUERY
-    );
+    assert_eq!(request.name.as_str(), OPERATION_QUERY);
     assert_eq!(
         request.arguments["text"].as_str().expect("the echoed text"),
         text
@@ -298,7 +298,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
         shutdowns: shutdowns.clone(),
     };
     let client = test_client_with_cancel(failure.clone(), failure);
-    let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
+    let other = RequestId::new("capture", Epoch(1), 500);
     let receiver = client
         .control_lane
         .inbox
@@ -307,16 +307,10 @@ fn assert_write_failure_is_terminal(wait: bool) {
     let subscription = client.control_lane.inbox.subscribe(1);
     let result = if wait {
         client
-            .call_value(
-                octarium_wire::catalog::OPERATION_QUERY,
-                serde_json::json!({}),
-            )
+            .call_value(OPERATION_QUERY, serde_json::json!({}))
             .map(|_| ())
     } else {
-        client.send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({}),
-        )
+        client.send_without_wait(OPERATION_QUERY, serde_json::json!({}))
     };
     assert!(matches!(
         result,
@@ -346,10 +340,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
         Err(mpsc::TryRecvError::Disconnected)
     ));
     assert!(matches!(
-        client.send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({})
-        ),
+        client.send_without_wait(OPERATION_QUERY, serde_json::json!({})),
         Err(RemoteError::Closed(_))
     ));
     assert_eq!(
@@ -375,9 +366,9 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
     let client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
     let keys: Vec<_> = ["one", "two"]
         .into_iter()
-        .map(|name| octarium_api::WorkspaceKey {
-            backend: octarium_api::BackendId::parse("capture").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse(name).unwrap(),
+        .map(|name| WorkspaceKey {
+            backend: BackendId::parse("capture").unwrap(),
+            workspace: WorkspaceId::parse(name).unwrap(),
         })
         .collect();
     for key in &keys {
@@ -392,7 +383,7 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
         OutputFixture::new(&scopes[0]),
         OutputFixture::new(&scopes[1]),
     ];
-    let original = RequestId::new("capture", octarium_protocol::Epoch(1), 99);
+    let original = RequestId::new("capture", Epoch(1), 99);
     let receiver = client
         .control_lane
         .inbox
@@ -458,20 +449,12 @@ fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
         },
     ));
     let caller = client.clone();
-    let request = thread::spawn(move || {
-        caller.call_value(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({}),
-        )
-    });
+    let request = thread::spawn(move || caller.call_value(OPERATION_QUERY, serde_json::json!({})));
     let until = Instant::now() + Duration::from_secs(1);
     let id = loop {
         if let Some(frame) = frames.lock().unwrap().first() {
-            let (_, bytes) =
-                octarium_protocol::decode_payload(frame, &client.session.limits).unwrap();
-            break octarium_protocol::deserialize::<OperationRequest>(bytes)
-                .unwrap()
-                .id;
+            let (_, bytes) = protocol::decode_payload(frame, &client.session.limits).unwrap();
+            break protocol::deserialize::<OperationRequest>(bytes).unwrap().id;
         }
         assert!(Instant::now() < until, "request was not written");
         thread::sleep(Duration::from_millis(1));

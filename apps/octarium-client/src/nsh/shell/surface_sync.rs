@@ -17,16 +17,17 @@ use octarium_domain::workspace::{
     SyncedTabRecord, WorkspaceId, WorkspaceTabsState,
 };
 use octarium_ui_core::store::{
-    Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Selector,
+    ClientStore, Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Selector,
 };
 use octarium_ui_surface::{
     frame::{
-        DrawerSnapshot, FrameLayoutDocument, PaneSnapshot, SCHEMA_VERSION, SplitAxis,
-        StageSnapshot, TilingSnapshot,
+        DrawerSnapshot, FrameLayoutDocument, PaneSnapshot, PersistedResource, SCHEMA_VERSION,
+        SplitAxis, StageSnapshot, TilingSnapshot,
     },
     plugin::{PlacementHint, ResourceKey, SurfaceSlot},
 };
-use octarium_wire::surface::WireSurfaceMutation;
+use octarium_ui_workspace::snapshot::Snapshot;
+use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
 
 use super::ShellState;
 use crate::{
@@ -295,10 +296,10 @@ fn persisted_resource_for_record(
     workspace: &WorkspaceKey,
     record: &SyncedTabRecord,
     existing_labels: &HashMap<ResourceKey, String>,
-) -> octarium_ui_surface::frame::PersistedResource {
+) -> PersistedResource {
     let resource = resource_key_for_synced_tab(workspace, &record.key);
     let label = persisted_label_for_record(workspace, record, existing_labels);
-    octarium_ui_surface::frame::PersistedResource {
+    PersistedResource {
         kind: resource.kind.to_owned(),
         key: resource.key,
         label,
@@ -639,7 +640,7 @@ fn close_tab_mutation(workspace: &WorkspaceKey, key: &SyncedTabKey) -> Option<Wi
     match key {
         SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => {
             Some(WireSurfaceMutation::CloseTab {
-                workspace: octarium_wire::ids::WireWorkspaceKey::from(workspace),
+                workspace: WireWorkspaceKey::from(workspace),
                 key: key.clone(),
             })
         }
@@ -655,8 +656,8 @@ fn normalize_sidebar_for_compare(sidebar: &SidebarOrderState) -> SidebarOrderSta
 }
 
 fn apply_sidebar_order_to_store(
-    store: &octarium_ui_core::store::ClientStore,
-    model: &octarium_ui_workspace::snapshot::Snapshot,
+    store: &ClientStore,
+    model: &Snapshot,
     backend: &BackendId,
     sidebar: &SidebarOrderState,
 ) {
@@ -880,7 +881,7 @@ pub(super) fn install_surface_sync(
                     let _ = timer_conn.send_surface_mutation(
                         &timer_key.0.backend,
                         WireSurfaceMutation::UpdateTab {
-                            workspace: octarium_wire::ids::WireWorkspaceKey::from(&timer_key.0),
+                            workspace: WireWorkspaceKey::from(&timer_key.0),
                             key: SyncedTabKey::Browser {
                                 browser: timer_key.1.clone(),
                             },
@@ -1196,7 +1197,7 @@ pub(super) fn install_surface_sync(
             let _ = outbound_conn.send_surface_mutation(
                 &ws.backend,
                 WireSurfaceMutation::SetFocus {
-                    workspace: octarium_wire::ids::WireWorkspaceKey::from(&ws),
+                    workspace: WireWorkspaceKey::from(&ws),
                     active_tab: curr_focus.clone(),
                 },
             );
@@ -1221,7 +1222,7 @@ pub(super) fn install_surface_sync(
                     let _ = timer_conn.send_surface_mutation(
                         &timer_ws.backend,
                         WireSurfaceMutation::SaveLayout {
-                            workspace: octarium_wire::ids::WireWorkspaceKey::from(&timer_ws),
+                            workspace: WireWorkspaceKey::from(&timer_ws),
                             form_factor: client_form_factor(),
                             layout: captured,
                         },
@@ -1234,7 +1235,6 @@ pub(super) fn install_surface_sync(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_api::BackendId;
     use octarium_domain::{
         SessionId,
@@ -1243,6 +1243,8 @@ mod tests {
             WorkspaceTerminalId,
         },
     };
+
+    use super::*;
 
     fn test_ws(name: &str) -> WorkspaceKey {
         WorkspaceKey {

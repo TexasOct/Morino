@@ -1,10 +1,15 @@
 //! Shared host form controls, profile add/edit/remove forms, and host/project rename form.
 
+use std::cell::Cell;
+
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::button::with_availability;
-use octarium_ui_kit::style::{ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::{
+    button::with_availability,
+    style::{ColorRole, ModernStyled, space, typography},
+};
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::snapshot::HostChange;
 
@@ -208,7 +213,7 @@ pub(super) fn field(
     submit: impl Fn() + 'static,
 ) -> impl IntoElement {
     let field = element_ref();
-    let focused = stored(std::cell::Cell::new(false));
+    let focused = stored(Cell::new(false));
     let title = move || localize(copy, label);
     view()
         .flex_col()
@@ -242,7 +247,7 @@ pub(super) fn action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     labeled_action(
         label,
         move || localize(copy, label),
@@ -280,7 +285,7 @@ fn labeled_action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     let (icon, tone) = match label {
         MessageId::NavigatorHostAdd => ("plus", Action::Primary),
         MessageId::SettingsSave => ("check", Action::Primary),

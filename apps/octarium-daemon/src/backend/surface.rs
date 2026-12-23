@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{BackendId, SessionKey, WorkspaceKey, identity::PreparationToken};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::PreparationToken};
 use octarium_domain::workspace::{
     ClientFormFactor, SurfaceStateDocument, SyncedTabKey, SyncedTabPayload, SyncedTerminalStatus,
     TerminalAgentKind, WorkspaceFileId, WorkspaceFocusState, WorkspaceId, WorkspaceTerminalId,
@@ -36,7 +36,7 @@ const PERSIST_DEBOUNCE: Duration = Duration::from_millis(250);
 struct SurfaceRuntime {
     doc: SurfaceStateDocument,
     dirty: bool,
-    pending_close_tokens: HashMap<(octarium_api::ServiceId, u64, u64), SessionKey>,
+    pending_close_tokens: HashMap<(ServiceId, u64, u64), SessionKey>,
     stopping: bool,
 }
 
@@ -750,22 +750,20 @@ impl SurfaceService {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_domain::{
         SessionId,
         workspace::{FormFactorWorkspaceLayout, MobileLayoutSnapshot, SidebarOrderState},
     };
-    use octarium_protocol::{Epoch, RequestId};
+    use octarium_protocol::{Epoch, OperationName, RequestId};
     use octarium_store::persistence::surface_state_path;
-    use octarium_wire::ids::WireWorkspaceKey;
+    use octarium_wire::{ids::WireWorkspaceKey, surface::OPERATION_SURFACE_MUTATE};
+
+    use super::*;
 
     fn req(mutation: WireSurfaceMutation) -> OperationRequest {
         OperationRequest {
             id: RequestId::new("surface-test", Epoch(1), 1),
-            name: octarium_protocol::OperationName::new(
-                octarium_wire::surface::OPERATION_SURFACE_MUTATE,
-            )
-            .expect("valid operation name"),
+            name: OperationName::new(OPERATION_SURFACE_MUTATE).expect("valid operation name"),
             arguments: serde_json::to_value(WireSurfaceMutateRequest {
                 schema: WIRE_SCHEMA_VERSION,
                 mutation,

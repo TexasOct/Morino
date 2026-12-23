@@ -1,3 +1,5 @@
+use octarium_domain::ConversationState;
+
 use super::*;
 
 mod correspondence;
@@ -142,7 +144,7 @@ fn failed_turn_remains_failed_after_settlement_even_without_an_active_message() 
     assert!(events.iter().any(
         |event| matches!(event, SessionEvent::MessageEnd { message } if message.was_failed())
     ));
-    let mut conversation = octarium_domain::ConversationState::default();
+    let mut conversation = ConversationState::default();
     for event in events {
         conversation.apply(event);
     }

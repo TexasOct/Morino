@@ -11,6 +11,7 @@ use super::{
     layout::{PanelSnapshot, PanelSnapshotInfo},
     terminal::TerminalAgentKind,
 };
+use crate::session::identity::SessionId;
 
 /// Separate from the legacy dock wire format; adapters rebuild live UI owners.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,7 +23,7 @@ pub struct DesktopLayout {
     pub focus: Option<LayoutFocus>,
     /// Closed history remains discoverable, but is not automatically reopened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub closed_session_tab_ids: Vec<crate::session::identity::SessionId>,
+    pub closed_session_tab_ids: Vec<SessionId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_tab_labels: SessionTabLabels,
 }
@@ -223,6 +224,7 @@ impl LayoutNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::identity::SessionId;
 
     fn leaf(id: u32) -> LayoutNode {
         LayoutNode::Leaf {
@@ -252,7 +254,7 @@ mod tests {
     #[test]
     fn terminal_tabs_do_not_consume_the_non_terminal_tab_budget() {
         use crate::workspace::{
-            dock::{WorkspacePanelPayload as P, encode_panel_payload},
+            dock::{WorkspacePanelPayload, encode_panel_payload},
             identity::{WorkspaceFileId, WorkspaceTerminalId},
             layout::{PanelSnapshot, PanelSnapshotInfo},
             terminal::{TerminalAgentKind, TerminalAgentRestore},
@@ -261,9 +263,9 @@ mod tests {
         let tabs = (0..MAX_OPEN_TABS + 1)
             .map(|i| {
                 let payload = if i % 2 == 0 {
-                    P::Terminal(WorkspaceTerminalId::new())
+                    WorkspacePanelPayload::Terminal(WorkspaceTerminalId::new())
                 } else {
-                    P::ManagedTerminal {
+                    WorkspacePanelPayload::ManagedTerminal {
                         id: WorkspaceTerminalId::new(),
                         restore: TerminalAgentRestore::new(TerminalAgentKind::Pi),
                     }
@@ -284,7 +286,9 @@ mod tests {
         if let LayoutNode::Leaf { tabs, .. } = &mut source.root {
             *tabs = (0..MAX_OPEN_TABS + 1)
                 .map(|i| {
-                    let payload = P::File(WorkspaceFileId::new(format!("{i}.rs")).unwrap());
+                    let payload = WorkspacePanelPayload::File(
+                        WorkspaceFileId::new(format!("{i}.rs")).unwrap(),
+                    );
                     PanelSnapshot {
                         panel_name: payload.panel_name().into(),
                         children: vec![],
@@ -339,14 +343,14 @@ mod tests {
         );
         source
             .closed_session_tab_ids
-            .push(crate::session::identity::SessionId("closed".into()));
+            .push(SessionId("closed".into()));
         source.validate().unwrap();
         let restored: DesktopLayout =
             serde_json::from_slice(&serde_json::to_vec(&source).unwrap()).unwrap();
         assert_eq!(restored, source);
         source
             .closed_session_tab_ids
-            .push(crate::session::identity::SessionId("closed".into()));
+            .push(SessionId("closed".into()));
         assert!(source.validate().is_err());
     }
 

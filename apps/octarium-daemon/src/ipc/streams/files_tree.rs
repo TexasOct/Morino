@@ -1,7 +1,7 @@
 //! The daemon owns both enumeration and the native change feed. This worker
 //! sends directory baselines and patches, never a hint requiring a second client read.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -637,7 +637,7 @@ fn alias_invalidations(
 
 fn fingerprint(entries: &Result<Vec<WireFileNode>, WireFileFailure>) -> Result<u64, String> {
     use std::hash::Hasher;
-    struct Sink(std::collections::hash_map::DefaultHasher);
+    struct Sink(DefaultHasher);
     impl std::io::Write for Sink {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0.write(bytes);

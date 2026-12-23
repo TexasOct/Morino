@@ -2,14 +2,16 @@
 //! index scans the file once; only subsequent window reads normalize entries.
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Error, ErrorKind, Read, Seek, SeekFrom},
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use octarium_agent_protocol::{HistoryIndexLimits, HistoryPageLimits};
-use octarium_domain::session::history::{
-    CanonicalEntryKind, HistoryBatch, HistoryPageContinuity, SessionEntry,
+use octarium_domain::{
+    SessionId,
+    session::history::{CanonicalEntryKind, HistoryBatch, HistoryPageContinuity, SessionEntry},
 };
 use serde_json::Value;
 
@@ -17,7 +19,6 @@ use super::{
     HEADER_LIMIT, HistoryPage, OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryPages, Stamp,
     decode_certified_entry,
 };
-use crate::domain::SessionId;
 use crate::history::saved::RecordedSelection;
 
 mod metadata;
@@ -319,7 +320,7 @@ impl SavedHistoryIndex {
 
     fn decode_range(
         &mut self,
-        range: std::ops::Range<usize>,
+        range: Range<usize>,
     ) -> Result<(Vec<SessionEntry>, HistoryPageContinuity), PageError> {
         let mut entries = Vec::with_capacity(range.len());
         let mut certified = Vec::with_capacity(range.len());
@@ -439,7 +440,7 @@ fn read_index(
             return Err(PageError::ScanLimit);
         }
         if bytes == 0 {
-            return Err(std::io::Error::from(ErrorKind::UnexpectedEof).into());
+            return Err(Error::from(ErrorKind::UnexpectedEof).into());
         }
         let end = start + bytes;
         let text = std::str::from_utf8(&line).map_err(|_| PageError::InvalidRecord)?;

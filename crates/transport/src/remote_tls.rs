@@ -10,10 +10,10 @@ use std::{
     fs::{self, OpenOptions},
     io,
     net::{IpAddr, SocketAddr},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -33,11 +33,12 @@ use rustls::{
     },
     server::WebPkiClientVerifier,
 };
-use tokio::{net::TcpStream, task::JoinHandle};
-use tokio_rustls::{TlsAcceptor, TlsConnector};
-pub use tokio_rustls::{
-    client::TlsStream as ClientTlsStream, server::TlsStream as ServerTlsStream,
+use tokio::{
+    net::TcpStream,
+    task::{JoinHandle, JoinSet},
 };
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+pub use tokio_rustls::{client, server};
 
 use crate::{
     lane::{DuplexTransport, FrameLane},
@@ -282,7 +283,7 @@ pub struct RemoteServerIdentity {
 impl RemoteServerIdentity {
     pub fn load_or_generate(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let _ = fs::set_permissions(dir, PermissionsExt::from_mode(0o700));
         let server_key_path = dir.join(SERVER_KEY_FILE);
         let server_cert_path = dir.join(SERVER_CERT_FILE);
         let ca_key_path = dir.join(CA_KEY_FILE);
@@ -422,11 +423,11 @@ impl RemoteServerIdentity {
 
 pub enum AcceptedRemote {
     Business {
-        stream: ServerTlsStream<TcpStream>,
+        stream: server::TlsStream<TcpStream>,
         client_fingerprint: String,
     },
     Pairing {
-        stream: ServerTlsStream<TcpStream>,
+        stream: server::TlsStream<TcpStream>,
     },
 }
 
@@ -716,7 +717,7 @@ where
         .filter(|p| !p.trim().is_empty())
         .is_some_and(|p| candidates.iter().any(|ep| ep == p.trim()));
     let preferred_trimmed = preferred.map(str::trim);
-    let mut set = tokio::task::JoinSet::new();
+    let mut set = JoinSet::new();
     for ep in candidates {
         let loopback = is_loopback_endpoint(&ep);
         let stagger = if preferred_present && preferred_trimmed != Some(ep.as_str()) {
@@ -812,7 +813,7 @@ async fn connect_tls_first(
     preferred: Option<&str>,
     connector: TlsConnector,
     expected_alpn: &'static [u8],
-) -> io::Result<(String, ClientTlsStream<TcpStream>)> {
+) -> io::Result<(String, client::TlsStream<TcpStream>)> {
     race_endpoints(endpoints, port, preferred, move |ep, port, timeout| {
         let connector = connector.clone();
         async move {
@@ -843,7 +844,7 @@ pub async fn connect_pairing(
     endpoints: &[String],
     port: u16,
     expected_pin: [u8; 32],
-) -> io::Result<ClientTlsStream<TcpStream>> {
+) -> io::Result<client::TlsStream<TcpStream>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(PinnedServerVerifier {
         expected_pin,
@@ -870,7 +871,7 @@ pub struct PairedClient {
     endpoints: Vec<String>,
     port: u16,
     connector: TlsConnector,
-    preferred_endpoint: Arc<std::sync::Mutex<Option<(u64, String)>>>,
+    preferred_endpoint: Arc<Mutex<Option<(u64, String)>>>,
 }
 
 impl PairedClient {
@@ -908,7 +909,7 @@ impl PairedClient {
             endpoints,
             port,
             connector: TlsConnector::from(Arc::new(config)),
-            preferred_endpoint: Arc::new(std::sync::Mutex::new(None)),
+            preferred_endpoint: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -975,7 +976,7 @@ impl Drop for PairedClientCancel {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, sync::Mutex, time::Instant};
 
     use tokio::net::TcpListener;
 
@@ -1079,7 +1080,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(empty.kind(), io::ErrorKind::NotConnected);
 
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let endpoints = vec![
             "proxy-reject.invalid".to_owned(),
             "blackhole.invalid".to_owned(),
@@ -1181,7 +1182,7 @@ mod tests {
     #[test]
     fn notify_network_changed_invalidates_stale_sticky_endpoint() {
         let initial = NETWORK_GENERATION.load(Ordering::Acquire);
-        let slot = std::sync::Mutex::new(Some((initial, "192.168.1.10".to_owned())));
+        let slot = Mutex::new(Some((initial, "192.168.1.10".to_owned())));
         let current = |network_gen: u64| {
             slot.lock().ok().and_then(|s| {
                 s.as_ref()

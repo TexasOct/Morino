@@ -1,11 +1,15 @@
 //! Temporary probe: exercises `shutdown_local` against the installed app's
 //! live deployment, the way the tray's full quit does.
-use std::{path::Path, time::Duration, time::Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use octarium_daemon_manager::{LocalLaunch, LocalProfile, shutdown_local};
+use octarium_paths::UserPaths;
 
 fn main() {
-    let paths = octarium_paths::UserPaths::discover();
+    let paths = UserPaths::discover();
     let launch = LocalLaunch::new(
         "/Applications/Morino.app/Contents/MacOS/morino-daemon",
         "/Applications/Morino.app/Contents/MacOS/morino-supervisor",

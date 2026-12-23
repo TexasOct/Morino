@@ -1,11 +1,14 @@
 use octarium_api::{
     ErrorCode,
-    git::{GitChange, GitCommitTarget, GitDiffContent, GitLineStats},
+    git::{
+        GitChange, GitCommitTarget, GitDiffContent, GitDiffSide, GitLineStats, GitRepository,
+        GitWorktreeDiffRequest,
+    },
 };
-use octarium_git::GitCancellation;
+use octarium_git::{GitCancellation, GitController};
 
 use super::support::{Repository, git, path};
-fn target(controller: &octarium_git::GitController) -> GitCommitTarget {
+fn target(controller: &GitController) -> GitCommitTarget {
     let observation = controller.observe(&GitCancellation::default()).unwrap();
     GitCommitTarget {
         service: observation.service,
@@ -241,7 +244,6 @@ fn merge_inspection_is_explicitly_first_parent_and_not_current_worktree() {
 
 #[test]
 fn worktree_diff_reads_head_index_and_worktree_without_mutating_them() {
-    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
     let repo = Repository::committed();
     repo.write("tracked.txt", "staged\n");
     git(&repo.root, &["add", "tracked.txt"]);
@@ -324,7 +326,6 @@ fn worktree_diff_reads_head_index_and_worktree_without_mutating_them() {
 
 #[test]
 fn worktree_diff_refuses_stale_status_and_wrong_sides_and_ignores_whitespace() {
-    use octarium_api::git::{GitDiffSide, GitWorktreeDiffRequest};
     let repo = Repository::committed();
     repo.write("space.txt", "a  b\n");
     git(&repo.root, &["add", "space.txt"]);
@@ -343,7 +344,7 @@ fn worktree_diff_refuses_stale_status_and_wrong_sides_and_ignores_whitespace() {
     let plain = controller
         .worktree_diff(&request(GitDiffSide::Staged, false, version), &cancel)
         .unwrap();
-    let octarium_api::git::GitDiffContent::Sides { patch, .. } = plain.value.content else {
+    let GitDiffContent::Sides { patch, .. } = plain.value.content else {
         panic!("expected patch: {:?}", plain.value.content)
     };
     assert!(patch.contains("+a  b"));
@@ -368,8 +369,9 @@ fn worktree_diff_refuses_stale_status_and_wrong_sides_and_ignores_whitespace() {
 #[cfg(unix)]
 #[test]
 fn worktree_diff_reports_unsupported_links_and_unborn_staged_files() {
-    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
     use std::os::unix::fs::symlink;
+
+    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
     let repo = Repository::new();
     repo.write("first.txt", "hello\n");
     git(&repo.root, &["add", "first.txt"]);
@@ -423,7 +425,6 @@ fn worktree_diff_reports_unsupported_links_and_unborn_staged_files() {
 
 #[test]
 fn worktree_diff_rejects_a_path_outside_the_workspace_scope() {
-    use octarium_api::git::{GitDiffSide, GitWorktreeDiffRequest};
     let repo = Repository::committed();
     repo.write("inside", "x\n");
     let sub = repo.root.join("inside");
@@ -435,7 +436,7 @@ fn worktree_diff_rejects_a_path_outside_the_workspace_scope() {
         .worktree_diff(
             &GitWorktreeDiffRequest {
                 workspace: observation.workspace.clone(),
-                repository: octarium_api::git::GitRepository {
+                repository: GitRepository {
                     workspace_root: sub,
                     ..observation.repository.clone()
                 },

@@ -1,4 +1,7 @@
-use std::{cell::Cell, collections::HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size, element::Root,
@@ -273,8 +276,6 @@ fn outstanding_region_handles_can_drop_after_the_reactive_runtime() {
 
 #[test]
 fn regional_coverage_never_promotes_unmeasured_views_to_full_window_modals() {
-    use std::{cell::RefCell, collections::HashMap};
-
     use nsh_core::element::reactive::{Runtime, create_root};
     let runtime = Runtime::default();
     let _entered = runtime.enter();

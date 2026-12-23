@@ -15,7 +15,9 @@ use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 
 use super::{State, TURN, TerminalEvents, WRITE_LIMIT};
 use crate::{
-    controller::operation::Completion, controller::wait::Wake, pty::Pty, runtime::TerminalSize,
+    controller::{operation::Completion, wait::Wake},
+    pty::Pty,
+    runtime::TerminalSize,
 };
 
 pub(super) enum Input {

@@ -1,13 +1,15 @@
 //! Atomic registry-only reservation. No executor is granted by this module.
-use std::collections::HashSet;
+use std::{collections::HashSet, io::Error, path::PathBuf};
 
 use octarium_api::{
     SessionKey, WorkspaceKey,
+    identity::RuntimeLease,
     workspace::{
         drafts::WorkspaceDraftAgent,
         provisioning::{
             MAX_BACKEND_REGISTRY_BYTES, MAX_WORKSPACE_RESERVATIONS, WorkspaceDispatchArmed,
-            WorkspaceReservationRecord, WorkspaceReservationRequest, WorkspaceReservationState,
+            WorkspaceNativeAckReceipt, WorkspaceReservationRecord, WorkspaceReservationRequest,
+            WorkspaceReservationState,
         },
     },
 };
@@ -92,7 +94,7 @@ impl BackendState {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 self.0 = self.0.saturating_add(bytes.len());
                 if self.0 > MAX_BACKEND_REGISTRY_BYTES {
-                    return Err(std::io::Error::other("backend registry byte budget"));
+                    return Err(Error::other("backend registry byte budget"));
                 }
                 Ok(bytes.len())
             }
@@ -111,11 +113,10 @@ impl BackendState {
         &mut self,
         expected: &WorkspaceReservationRecord,
         armed: &WorkspaceDispatchArmed,
-        lease: &octarium_api::identity::RuntimeLease,
+        lease: &RuntimeLease,
         opening_incarnation: u64,
         request_id: &str,
-    ) -> Result<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt, BackendStateError>
-    {
+    ) -> Result<WorkspaceNativeAckReceipt, BackendStateError> {
         self.validate()?;
         if !self.provisioning.iter().any(|record| record == expected)
             || !self.provisioning_dispatch.contains(armed)
@@ -127,7 +128,7 @@ impl BackendState {
         let existing = self.provisioning_native_acks.iter().find(|receipt| {
             receipt.armed.client == armed.client && receipt.armed.operation == armed.operation
         });
-        let receipt = octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt {
+        let receipt = WorkspaceNativeAckReceipt {
             armed: armed.clone(),
             backend: lease.service.backend.clone(),
             workspace: lease.session.workspace.workspace.clone(),
@@ -233,7 +234,7 @@ impl BackendState {
     pub(crate) fn reserve_workspace_original(
         &mut self,
         request: WorkspaceReservationRequest,
-        checkout: Option<std::path::PathBuf>,
+        checkout: Option<PathBuf>,
     ) -> Result<WorkspaceReservationRecord, BackendStateError> {
         self.validate()?;
         if let Some(record) = self.provisioning.iter().find(|r| {

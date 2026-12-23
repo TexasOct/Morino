@@ -1,11 +1,12 @@
 //! Settlement observation for active session work.
 use std::time::Instant;
 
-use crate::backend::LocalBackendWorker;
-use crate::domain::SessionId;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
+use octarium_domain::SessionId;
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+use crate::backend::LocalBackendWorker;
+
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn settled_now(&self) -> Instant {
         Instant::now()
     }

@@ -6,19 +6,29 @@
 use std::{
     collections::{HashMap, VecDeque},
     ffi::OsString,
+    fmt::Display,
+    fs::OpenOptions,
     future::poll_fn,
+    io::ErrorKind,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc, Condvar, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex, OnceLock, TryLockError, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::{Context, Poll},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentObservation};
+use octarium_domain::workspace::{
+    SyncedTerminalStatus, TerminalAgentKind, TerminalAgentRestore, WorkspaceId, WorkspaceTerminalId,
+};
+use octarium_host::{TerminalAgentAdmission, TerminalAgentReporter};
+use octarium_protocol::OperationRequest;
+use octarium_terminal_agents::{PreparedAgent, ShellIntegration};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
@@ -33,10 +43,18 @@ use octarium_wire::{
     },
 };
 use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
+use serde_json::Value;
 use tokio::{
     io::ReadBuf,
-    sync::{Notify, mpsc, watch},
+    runtime::{Handle, Runtime},
+    sync::{
+        Notify, mpsc,
+        mpsc::error::{TryRecvError, TrySendError},
+        watch,
+    },
 };
+
+use super::{state::DaemonState, surface::SurfaceService};
 
 mod foreground;
 pub mod input;
@@ -47,13 +65,12 @@ mod resume_osc;
 mod supervised;
 
 use input::WriteCompletion;
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_sync::PoisonExt;
 
 pub(crate) struct AgentLaunch {
     pub request: Option<WirePtyAgent>,
     pub resume_only: bool,
-    pub admission: octarium_host::TerminalAgentAdmission,
+    pub admission: TerminalAgentAdmission,
 }
 
 const OUTPUT_BYTES: usize = 1 << 20;
@@ -105,8 +122,8 @@ struct Terminal {
     resize_state: Mutex<ResizeState>,
     resize_notify: Arc<Notify>,
     worker: Mutex<Option<Worker>>,
-    agent: Mutex<Option<octarium_host::TerminalAgentReporter>>,
-    surface: Option<super::surface::SurfaceService>,
+    agent: Mutex<Option<TerminalAgentReporter>>,
+    surface: Option<SurfaceService>,
 }
 
 #[derive(Default)]
@@ -121,7 +138,7 @@ pub struct PtyService {
     state: Mutex<State>,
     resume_root: Option<PathBuf>,
     container: Option<process_supervisor::container::client::ContainerClient>,
-    surface: Mutex<Option<super::surface::SurfaceService>>,
+    surface: Mutex<Option<SurfaceService>>,
 }
 
 impl PtyService {
@@ -137,7 +154,7 @@ impl PtyService {
         }
     }
 
-    pub(crate) fn set_surface(&self, surface: super::surface::SurfaceService) {
+    pub(crate) fn set_surface(&self, surface: SurfaceService) {
         *self.surface.lock_or_recover() = Some(surface);
     }
 
@@ -155,7 +172,7 @@ impl PtyService {
     ) -> Result<u64, WireBackendError> {
         validate_size(size)?;
         if let Some(identity) = &identity {
-            octarium_domain::workspace::WorkspaceTerminalId::parse(identity)
+            WorkspaceTerminalId::parse(identity)
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?;
         }
         let launch = agent.request.clone();
@@ -298,7 +315,7 @@ impl PtyService {
         identity: &str,
         agent: Option<WirePtyAgentKind>,
     ) -> Result<WirePtyMapping, WireBackendError> {
-        octarium_domain::workspace::WorkspaceTerminalId::parse(identity)
+        WorkspaceTerminalId::parse(identity)
             .map_err(|error| WireBackendError::invalid(error.to_string()))?;
         let state = self.state.lock_or_recover();
         if state.stopping {
@@ -465,12 +482,8 @@ impl PtyService {
             .input
             .try_send(Input::Write(input::Write::new(bytes, None)))
             .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => {
-                    failure(WireErrorCode::Busy, "PTY input queue is full")
-                }
-                mpsc::error::TrySendError::Closed(_) => {
-                    failure(WireErrorCode::Stopping, "PTY worker is closed")
-                }
+                TrySendError::Full(_) => failure(WireErrorCode::Busy, "PTY input queue is full"),
+                TrySendError::Closed(_) => failure(WireErrorCode::Stopping, "PTY worker is closed"),
             })?;
         if let Some(origin) = origin {
             terminal.note_input_origin(origin);
@@ -525,8 +538,7 @@ impl PtyService {
                 }
             }
             Err(
-                mpsc::error::TrySendError::Full(Input::Write(write))
-                | mpsc::error::TrySendError::Closed(Input::Write(write)),
+                TrySendError::Full(Input::Write(write)) | TrySendError::Closed(Input::Write(write)),
             ) => write.reject(),
         }
     }
@@ -623,7 +635,7 @@ impl PtyService {
         if result.is_ok()
             && let Some(surface) = self.surface.lock_or_recover().clone()
             && let Some(raw_id) = &terminal.identity
-            && let Ok(term_id) = octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+            && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
         {
             surface.on_terminal_closed(&terminal.workspace, &term_id);
         }
@@ -745,17 +757,17 @@ impl PtyService {
             };
             if !summary.running {
                 if let Some(dir) = &cp.shell_dir {
-                    octarium_terminal_agents::ShellIntegration::cleanup_dir(dir);
+                    ShellIntegration::cleanup_dir(dir);
                 }
                 if let Some(dir) = &cp.hook_dir {
-                    octarium_terminal_agents::PreparedAgent::cleanup_hook_dir(dir);
+                    PreparedAgent::cleanup_hook_dir(dir);
                 }
                 let _ = client.proc_close(&summary.id, 100).await;
                 continue;
             }
             let (Ok(backend), Ok(workspace_id)) = (
-                octarium_api::BackendId::parse(cp.workspace_backend.clone()),
-                octarium_domain::workspace::WorkspaceId::parse(cp.workspace_id.clone()),
+                BackendId::parse(cp.workspace_backend.clone()),
+                WorkspaceId::parse(cp.workspace_id.clone()),
             ) else {
                 continue;
             };
@@ -883,8 +895,8 @@ impl Terminal {
         loop {
             let worker = match self.worker.try_lock() {
                 Ok(worker) => Some(worker),
-                Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) => None,
+                Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
             };
             if let Some(mut worker) = worker
                 && worker.as_ref().is_none_or(Worker::is_finished)
@@ -1017,7 +1029,7 @@ impl Terminal {
         if !self.closing.swap(true, Ordering::AcqRel)
             && let Some(reporter) = self.agent.lock_or_recover().as_ref()
         {
-            reporter.observe(Observation::Stopping);
+            reporter.observe(TerminalAgentObservation::Stopping);
         }
         let _ = self.close_tx.send(true);
     }
@@ -1052,7 +1064,7 @@ fn window_size(size: WirePtySize) -> WindowSize {
 fn failure(code: WireErrorCode, detail: impl Into<String>) -> WireBackendError {
     WireBackendError::new(code, detail)
 }
-fn io_failure(error: impl std::fmt::Display) -> WireBackendError {
+fn io_failure(error: impl Display) -> WireBackendError {
     failure(WireErrorCode::WorkerFailed, error.to_string())
 }
 
@@ -1165,15 +1177,15 @@ fn finish(owned: &Terminal, outcome: Outcome) {
     }
     if let Some(reporter) = owned.agent.lock_or_recover().as_ref() {
         match &outcome {
-            Outcome::Result(Ok(code)) => reporter.observe(Observation::Exited {
+            Outcome::Result(Ok(code)) => reporter.observe(TerminalAgentObservation::Exited {
                 code: owned.launch.as_ref().map(|_| *code),
             }),
             Outcome::Result(_) if owned.launch.is_none() => {
                 // A discovered foreground process was already alive; worker
                 // failure is not evidence that it failed to start.
-                reporter.observe(Observation::Exited { code: None });
+                reporter.observe(TerminalAgentObservation::Exited { code: None });
             }
-            _ => reporter.observe(Observation::StartFailed),
+            _ => reporter.observe(TerminalAgentObservation::StartFailed),
         }
     }
     let mut output = owned.output.lock_or_recover();
@@ -1193,23 +1205,19 @@ fn finish(owned: &Terminal, outcome: Outcome) {
     output.programs.foreground_ended();
     output.finished = Some(Instant::now());
     let exited_status = (!owned.closing.load(Ordering::Acquire)).then(|| match &output.status {
-        WirePtyStatus::Exited { code } => {
-            octarium_domain::workspace::SyncedTerminalStatus::Exited { code: *code }
-        }
-        WirePtyStatus::Failed { detail } => {
-            octarium_domain::workspace::SyncedTerminalStatus::Failed {
-                detail: detail.clone(),
-            }
-        }
+        WirePtyStatus::Exited { code } => SyncedTerminalStatus::Exited { code: *code },
+        WirePtyStatus::Failed { detail } => SyncedTerminalStatus::Failed {
+            detail: detail.clone(),
+        },
         WirePtyStatus::Starting | WirePtyStatus::Running => {
-            octarium_domain::workspace::SyncedTerminalStatus::Exited { code: 0 }
+            SyncedTerminalStatus::Exited { code: 0 }
         }
     });
     drop(output);
     if let Some(status) = exited_status
         && let Some(surface) = &owned.surface
         && let Some(raw_id) = &owned.identity
-        && let Ok(term_id) = octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+        && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
     {
         surface.on_terminal_exited(&owned.workspace, &term_id, status);
     }
@@ -1224,7 +1232,7 @@ fn spawn_terminal_worker(
     close_rx: watch::Receiver<bool>,
     agent: AgentLaunch,
 ) -> std::io::Result<Worker> {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+    if let Ok(handle) = Handle::try_current() {
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         let task_done = Arc::clone(&done);
         let task_owned = Arc::clone(&owned);
@@ -1258,7 +1266,7 @@ fn spawn_terminal_worker(
     let handle = thread::Builder::new()
         .name("daemon-pty".into())
         .spawn(move || {
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 fallback_runtime().block_on(run(
                     Arc::clone(&owned),
                     root,
@@ -1279,8 +1287,8 @@ fn spawn_terminal_worker(
     Ok(Worker::Thread(handle))
 }
 
-fn fallback_runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+fn fallback_runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1318,8 +1326,8 @@ struct LaunchSpec {
     extra_env: Vec<(OsString, OsString)>,
     root: PathBuf,
     size: WirePtySize,
-    prepared: Option<octarium_terminal_agents::PreparedAgent>,
-    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    prepared: Option<PreparedAgent>,
+    integration: Option<ShellIntegration>,
     observer: Option<foreground::Observer>,
 }
 
@@ -1336,7 +1344,7 @@ fn prepare_launch(
         return Ok(None);
     }
     let helper = std::env::current_exe()?;
-    let integration = octarium_terminal_agents::ShellIntegration::prepare(&helper).ok();
+    let integration = ShellIntegration::prepare(&helper).ok();
     let mut shell = default_shell_command(None);
     if let Some(request) = &agent.request
         && !agent.resume_only
@@ -1402,25 +1410,20 @@ fn prepare_launch(
         return shell_launch_spec(terminal, cwd, size, agent, integration, shell).map(Some);
     }
     let prepared = if let Some(request) = &agent.request {
-        let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&request.terminal)
-            .map_err(anyhow::Error::msg)?;
+        let id = WorkspaceTerminalId::parse(&request.terminal).map_err(anyhow::Error::msg)?;
         let kind = request.kind.into();
         let reporter = agent.admission.admit(id, kind)?;
         *terminal.agent.lock_or_recover() = Some(reporter);
         let prepared = match locator {
-            Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
-                &octarium_domain::workspace::TerminalAgentRestore::new(kind)
-                    .with_locator(Some(locator)),
+            Some(locator) => PreparedAgent::restore_cancellable(
+                &TerminalAgentRestore::new(kind).with_locator(Some(locator)),
                 &helper,
                 &root,
                 &|| terminal.closing.load(Ordering::Acquire),
             ),
-            None => octarium_terminal_agents::PreparedAgent::prepare_in_cancellable(
-                kind,
-                &helper,
-                &root,
-                &|| terminal.closing.load(Ordering::Acquire),
-            ),
+            None => PreparedAgent::prepare_in_cancellable(kind, &helper, &root, &|| {
+                terminal.closing.load(Ordering::Acquire)
+            }),
         }
         .map_err(anyhow::Error::msg)?;
         Some(prepared)
@@ -1451,13 +1454,13 @@ fn shell_launch_spec(
     root: PathBuf,
     size: WirePtySize,
     agent: AgentLaunch,
-    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    integration: Option<ShellIntegration>,
     (program, args, extra_env): (OsString, Vec<OsString>, Vec<(OsString, OsString)>),
 ) -> anyhow::Result<LaunchSpec> {
     let id = terminal
         .identity
         .as_deref()
-        .map(octarium_domain::workspace::WorkspaceTerminalId::parse)
+        .map(WorkspaceTerminalId::parse)
         .transpose()
         .map_err(anyhow::Error::msg)?
         .unwrap_or_default();
@@ -1474,7 +1477,7 @@ fn shell_launch_spec(
 }
 
 fn default_shell_command(
-    integration: Option<&octarium_terminal_agents::ShellIntegration>,
+    integration: Option<&ShellIntegration>,
 ) -> (OsString, Vec<OsString>, Vec<(OsString, OsString)>) {
     #[cfg(unix)]
     {
@@ -1535,9 +1538,9 @@ async fn spawn_pty(terminal: &Terminal, spec: LaunchSpec) -> anyhow::Result<Opti
     terminal.output.lock_or_recover().status = WirePtyStatus::Running;
     terminal.output_changed();
     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-        reporter.observe(Observation::Started);
+        reporter.observe(TerminalAgentObservation::Started);
         if spec.prepared.as_ref().is_some_and(|p| !p.supported()) {
-            reporter.observe(Observation::Unsupported);
+            reporter.observe(TerminalAgentObservation::Unsupported);
         }
     }
     Ok(Some(Prepared {
@@ -1559,8 +1562,8 @@ struct Prepared {
     process: u32,
     resume: Option<resume_osc::Token>,
     root: PathBuf,
-    prepared: Option<octarium_terminal_agents::PreparedAgent>,
-    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    prepared: Option<PreparedAgent>,
+    integration: Option<ShellIntegration>,
     observer: Option<foreground::Observer>,
 }
 
@@ -1583,10 +1586,10 @@ async fn drive(
         observer: mut foreground_observer,
     } = prepared;
     // The resume record only exists for a profiled launch, so its kind is known.
-    let request_kind = terminal.launch.as_ref().map_or(
-        octarium_domain::workspace::TerminalAgentKind::Pi,
-        |launch| launch.kind.into(),
-    );
+    let request_kind = terminal
+        .launch
+        .as_ref()
+        .map_or(TerminalAgentKind::Pi, |launch| launch.kind.into());
     #[cfg(unix)]
     let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
     let mut observer_failed = false;
@@ -1607,12 +1610,12 @@ async fn drive(
     let mut drained = false;
     loop {
         if !observer_failed && let Some(prepared) = &mut prepared {
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.drain())) {
+            match std::panic::catch_unwind(AssertUnwindSafe(|| prepared.drain())) {
                 Ok(events) => {
                     let reporter = terminal.agent.lock_or_recover().clone();
                     if let Some(reporter) = reporter {
                         for event in events {
-                            if matches!(event, Observation::StartFailed) {
+                            if matches!(event, TerminalAgentObservation::StartFailed) {
                                 terminal.close();
                             }
                             reporter.observe(event);
@@ -1623,7 +1626,7 @@ async fn drive(
                     observer_failed = true;
                     terminal.close();
                     if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-                        reporter.observe(Observation::StartFailed);
+                        reporter.observe(TerminalAgentObservation::StartFailed);
                     }
                 }
             }
@@ -1646,8 +1649,8 @@ async fn drive(
             if let Some(update) = resume_update.take() {
                 // Only Pi restores through its adapter locator; other products
                 // store the validated protocol command directly.
-                let needs_locator = update.selection.is_some()
-                    && request_kind == octarium_domain::workspace::TerminalAgentKind::Pi;
+                let needs_locator =
+                    update.selection.is_some() && request_kind == TerminalAgentKind::Pi;
                 if needs_locator && (locator.is_none() || locator == tried_locator) {
                     // The native observer and the OSC can arrive in either order.
                     resume_update = Some(update);
@@ -1743,8 +1746,8 @@ async fn drive(
             match receive.try_recv() {
                 Ok(Input::Write(write)) if stopping.is_none() => pending.push(write),
                 Ok(_) => {}
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => {
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
                     terminal.close();
                     break;
                 }
@@ -1822,8 +1825,7 @@ async fn drive(
                     if let Some(title) = title_update
                         && let Some(surface) = &terminal.surface
                         && let Some(raw_id) = &terminal.identity
-                        && let Ok(term_id) =
-                            octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+                        && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
                     {
                         surface.on_terminal_title(&terminal.workspace, &term_id, title);
                     }
@@ -1914,14 +1916,14 @@ fn poll_write_pending<M: PtyMaster>(
 ) -> anyhow::Result<bool> {
     match Pin::new(master).poll_write(cx, pending.front()) {
         Poll::Ready(Ok(0)) => {
-            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "PTY write closed").into())
+            Err(std::io::Error::new(ErrorKind::BrokenPipe, "PTY write closed").into())
         }
         Poll::Ready(Ok(n)) => {
             pending.advance(n);
             Ok(true)
         }
-        Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => Ok(true),
-        Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Poll::Ready(Err(error)) if error.kind() == ErrorKind::Interrupted => Ok(true),
+        Poll::Ready(Err(error)) if error.kind() == ErrorKind::WouldBlock => Ok(false),
         Poll::Ready(Err(error)) => Err(error.into()),
         Poll::Pending => Ok(false),
     }
@@ -1947,11 +1949,11 @@ async fn wait_child_signal(sigchld: Option<&mut tokio::signal::unix::Signal>) {
 }
 
 pub fn answer(
-    state: &super::state::DaemonState,
+    state: &DaemonState,
     origin: u64,
-    request: &octarium_protocol::OperationRequest,
+    request: &OperationRequest,
 ) -> octarium_protocol::Outcome {
-    let result = (|| -> Result<serde_json::Value, WireBackendError> {
+    let result = (|| -> Result<Value, WireBackendError> {
         if request.name.as_str() == OPERATION_PTY_LIST {
             let body: WirePtyListRequest =
                 serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
@@ -2060,7 +2062,7 @@ pub fn answer(
                     body.bytes,
                     Some(origin),
                 )?;
-                Ok(serde_json::Value::Null)
+                Ok(Value::Null)
             }
             OPERATION_PTY_RESIZE => {
                 let body: WirePtyResize =
@@ -2072,11 +2074,11 @@ pub fn answer(
                     Some(origin),
                     body.size,
                 )?;
-                Ok(serde_json::Value::Null)
+                Ok(Value::Null)
             }
             OPERATION_PTY_CLOSE => {
                 state.pty.close(&workspace, &service, target.terminal)?;
-                Ok(serde_json::Value::Null)
+                Ok(Value::Null)
             }
             _ => Err(failure(WireErrorCode::Unsupported, "unknown PTY operation")),
         }
@@ -2133,15 +2135,15 @@ fn write_staged_image(
     bytes: &[u8],
 ) -> Result<PathBuf, WireBackendError> {
     use std::io::Write as _;
-    static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static NEXT_SEQ: AtomicU64 = AtomicU64::new(0);
     std::fs::create_dir_all(directory).map_err(io_failure)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map_err(io_failure)?
         .as_millis();
     let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed) % 10_000;
     let path = directory.join(format!("paste-{stamp:013}-{seq:04}.{extension}"));
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
@@ -2172,7 +2174,7 @@ fn prune_staged_images(directory: &Path, keep: usize) {
     let stale = pastes.len() - keep;
     for path in pastes.into_iter().take(stale) {
         if let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
+            && error.kind() != ErrorKind::NotFound
         {
             return;
         }

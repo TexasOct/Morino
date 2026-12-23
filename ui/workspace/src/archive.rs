@@ -1,6 +1,7 @@
 //! Multi-host archived workspace projection and filtering.
 
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_domain::workspace::ProjectId;
 
 use crate::snapshot::Snapshot;
 
@@ -109,19 +110,18 @@ impl ArchiveProjection {
                 )
             }
         };
-        let project_title =
-            |service: &ServiceId, project_id: &octarium_domain::workspace::ProjectId| {
-                let backend_projects = model.projects_for_backend(&service.backend);
-                let pool = if backend_projects.is_empty() {
-                    model.projects.as_slice()
-                } else {
-                    backend_projects
-                };
-                pool.iter()
-                    .find(|p| &p.id == project_id)
-                    .map(|p| p.title.clone())
-                    .unwrap_or_else(|| project_id.to_string())
+        let project_title = |service: &ServiceId, project_id: &ProjectId| {
+            let backend_projects = model.projects_for_backend(&service.backend);
+            let pool = if backend_projects.is_empty() {
+                model.projects.as_slice()
+            } else {
+                backend_projects
             };
+            pool.iter()
+                .find(|p| &p.id == project_id)
+                .map(|p| p.title.clone())
+                .unwrap_or_else(|| project_id.to_string())
+        };
 
         let mut entries = Vec::new();
         if !model.archive.hosts.is_empty() {
@@ -243,6 +243,8 @@ impl ArchiveProjection {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_api::BackendId;
     use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
 
@@ -260,8 +262,8 @@ mod tests {
             generation: "1".into(),
             revision: 5,
         };
-        let p_alpha = ProjectId::from_persisted_path(std::path::Path::new("/tmp/alpha")).unwrap();
-        let p_beta = ProjectId::from_persisted_path(std::path::Path::new("/tmp/beta")).unwrap();
+        let p_alpha = ProjectId::from_persisted_path(Path::new("/tmp/alpha")).unwrap();
+        let p_beta = ProjectId::from_persisted_path(Path::new("/tmp/beta")).unwrap();
 
         let mut model = Snapshot::connecting(7);
         model.connected = true;
@@ -379,10 +381,8 @@ mod tests {
             generation: "g1".into(),
             revision: 3,
         };
-        let p_local =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-app")).unwrap();
-        let p_remote =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims-web")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local-app")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/ims-web")).unwrap();
 
         let mut model = Snapshot::connecting(9);
         model.connected = true;

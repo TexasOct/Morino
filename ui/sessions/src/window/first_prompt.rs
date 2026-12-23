@@ -6,7 +6,6 @@ use std::{
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_sync::PoisonExt;
-
 use octarium_ui_message::rows::RowPresentation;
 use octarium_ui_surface::frame::LeafId;
 
@@ -391,9 +390,12 @@ impl FirstPromptReading {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Mutex;
+
     use octarium_api::BackendId;
     use octarium_domain::{SessionId, workspace::WorkspaceId};
+
+    use super::*;
 
     #[test]
     fn creation_follow_requires_a_matching_receipt_and_observed_row() {
@@ -427,7 +429,7 @@ mod tests {
             workspace: Some(&key.workspace),
             observing: true,
         };
-        let first_prompt = Arc::new(std::sync::Mutex::new(None));
+        let first_prompt = Arc::new(Mutex::new(None));
         let mut handoff = Handoff::new(first_prompt.clone());
         assert!(handoff.creating(&first_prompt, observation, active.clone(), 2));
         let previous = Observation {

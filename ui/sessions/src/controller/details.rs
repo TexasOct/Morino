@@ -11,20 +11,27 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
-    observe::{CloseReason, Status as DetailStatus},
+    BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    observe::{CloseReason, Status},
     snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_ui_core::store::LayoutRecord;
+use octarium_ui_core::{
+    ipc::request::{RequestError, Requests},
+    store::LayoutRecord,
+};
 
 use crate::{
-    controller::transport::detail::{SessionDetail, ViewportVerification},
-    controller::{SessionHandle, mailbox::SessionInbox},
-    reading::row::SessionRow,
-    reading::viewport_cache::{self, Excerpt, Preview},
+    controller::{
+        SessionHandle,
+        mailbox::SessionInbox,
+        transport::detail::{SessionDetail, ViewportVerification},
+    },
+    reading::{
+        row::SessionRow,
+        viewport_cache::{self, Excerpt, Preview},
+    },
 };
 
 /// The application's already acquired workspace lane and its current authority.
@@ -43,7 +50,7 @@ impl DetailWorkspace<'_> {
         waker: &Waker,
     ) -> Result<SessionDetail, RequestError> {
         if &key.workspace != self.key {
-            return Err(RequestError::Operation(octarium_api::BackendError::new(
+            return Err(RequestError::Operation(BackendError::new(
                 ErrorCode::Denied,
                 "session does not belong to this workspace",
             )));
@@ -249,7 +256,7 @@ impl<'a> MountedDemand<'a> {
 #[derive(Clone)]
 struct WarmReading {
     detail: Arc<SessionSnapshot>,
-    source: octarium_api::snapshots::ViewportSource,
+    source: ViewportSource,
     bytes: usize,
     last_used: Instant,
     last_used_seq: u64,
@@ -289,7 +296,7 @@ impl WarmReadings {
         service: ServiceId,
         key: SessionKey,
         detail: Arc<SessionSnapshot>,
-        source: octarium_api::snapshots::ViewportSource,
+        source: ViewportSource,
         now: Instant,
     ) {
         let entry_key = (service, key);
@@ -354,7 +361,7 @@ impl WarmReadings {
         service: &ServiceId,
         key: &SessionKey,
         control: &SessionSnapshot,
-        waker: &std::task::Waker,
+        waker: &Waker,
         now: Instant,
     ) -> Option<WarmVerification> {
         let reading = self.get(service, key, now)?;
@@ -674,7 +681,7 @@ impl Details {
         snapshot: &BackendSnapshot,
         workspace: &DetailWorkspace<'_>,
         hints: &[SessionKey],
-        waker: &std::task::Waker,
+        waker: &Waker,
     ) {
         self.0.retain(|key, _| {
             hints.contains(key) && snapshot.sessions.iter().any(|session| &session.key == key)
@@ -701,7 +708,7 @@ impl Details {
                 if stream.poll().is_err()
                     || matches!(
                         stream.status(),
-                        DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                        Status::Closed(_) | Status::ResyncRequired(_)
                     )
                 {
                     lane.stream = None;
@@ -730,7 +737,7 @@ impl Details {
             if stream.poll().is_err()
                 || matches!(
                     stream.status(),
-                    DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                    Status::Closed(_) | Status::ResyncRequired(_)
                 )
             {
                 lane.stream = None;
@@ -913,14 +920,11 @@ impl SessionInbox {
                 let update = stream.poll().map(|view| view.is_some());
                 let status = stream.status();
                 if update.is_err()
-                    || matches!(
-                        status,
-                        DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
-                    )
+                    || matches!(status, Status::Closed(_) | Status::ResyncRequired(_))
                 {
                     if matches!(
                         status,
-                        DetailStatus::Closed(CloseReason::Revoked | CloseReason::Released)
+                        Status::Closed(CloseReason::Revoked | CloseReason::Released)
                     ) || matches!(&update, Err(RequestError::Operation(error)) if error.code == ErrorCode::Denied)
                     {
                         warm_readings.remove(observation_service, key);
@@ -1107,6 +1111,8 @@ fn history_loading(snapshot: &SessionSnapshot) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+
     use octarium_api::BackendId;
     use octarium_domain::{SessionId, workspace::WorkspaceId};
 
@@ -1240,7 +1246,7 @@ mod tests {
         let budget = one_bytes * 3 + 128;
         let source = ViewportSource {
             service: service.clone(),
-            publication: std::num::NonZeroU64::new(1).unwrap(),
+            publication: NonZeroU64::new(1).unwrap(),
         };
         let now = Instant::now();
         let mut warm = WarmReadings::with_budget(8, budget);

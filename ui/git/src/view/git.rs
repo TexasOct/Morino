@@ -15,6 +15,8 @@ use octarium_i18n::{
     message::{MessageId, UiText, UiValue},
 };
 use octarium_ui_kit::{
+    self as ui_kit,
+    button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
     file_icons,
     style::{
@@ -1046,9 +1048,9 @@ pub fn git_panel_localized(
             })
             .style_when(move || !model.with(|m| m.log_has_older), |s| s.hidden())
             .child(
-                octarium_ui_kit::button::labeled_button(
-                    octarium_ui_kit::button::ButtonTone::Ghost,
-                    octarium_ui_kit::button::ButtonSize::Compact,
+                ui_kit::button::labeled_button(
+                    ButtonTone::Ghost,
+                    ButtonSize::Compact,
                     "arrow-down",
                 )
                 .w_full()
@@ -1411,7 +1413,7 @@ pub fn git_panel_localized(
                                     .pb(px(space::MOBILE_SECTION_GAP))
                             })
                             .child(
-                                octarium_ui_kit::control::segmented_track()
+                                ui_kit::control::segmented_track()
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                                     .flex_1()
                                     .min_w(px(0.0))
@@ -1533,9 +1535,9 @@ pub fn git_panel_localized(
                                     move || {
                                         let back_submit = back_submit.clone();
                                         view().flex_row().justify_end().child(
-                                            octarium_ui_kit::button::labeled_button(
-                                                octarium_ui_kit::button::ButtonTone::Ghost,
-                                                octarium_ui_kit::button::ButtonSize::Compact,
+                                            ui_kit::button::labeled_button(
+                                                ButtonTone::Ghost,
+                                                ButtonSize::Compact,
                                                 "arrow-up",
                                             )
                                             .modern_type(typography::TAB)
@@ -1615,7 +1617,7 @@ pub fn git_panel_localized(
                         .child(when(
                             move || overview_loading.get(),
                             move || {
-                                octarium_ui_kit::surface::loading_state(move || {
+                                ui_kit::surface::loading_state(move || {
                                     tr(copy, MessageId::GitLoading)
                                 })
                             },
@@ -1986,7 +1988,7 @@ fn commit_detail(
     });
     let (toolbar, patch, has_diff) =
         patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header, None);
-    let diff = octarium_ui_kit::surface::code_box()
+    let diff = ui_kit::surface::code_box()
         .bg(style::wash_surface())
         .rounded(px(DRAWER_GROUP))
         .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
@@ -2194,8 +2196,6 @@ fn rail_segment(lower: bool) -> impl IntoElement {
 }
 
 fn read_button() -> ButtonElement {
-    use octarium_ui_kit::button::{ButtonSize, ButtonTone, button};
-
     button(ButtonTone::Ghost, ButtonSize::Default)
         .w_full()
         .min_w(px(0.0))

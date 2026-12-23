@@ -5,12 +5,18 @@
 //! whole; the client then falls back to its default layout. There is no
 //! migration path by design.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt::{Display, Formatter},
+};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{
     frame::{
         stage::{StageId, StageState},
-        state::{FrameState, LeafId, PaneState, SplitAxis, TilingNode},
+        state::{DrawerState, FrameState, LeafId, PaneState, SplitAxis, TilingNode},
     },
     plugin::ResourceKey,
 };
@@ -23,7 +29,7 @@ pub const MAX_PERSISTED_LABEL_BYTES: usize = 2048;
 
 /// One resource in the document; `kind` is resolved to `&'static str` from
 /// the registry when the document is read.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedResource {
     pub kind: String,
     pub key: String,
@@ -53,7 +59,7 @@ impl From<&ResourceKey> for PersistedResource {
 }
 
 /// Serialized tiling tree.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TilingSnapshot {
     Leaf {
         leaf_id: LeafId,
@@ -107,7 +113,7 @@ impl TilingSnapshot {
 }
 
 /// One leaf's persisted tabs.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneSnapshot {
     pub leaf_id: LeafId,
     pub items: Vec<PersistedResource>,
@@ -115,7 +121,7 @@ pub struct PaneSnapshot {
 }
 
 /// The drawer's persisted state.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DrawerSnapshot {
     pub active_id: Option<String>,
     /// Only desktop drawers persist their open state.
@@ -124,7 +130,7 @@ pub struct DrawerSnapshot {
 }
 
 /// One serialized stage (a standalone tab or split group).
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StageSnapshot {
     pub stage_id: StageId,
     pub tiling: TilingSnapshot,
@@ -135,7 +141,7 @@ pub struct StageSnapshot {
 }
 
 /// The whole frame layout.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrameLayoutDocument {
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,8 +170,8 @@ pub enum PersistError {
     InvalidDocument(&'static str),
 }
 
-impl std::fmt::Display for PersistError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for PersistError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsupportedVersion(version) => {
                 write!(formatter, "unsupported layout schema: {version}")
@@ -178,7 +184,7 @@ impl std::fmt::Display for PersistError {
     }
 }
 
-impl std::error::Error for PersistError {}
+impl Error for PersistError {}
 
 impl FrameLayoutDocument {
     fn capture_panes(frame: &FrameState, panes: &BTreeMap<LeafId, PaneState>) -> Vec<PaneSnapshot> {
@@ -431,7 +437,7 @@ impl FrameLayoutDocument {
                 document.drawer.visible
             };
             match (visible, active) {
-                (true, Some(id)) => crate::frame::state::DrawerState {
+                (true, Some(id)) => DrawerState {
                     active: Some(id),
                     last_active: Some(id),
                     docked_open: true,
@@ -441,10 +447,10 @@ impl FrameLayoutDocument {
                     reveal: 1.0,
                     close_seq: 0,
                 },
-                _ => crate::frame::state::DrawerState {
+                _ => DrawerState {
                     last_active: active,
                     width: sanitized_drawer_width,
-                    ..crate::frame::state::DrawerState::default()
+                    ..DrawerState::default()
                 },
             }
         };

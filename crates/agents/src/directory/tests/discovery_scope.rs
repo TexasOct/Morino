@@ -6,9 +6,12 @@ use octarium_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
+use octarium_store::{persistence::SessionBinding, workspaces::WorkspaceRegistryAdapter};
 
-use crate::AgentDirectory;
-use crate::test_support::{Fixture, Trace, fixture, registry};
+use crate::{
+    AgentDirectory,
+    test_support::{Fixture, Trace, fixture, registry},
+};
 
 fn foreign_workspace(f: &Fixture) -> WorkspaceDefinition {
     let foreign = WorkspaceDefinition {
@@ -29,7 +32,7 @@ fn bind_foreign(f: &Fixture, foreign: &WorkspaceDefinition) {
             .bind_session_agent(&foreign.id, local.clone(), Some(agent), "first")
             .unwrap();
         f.registry
-            .confirm_session_binding(octarium_store::persistence::SessionBinding::new(
+            .confirm_session_binding(SessionBinding::new(
                 local,
                 foreign.id.clone(),
                 AgentKey::new(agent),
@@ -98,7 +101,7 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
             saved.binding.as_ref().unwrap().agent
         );
     }
-    let reopened = octarium_store::workspaces::WorkspaceRegistryAdapter::open_published(
+    let reopened = WorkspaceRegistryAdapter::open_published(
         f.paths.clone(),
         "agents",
         f.workspace.backend.clone(),

@@ -2,6 +2,9 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use octarium_logging::{LogContext, Logger};
 mod absent;
 pub use absent::{NoTerminalEvents, NoTerminalRuntime};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,26 +76,20 @@ impl TerminalStartError {
 }
 pub trait TerminalFactory: Send + 'static {
     type Runtime: TerminalRuntime;
-    fn with_agent(
-        self,
-        _kind: octarium_domain::workspace::TerminalAgentKind,
-    ) -> Result<Self, String>
+    fn with_agent(self, _kind: TerminalAgentKind) -> Result<Self, String>
     where
         Self: Sized,
     {
         Err("terminal agent launch is unavailable".into())
     }
     /// Exact cold restart; the implementation must not substitute Last or a fresh session.
-    fn with_restore(
-        self,
-        _restore: octarium_domain::workspace::TerminalAgentRestore,
-    ) -> Result<Self, String>
+    fn with_restore(self, _restore: TerminalAgentRestore) -> Result<Self, String>
     where
         Self: Sized,
     {
         Err("terminal agent resume is unavailable".into())
     }
-    fn logging_context(&self) -> Option<(octarium_logging::Logger, octarium_logging::LogContext)> {
+    fn logging_context(&self) -> Option<(Logger, LogContext)> {
         None
     }
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String>;
@@ -106,7 +103,7 @@ pub trait TerminalFactory: Send + 'static {
 }
 pub trait TerminalRuntime: Send + Sync + 'static {
     type Events: EventListener;
-    fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
+    fn agent_snapshot(&self) -> Option<Arc<TerminalAgentSnapshot>> {
         None
     }
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Self::Events>) -> T) -> T;

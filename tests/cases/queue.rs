@@ -4,6 +4,7 @@
 //! frame crosses the production daemon IPC, backend queue custody, adapter host
 //! and follow-up scheduler. No backend test mocks are involved.
 use std::{
+    fs::Permissions,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     thread,
@@ -12,7 +13,7 @@ use std::{
 
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
-    RequestPoll,
+    RequestPoll, SessionKey,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition},
     snapshots::SessionSnapshot,
 };
@@ -64,7 +65,7 @@ fn query(backend: &BackendHandle, query: Query) -> QueryResult {
     }
 }
 
-fn snapshot(backend: &BackendHandle, session: &octarium_api::SessionKey) -> SessionSnapshot {
+fn snapshot(backend: &BackendHandle, session: &SessionKey) -> SessionSnapshot {
     let QueryResult::Session(snapshot) = query(
         backend,
         Query::Session {
@@ -78,7 +79,7 @@ fn snapshot(backend: &BackendHandle, session: &octarium_api::SessionKey) -> Sess
 
 fn wait_for(
     backend: &BackendHandle,
-    session: &octarium_api::SessionKey,
+    session: &SessionKey,
     predicate: impl Fn(&SessionSnapshot) -> bool,
 ) -> SessionSnapshot {
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -152,7 +153,7 @@ fn real_daemon_codex_process_send_now_promotes_tail_and_queued_turns_alternate_i
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     let socket = directory.path().join("d.sock");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
@@ -168,10 +169,7 @@ fn real_daemon_codex_process_send_now_promotes_tail_and_queued_turns_alternate_i
                     "MORINO_CODEX_PATH",
                     launcher.to_str().expect("UTF-8 launcher path"),
                 ),
-                (
-                    "HOME",
-                    directory.path().to_str().expect("UTF-8 home path"),
-                ),
+                ("HOME", directory.path().to_str().expect("UTF-8 home path")),
             ],
         )
         .unwrap(),
@@ -279,9 +277,7 @@ fn real_daemon_codex_process_send_now_promotes_tail_and_queued_turns_alternate_i
     assert_eq!(receipt.disposition, QueueItemDisposition::Applied);
     assert!(receipt.error.is_none());
     let reordered = wait_for(&backend, &session, |s| {
-        s.queue.len() == 2
-            && s.queue.iter().all(|item| item.mutable)
-            && s.queue[0].text == "third"
+        s.queue.len() == 2 && s.queue.iter().all(|item| item.mutable) && s.queue[0].text == "third"
     });
     assert_eq!(
         reordered

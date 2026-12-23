@@ -20,6 +20,7 @@ use octarium_domain::settings::locale::SupportedLocale;
 use tokio::sync::Notify;
 
 use crate::runtime::{
+    activity::{ClientActivityMode, RevalidateReason},
     scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
     tasks::FeatureTasks,
 };
@@ -103,11 +104,9 @@ pub enum WorkerEvent<'a> {
     /// The interface locale changed.
     LocaleChanged(SupportedLocale),
     /// The client's foreground/background/suspended mode changed.
-    ActivityChanged(crate::runtime::activity::ClientActivityMode),
+    ActivityChanged(ClientActivityMode),
     /// Read-only domain revalidation after wake, long unfocus, link probe, or network change.
-    Revalidate {
-        reason: crate::runtime::activity::RevalidateReason,
-    },
+    Revalidate { reason: RevalidateReason },
     /// OS signaled low-memory pressure; drop rebuildable caches.
     MemoryWarning,
     /// The runtime is shutting down.
@@ -200,9 +199,13 @@ impl<T: Any> WorkerState for T {}
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, pin::Pin, rc::Rc, task::Waker};
+
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
+    use crate::runtime::tasks::TaskKey;
 
     #[test]
     fn a_worker_answers_only_the_events_it_handles() {
@@ -265,13 +268,13 @@ mod tests {
     impl FeatureTasks for Tasks {
         fn spawn_boxed(
             &mut self,
-            _: crate::runtime::tasks::TaskKey,
-            _: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
+            _: TaskKey,
+            _: Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
         ) {
         }
         fn cancel_owner(&mut self, _: &'static str) {}
-        fn waker(&self) -> &std::task::Waker {
-            std::task::Waker::noop()
+        fn waker(&self) -> &Waker {
+            Waker::noop()
         }
     }
 
@@ -295,8 +298,8 @@ mod tests {
 
     fn workspace() -> WorkspaceKey {
         WorkspaceKey {
-            backend: octarium_api::BackendId::parse("b").unwrap(),
-            workspace: octarium_domain::workspace::WorkspaceId::parse("w").unwrap(),
+            backend: BackendId::parse("b").unwrap(),
+            workspace: WorkspaceId::parse("w").unwrap(),
         }
     }
 }

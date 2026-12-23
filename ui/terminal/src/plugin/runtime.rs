@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::Waker,
 };
 
 use octarium_api::{ServiceId, WorkspaceKey};
@@ -14,7 +15,7 @@ use octarium_ui_core::runtime::worker::{DetachReason, WorkerEvent, WorkerHost, W
 
 use crate::{
     binding::{BindingOwner, Retained},
-    daemon::PtyOpener as DaemonPtyOpener,
+    daemon::PtyOpener,
 };
 
 pub struct TerminalFeature<O> {
@@ -29,8 +30,8 @@ impl<O: BindingOwner + Send + Sync + 'static> TerminalFeature<O> {
         authority_request: u64,
         workspace: WorkspaceKey,
         service: ServiceId,
-        opener: DaemonPtyOpener,
-        waker: std::task::Waker,
+        opener: PtyOpener,
+        waker: Waker,
     ) {
         let retained = self.retained.clone();
         let current_request = self.request.clone();

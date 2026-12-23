@@ -1,26 +1,26 @@
 //! Resume uses the original item transaction, not an unowned runtime send.
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use octarium_agent_protocol::{
-    AgentEnvelope, AgentEvent, AgentObservation, AgentProfile, AgentResponse, ResponsePayload,
-    SessionOperation,
+    AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentObservation, AgentProfile,
+    AgentResponse, Capability, ResponsePayload, SessionOperation, SessionRecoverySupport,
 };
+use octarium_api::RequestHandle;
 use octarium_domain::session::queue::{QueuePauseReason, QueueState};
+use octarium_pi::test_support::FixtureProfile;
 
 use super::*;
 
 struct ResumeProfile;
 impl AgentProfile for ResumeProfile {
-    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-        octarium_pi::test_support::FixtureProfile.identity()
+    fn identity(&self) -> AgentIdentity {
+        FixtureProfile.identity()
     }
-    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_pi::test_support::FixtureProfile
-            .capabilities()
-            .with(octarium_agent_protocol::Capability::QueueResume)
+    fn capabilities(&self) -> AgentCapabilities {
+        FixtureProfile.capabilities().with(Capability::QueueResume)
     }
-    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
-        octarium_pi::test_support::FixtureProfile.recovery_support()
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        FixtureProfile.recovery_support()
     }
 }
 fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
@@ -37,7 +37,7 @@ fn paused() -> (
     SessionKey,
     RuntimeLease,
     Vec<QueueItemId>,
-    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<AtomicUsize>,
 ) {
     let mut h = harness_with_agent_policy(None, None, None, None, Arc::new(ResumeProfile));
     let (key, lease, ids) = queued(&mut h);
@@ -58,7 +58,7 @@ fn rebuilt(
     key: &SessionKey,
     lease: &RuntimeLease,
     ids: &[QueueItemId],
-) -> octarium_api::RequestHandle<CommandResult> {
+) -> RequestHandle<CommandResult> {
     let command = begin(h, lease, &ids[0], QueueItemAction::Resume);
     clear(h, key, lease);
     for index in 0..3 {

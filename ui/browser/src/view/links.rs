@@ -1,24 +1,23 @@
 //! Window-owned workspace links dialog; it never navigates a WebView on refresh.
 
-use std::{cell::Cell, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use nsh_core::{keymap::When, prelude::*};
-use octarium_api::workspace::BrowserLinksAction as Action;
+use octarium_api::workspace::BrowserLinksAction;
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
-use octarium_i18n::message::{MessageId as M, UiText};
-use octarium_ui_kit::dialog::{self, DialogAction};
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     design::FeedbackLevel,
+    dialog::{self, DialogAction},
     style::{self, ColorRole, dimension, space},
 };
 use octarium_ui_surface::plugin::{LinkPhase, PendingRpc, should_silence_background_error};
 
+use super::{BrowserFeedback, tr};
 use crate::{
     tab::TabCopy,
     window::{BrowserApi, BrowserScope},
 };
-
-use super::{BrowserFeedback, tr};
 
 #[derive(Clone, PartialEq)]
 struct Scope {
@@ -49,9 +48,9 @@ struct PendingReply {
     reply: PendingRpc,
     write: bool,
     feedback: Option<Stored<Option<BrowserFeedback>>>,
-    valid: std::rc::Rc<dyn Fn() -> bool>,
+    valid: Rc<dyn Fn() -> bool>,
     link_phase: Memo<LinkPhase>,
-    request_reconnect: std::rc::Rc<dyn Fn()>,
+    request_reconnect: Rc<dyn Fn()>,
 }
 
 impl Links {
@@ -117,9 +116,9 @@ impl Links {
                             feedback.with(|feedback| {
                                 if let Some(feedback) = feedback {
                                     let message = if pending.write {
-                                        M::BrowserLinksWriteFailed
+                                        MessageId::BrowserLinksWriteFailed
                                     } else {
-                                        M::BrowserLinksUnavailable
+                                        MessageId::BrowserLinksUnavailable
                                     };
                                     (feedback.0)(UiText::message(message), FeedbackLevel::Error);
                                 }
@@ -172,16 +171,16 @@ impl Links {
             self.error.set(false);
             self.scope.set(Some(scope));
         });
-        self.request(host, Action::List, None);
+        self.request(host, BrowserLinksAction::List, None);
     }
 
     fn request(
         self,
         host: &BrowserApi,
-        action: Action,
+        action: BrowserLinksAction,
         feedback: Option<Stored<Option<BrowserFeedback>>>,
     ) {
-        let is_write = !matches!(action, Action::List);
+        let is_write = !matches!(action, BrowserLinksAction::List);
         if self.pending.get_untracked() {
             if is_write
                 && let Some(active) = self.pending_reply.get_untracked()
@@ -205,7 +204,7 @@ impl Links {
                 feedback.with(|feedback| {
                     if let Some(feedback) = feedback {
                         (feedback.0)(
-                            UiText::message(M::BrowserLinksUnavailable),
+                            UiText::message(MessageId::BrowserLinksUnavailable),
                             FeedbackLevel::Error,
                         );
                     }
@@ -218,7 +217,7 @@ impl Links {
         let valid = {
             let host = host.clone();
             let scope = scope.clone();
-            std::rc::Rc::new(move || Self::valid(&scope, &host))
+            Rc::new(move || Self::valid(&scope, &host))
         };
         let token = self.reply_token.with(|token| {
             let next = token.get().wrapping_add(1);
@@ -246,7 +245,7 @@ impl Links {
             }
             if let Some(scope) = self.scope.get_untracked() {
                 if Self::valid(&scope, &poll) {
-                    self.request(&poll, Action::List, None);
+                    self.request(&poll, BrowserLinksAction::List, None);
                 } else if let Some(new_scope) = poll
                     .current_scope()
                     .filter(|next| next.workspace == scope.inner.workspace)
@@ -255,14 +254,14 @@ impl Links {
                         inner: new_scope,
                         tab: scope.tab,
                     }));
-                    self.request(&poll, Action::List, None);
+                    self.request(&poll, BrowserLinksAction::List, None);
                 } else {
                     self.close();
                 }
             }
         });
         let phase_host = host.clone();
-        let prev_phase = std::cell::Cell::new(phase_host.link_phase.get_untracked());
+        let prev_phase = Cell::new(phase_host.link_phase.get_untracked());
         effect(move || {
             let phase = phase_host.link_phase.get();
             let prev = prev_phase.replace(phase);
@@ -288,7 +287,7 @@ impl Links {
                     && (self.error.get_untracked() || !self.loaded.get_untracked())
                     && !self.pending.get_untracked()
                 {
-                    self.request(&phase_host, Action::List, None);
+                    self.request(&phase_host, BrowserLinksAction::List, None);
                 }
             }
         });
@@ -317,7 +316,7 @@ impl Links {
                         })
                     };
                     let close = element_ref();
-                    let focused = std::cell::Cell::new(false);
+                    let focused = Cell::new(false);
                     on_key_with(
                         "escape",
                         KeyOptions {
@@ -329,7 +328,7 @@ impl Links {
                     );
                     dialog::overlay(55)
                         .pointer_events(PointerEvents::Auto)
-                        .label(move || SharedString::from(tr(M::BrowserLinks)))
+                        .label(move || SharedString::from(tr(MessageId::BrowserLinks)))
                         .child(when(|| true, octarium_ui_kit::occlusion::modal))
                         .child(dialog::backdrop().on_press(move || self.close()))
                         .child(
@@ -347,13 +346,13 @@ impl Links {
                                         .items_center()
                                         .gap(px(space::SM))
                                         .child(
-                                            dialog::heading("link", move || tr(M::BrowserLinks))
+                                            dialog::heading("link", move || tr(MessageId::BrowserLinks))
                                                 .flex_1(),
                                         )
                                         .child(
                                             dialog::close_button()
                                                 .element_ref(&close)
-                                                .accessibility_label(tr(M::NavigatorCancel))
+                                                .accessibility_label(tr(MessageId::NavigatorCancel))
                                                 .on_press(move || self.close()),
                                         ),
                                 )
@@ -362,7 +361,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "loader-circle",
-                                            move || tr(M::BrowserLinksLoading),
+                                            move || tr(MessageId::BrowserLinksLoading),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -376,7 +375,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "link",
-                                            move || tr(M::BrowserLinksEmpty),
+                                            move || tr(MessageId::BrowserLinksEmpty),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -436,7 +435,7 @@ impl Links {
                                                             Some(
                                                                 format!(
                                                                     "{}: {}",
-                                                                    tr(M::BrowserLinksRemove),
+                                                                    tr(MessageId::BrowserLinksRemove),
                                                                     link.with(|entry| entry
                                                                         .url
                                                                         .as_str()
@@ -461,7 +460,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "info",
-                                            move || tr(M::BrowserLinksShareHint),
+                                            move || tr(MessageId::BrowserLinksShareHint),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -488,7 +487,7 @@ impl Links {
                                                         });
                                                     self.request(
                                                         &submit,
-                                                        Action::Share {
+                                                        BrowserLinksAction::Share {
                                                             id: scope.tab,
                                                             url,
                                                             expected_revision,
@@ -497,7 +496,7 @@ impl Links {
                                                     );
                                                 }
                                             })
-                                            .child(text(move || tr(M::BrowserLinksShare))),
+                                            .child(text(move || tr(MessageId::BrowserLinksShare))),
                                     ),
                                 ),
                         )
@@ -524,10 +523,10 @@ impl Links {
                         55,
                         "browser-link-remove",
                         "trash",
-                        move || tr(M::BrowserLinksRemove),
-                        move || tr(M::BrowserLinksRemoveConfirm),
-                        move || tr(M::NavigatorCancel),
-                        move || tr(M::BrowserLinksRemove),
+                        move || tr(MessageId::BrowserLinksRemove),
+                        move || tr(MessageId::BrowserLinksRemoveConfirm),
+                        move || tr(MessageId::NavigatorCancel),
+                        move || tr(MessageId::BrowserLinksRemove),
                         None,
                         move || self.pending.get(),
                         None,
@@ -537,7 +536,7 @@ impl Links {
                                 self.remove.set(None);
                                 self.request(
                                     &confirm,
-                                    Action::Remove {
+                                    BrowserLinksAction::Remove {
                                         id: link.id,
                                         expected_revision: link.revision,
                                     },

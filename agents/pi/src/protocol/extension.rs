@@ -4,7 +4,7 @@ use octarium_domain::session::message::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use super::{PiEvent, codec};
+use super::{PiEvent, codec, liveness::STATUS_KEY};
 
 /// Open extension methods retain their entire original payload.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -103,7 +103,7 @@ impl ExtensionUiRequestWire {
                 };
             }
             SetStatus(fields) => {
-                if fields.status_key.as_deref() == Some(super::liveness::STATUS_KEY) {
+                if fields.status_key.as_deref() == Some(STATUS_KEY) {
                     return super::liveness::decode_status(fields.status_text.as_deref(), raw);
                 }
                 return PiEvent::ExtensionStatus {

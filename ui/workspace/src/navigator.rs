@@ -1,9 +1,7 @@
 //! Pure workspace/project navigator tree and activity-list projection.
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{
-    BackendId, ServiceId, WorkspaceKey, observe::summary::Activity as MemberActivity,
-};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, observe::summary::Activity};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
 
@@ -31,12 +29,11 @@ pub enum ActivityLevel {
 }
 
 impl ActivityLevel {
-    pub fn from_member_activity(activity: Option<MemberActivity>) -> Self {
+    pub fn from_member_activity(activity: Option<Activity>) -> Self {
         match activity {
-            Some(MemberActivity::Error) => Self::Error,
-            Some(MemberActivity::NeedsAttention | MemberActivity::Active) => Self::Running,
-            Some(MemberActivity::Completed | MemberActivity::Idle | MemberActivity::Unknown)
-            | None => Self::Normal,
+            Some(Activity::Error) => Self::Error,
+            Some(Activity::NeedsAttention | Activity::Active) => Self::Running,
+            Some(Activity::Completed | Activity::Idle | Activity::Unknown) | None => Self::Normal,
         }
     }
 
@@ -517,11 +514,15 @@ fn sort_workspaces_for_project(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
 
     use octarium_api::observe::summary::WorkspaceActivity;
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_core::store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
+    use tokio::runtime::Builder;
 
     use super::*;
     use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ReconnectSnapshot};
@@ -533,8 +534,8 @@ mod tests {
             backend: backend.clone(),
             epoch: 1,
         };
-        let p_empty = ProjectId::from_persisted_path(std::path::Path::new("/tmp/empty")).unwrap();
-        let p_full = ProjectId::from_persisted_path(std::path::Path::new("/tmp/full")).unwrap();
+        let p_empty = ProjectId::from_persisted_path(Path::new("/tmp/empty")).unwrap();
+        let p_full = ProjectId::from_persisted_path(Path::new("/tmp/full")).unwrap();
         let ws = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("ws-1").unwrap(),
@@ -589,8 +590,8 @@ mod tests {
     #[test]
     fn activity_mode_groups_by_status_rank_and_marks_diagnostics() {
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
-        let missing = ProjectId::from_persisted_path(std::path::Path::new("/tmp/missing")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
+        let missing = ProjectId::from_persisted_path(Path::new("/tmp/missing")).unwrap();
         let k_run = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("run").unwrap(),
@@ -608,14 +609,14 @@ mod tests {
         activity.insert(
             k_run.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Active,
+                activity: Activity::Active,
                 running: 1,
             },
         );
         activity.insert(
             k_err.clone(),
             WorkspaceActivity {
-                activity: MemberActivity::Error,
+                activity: Activity::Error,
                 running: 0,
             },
         );
@@ -684,9 +685,9 @@ mod tests {
             backend: secondary_backend.clone(),
             epoch: 2,
         };
-        let p_first = ProjectId::from_persisted_path(std::path::Path::new("/tmp/first")).unwrap();
-        let p_second = ProjectId::from_persisted_path(std::path::Path::new("/tmp/second")).unwrap();
-        let p_remote = ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote")).unwrap();
+        let p_first = ProjectId::from_persisted_path(Path::new("/tmp/first")).unwrap();
+        let p_second = ProjectId::from_persisted_path(Path::new("/tmp/second")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote")).unwrap();
         let ws_a = WorkspaceKey {
             backend: primary_backend.clone(),
             workspace: WorkspaceId::parse("ws-a").unwrap(),
@@ -700,7 +701,7 @@ mod tests {
             workspace: WorkspaceId::parse("ws-r").unwrap(),
         };
 
-        struct TempDir(std::path::PathBuf);
+        struct TempDir(PathBuf);
         impl Drop for TempDir {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
@@ -711,10 +712,7 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
         let store = ClientStore::prepare(&dir.0)
             .unwrap()
             .start_on(rt.handle())
@@ -862,8 +860,8 @@ mod tests {
     #[test]
     fn activity_mode_groups_done_section_from_status_overrides_and_ignores_invalid_rows() {
         let backend = BackendId::parse("local").unwrap();
-        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
-        let missing = ProjectId::from_persisted_path(std::path::Path::new("/tmp/missing")).unwrap();
+        let project = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
+        let missing = ProjectId::from_persisted_path(Path::new("/tmp/missing")).unwrap();
         let k_run = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("run").unwrap(),
@@ -953,10 +951,8 @@ mod tests {
             backend: backend_b.clone(),
             epoch: 1,
         };
-        let project_a =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-a")).unwrap();
-        let project_b =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-b")).unwrap();
+        let project_a = ProjectId::from_persisted_path(Path::new("/tmp/project-a")).unwrap();
+        let project_b = ProjectId::from_persisted_path(Path::new("/tmp/project-b")).unwrap();
         let row_a = ProjectRow {
             id: project_a.clone(),
             title: "Project A".into(),
@@ -1046,10 +1042,8 @@ mod tests {
             backend: remote_backend.clone(),
             epoch: 1,
         };
-        let p_local =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-proj")).unwrap();
-        let p_remote =
-            ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote-proj")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/tmp/local-proj")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(Path::new("/tmp/remote-proj")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),
@@ -1216,12 +1210,9 @@ mod tests {
             backend: ubuntu_backend.clone(),
             epoch: 1,
         };
-        let p_local =
-            ProjectId::from_persisted_path(std::path::Path::new("/Users/texas/local-app")).unwrap();
-        let p_shared =
-            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/app")).unwrap();
-        let p_missing =
-            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/missing")).unwrap();
+        let p_local = ProjectId::from_persisted_path(Path::new("/Users/texas/local-app")).unwrap();
+        let p_shared = ProjectId::from_persisted_path(Path::new("/home/texas/app")).unwrap();
+        let p_missing = ProjectId::from_persisted_path(Path::new("/home/texas/missing")).unwrap();
         let ws_local = WorkspaceKey {
             backend: local_backend.clone(),
             workspace: WorkspaceId::parse("ws-local").unwrap(),

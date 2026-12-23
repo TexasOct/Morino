@@ -10,9 +10,9 @@ mod watch;
 pub use api::{FileServiceAdapter, map_file_error, map_workspace_error};
 pub use editor::io::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
 pub use resource::FileResource;
-pub use service::FileCreateGrant;
 pub use service::{
-    FileImageSnapshotExt, PreviewState, WorkspaceError, WorkspaceNode, WorkspaceService,
+    FileCreateGrant, FileImageSnapshotExt, PreviewState, WorkspaceError, WorkspaceNode,
+    WorkspaceService,
 };
 pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,

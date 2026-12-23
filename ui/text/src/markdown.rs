@@ -1,4 +1,9 @@
 //! Source-preserving Markdown preparation and native NSH rich-text adaptation.
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+};
+
 use ::markdown::mdast::Node;
 
 mod anchors;
@@ -21,11 +26,11 @@ pub use reading::{file_reading_styles, reading_styles};
 pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
 
-type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
+type Definitions = Arc<Mutex<references::DocumentDefinitions>>;
 
 #[cfg(test)]
 fn definitions(source: &str) -> Definitions {
-    std::sync::Arc::new(std::sync::Mutex::new(definition_sources(source)))
+    Arc::new(Mutex::new(definition_sources(source)))
 }
 
 /// Target byte size for one rendered chunk. A chunk never splits a top-level
@@ -36,7 +41,7 @@ const CHUNK_TARGET_BYTES: usize = 6 * 1024;
 const CHUNK_MAX_BLOCKS: usize = 16;
 
 /// Split a source at top-level block boundaries into contiguous ranges.
-fn chunk_ranges(source_len: usize, boundaries: &[usize]) -> Vec<std::ops::Range<usize>> {
+fn chunk_ranges(source_len: usize, boundaries: &[usize]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     if boundaries.is_empty() {
         ranges.push(0..source_len);
@@ -89,7 +94,7 @@ fn definitions_from_root(root: &Node, source: &str) -> references::DocumentDefin
     definitions
 }
 
-fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops::Range<usize>>) {
+fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<Range<usize>>) {
     let mut options = ::markdown::ParseOptions::gfm();
     options.constructs.math_text = true;
     options.constructs.math_flow = true;

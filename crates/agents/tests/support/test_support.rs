@@ -13,15 +13,20 @@ use std::{
 use octarium_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration,
-    AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
-    AvailableModel, Capability, CapturedHistory, ExtensionReply, ModelCapabilities, ModelCatalog,
-    ModelDefaults, NativeSessionIdentity, NativeSessionRef, Receipt, SavedHistory, SavedOpening,
-    SavedSession, SessionIntent, SubagentAction, SubagentObserver, ThinkingLevel,
+    AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
+    AgentStopOutcome, AvailableModel, Capability, CapturedHistory, ExtensionReply,
+    HistoryContinuation, HistoryOpenLimits, HistoryPage, HistoryPageError, HistoryPageLimits,
+    HistoryPageSource, ModelCapabilities, ModelCatalog, ModelDefaults, NativeSessionIdentity,
+    NativeSessionRef, Receipt, SavedHistory, SavedOpening, SavedSession, SessionIntent,
+    SubagentAction, SubagentObserver, ThinkingLevel, catalog::SavedSourceIdentity,
 };
-use octarium_api::{CommandResult, WorkspaceKey};
+use octarium_api::{BackendId, CommandResult, WorkspaceKey};
 use octarium_domain::{
     SessionId, SessionSummary,
-    session::history::HistoryBatch,
+    session::{
+        history::HistoryBatch,
+        subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
+    },
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
 use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
@@ -108,43 +113,29 @@ impl AgentCatalog for Fake {
         &self,
         _: &Path,
         identity: &NativeSessionIdentity,
-        _: octarium_agent_protocol::HistoryOpenLimits,
-    ) -> Result<
-        Box<dyn octarium_agent_protocol::HistoryPageSource>,
-        octarium_agent_protocol::HistoryPageError,
-    > {
+        _: HistoryOpenLimits,
+    ) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
         self.trace
             .history_reads
             .lock_or_recover()
             .push((self.key.into(), identity.clone()));
         struct Empty;
-        impl octarium_agent_protocol::HistoryPageSource for Empty {
+        impl HistoryPageSource for Empty {
             fn read(
                 &mut self,
-                _: Option<&octarium_agent_protocol::HistoryContinuation>,
-                _: octarium_agent_protocol::HistoryPageLimits,
-            ) -> Result<
-                octarium_agent_protocol::HistoryPage,
-                octarium_agent_protocol::HistoryPageError,
-            > {
-                Ok(octarium_agent_protocol::HistoryPage::new(
-                    Vec::new(),
-                    None,
-                    0,
-                    0,
-                ))
+                _: Option<&HistoryContinuation>,
+                _: HistoryPageLimits,
+            ) -> Result<HistoryPage, HistoryPageError> {
+                Ok(HistoryPage::new(Vec::new(), None, 0, 0))
             }
         }
         Ok(Box::new(Empty))
     }
-    fn source_identity(
-        &self,
-        prefix: &[u8],
-    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    fn source_identity(&self, prefix: &[u8]) -> Result<SavedSourceIdentity, AgentCatalogError> {
         if prefix != self.key.as_bytes() {
             return Err(AgentCatalogError::Unsupported);
         }
-        Ok(octarium_agent_protocol::catalog::SavedSourceIdentity {
+        Ok(SavedSourceIdentity {
             session: SessionId::new("prefix"),
             workspace: PathBuf::from("/captured"),
             format_version: Some(1),
@@ -154,7 +145,7 @@ impl AgentCatalog for Fake {
         &self,
         expected: &SessionId,
         prefix: &[u8],
-    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<SavedSourceIdentity, AgentCatalogError> {
         let mut decoded = self.source_identity(prefix)?;
         decoded.session = expected.clone();
         Ok(decoded)
@@ -261,10 +252,7 @@ impl AgentRuntimeHost for Host {
                 generation: *generation,
             })
     }
-    fn start(
-        &mut self,
-        request: AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let native = self
             .trace
             .native
@@ -279,7 +267,7 @@ impl AgentRuntimeHost for Host {
             .launches
             .lock_or_recover()
             .push((self.key.into(), request));
-        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
+        Ok(AgentStartResult::new(1, native))
     }
     fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
@@ -322,14 +310,14 @@ impl SubagentObserver for Host {
     fn inspect(
         &mut self,
         _: &SessionId,
-        _: octarium_domain::session::subagents::SubagentInspectionRequest,
+        _: SubagentInspectionRequest,
     ) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
     }
     fn steer(
         &mut self,
         _: &SessionId,
-        _: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        _: ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
     }
@@ -369,14 +357,13 @@ pub struct Fixture {
     pub project: ProjectId,
     pub paths: SplitStorePaths,
 }
-fn native_identity(
-    request: &octarium_agent_protocol::AgentLaunchRequest,
-) -> octarium_agent_protocol::NativeSessionIdentity {
-    octarium_agent_protocol::NativeSessionIdentity::new(
+fn native_identity(request: &AgentLaunchRequest) -> NativeSessionIdentity {
+    NativeSessionIdentity::new(
         request.session.clone(),
-        request.resume.clone().unwrap_or_else(|| {
-            octarium_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
-        }),
+        request
+            .resume
+            .clone()
+            .unwrap_or_else(|| NativeSessionRef::opaque("fixture", &request.session.0)),
     )
 }
 
@@ -385,7 +372,7 @@ pub fn fixture() -> Fixture {
     let root = dir.path().join("project");
     std::fs::create_dir(&root).unwrap();
     let paths = SplitStorePaths::new(dir.path());
-    let id = octarium_api::BackendId::parse("multi-agent").unwrap();
+    let id = BackendId::parse("multi-agent").unwrap();
     let registry =
         WorkspaceRegistryAdapter::open_or_init(paths.clone(), "agents", id.clone()).unwrap();
     let CommandResult::ProjectRegistered(project) = registry

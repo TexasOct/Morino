@@ -11,40 +11,45 @@ use std::{
     time::Duration,
 };
 
+use octarium_agent_protocol::{
+    AgentLaunchRequest, AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult,
+    ExtensionReply, ModelCatalogReader, NativeSessionIdentity, NativeSessionRef, QueueCustody,
+    Receipt, SessionIntent,
+};
 use octarium_api::WorkspaceKey;
+use octarium_domain::{
+    SessionId,
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+};
+use octarium_pi::{
+    self as pi,
+    process::{RuntimeEvent, RuntimeEventKind},
+    protocol::{DecodedRecord, PiEvent, RpcResponse},
+};
 use octarium_sync::PoisonExt;
+use serde_json::Value;
 
-use crate::RuntimeDependencies;
-use crate::domain::SessionId;
-use crate::domain::workspace::ProjectId;
-use crate::domain::workspace::WorkspaceDefinition;
-use crate::domain::workspace::WorkspaceId;
-use crate::persistence::SplitStorePaths;
-use crate::pi::process::RuntimeEvent;
-use crate::pi::process::RuntimeEventKind;
-use crate::pi::protocol::DecodedRecord;
-use crate::pi::protocol::PiEvent;
-use crate::pi::protocol::RpcResponse;
-use crate::runtime::RuntimeCommandError;
-use crate::runtime::RuntimeStatus;
-use crate::runtime::RuntimeStopOutcome;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    RuntimeDependencies,
+    persistence::SplitStorePaths,
+    runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome},
+    workspaces::WorkspaceRegistryAdapter,
+};
 
-pub(crate) fn native_identity(
-    request: &octarium_agent_protocol::AgentLaunchRequest,
-) -> octarium_agent_protocol::NativeSessionIdentity {
-    octarium_agent_protocol::NativeSessionIdentity::new(
+pub(crate) fn native_identity(request: &AgentLaunchRequest) -> NativeSessionIdentity {
+    NativeSessionIdentity::new(
         request.session.clone(),
-        request.resume.clone().unwrap_or_else(|| {
-            octarium_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
-        }),
+        request
+            .resume
+            .clone()
+            .unwrap_or_else(|| NativeSessionRef::opaque("fixture", &request.session.0)),
     )
 }
 
 #[derive(Default)]
 pub(crate) struct Trace {
     pub(crate) events: VecDeque<RuntimeEvent>,
-    pub(crate) commands: Vec<(SessionId, String, serde_json::Value)>,
+    pub(crate) commands: Vec<(SessionId, String, Value)>,
     pub(crate) starts: Vec<(SessionId, PathBuf, PathBuf)>,
     pub(crate) stops: Vec<(SessionId, Duration)>,
     pub(crate) running: HashMap<SessionId, u64>,
@@ -52,8 +57,8 @@ pub(crate) struct Trace {
     pub(crate) stop_behavior: u8,
     pub(crate) hold_history: bool,
     pub(crate) held_history: VecDeque<RuntimeEvent>,
-    pub(crate) history_reply: Option<serde_json::Value>,
-    pub(crate) status_override: Option<RuntimeStatus>,
+    pub(crate) history_reply: Option<Value>,
+    pub(crate) status_override: Option<AgentStatus>,
     pub(crate) status_reads: usize,
     pub(crate) next_generation: Option<u64>,
     pub(crate) native_file: Option<PathBuf>,
@@ -65,7 +70,7 @@ pub(crate) struct Runtime {
     pub(crate) stop_gate: Option<mpsc::Receiver<()>>,
 }
 
-impl octarium_agent_protocol::QueueCustody for Runtime {
+impl QueueCustody for Runtime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // events/held_history are owned queues, not projections of running;
         // stop does not erase them and poll drains original frames unchanged.
@@ -77,11 +82,11 @@ impl octarium_agent_protocol::QueueCustody for Runtime {
     fn release(&mut self, _: &SessionId, _: u64) {}
 }
 
-impl RuntimeAdapter for Runtime {
-    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
+impl AgentRuntimeHost for Runtime {
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
-    fn status(&self, id: &SessionId) -> RuntimeStatus {
+    fn status(&self, id: &SessionId) -> AgentStatus {
         {
             let mut trace = self.trace.lock_or_recover();
             if let Some(status) = trace.status_override {
@@ -89,21 +94,18 @@ impl RuntimeAdapter for Runtime {
                 return status;
             }
         }
-        self.trace.lock_or_recover().running.get(id).map_or(
-            RuntimeStatus::NotRunning,
-            |generation| RuntimeStatus::Running {
+        self.trace
+            .lock_or_recover()
+            .running
+            .get(id)
+            .map_or(AgentStatus::NotRunning, |generation| AgentStatus::Running {
                 generation: *generation,
-            },
-        )
+            })
     }
-    fn start(
-        &mut self,
-        request: octarium_agent_protocol::AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
-    {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let mut native = native_identity(&request);
         if let Some(path) = &self.trace.lock_or_recover().native_file {
-            native.locator = octarium_agent_protocol::NativeSessionRef::file(path);
+            native.locator = NativeSessionRef::file(path);
         }
         let id = request.session;
         let root = request.workspace.as_path();
@@ -117,16 +119,14 @@ impl RuntimeAdapter for Runtime {
             .push((id.clone(), root.to_owned(), sessions.to_owned()));
         let generation = trace.next_generation.take().unwrap_or(41);
         trace.running.insert(id, generation);
-        Ok(octarium_agent_protocol::AgentStartResult::new(
-            generation, native,
-        ))
+        Ok(AgentStartResult::new(generation, native))
     }
     fn send(
         &mut self,
         id: &SessionId,
-        command: octarium_agent_protocol::SessionIntent,
-    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::commands::encode_intent(command)?;
+        command: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        let command = pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock_or_recover();
         let request = format!("settled-{}", trace.commands.len() + 1);
@@ -148,7 +148,7 @@ impl RuntimeAdapter for Runtime {
             let generation = trace.running[id];
             let raw = serde_json::json!({"type":"response","id":request,"command":kind,"success":true,"data":data});
             let response = RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                observation: AgentObservation::synthetic(),
                 session_id: id.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -171,16 +171,16 @@ impl RuntimeAdapter for Runtime {
                     .push_back(event(id, generation, PiEvent::AgentStart));
             }
         }
-        Ok(octarium_agent_protocol::Receipt::new(request))
+        Ok(Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: octarium_agent_protocol::ExtensionReply,
-    ) -> Result<(), RuntimeCommandError> {
+        _: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
         Ok(())
     }
-    fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
+    fn stop(&mut self, id: &SessionId, timeout: Duration) -> AgentStopOutcome {
         self.trace
             .lock_or_recover()
             .stops
@@ -194,23 +194,23 @@ impl RuntimeAdapter for Runtime {
         let mut trace = self.trace.lock_or_recover();
         let generation = trace.running[id];
         match trace.stop_behavior {
-            1 => RuntimeStopOutcome::Stopped {
+            1 => AgentStopOutcome::Stopped {
                 session_id: SessionId("foreign-stop".into()),
                 generation,
                 code: Some(0),
             },
-            2 => RuntimeStopOutcome::Stopped {
+            2 => AgentStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation,
                 code: Some(0),
             },
-            3 => RuntimeStopOutcome::TimedOut {
+            3 => AgentStopOutcome::TimedOut {
                 session_id: id.clone(),
                 generation,
             },
             _ => {
                 trace.running.remove(id);
-                RuntimeStopOutcome::Stopped {
+                AgentStopOutcome::Stopped {
                     session_id: id.clone(),
                     generation,
                     code: Some(0),
@@ -218,23 +218,22 @@ impl RuntimeAdapter for Runtime {
             }
         }
     }
-    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::process::RuntimeEvent> =
-            self.trace.lock_or_recover().events.drain(..).collect();
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        let events: Vec<RuntimeEvent> = self.trace.lock_or_recover().events.drain(..).collect();
         events.into_iter().map(Into::into).collect()
     }
 }
 
 pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(kind))),
     }
 }
 
-pub(crate) fn reader() -> octarium_agent_protocol::ModelCatalogReader {
+pub(crate) fn reader() -> ModelCatalogReader {
     Arc::new(|_| {
         serde_json::from_value(serde_json::json!({"models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],"capabilities":[],"default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}})).map_err(|error| error.to_string())
     })
@@ -256,7 +255,7 @@ pub(crate) fn stores() -> Stores {
     let workspace = WorkspaceId::parse("settled-workspace").unwrap();
     let paths = SplitStorePaths::new(directory.path());
     let adopted = crate::activate(&paths).unwrap();
-    let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+    let registry = WorkspaceRegistryAdapter::open_published(
         paths.clone(),
         adopted.generation,
         adopted.backend_id.clone(),
@@ -288,20 +287,18 @@ pub(crate) fn stores() -> Stores {
 // Deliberate Pi-backed adapter fixtures; never compiled into Backend production.
 impl Default for RuntimeDependencies {
     fn default() -> Self {
-        Self::from_registration(octarium_pi::test_support::registration()).unwrap()
+        Self::from_registration(pi::test_support::registration()).unwrap()
     }
 }
 impl RuntimeDependencies {
-    pub(crate) fn new<F>(factory: F, reader: octarium_agent_protocol::ModelCatalogReader) -> Self
+    pub(crate) fn new<F>(factory: F, reader: ModelCatalogReader) -> Self
     where
-        F: Fn() -> Box<dyn octarium_agent_protocol::AgentRuntimeHost> + Send + Sync + 'static,
+        F: Fn() -> Box<dyn AgentRuntimeHost> + Send + Sync + 'static,
     {
         Self::from_catalog(
             factory,
-            Arc::new(octarium_pi::agent::catalog::PiCatalog::with_model_reader(
-                reader,
-            )),
+            Arc::new(pi::agent::catalog::PiCatalog::with_model_reader(reader)),
         )
-        .with_profile(Arc::new(octarium_pi::test_support::FixtureProfile))
+        .with_profile(Arc::new(pi::test_support::FixtureProfile))
     }
 }

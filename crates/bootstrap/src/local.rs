@@ -10,9 +10,12 @@
 //! data root also isolates its runtime socket.
 use std::{
     fs,
+    io::{Error, ErrorKind},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
+
+use octarium_paths::UserPaths;
 
 /// The default private directory and daemon socket for this user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +27,7 @@ pub struct LocalPaths {
 impl LocalPaths {
     /// Derive the default paths for the current user.
     pub fn discover() -> Self {
-        Self::from_root(octarium_paths::UserPaths::discover().runtime())
+        Self::from_root(UserPaths::discover().runtime())
     }
 
     /// Derive the paths below an explicit private root.
@@ -73,16 +76,16 @@ pub fn read_token(socket: &Path) -> std::io::Result<String> {
     let path = token_path(socket);
     let metadata = fs::metadata(&path)?;
     if metadata.permissions().mode() & 0o777 != 0o600 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
             format!("{} is not owner-only", path.display()),
         ));
     }
     let token = fs::read_to_string(&path)?;
     let token = token.trim();
     if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
+        return Err(Error::new(
+            ErrorKind::InvalidData,
             format!("{} does not contain an ASCII hex token", path.display()),
         ));
     }

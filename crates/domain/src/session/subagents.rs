@@ -1,5 +1,12 @@
 //! Session-scoped observations from the installed pi-subagents version-1 bridge.
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    event::SessionEvent, history::HistoryBatch, identity::SessionId, message::NormalizedMessage,
+};
 pub mod observation;
 
 pub const STATUS_KIND: &str = "pi-subagents.async-status-snapshot";
@@ -184,15 +191,15 @@ pub struct InspectionMessage {
     pub normalized: Option<Box<ChildMessageEvidence>>,
     /// Original bounded message envelope, when supplied by the capture owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_message: Option<serde_json::Value>,
+    pub raw_message: Option<Value>,
     /// Original tool progress/end event; never a committed message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_event: Option<serde_json::Value>,
+    pub tool_event: Option<Value>,
     /// Actual producer tool identity, never a presentation key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<Vec<serde_json::Value>>,
+    pub content: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<observation::ObservationStreamPhase>,
     pub role: String,
@@ -226,14 +233,14 @@ pub struct InspectionError {
 /// Typed, bounded child message and tool execution facts from the adapter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChildMessageEvidence {
-    pub message: super::message::NormalizedMessage,
-    pub execution: Vec<super::event::SessionEvent>,
+    pub message: NormalizedMessage,
+    pub execution: Vec<SessionEvent>,
     pub append_message: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildHistorySource {
-    pub path: std::path::PathBuf,
-    pub session: super::identity::SessionId,
+    pub path: PathBuf,
+    pub session: SessionId,
 }
 
 /// Original Pi JSONL records. Absence means unsupported; an empty entries array
@@ -254,7 +261,7 @@ pub struct ChildSessionHistory {
     /// Exact delegated task entry from a fresh child; not guessed in fork history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_entry_id: Option<String>,
-    pub entries: Vec<serde_json::Value>,
+    pub entries: Vec<Value>,
     pub truncated: ChildHistoryTruncated,
     pub error: Option<String>,
 }
@@ -291,7 +298,7 @@ pub struct SubagentInspectReply {
 /// This is not an additional wire decoder or retained inspection store.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubagentInspection {
-    pub history: Option<super::history::HistoryBatch>,
+    pub history: Option<HistoryBatch>,
     pub reply: SubagentInspectReply,
     pub source: String,
 }

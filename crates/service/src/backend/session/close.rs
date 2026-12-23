@@ -3,20 +3,23 @@
 //! Close is staged: prepare captures the exact generation, commit revalidates it and is the only
 //! step that closes the runtime and drops the retained session.
 
+use std::time::Instant;
+
+use octarium_agent_protocol::AgentRuntimeHost;
 use octarium_api::{
     BackendError, ErrorCode,
     commands::CommandResult,
     events::BackendEvent,
     identity::{PreparationToken, RuntimeLease, SessionKey},
 };
+use octarium_domain::SessionId;
 
-use crate::OUTCOME_CAPACITY;
-use crate::backend::LocalBackendWorker;
-use crate::backend::state::SessionClosePreparation;
-use crate::domain::SessionId;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::{
+    OUTCOME_CAPACITY,
+    backend::{LocalBackendWorker, lifecycle::SessionCapture, state::SessionClosePreparation},
+};
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn prepare_session_close_at(
         &mut self,
         session: SessionKey,
@@ -91,7 +94,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         session: SessionKey,
         generation: Option<u64>,
-        capture: crate::backend::lifecycle::SessionCapture,
+        capture: SessionCapture,
     ) -> Result<CommandResult, BackendError> {
         self.ensure_preparation_capacity()?;
         self.state
@@ -117,7 +120,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 capture,
                 token: token.clone(),
                 owner: None,
-                created_at: std::time::Instant::now(),
+                created_at: Instant::now(),
             },
         );
         let lease = generation.map(|generation| RuntimeLease {

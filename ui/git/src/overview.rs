@@ -301,7 +301,10 @@ impl Observation {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
+    use octarium_api::{
+        BackendError, BackendId, ErrorCode,
+        git::{GitChange, GitHead, GitPath, GitPathStatus, GitRepository, GitStatus},
+    };
     use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
@@ -349,10 +352,6 @@ mod tests {
 
     #[test]
     fn overview_cache_replace_within_evicts_oldest_entries_beyond_status_budget() {
-        use octarium_api::git::{
-            GitChange, GitHead, GitPath, GitPathStatus, GitRepository, GitStatus,
-        };
-
         let backend = BackendId::parse("git-cache").unwrap();
         let service = ServiceId {
             backend: backend.clone(),
@@ -416,8 +415,6 @@ mod tests {
 
     #[test]
     fn recoverable_overview_error_retains_cached_view_and_schedules_retry() {
-        use octarium_api::git::{GitHead, GitRepository, GitStatus};
-
         let service = ServiceId {
             backend: BackendId::parse("git-retry").unwrap(),
             epoch: 1,
@@ -480,10 +477,10 @@ mod tests {
         )));
         assert!(is_recoverable_overview_error(&RequestError::Timeout));
         assert!(is_recoverable_overview_error(&RequestError::Operation(
-            octarium_api::BackendError::new(octarium_api::ErrorCode::Busy, "busy")
+            BackendError::new(ErrorCode::Busy, "busy")
         )));
         assert!(!is_recoverable_overview_error(&RequestError::Operation(
-            octarium_api::BackendError::new(octarium_api::ErrorCode::Denied, "denied")
+            BackendError::new(ErrorCode::Denied, "denied")
         )));
         assert!(!is_recoverable_overview_error(&RequestError::Unsupported(
             "unsupported".into()

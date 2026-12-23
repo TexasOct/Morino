@@ -1,4 +1,9 @@
 //! Backend-owned evidence. No raw result/error formatting crosses this seam.
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, RequestId, ServiceId, WorkspaceKey,
+    commands::DeliveryReceipt, identity::RuntimeLease,
+};
+use octarium_domain::RuntimeState;
 const STATES: &[&str] = &[
     "dormant",
     "starting",
@@ -11,7 +16,6 @@ const STATES: &[&str] = &[
     "crashed",
     "unknown",
 ];
-use octarium_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 pub fn service_context(
     logger: &Logger,
@@ -92,10 +96,7 @@ pub fn start_context(
         context
     }
 }
-pub fn delivered_context(
-    logger: &Logger,
-    receipt: &octarium_api::commands::DeliveryReceipt,
-) -> LogContext {
+pub fn delivered_context(logger: &Logger, receipt: &DeliveryReceipt) -> LogContext {
     let service = logger
         .reference(
             IdentityKind::Service,
@@ -125,11 +126,7 @@ pub fn delivered_context(
     .with_reference(IdentityKind::Request, request.clone())
     .with_reference(IdentityKind::Operation, request)
 }
-pub fn attached_context(
-    logger: &Logger,
-    request: &RequestId,
-    lease: &octarium_api::identity::RuntimeLease,
-) -> LogContext {
+pub fn attached_context(logger: &Logger, request: &RequestId, lease: &RuntimeLease) -> LogContext {
     let service = logger
         .reference(
             IdentityKind::Service,
@@ -201,7 +198,7 @@ pub const OPERATIONS: &[&str] = &[
     "discover_commands",
     "unknown",
 ];
-pub fn operation(command: &octarium_api::Command) -> &'static str {
+pub fn operation(command: &Command) -> &'static str {
     use octarium_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
@@ -251,27 +248,23 @@ pub fn operation(command: &octarium_api::Command) -> &'static str {
     }
 }
 /// Outer success can carry a typed failed phase; it is not confirmed total effect.
-pub fn command_failure(
-    result: &Result<octarium_api::CommandResult, BackendError>,
-) -> Option<&BackendError> {
+pub fn command_failure(result: &Result<CommandResult, BackendError>) -> Option<&BackendError> {
     match result {
         Err(error) => Some(error),
-        Ok(octarium_api::CommandResult::QueueControlled(receipt)) => {
-            receipt.clear.as_ref().err().or_else(|| {
-                receipt
-                    .abort
-                    .as_ref()
-                    .and_then(|result| result.as_ref().err())
-            })
-        }
-        Ok(octarium_api::CommandResult::QueueItemChanged(receipt)) => receipt.error.as_ref(),
-        Ok(octarium_api::CommandResult::StopAfterQueueReconciliation { abort, error, .. }) => error
+        Ok(CommandResult::QueueControlled(receipt)) => receipt.clear.as_ref().err().or_else(|| {
+            receipt
+                .abort
+                .as_ref()
+                .and_then(|result| result.as_ref().err())
+        }),
+        Ok(CommandResult::QueueItemChanged(receipt)) => receipt.error.as_ref(),
+        Ok(CommandResult::StopAfterQueueReconciliation { abort, error, .. }) => error
             .as_ref()
             .or_else(|| abort.as_ref().and_then(|result| result.as_ref().err())),
         _ => None,
     }
 }
-pub fn result_kind(result: &Result<octarium_api::CommandResult, BackendError>) -> &'static str {
+pub fn result_kind(result: &Result<CommandResult, BackendError>) -> &'static str {
     use octarium_api::CommandResult::*;
     match result {
         Err(_) => "failed",
@@ -309,7 +302,7 @@ pub fn reason(error: &BackendError) -> &'static str {
         _ => "unknown",
     }
 }
-pub fn state(state: &octarium_domain::RuntimeState) -> &'static str {
+pub fn state(state: &RuntimeState) -> &'static str {
     use octarium_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",

@@ -1,4 +1,9 @@
 //! Explicit live-provider control through the production Backend host.
+use std::{collections::BTreeSet, panic::AssertUnwindSafe};
+
+use octarium_agent_protocol::{AgentKey, AgentRegistry};
+use octarium_domain::{self as domain, ActivityKind, ActivityState};
+
 use super::*;
 
 #[test]
@@ -7,7 +12,7 @@ fn installed_codex_command_completion_reaches_the_backend_snapshot() {
     assert_native_completion(
         "This is a completion diagnostic in a disposable directory. Execute exactly one shell command using exec_command: printf octarium_host_completion_probe. Do not inspect files, environment, network or configuration. If it returns a running process, wait for it with write_stdin. Then reply briefly with the exit code.",
         false,
-        &[octarium_domain::ActivityState::Succeeded],
+        &[ActivityState::Succeeded],
     );
 }
 
@@ -17,7 +22,7 @@ fn installed_codex_late_completion_updates_an_already_settled_backend_snapshot()
     assert_native_completion(
         "This is a background completion diagnostic in a disposable directory. Execute exactly one command using exec_command: sleep 12; printf octarium_host_completion_probe. Set yield_time_ms to 1000, shell to bash, login to false and tty to false. Do not inspect files, environment, network or configuration. Do not poll or wait for the process. After exec_command yields its process ID, immediately finish your turn with a short acknowledgement.",
         true,
-        &[octarium_domain::ActivityState::Succeeded],
+        &[ActivityState::Succeeded],
     );
 }
 
@@ -27,7 +32,7 @@ fn installed_codex_nonzero_exit_reaches_the_backend_as_failed() {
     assert_native_completion(
         "This is an expected-failure completion diagnostic in a disposable directory. Use exec_command exactly once to execute: printf octarium_host_completion_probe; exit 7. Use bash with login false. Do not inspect files, environment, network or configuration. Do not retry or repair the expected nonzero exit. Briefly report exit code 7.",
         false,
-        &[octarium_domain::ActivityState::Failed],
+        &[ActivityState::Failed],
     );
 }
 
@@ -38,18 +43,14 @@ fn installed_codex_parallel_completions_update_each_original_backend_activity() 
         "This is a parallel completion diagnostic in a disposable directory. Issue exactly three independent exec_command calls together in one parallel batch, not one combined shell invocation: (1) sleep 12; printf octarium_host_completion_probe_a; (2) sleep 13; printf octarium_host_completion_probe_b; exit 7; (3) sleep 14; printf octarium_host_completion_probe_c. For each call set yield_time_ms 1000, shell bash, login false, tty false. Do not inspect files, environment, network or configuration. Do not poll or wait. After all three calls yield, immediately finish your turn with a short acknowledgement. Do not retry or repair exit 7.",
         true,
         &[
-            octarium_domain::ActivityState::Succeeded,
-            octarium_domain::ActivityState::Failed,
-            octarium_domain::ActivityState::Succeeded,
+            ActivityState::Succeeded,
+            ActivityState::Failed,
+            ActivityState::Succeeded,
         ],
     );
 }
 
-fn assert_native_completion(
-    prompt: &str,
-    expect_late: bool,
-    expected: &[octarium_domain::ActivityState],
-) {
+fn assert_native_completion(prompt: &str, expect_late: bool, expected: &[ActivityState]) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
@@ -81,17 +82,14 @@ fn assert_native_completion(
         workspace,
     };
     let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
-    let mut registry = octarium_agent_protocol::AgentRegistry::new();
+    let mut registry = AgentRegistry::new();
     registry
         .register(registration::registration(
             CodexConfig::new(native).with_startup_timeout(Duration::from_secs(20)),
         ))
         .unwrap();
-    let dependencies = RuntimeDependencies::from_registry(
-        registry,
-        octarium_agent_protocol::AgentKey::new("codex"),
-    )
-    .unwrap();
+    let dependencies =
+        RuntimeDependencies::from_registry(registry, AgentKey::new("codex")).unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &paths,
         Some(workspace.clone()),
@@ -99,7 +97,7 @@ fn assert_native_completion(
         dependencies,
     )
     .unwrap();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         let created = retry(|| {
             handle.command(Command::CreateSession {
@@ -155,7 +153,7 @@ fn assert_native_completion(
                 .conversation
                 .activities
                 .values()
-                .filter(|activity| activity.kind == octarium_domain::ActivityKind::Tool)
+                .filter(|activity| activity.kind == ActivityKind::Tool)
                 .collect();
             let result_count = snapshot
                 .conversation
@@ -163,8 +161,8 @@ fn assert_native_completion(
                 .iter()
                 .filter(|row| {
                     matches!(row,
-                    octarium_domain::TimelineItem::HistoryMessage(message)
-                    if message.role == octarium_domain::session::message::MessageRole::ToolResult
+                    domain::TimelineItem::HistoryMessage(message)
+                    if message.role == domain::session::message::MessageRole::ToolResult
                         && message.plain_text().contains("octarium_host_completion_probe"))
                 })
                 .count();
@@ -172,13 +170,13 @@ fn assert_native_completion(
                 && tools.len() == expected.len()
                 && tools
                     .iter()
-                    .all(|activity| activity.state == octarium_domain::ActivityState::Succeeded)
+                    .all(|activity| activity.state == ActivityState::Succeeded)
                 && result_count == 0
                 && returned_tool_ids.is_none()
             {
                 assert_ne!(
                     snapshot.conversation.phase,
-                    octarium_domain::ConversationPhase::Settled,
+                    domain::ConversationPhase::Settled,
                     "invocation return must finish the tools before turn settlement"
                 );
                 assert!(
@@ -191,15 +189,15 @@ fn assert_native_completion(
                     .conversation
                     .activities
                     .iter()
-                    .filter(|(_, activity)| activity.kind == octarium_domain::ActivityKind::Tool)
+                    .filter(|(_, activity)| activity.kind == ActivityKind::Tool)
                     .map(|(id, _)| id.clone())
-                    .collect::<std::collections::BTreeSet<_>>();
+                    .collect::<BTreeSet<_>>();
                 assert!(
                     ids.iter()
                         .all(|id| snapshot.conversation.tool_timings.get(id).is_some_and(
                             |observed| matches!(
                                 observed.timing,
-                                octarium_domain::session::activity::ActivityTiming::Completed { .. }
+                                domain::session::activity::ActivityTiming::Completed { .. }
                             )
                         )),
                     "invocation return must stop the local running clocks"
@@ -209,7 +207,7 @@ fn assert_native_completion(
                     "native invocation return reached Backend before process exit and turn settlement"
                 );
             }
-            if snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+            if snapshot.conversation.phase == domain::ConversationPhase::Settled
                 && tools.len() == expected.len()
                 && expected.iter().all(|state| {
                     tools
@@ -226,8 +224,8 @@ fn assert_native_completion(
                         .timeline
                         .iter()
                         .filter(|row| matches!(row,
-                    octarium_domain::TimelineItem::HistoryMessage(message)
-                    if message.role == octarium_domain::session::message::MessageRole::ToolResult
+                    domain::TimelineItem::HistoryMessage(message)
+                    if message.role == domain::session::message::MessageRole::ToolResult
                         && message.plain_text().contains("octarium_host_completion_probe")))
                         .count(),
                     expected.len(),
@@ -246,11 +244,9 @@ fn assert_native_completion(
                         .conversation
                         .activities
                         .iter()
-                        .filter(|(_, activity)| {
-                            activity.kind == octarium_domain::ActivityKind::Tool
-                        })
+                        .filter(|(_, activity)| activity.kind == ActivityKind::Tool)
                         .map(|(id, _)| id.clone())
-                        .collect::<std::collections::BTreeSet<_>>();
+                        .collect::<BTreeSet<_>>();
                     assert_eq!(
                         ids, final_ids,
                         "completion must update the original activities"

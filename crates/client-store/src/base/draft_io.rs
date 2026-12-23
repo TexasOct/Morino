@@ -1,6 +1,10 @@
 //! Private local draft directories and stable process locks, shared by the two
 //! otherwise independent draft formats. Never unlink a live lock inode.
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{Error, ErrorKind},
+    path::Path,
+};
 
 use octarium_api::{BackendError, ErrorCode};
 
@@ -15,8 +19,8 @@ pub fn private_directory(path: &Path) -> std::io::Result<()> {
 pub fn verify_private_directory(path: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
             "client draft root must be a private directory, not a symlink",
         ));
     }
@@ -26,8 +30,8 @@ pub fn verify_private_directory(path: &Path) -> std::io::Result<()> {
         // SAFETY: geteuid has no arguments or memory/lifetime requirements.
         let owned = metadata.uid() == unsafe { libc::geteuid() };
         if !owned || metadata.mode() & 0o077 != 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
                 "client draft root must be owned by the current user with private permissions",
             ));
         }
@@ -70,7 +74,7 @@ pub fn private_directory_with_sandbox_and_sync(
         }
         match builder.create(path) {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && path.is_dir() => {}
             Err(error) => return Err(error),
         }
     }
@@ -109,9 +113,9 @@ pub fn lock_document(path: &Path) -> Result<fs::File, BackendError> {
         })?;
     // SAFETY: file owns the descriptor; its lifetime owns this stable inode lock.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let error = std::io::Error::last_os_error();
+        let error = Error::last_os_error();
         return Err(BackendError::new(
-            if error.kind() == std::io::ErrorKind::WouldBlock {
+            if error.kind() == ErrorKind::WouldBlock {
                 ErrorCode::Busy
             } else {
                 ErrorCode::WriteFailed

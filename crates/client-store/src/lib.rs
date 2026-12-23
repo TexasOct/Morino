@@ -1,5 +1,9 @@
 //! Client-owned local persistence, storage primitives, preference custody, and file drafts.
 
+use std::sync::{OnceLock, RwLock};
+
+use octarium_api::{BackendError, ErrorCode};
+use tokio::runtime::{Builder, Handle, Runtime};
 pub mod base;
 pub mod coordinator;
 pub mod dock;
@@ -40,14 +44,13 @@ pub use state::{
     RegistryView, valid_workspace_reference,
 };
 
-pub static SPLIT_STORE_WRITE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+pub static SPLIT_STORE_WRITE_LOCK: RwLock<()> = RwLock::new(());
 
-pub fn standalone_runtime() -> Result<&'static tokio::runtime::Handle, octarium_api::BackendError> {
-    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
+pub fn standalone_runtime() -> Result<&'static Handle, BackendError> {
+    static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
+            Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
                 .thread_name("octarium-store-tasks")
@@ -55,8 +58,6 @@ pub fn standalone_runtime() -> Result<&'static tokio::runtime::Handle, octarium_
                 .map_err(|error| error.to_string())
         })
         .as_ref()
-        .map(tokio::runtime::Runtime::handle)
-        .map_err(|error| {
-            octarium_api::BackendError::new(octarium_api::ErrorCode::WorkerFailed, error.as_str())
-        })
+        .map(Runtime::handle)
+        .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.as_str()))
 }

@@ -2,12 +2,16 @@
 //!
 //! Full snapshots remain the bootstrap/resync contract. A patch is valid only
 //! against its exact delivered cursor; it is never an alternate bootstrap.
-use octarium_api::snapshots::SessionSnapshot;
+use octarium_api::{self as api, snapshots::SessionSnapshot};
+use octarium_domain::{
+    RuntimeState,
+    session::{catalog::SessionSummary, permission::PermissionRequest},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{WireAgentOption, WireRuntimeState, WireSessionCommand, WireSessionSummary},
-    conversation::{WireConversationPatch, WireTranscriptSnapshot},
+    conversation::{TranscriptSnapshot, WireConversationPatch},
     error::WireBackendError,
     ids::{WirePath, WireSessionKey},
     lifecycle::{
@@ -256,41 +260,41 @@ macro_rules! session_fields {
 
 session_fields! {
     summary: WireSessionSummary => |value| Ok(WireSessionSummary::from(value)),
-        |value| Ok(octarium_domain::session::catalog::SessionSummary::from(&value));
+        |value| Ok(SessionSummary::from(&value));
     opening: Option<WireOpeningSnapshot> => |value| Ok(value.as_ref().map(|opening| WireOpeningSnapshot {
         incarnation: opening.incarnation, history_loading: opening.history_loading,
         history_error: opening.history_error.as_ref().map(WireBackendError::from), source_revision: opening.source_revision,
-    })), |value| Ok(value.map(|opening| octarium_api::snapshots::OpeningSnapshot {
+    })), |value| Ok(value.map(|opening| api::snapshots::OpeningSnapshot {
         incarnation: opening.incarnation, history_loading: opening.history_loading,
         history_error: opening.history_error.map(|error| error.to_api()), source_revision: opening.source_revision,
     }));
     generation: Option<u64> => |value| Ok(*value), |value| Ok(value);
     input_capabilities: Option<WireInputCapabilities> => |value| Ok(value.as_ref().map(Into::into)), |value| Ok(value.map(Into::into));
     permissions: Vec<WirePermissionRequest> => |value| Ok(value.iter().map(WirePermissionRequest::from).collect()),
-        |value| value.into_iter().map(octarium_domain::session::permission::PermissionRequest::try_from).collect();
+        |value| value.into_iter().map(PermissionRequest::try_from).collect();
     permission_timeout: Option<(u64, String)> => |value| Ok(value.clone()), |value| Ok(value);
     commands: Option<WireSessionCommandInventory> => |value| Ok(value.as_ref().map(|inventory| WireSessionCommandInventory {
         version: inventory.version, commands: inventory.commands.iter().map(WireSessionCommand::from).collect(),
-    })), |value| Ok(value.map(|inventory| octarium_api::snapshots::SessionCommandInventory::new(
-        inventory.version, inventory.commands.into_iter().map(octarium_api::queries::SessionCommand::from).collect(),
+    })), |value| Ok(value.map(|inventory| api::snapshots::SessionCommandInventory::new(
+        inventory.version, inventory.commands.into_iter().map(api::queries::SessionCommand::from).collect(),
     )));
     transition_prepared: bool => |value| Ok(*value), |value| Ok(value);
     extension_request_version: Option<u64> => |value| Ok(value.map(|version| version.get())),
-        |value| value.map(|sequence| std::num::NonZeroU64::new(sequence).map(octarium_api::identity::ExtensionRequestVersion::new)
+        |value| value.map(|sequence| std::num::NonZeroU64::new(sequence).map(api::identity::ExtensionRequestVersion::new)
             .ok_or_else(|| WireBackendError::invalid("extension request version must be non-zero"))).transpose();
     editor_text: Option<WireEditorTextObservation> => |value| Ok(value.as_ref().map(|editor| WireEditorTextObservation {
         lease: WireRuntimeLease::from(&editor.lease), version: editor.version.get(), text: editor.text.clone(),
-    })), |value| value.map(|editor| Ok(octarium_api::snapshots::EditorTextObservation {
-        lease: editor.lease.to_api()?, version: octarium_api::identity::EditorTextVersion::new(std::num::NonZeroU64::new(editor.version)
+    })), |value| value.map(|editor| Ok(api::snapshots::EditorTextObservation {
+        lease: editor.lease.to_api()?, version: api::identity::EditorTextVersion::new(std::num::NonZeroU64::new(editor.version)
             .ok_or_else(|| WireBackendError::invalid("editor version must be non-zero"))?), text: editor.text,
     })).transpose();
     reading_window: Option<super::WireReadingWindow> => |value| Ok(value.map(Into::into)), |value| Ok(value.map(Into::into));
     read_state: WireSessionReadState => |value| Ok(WireSessionReadState::from(value)),
         |value| value.try_into();
     revision: u64 => |value| Ok(*value), |value| Ok(value);
-    runtime: WireRuntimeState => |value| Ok(WireRuntimeState::from(value)), |value| Ok(octarium_domain::RuntimeState::from(&value));
+    runtime: WireRuntimeState => |value| Ok(WireRuntimeState::from(value)), |value| Ok(RuntimeState::from(&value));
     queue: Vec<WireQueueItemSnapshot> => |value| value.iter().map(WireQueueItemSnapshot::try_from).collect(),
-        |value| value.into_iter().map(octarium_api::snapshots::QueueItemSnapshot::try_from).collect();
+        |value| value.into_iter().map(api::snapshots::QueueItemSnapshot::try_from).collect();
     queue_state: Option<WireQueueState> => |value| Ok(value.map(WireQueueState::from)), |value| Ok(value.map(Into::into));
 }
 
@@ -305,7 +309,7 @@ pub struct WireSessionUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<WireSettingsUpdate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript: Option<WireTranscriptSnapshot>,
+    pub transcript: Option<TranscriptSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<WireConversationPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -2,6 +2,7 @@
 //! and mobile/client pairing wizard (UDP discovery, code entry, link paste).
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::mpsc::{self, Receiver},
     time::Duration,
 };
@@ -9,10 +10,15 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::ServiceId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_core::runtime::clock::ContinuousDeadline;
 use octarium_ui_kit::{
     badge::{connection_dot, count_badge},
     button::{ButtonSize, ButtonTone, reactive_button, with_availability},
-    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight},
+    design::FeedbackLevel,
+    style::{
+        self, ColorRole, ModernStyled, dimension, motion, shape, space, surface::BADGE, typography,
+        weight,
+    },
     surface::{item_card, progress_bar},
 };
 use octarium_ui_surface::{
@@ -22,15 +28,14 @@ use octarium_ui_surface::{
 use octarium_ui_workspace::runtime::{
     PairingAckReply, PairingBeginReply, PairingRevokeReply, PairingStatusReply,
 };
+use octarium_wire::pairing::{
+    PairingPayload, WirePairedDevice, WirePairingSession, WirePendingPair,
+};
 
 use super::{
     details::HostTarget,
     manager::{HostManager, take_reply},
 };
-use octarium_wire::pairing::{
-    PairingPayload, WirePairedDevice, WirePairingSession, WirePendingPair,
-};
-
 use crate::{
     ipc::{
         CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
@@ -98,7 +103,7 @@ pub(super) struct HostPairing {
     pub(super) error: Signal<Option<String>>,
     confirm_self_revoke: Signal<bool>,
     status_ticks: Stored<Cell<u8>>,
-    expires_at: Stored<Cell<Option<octarium_ui_core::runtime::clock::ContinuousDeadline>>>,
+    expires_at: Stored<Cell<Option<ContinuousDeadline>>>,
     prev_foreground: Stored<Cell<bool>>,
     begin_reply: Stored<RefCell<Option<(PairingBeginReply, ServiceId)>>>,
     status_reply: Stored<RefCell<Option<(PairingStatusReply, ServiceId)>>>,
@@ -335,11 +340,9 @@ impl HostPairing {
                     self.remaining_secs.set(session.expires_in_secs);
                     self.total_secs.set(session.expires_in_secs.max(1));
                     self.expires_at.with(|c| {
-                        c.set(Some(
-                            octarium_ui_core::runtime::clock::ContinuousDeadline::after(
-                                Duration::from_secs(session.expires_in_secs),
-                            ),
-                        ));
+                        c.set(Some(ContinuousDeadline::after(Duration::from_secs(
+                            session.expires_in_secs,
+                        ))));
                     });
                     style::animate_disclosure();
                     self.active.set(Some(session));
@@ -365,11 +368,9 @@ impl HostPairing {
                     self.total_secs.set(session.expires_in_secs.max(1));
                 }
                 self.expires_at.with(|c| {
-                    c.set(Some(
-                        octarium_ui_core::runtime::clock::ContinuousDeadline::after(
-                            Duration::from_secs(session.expires_in_secs),
-                        ),
-                    ));
+                    c.set(Some(ContinuousDeadline::after(Duration::from_secs(
+                        session.expires_in_secs,
+                    ))));
                 });
             } else {
                 self.expires_at.with(|c| c.set(None));
@@ -407,7 +408,7 @@ impl HostPairing {
                     if res.revoked {
                         state.notifications.try_publish_at(
                             UiText::message(MessageId::NavigatorPairDeviceRevoked),
-                            octarium_ui_kit::design::FeedbackLevel::Info,
+                            FeedbackLevel::Info,
                         );
                     }
                     if let Some(target) = visible_target {
@@ -710,7 +711,7 @@ impl HostPairing {
                                             drop(nsh_core::element::set_clipboard_text(uri));
                                             copy_state.notifications.try_publish_at(
                                                 UiText::message(MessageId::NavigatorPairLinkCopied),
-                                                octarium_ui_kit::design::FeedbackLevel::Info,
+                                                FeedbackLevel::Info,
                                             );
                                         }
                                     })
@@ -777,7 +778,7 @@ impl HostPairing {
                                         .px(px(space::SM))
                                         .py(px(space::XXS))
                                         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
-                                        .bg(style::neutral(style::surface::BADGE))
+                                        .bg(style::neutral(BADGE))
                                         .child(
                                             text(move || {
                                                 self.pending.with(|p| {
@@ -861,7 +862,7 @@ impl HostPairing {
                 current_device_id,
                 copy,
                 blocked,
-                Some(std::rc::Rc::new(move || {
+                Some(Rc::new(move || {
                     self.begin(&header_regen_state, header_regen_target.clone());
                 })),
             ))
@@ -887,7 +888,7 @@ impl HostPairing {
         current_device_id: Option<String>,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
-        on_new_code: Option<std::rc::Rc<dyn Fn()>>,
+        on_new_code: Option<Rc<dyn Fn()>>,
     ) -> View {
         let state = state.clone();
         let has_new_code = on_new_code.is_some();
@@ -1352,7 +1353,7 @@ impl ClientPairing {
                     state.notifications.try_publish_at(
                         UiText::message(MessageId::NavigatorPairSucceeded)
                             .with_arg("host", UiValue::Text(label)),
-                        octarium_ui_kit::design::FeedbackLevel::Info,
+                        FeedbackLevel::Info,
                     );
                     manager.close();
                 }
@@ -1446,8 +1447,7 @@ impl ClientPairing {
                                         )
                                         .style_when(
                                             move || {
-                                                self.discovering.get()
-                                                    && style::animations_active()
+                                                self.discovering.get() && style::animations_active()
                                             },
                                             |s| s.animate_spin(),
                                         )

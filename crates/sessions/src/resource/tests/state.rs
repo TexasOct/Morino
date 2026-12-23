@@ -1,4 +1,5 @@
 use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+use octarium_domain::{ConversationState, SessionSummary};
 
 use super::{
     ComposerMode, Path, PathBuf, PiEvent, RoutedEvent, RuntimeState, SessionId, SessionResource,
@@ -19,7 +20,7 @@ fn observation(session_file: Option<&str>) -> SessionSnapshot {
             },
             session: session.clone(),
         },
-        summary: crate::domain::SessionSummary {
+        summary: SessionSummary {
             id: session,
             session_file: session_file.map(PathBuf::from),
             workspace_root: PathBuf::from("/workspace"),
@@ -41,7 +42,7 @@ fn observation(session_file: Option<&str>) -> SessionSnapshot {
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&crate::domain::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         settings: Default::default(),
         runtime: RuntimeState::Idle,
         queue: vec![],
@@ -169,7 +170,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
             "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\nSECRET\n</skill>{suffix}"
         );
         let raw = serde_json::json!({"role":"user", "content":text});
-        let message = crate::pi::protocol::normalize_message(raw.clone());
+        let message = octarium_pi::protocol::normalize_message(raw.clone());
         resource.cache_first_message(&message);
         assert_eq!(
             resource.summary().display_name_or("empty"),
@@ -181,7 +182,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
         );
         assert_eq!(message.raw, raw);
         assert_eq!(
-            crate::domain::session::catalog::first_user_text(&message).as_deref(),
+            octarium_domain::session::catalog::first_user_text(&message).as_deref(),
             Some(text.as_str())
         );
     }

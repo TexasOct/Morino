@@ -38,6 +38,7 @@ use octarium_ui_sessions::{
         typography::COMPOSER,
     },
 };
+use serde_json::Value;
 
 use super::NativeView;
 
@@ -45,12 +46,12 @@ mod placeholder;
 #[cfg(test)]
 mod tests;
 
-type Emit = dyn Fn(&str, serde_json::Value);
+type Emit = dyn Fn(&str, Value);
 
 struct Events(Box<Emit>);
 
 impl Events {
-    fn emit(&self, name: &str, value: serde_json::Value) {
+    fn emit(&self, name: &str, value: Value) {
         (self.0)(name, value);
     }
 }
@@ -911,7 +912,7 @@ impl NativeView for Host {
     fn view(&self) -> Retained<NSView> {
         Retained::from(&*self.scroller as &NSView)
     }
-    fn command(&mut self, name: &str, _args: &serde_json::Value) {
+    fn command(&mut self, name: &str, _args: &Value) {
         if name == "commitComposition" {
             if self.state.view.hasMarkedText() {
                 self.state.view.unmarkText();
@@ -931,11 +932,11 @@ impl NativeView for Host {
             })
         });
         if focused && (!self.reported_focus || name == "restoreFocus") {
-            self.state.context.emit("focused", serde_json::Value::Null);
+            self.state.context.emit("focused", Value::Null);
         }
         self.reported_focus = focused;
     }
-    fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
         if name == "textColor"
             && let Some(color) = value.and_then(srgb)
         {
@@ -992,7 +993,7 @@ impl NativeView for Host {
     }
 }
 
-fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
+fn srgb(value: &Value) -> Option<Retained<NSColor>> {
     let (rgb, alpha) = if let Some(rgb) = value.as_u64() {
         (rgb, 1.0)
     } else {
@@ -1011,7 +1012,7 @@ fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
 
 /// Build the same retained editor for an alternate desktop host. The caller
 /// mounts its NSView and routes events to its own NSH component context.
-pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeView> {
+pub fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<dyn NativeView> {
     Box::new(Host::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on main thread"),

@@ -1,10 +1,11 @@
 //! Backend-owned naming fences; never inferred by a client from a title.
 
 use octarium_domain::workspace::{WorkspaceNameProvenance, WorkspaceNaming};
+use serde::{Deserialize, Serialize};
 
 use crate::error::WireBackendError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireWorkspaceNameProvenance {
     Placeholder,
@@ -12,7 +13,7 @@ pub enum WireWorkspaceNameProvenance {
     User,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkspaceNaming {
     pub provenance: WireWorkspaceNameProvenance,

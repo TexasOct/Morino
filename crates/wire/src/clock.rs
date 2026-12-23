@@ -7,12 +7,13 @@
 
 use std::time::{Duration, Instant};
 
+use octarium_domain::clock::MAX_ELAPSED_MS;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::error::WireBackendError;
 
 /// Longest elapsed interval a wire payload may carry (30 days).
-pub const MAX_WIRE_ELAPSED_MS: u64 = octarium_domain::clock::MAX_ELAPSED_MS;
+pub const MAX_WIRE_ELAPSED_MS: u64 = MAX_ELAPSED_MS;
 /// Longest remaining interval a wire payload may carry (30 days).
 pub const MAX_WIRE_REMAINING_MS: u64 = MAX_WIRE_ELAPSED_MS;
 

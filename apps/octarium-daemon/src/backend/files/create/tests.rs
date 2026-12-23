@@ -1,16 +1,18 @@
 use std::{
+    cell::Cell,
     sync::mpsc,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
     BackendId,
-    files::operations::{FileCreateKind, FileOperationId, FileOperationRefusal},
+    files::operations::{
+        FileCreateKind, FileObjectIdentity, FileOperationId, FileOperationRefusal,
+    },
 };
 use octarium_domain::workspace::WorkspaceId;
 
-use super::super::RESOURCE_IDLE;
-use super::*;
+use super::{super::RESOURCE_IDLE, *};
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -78,11 +80,11 @@ impl Fixture {
                 .map(|capture| capture.grant.authority().clone())
                 .unwrap_or_else(|| FileOperationAuthority {
                     service_epoch: self.service.epoch,
-                    root: octarium_api::files::operations::FileObjectIdentity::Unix {
+                    root: FileObjectIdentity::Unix {
                         device: 0,
                         inode: 0,
                     },
-                    parent: octarium_api::files::operations::FileObjectIdentity::Unix {
+                    parent: FileObjectIdentity::Unix {
                         device: 0,
                         inode: 0,
                     },
@@ -160,7 +162,7 @@ fn captures_are_origin_generation_scoped_bounded_and_invalid_names_do_not_consum
     );
     drop(admitted);
     let captures: Vec<_> = (0..MAX_ORIGIN_CREATES).map(|_| f.capture(1)).collect();
-    let called = std::cell::Cell::new(false);
+    let called = Cell::new(false);
     let refused = f
         .files
         .capture_create(1, &f.workspace, &f.service, Path::new(""), || {

@@ -1,10 +1,21 @@
 //! Isolated tests for the durable workspace registry adapter.
 
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Barrier},
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use octarium_api as api;
+
+use super::{CapturedRegistryRemoval, RegistryAccess, WorkspaceRegistryAdapter};
+use crate::persistence::{BackendState, SPLIT_STORE_WRITE_LOCK, SplitStorePaths};
 mod fresh_start;
 mod naming;
 mod provisioning;
-
-use std::fs;
 
 use octarium_api::BackendId;
 use octarium_domain::{
@@ -13,20 +24,13 @@ use octarium_domain::{
 };
 use tempfile::tempdir;
 
-use super::{RegistryAccess, WorkspaceRegistryAdapter};
-use crate::persistence::SplitStorePaths;
-
-fn read_state(paths: &SplitStorePaths, generation: &str) -> crate::persistence::BackendState {
+fn read_state(paths: &SplitStorePaths, generation: &str) -> BackendState {
     crate::persistence::read_generation_backend_state(paths, generation)
         .unwrap()
         .unwrap()
 }
 
-fn write_state(
-    paths: &SplitStorePaths,
-    generation: &str,
-    state: &crate::persistence::BackendState,
-) {
+fn write_state(paths: &SplitStorePaths, generation: &str, state: &BackendState) {
     crate::persistence::write_generation_backend_state(paths, generation, state).unwrap();
 }
 
@@ -44,8 +48,6 @@ fn backend_id() -> BackendId {
 
 #[test]
 fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
-    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-
     use crate::persistence::SessionBinding;
     for recreate in [false, true] {
         let dir = tempdir().unwrap();
@@ -222,13 +224,13 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     let error = adapter
         .rename_workspace(&original.id, naming.revision, original.name)
         .unwrap_err();
-    assert_eq!(error.code, octarium_api::ErrorCode::Rejected);
+    assert_eq!(error.code, api::ErrorCode::Rejected);
     assert!(error.detail.contains("RevisionExhausted"));
     assert_eq!(shard_bytes(&paths, "gen-exhaustion"), before);
     assert!(adapter.snapshot().workspaces.contains(&definition));
 }
 
-fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
+fn open(root: &Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
     let paths = SplitStorePaths::new(root);
     let adapter =
         WorkspaceRegistryAdapter::open_or_init(paths.clone(), generation, backend_id()).unwrap();
@@ -239,11 +241,11 @@ fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, 
 /// guided creation page issues once its first prompt names the workspace.
 fn register_project_with_workspace(
     adapter: &WorkspaceRegistryAdapter,
-    root: std::path::PathBuf,
+    root: PathBuf,
     display_name: &str,
     description: Option<String>,
 ) -> WorkspaceDefinition {
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
+    let api::commands::CommandResult::ProjectRegistered(project) = adapter
         .register_project(root, display_name.into(), description)
         .unwrap()
     else {
@@ -260,13 +262,13 @@ fn register_project_with_workspace(
     definition
 }
 
-fn captured_batch(adapter: &WorkspaceRegistryAdapter) -> super::CapturedRegistryRemoval {
+fn captured_batch(adapter: &WorkspaceRegistryAdapter) -> CapturedRegistryRemoval {
     let authority = adapter.capture_release_authority().unwrap();
-    super::CapturedRegistryRemoval {
+    CapturedRegistryRemoval {
         workspaces: authority.workspaces.keys().cloned().collect(),
         project: authority.projects.keys().next().cloned(),
         authority,
-        deadline: std::time::Instant::now() + std::time::Duration::from_secs(2),
+        deadline: Instant::now() + Duration::from_secs(2),
     }
 }
 
@@ -318,9 +320,9 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         assert_eq!(
             failure.error.code,
             if mutation == "incomplete" {
-                octarium_api::ErrorCode::InvalidInput
+                api::ErrorCode::InvalidInput
             } else {
-                octarium_api::ErrorCode::StaleRevision
+                api::ErrorCode::StaleRevision
             }
         );
         assert_eq!(shard_bytes(&paths, "batch-stale"), before);
@@ -352,7 +354,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
     assert_eq!(receipt.removed.len(), 2);
     assert_eq!(receipt.project.as_ref().unwrap().id, first.project_id);
     assert_eq!(receipt.backend_id, backend_id());
-    let current: crate::persistence::BackendState = read_state(&paths, "batch-success");
+    let current: BackendState = read_state(&paths, "batch-success");
     assert_eq!(current.revision, receipt.revision);
     assert!(current.workspaces.is_empty());
     assert!(current.projects.is_empty());
@@ -371,13 +373,13 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
             .unwrap_err()
             .error
             .code,
-        octarium_api::ErrorCode::StaleRevision
+        api::ErrorCode::StaleRevision
     );
     assert_eq!(shard_bytes(&paths, "batch-success"), before);
     // A deferred old success cannot authorize deletion of a same-ID recreation.
     let default_b = register_project_with_workspace(
         &adapter,
-        std::path::PathBuf::from(first.project_id.as_str()),
+        PathBuf::from(first.project_id.as_str()),
         "Replacement",
         None,
     );
@@ -388,18 +390,18 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
     adapter.register_workspace(replacement.clone()).unwrap();
     assert_eq!(replacement.id, first.id);
     let new_backend = shard_bytes(&paths, "batch-success");
-    let called = std::cell::Cell::new(false);
+    let called = Cell::new(false);
     assert_eq!(
         adapter
             .with_removal_receipt(&receipt, || called.set(true))
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::StaleRevision
+        api::ErrorCode::StaleRevision
     );
     assert!(!called.get());
     assert_eq!(
         adapter.remove_captured(batch).unwrap_err().error.code,
-        octarium_api::ErrorCode::StaleRevision
+        api::ErrorCode::StaleRevision
     );
     assert!(adapter.snapshot().workspaces.contains(&replacement));
     assert!(adapter.snapshot().workspaces.contains(&default_b));
@@ -417,12 +419,12 @@ fn captured_registry_real_contention_refuses_before_write_without_queue() {
     let before = shard_bytes(&paths, "batch-busy");
     let guard = adapter.state.lock().unwrap();
     let failure = adapter.remove_captured(batch.clone()).unwrap_err();
-    assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
+    assert_eq!(failure.error.code, api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
     drop(guard);
-    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.write().unwrap();
+    let guard = SPLIT_STORE_WRITE_LOCK.write().unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
-    assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
+    assert_eq!(failure.error.code, api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
     drop(guard);
     assert_eq!(shard_bytes(&paths, "batch-busy"), before);
@@ -446,7 +448,7 @@ fn captured_registry_real_write_failure_preserves_attempt_uncertainty() {
     fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
     fs::set_permissions(parent, permissions).unwrap();
-    assert_eq!(failure.error.code, octarium_api::ErrorCode::WriteFailed);
+    assert_eq!(failure.error.code, api::ErrorCode::WriteFailed);
     assert!(failure.effect_uncertain);
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(adapter.snapshot().workspaces.len(), 1);
@@ -465,10 +467,10 @@ fn captured_registry_empty_project_and_original_deadline_are_exact() {
         .unwrap();
     let batch = captured_batch(&adapter);
     let mut expired = batch.clone();
-    expired.deadline = std::time::Instant::now();
+    expired.deadline = Instant::now();
     let before = shard_bytes(&paths, "batch-empty");
     let error = adapter.remove_captured(expired).unwrap_err();
-    assert_eq!(error.error.code, octarium_api::ErrorCode::DeadlineExceeded);
+    assert_eq!(error.error.code, api::ErrorCode::DeadlineExceeded);
     assert!(!error.effect_uncertain);
     assert_eq!(shard_bytes(&paths, "batch-empty"), before);
     let receipt = adapter.remove_captured(batch).unwrap();
@@ -487,7 +489,7 @@ fn registry_mutation_persists_before_the_identity_is_returned() {
     let result = adapter
         .register_project(project_root.clone(), "Project".into(), None)
         .unwrap();
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = result else {
+    let api::commands::CommandResult::ProjectRegistered(project) = result else {
         panic!("expected a registered project");
     };
     assert_eq!(project.display_name, "Project");
@@ -527,11 +529,7 @@ fn a_rejected_mutation_leaves_the_durable_registry_unchanged() {
 
     // Registering a project whose root is not absolute is rejected before any
     // persistence, so the on-disk document is byte-for-byte unchanged.
-    let rejected = adapter.register_project(
-        std::path::PathBuf::from("relative/path"),
-        "Bad".into(),
-        None,
-    );
+    let rejected = adapter.register_project(PathBuf::from("relative/path"), "Bad".into(), None);
     assert!(rejected.is_err());
     assert_eq!(shard_bytes(&paths, "gen-one"), before);
 
@@ -547,7 +545,7 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "gen-one");
-    let octarium_api::CommandResult::ProjectRegistered(project) = adapter
+    let api::CommandResult::ProjectRegistered(project) = adapter
         .register_project(root, "Project".into(), None)
         .unwrap()
     else {
@@ -599,7 +597,7 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
             .set_workspace_archived(&workspace, &version.generation, version.revision, false)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::StaleRevision
+        api::ErrorCode::StaleRevision
     );
     adapter
         .set_workspace_archived(&workspace, &archive.0, archive.1, false)
@@ -613,8 +611,6 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
 
 #[test]
 fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
-    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
     fs::create_dir_all(&root).unwrap();
@@ -645,21 +641,21 @@ fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
             .set_project_archived(&project, &version.generation, version.revision, false)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::StaleRevision
+        api::ErrorCode::StaleRevision
     );
     assert_eq!(
         adapter
             .allocate_placeholder_workspace(&project)
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        api::ErrorCode::Rejected
     );
     assert_eq!(
         adapter
             .require_active_workspace_project(&workspace, project.as_path())
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        api::ErrorCode::Rejected
     );
     let discovered = SessionId::new("retained-native");
     assert_eq!(
@@ -667,7 +663,7 @@ fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
             .bind_session_launch(&workspace, discovered.clone(), Some("pi"), "pi")
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Rejected
+        api::ErrorCode::Rejected
     );
     let native = NativeSessionIdentity::new(
         SessionId::new("native-id"),
@@ -700,7 +696,7 @@ fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
             .require_active_workspace_project(&workspace, &dir.path().join("another-project"))
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::StaleService
+        api::ErrorCode::StaleService
     );
 }
 
@@ -710,7 +706,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let (adapter, _paths) = open(dir.path(), "gen-one");
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
+    let api::commands::CommandResult::ProjectRegistered(project) = adapter
         .register_project(project_root, "Project".into(), None)
         .unwrap()
     else {
@@ -727,7 +723,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
             session_ids: vec![],
         })
         .unwrap();
-    let octarium_api::commands::CommandResult::WorkspaceRegistered(key) = result else {
+    let api::commands::CommandResult::WorkspaceRegistered(key) = result else {
         panic!("expected a registered workspace");
     };
     assert_eq!(key.backend, backend_id());
@@ -755,7 +751,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     let (authority, paths) = open(dir.path(), "gen-shared");
     let first = authority.clone();
     let second = authority.clone();
-    let octarium_api::commands::CommandResult::ProjectRegistered(project) = first
+    let api::commands::CommandResult::ProjectRegistered(project) = first
         .register_project(root, "Shared project".into(), None)
         .unwrap()
     else {
@@ -772,7 +768,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     };
     let result = second.register_workspace(definition.clone()).unwrap();
     assert!(matches!(result,
-        octarium_api::commands::CommandResult::WorkspaceRegistered(ref key)
+        api::commands::CommandResult::WorkspaceRegistered(ref key)
             if key.workspace == id && key.backend == backend_id()));
     assert_eq!(first.registered(&id).unwrap().0, definition);
     let session = SessionId::new("shared-original-session");
@@ -803,17 +799,17 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
         fs::create_dir(root).unwrap();
     }
     let (authority, paths) = open(dir.path(), "gen-concurrent");
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let barrier = Arc::new(Barrier::new(2));
     let workers = roots.map(|root| {
         let scope = authority.clone();
-        let barrier = std::sync::Arc::clone(&barrier);
+        let barrier = Arc::clone(&barrier);
         std::thread::spawn(move || {
             barrier.wait();
             scope.register_project(root, "Concurrent project".into(), None)
         })
     });
     let projects = workers.map(|worker| {
-        let octarium_api::commands::CommandResult::ProjectRegistered(project) =
+        let api::commands::CommandResult::ProjectRegistered(project) =
             worker.join().unwrap().unwrap()
         else {
             panic!("expected original project registration result");

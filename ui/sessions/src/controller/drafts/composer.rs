@@ -3,21 +3,23 @@
 //! admission/queue ownership remains entirely in Backend.
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize, mpsc::TryRecvError},
+    thread::Builder,
     time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
-    ServiceId, SessionDraft, SessionDraftPersistence, SessionKey,
-    commands::PromptMode,
+    BackendError, BackendHandle, Command, CommandResult, ErrorCode, QueueRecoveryKey,
+    RequestHandle, RequestPoll, ServiceId, SessionDelivery, SessionDraft, SessionDraftPersistence,
+    SessionKey,
+    commands::{PromptMode, QueuePayload},
     identity::{EditorTextVersion, RuntimeLease},
     session_delivery,
     snapshots::SessionSnapshot,
 };
 use octarium_domain::{
     ConversationDrafts,
-    session::{DraftMode, PromptFile, PromptImage},
+    session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputError},
 };
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 
@@ -25,6 +27,7 @@ use super::attachment_draft::{
     self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
     RemoveAttachment, delivery_text,
 };
+use crate::reading::context_usage::ContextUsage;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfirmedSend {
@@ -36,7 +39,7 @@ pub struct ConfirmedSend {
 
 #[derive(Clone, PartialEq)]
 pub struct ComposerView {
-    pub context_usage: Option<crate::reading::context_usage::ContextUsage>,
+    pub context_usage: Option<ContextUsage>,
     pub slot: DraftMode,
     pub mode: Option<PromptMode>,
     /// Whether the active session agent supports steering at a running boundary.
@@ -239,9 +242,9 @@ struct DraftState {
     last_confirmed_send: Option<ConfirmedSend>,
     transaction: Option<SessionDraft>,
     staged: VecDeque<SessionDraft>,
-    imported: Vec<octarium_api::QueueRecoveryKey>,
-    receipt_imported: Vec<octarium_api::QueueRecoveryKey>,
-    claimed_imported: Vec<octarium_api::QueueRecoveryKey>,
+    imported: Vec<QueueRecoveryKey>,
+    receipt_imported: Vec<QueueRecoveryKey>,
+    claimed_imported: Vec<QueueRecoveryKey>,
     bound: Option<DraftMode>,
     preferred: DraftMode,
     binding: u64,
@@ -513,8 +516,8 @@ impl Composers {
     /// may call this; discovery payloads never enter this interface.
     pub(crate) fn import_recovery(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         snapshot: &SessionSnapshot,
         late: bool,
     ) -> bool {
@@ -530,24 +533,24 @@ impl Composers {
 
     pub(crate) fn import_item_receipt(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         snapshot: &SessionSnapshot,
     ) -> bool {
         self.import_receipt(key, payloads, snapshot, true)
     }
     pub(crate) fn import_control_receipt(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         snapshot: &SessionSnapshot,
     ) -> bool {
         self.import_receipt(key, payloads, snapshot, false)
     }
     fn import_receipt(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         snapshot: &SessionSnapshot,
         exact_batch: bool,
     ) -> bool {
@@ -570,8 +573,8 @@ impl Composers {
     /// independently owned caption/files/images. Failure/Stop preserve lanes.
     pub(crate) fn import_edited_item(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         snapshot: &SessionSnapshot,
     ) -> bool {
         let Some(state) = self.states.get(&key.lease.session) else {
@@ -596,14 +599,14 @@ impl Composers {
         self.import_item_receipt(key, &payloads, snapshot)
     }
 
-    pub(crate) fn item_receipt_durable(&self, key: &octarium_api::QueueRecoveryKey) -> bool {
+    pub(crate) fn item_receipt_durable(&self, key: &QueueRecoveryKey) -> bool {
         self.states
             .get(&key.lease.session)
             .and_then(|s| s.document.as_ref())
             .is_some_and(|d| d.receipt_imported().contains(key))
     }
 
-    pub(crate) fn recovery_durable(&self, key: &octarium_api::QueueRecoveryKey) -> bool {
+    pub(crate) fn recovery_durable(&self, key: &QueueRecoveryKey) -> bool {
         self.states
             .get(&key.lease.session)
             .and_then(|state| state.document.as_ref())
@@ -682,7 +685,7 @@ impl Composers {
                 && snapshot.generation.is_some()
                 && !images.is_empty() =>
             {
-                Some(octarium_domain::session::prompt::PromptInputError::DiscoveryRequired)
+                Some(PromptInputError::DiscoveryRequired)
             }
             None => None,
         };
@@ -815,7 +818,7 @@ impl Composers {
             return Err("At most 16 attachments can be pending; remove an item first".into());
         }
         // Two bounded batch readers for the process; no thread/IO on the native thread.
-        static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        static READERS: AtomicUsize = AtomicUsize::new(0);
         use std::sync::atomic::Ordering;
         READERS
             .try_update(Ordering::AcqRel, Ordering::Relaxed, |n| {
@@ -854,7 +857,7 @@ impl Composers {
             });
             tasks.push((source, send));
         }
-        let spawned = std::thread::Builder::new()
+        let spawned = Builder::new()
             .name("composer-import".into())
             .spawn(move || {
                 struct Permit;
@@ -999,11 +1002,7 @@ impl Composers {
     }
 }
 
-fn delivery(
-    snapshot: &SessionSnapshot,
-    requested: DraftMode,
-    blocked: bool,
-) -> octarium_api::SessionDelivery {
+fn delivery(snapshot: &SessionSnapshot, requested: DraftMode, blocked: bool) -> SessionDelivery {
     let settings = &snapshot.settings;
     let blocked = blocked
         || snapshot.transition_prepared
@@ -1042,7 +1041,7 @@ impl DraftState {
             };
             let result = match receiver.try_recv() {
                 Ok(result) => result,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                Err(TryRecvError::Empty) => {
                     waiting = true;
                     retained.push(job);
                     continue;
@@ -1188,8 +1187,8 @@ impl DraftState {
 
     fn stage_recovery(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         idle: bool,
         late: bool,
     ) -> bool {
@@ -1198,8 +1197,8 @@ impl DraftState {
 
     fn stage_import(
         &mut self,
-        key: &octarium_api::QueueRecoveryKey,
-        payloads: &[octarium_api::commands::QueuePayload],
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
         idle: bool,
         late: bool,
         receipt: bool,
@@ -1594,7 +1593,7 @@ fn replay_captions(mut current: String, captions: &[CaptionAppend]) -> String {
 }
 
 fn recovery_captions(
-    payloads: &[octarium_api::commands::QueuePayload],
+    payloads: &[QueuePayload],
     idle: bool,
     late: bool,
     slot: DraftMode,
@@ -1634,7 +1633,7 @@ fn recovery_captions(
 
 fn append_recovery(
     drafts: &mut ConversationDrafts,
-    payloads: &[octarium_api::commands::QueuePayload],
+    payloads: &[QueuePayload],
     idle: bool,
     late: bool,
 ) {
@@ -1676,11 +1675,7 @@ fn append_recovery(
 
 // Ordinary Stop restores each queue lane in the original order. Unlike late
 // exact-batch import, an empty joined caption does not add a separator.
-fn append_control_clear(
-    drafts: &mut ConversationDrafts,
-    payloads: &[octarium_api::commands::QueuePayload],
-    idle: bool,
-) {
+fn append_control_clear(drafts: &mut ConversationDrafts, payloads: &[QueuePayload], idle: bool) {
     for payload in payloads {
         let slot = if idle || payload.mode == PromptMode::Prompt {
             DraftMode::Prompt
@@ -1757,8 +1752,18 @@ pub fn test_snapshot(key: &SessionKey) -> SessionSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::commands::QueuePayload;
-    use octarium_domain::session::PromptImage;
+    use std::{
+        num::{NonZeroU64, NonZeroUsize},
+        sync::{Mutex, atomic::AtomicUsize},
+    };
+
+    use octarium_api::{
+        BackendId, QueueRecoveryKey, RequestId, WorkspaceKey,
+        commands::QueuePayload,
+        requests::{RequestQueue, RequestReceiver},
+        snapshots::{EditorTextObservation, InputCapabilities},
+    };
+    use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
     use super::*;
 
@@ -1888,7 +1893,7 @@ mod tests {
         assert_eq!(drafts, original);
     }
     struct MemoryPort {
-        queue: octarium_api::requests::RequestQueue<SessionDraft, SessionDraft>,
+        queue: RequestQueue<SessionDraft, SessionDraft>,
     }
     impl SessionDraftPersistence for MemoryPort {
         fn commit_document(
@@ -1906,7 +1911,7 @@ mod tests {
             _: SessionKey,
             revision: u64,
             drafts: ConversationDrafts,
-            imported: Vec<octarium_api::QueueRecoveryKey>,
+            imported: Vec<QueueRecoveryKey>,
         ) -> Result<RequestHandle<SessionDraft>, BackendError> {
             self.queue
                 .submit(SessionDraft::new(revision, drafts, imported))
@@ -1915,23 +1920,20 @@ mod tests {
     pub(super) fn local_state() -> (
         SessionKey,
         DraftState,
-        octarium_api::requests::RequestReceiver<SessionDraft, SessionDraft>,
+        RequestReceiver<SessionDraft, SessionDraft>,
     ) {
         let service = ServiceId {
-            backend: octarium_api::BackendId::parse("test").unwrap(),
+            backend: BackendId::parse("test").unwrap(),
             epoch: 1,
         };
         let key = SessionKey {
-            workspace: octarium_api::WorkspaceKey {
+            workspace: WorkspaceKey {
                 backend: service.backend.clone(),
-                workspace: octarium_domain::workspace::WorkspaceId::new(),
+                workspace: WorkspaceId::new(),
             },
-            session: octarium_domain::SessionId::new("test"),
+            session: SessionId::new("test"),
         };
-        let (queue, receiver) = octarium_api::requests::RequestQueue::bounded(
-            service,
-            std::num::NonZeroUsize::new(16).unwrap(),
-        );
+        let (queue, receiver) = RequestQueue::bounded(service, NonZeroUsize::new(16).unwrap());
         let state = DraftState {
             port: Arc::new(MemoryPort { queue }),
             document: Some(SessionDraft::default()),
@@ -1998,7 +2000,7 @@ mod tests {
     #[test]
     fn injected_persistence_opens_lazily_once_and_hydrates_through_original_handle() {
         let (key, state, receiver) = local_state();
-        let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let opened = Arc::new(Mutex::new(Vec::new()));
         let observed = opened.clone();
         let mut composers = Composers::new(move |key| {
             observed.lock().unwrap().push(key.clone());
@@ -2031,7 +2033,7 @@ mod tests {
     #[test]
     fn failed_injected_open_leaves_no_draft_and_explicit_observe_can_retry() {
         let (key, state, receiver) = local_state();
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
         let attempted = calls.clone();
         let mut composers = Composers::new(move |_| {
             if attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -2056,13 +2058,13 @@ mod tests {
         assert!(receiver.try_recv().is_ok());
     }
 
-    fn proof(key: &SessionKey, sequence: u64) -> octarium_api::QueueRecoveryKey {
+    fn proof(key: &SessionKey, sequence: u64) -> QueueRecoveryKey {
         let service = ServiceId {
             backend: key.workspace.backend.clone(),
             epoch: 1,
         };
-        octarium_api::QueueRecoveryKey {
-            operation: octarium_api::RequestId {
+        QueueRecoveryKey {
+            operation: RequestId {
                 service: service.clone(),
                 sequence,
             },
@@ -2489,6 +2491,10 @@ mod tests {
     }
 
     mod queue_edit_tests {
+        use octarium_api::{
+            QueueRecoveryKey, RequestId, identity::RuntimeLease, snapshots::InputCapabilities,
+        };
+
         use super::*;
         #[test]
         fn successful_steer_edit_adopts_visible_followup_without_consuming_unsent_file_occurrences()
@@ -2516,19 +2522,17 @@ mod tests {
             };
             let mut snapshot = test_snapshot(&key);
             snapshot.runtime = octarium_domain::RuntimeState::Running;
-            snapshot.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
-                true, true, false,
-            ));
+            snapshot.input_capabilities = Some(InputCapabilities::new(true, true, false));
             let service = ServiceId {
                 backend: key.workspace.backend.clone(),
                 epoch: 1,
             };
-            let proof = octarium_api::QueueRecoveryKey {
-                operation: octarium_api::RequestId {
+            let proof = QueueRecoveryKey {
+                operation: RequestId {
                     service: service.clone(),
                     sequence: 9,
                 },
-                lease: octarium_api::identity::RuntimeLease {
+                lease: RuntimeLease {
                     service,
                     session: key.clone(),
                     generation: 1,
@@ -2569,6 +2573,13 @@ mod tests {
     }
 
     mod attachment_tests {
+        use std::{num::NonZeroUsize, sync::mpsc::SyncSender};
+
+        use octarium_api::{
+            QueueRecoveryKey, RequestId, commands::DeliveryReceipt, identity::RuntimeLease,
+            requests::RequestQueue, snapshots::SessionSettingsAvailability,
+        };
+
         use super::*;
         use crate::controller::{AttachmentContent, AttachmentSource};
 
@@ -2610,10 +2621,7 @@ mod tests {
         fn job(
             state: &mut DraftState,
             slot: DraftMode,
-        ) -> (
-            u64,
-            std::sync::mpsc::SyncSender<Result<AttachmentContent, UiText>>,
-        ) {
+        ) -> (u64, SyncSender<Result<AttachmentContent, UiText>>) {
             let id = state.attachments.allocate();
             let (send, receiver) = std::sync::mpsc::sync_channel(1);
             state.imports.push(ImportJob {
@@ -2668,11 +2676,10 @@ mod tests {
                 state.drafts.prompt_files = vec![file(), file()];
                 state.attachments.hydrate(&state.drafts);
                 let frozen = intent(&key, &state);
-                let (queue, receiver) =
-                    octarium_api::requests::RequestQueue::<(), CommandResult>::bounded(
-                        proof_service(&key),
-                        std::num::NonZeroUsize::new(1).unwrap(),
-                    );
+                let (queue, receiver) = RequestQueue::<(), CommandResult>::bounded(
+                    proof_service(&key),
+                    NonZeroUsize::new(1).unwrap(),
+                );
                 let handle = queue.submit(()).unwrap();
                 let request = receiver.try_recv().unwrap();
                 assert!(request.completion.begin_execution().unwrap());
@@ -2703,28 +2710,25 @@ mod tests {
             state.drafts.prompt_files = vec![file()];
             state.attachments.hydrate(&state.drafts);
             let frozen = intent(&key, &state);
-            let (queue, receiver) =
-                octarium_api::requests::RequestQueue::<(), CommandResult>::bounded(
-                    proof_service(&key),
-                    std::num::NonZeroUsize::new(1).unwrap(),
-                );
+            let (queue, receiver) = RequestQueue::<(), CommandResult>::bounded(
+                proof_service(&key),
+                NonZeroUsize::new(1).unwrap(),
+            );
             let handle = queue.submit(()).unwrap();
             let original = handle.id().clone();
             let request = receiver.try_recv().unwrap();
             request.completion.begin_execution().unwrap();
             request
                 .completion
-                .complete(Ok(CommandResult::Delivered(
-                    octarium_api::commands::DeliveryReceipt {
-                        lease: octarium_api::identity::RuntimeLease {
-                            service: proof_service(&key),
-                            session: key.clone(),
-                            generation: 1,
-                        },
-                        request: original,
-                        prompt_version: None,
+                .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
+                    lease: RuntimeLease {
+                        service: proof_service(&key),
+                        session: key.clone(),
+                        generation: 1,
                     },
-                )))
+                    request: original,
+                    prompt_version: None,
+                })))
                 .unwrap();
             state.send = Some(PendingSend {
                 handle,
@@ -2946,13 +2950,12 @@ mod tests {
             state.opened = Some(proof_service(&key));
             // The same final framed text is checked by the current send policy.
             let mut snapshot = test_snapshot(&key);
-            snapshot.settings.confirmed_lease = Some(octarium_api::identity::RuntimeLease {
+            snapshot.settings.confirmed_lease = Some(RuntimeLease {
                 service: proof_service(&key),
                 session: key.clone(),
                 generation: 1,
             });
-            let mut availability =
-                octarium_api::snapshots::SessionSettingsAvailability::new(1, false, false);
+            let mut availability = SessionSettingsAvailability::new(1, false, false);
             availability.input = Some(PromptInputPolicy::new(
                 true,
                 Some(PromptContentBudget::new(file().text.len(), 0, 0)),
@@ -2976,12 +2979,12 @@ mod tests {
             state.drafts.steer_files = vec![file()];
             state.attachments.hydrate(&state.drafts);
             let service = proof_service(&key);
-            let recovery = octarium_api::QueueRecoveryKey {
-                operation: octarium_api::RequestId {
+            let recovery = QueueRecoveryKey {
+                operation: RequestId {
                     service: service.clone(),
                     sequence: 7,
                 },
-                lease: octarium_api::identity::RuntimeLease {
+                lease: RuntimeLease {
                     service,
                     session: key.clone(),
                     generation: 1,
@@ -3013,9 +3016,7 @@ mod tests {
         };
         let mut running = test_snapshot(&key);
         running.runtime = octarium_domain::RuntimeState::Running;
-        running.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
-            true, true, false,
-        ));
+        running.input_capabilities = Some(InputCapabilities::new(true, true, false));
         assert!(composers.reconcile(&running, None, false));
         let follow = composers.view(&running, None);
         assert_eq!(follow.slot, DraftMode::FollowUp);
@@ -3056,13 +3057,13 @@ mod tests {
             ..Composers::without_persistence()
         };
         let make_editor = |service: &ServiceId, generation: u64, version: u64, text: &str| {
-            octarium_api::snapshots::EditorTextObservation {
+            EditorTextObservation {
                 lease: RuntimeLease {
                     service: service.clone(),
                     session: key.clone(),
                     generation,
                 },
-                version: EditorTextVersion::new(std::num::NonZeroU64::new(version).unwrap()),
+                version: EditorTextVersion::new(NonZeroU64::new(version).unwrap()),
                 text: text.into(),
             }
         };

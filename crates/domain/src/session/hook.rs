@@ -1,7 +1,12 @@
 //! Read-only source observations, not tool calls or execution authority.
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+use super::projection::ConversationState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HookState {
     Running,
     Completed,
@@ -10,7 +15,7 @@ pub enum HookState {
     Stopped,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HookEntryKind {
     Warning,
     Stop,
@@ -19,7 +24,7 @@ pub enum HookEntryKind {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookEntry {
     pub kind: HookEntryKind,
     pub text: String,
@@ -27,7 +32,7 @@ pub struct HookEntry {
 
 /// Identity is a collision-safe opaque tuple supplied by the adapter. No
 /// consumer may extract a tool identity from its spelling.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HookObservation {
     pub id: String,
     pub event_name: String,
@@ -35,7 +40,7 @@ pub struct HookObservation {
     pub entries: Vec<HookEntry>,
     pub status_message: Option<String>,
     #[serde(rename = "duration_ms", with = "crate::clock::optional_elapsed_ms")]
-    pub duration: Option<std::time::Duration>,
+    pub duration: Option<Duration>,
     /// Saved running observations are not proof of current execution.
     pub live: bool,
     pub raw: Value,
@@ -43,7 +48,7 @@ pub struct HookObservation {
 
 /// A complete bounded retained set from one source. Counts describe omitted
 /// observations, not distinct runs or missing execution outcomes.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookRetention {
     pub source_id: String,
     pub revision: u64,
@@ -52,7 +57,7 @@ pub struct HookRetention {
     pub live: bool,
 }
 
-impl super::projection::ConversationState {
+impl ConversationState {
     pub(super) fn retain_hooks(&mut self, retained: HookRetention) -> bool {
         if self.hook_retention.as_ref().is_some_and(|old| {
             old.source_id != retained.source_id

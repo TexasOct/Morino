@@ -5,23 +5,25 @@
 //! Paired devices authenticate exclusively via mTLS client certificates signed by this daemon's
 //! persistent client CA, and revoking a device immediately closes all of its active connections.
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    ffi::CStr,
     fs::{self, OpenOptions},
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_transport::remote_tls::{
-    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, ServerTlsStream, hex_encode,
+    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, hex_encode, server,
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -38,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
     time::Instant,
 };
 
@@ -64,10 +66,10 @@ impl Control {
     ) -> Result<T, WireBackendError> {
         let (reply, receipt) = oneshot::channel();
         self.0.try_send(make(reply)).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => {
+            TrySendError::Full(_) => {
                 WireBackendError::new(WireErrorCode::Busy, "pairing service is busy")
             }
-            mpsc::error::TrySendError::Closed(_) => unavailable(),
+            TrySendError::Closed(_) => unavailable(),
         })?;
         receipt.blocking_recv().map_err(|_| unavailable())?
     }
@@ -178,9 +180,7 @@ pub(crate) struct IncomingPeer {
 
 /// Shared lookup for admitting verified mTLS business peers without blocking the service loop.
 #[derive(Clone, Default)]
-struct DeviceLookup(
-    Arc<std::sync::Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>,
-);
+struct DeviceLookup(Arc<Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>);
 
 impl DeviceLookup {
     fn sync(&self, devices: &HashMap<String, DeviceEntry>) {
@@ -220,7 +220,11 @@ impl Drop for ConnGuard {
 impl IncomingPeer {
     pub(crate) async fn handshake(
         self,
-    ) -> Option<(ServerTlsStream<TcpStream>, watch::Receiver<bool>, ConnGuard)> {
+    ) -> Option<(
+        server::TlsStream<TcpStream>,
+        watch::Receiver<bool>,
+        ConnGuard,
+    )> {
         let mut shutdown = self.stop;
         let accepted = tokio::select! {
             biased;
@@ -250,7 +254,7 @@ impl IncomingPeer {
 }
 
 async fn serve_pairing_stream(
-    mut stream: ServerTlsStream<TcpStream>,
+    mut stream: server::TlsStream<TcpStream>,
     control: mpsc::Sender<Request>,
 ) {
     let read_result = tokio::time::timeout(PAIR_IO_TIMEOUT, async {
@@ -302,7 +306,7 @@ async fn serve_pairing_stream(
 }
 
 async fn write_pair_response(
-    stream: &mut ServerTlsStream<TcpStream>,
+    stream: &mut server::TlsStream<TcpStream>,
     response: &PairWireResponse,
 ) -> io::Result<()> {
     let bytes = serde_json::to_vec(response).map_err(io::Error::other)?;
@@ -468,10 +472,7 @@ impl Service {
 
     fn save_devices(&self) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        let _ = fs::set_permissions(
-            &self.dir,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        );
+        let _ = fs::set_permissions(&self.dir, PermissionsExt::from_mode(0o700));
         let mut devices: Vec<PersistedDevice> = self
             .devices
             .values()
@@ -750,7 +751,7 @@ impl Service {
             }
             return;
         }
-        let Ok(csr_der) = B64.decode(request.csr_der_b64.trim()) else {
+        let Ok(csr_der) = STANDARD.decode(request.csr_der_b64.trim()) else {
             let _ = reply.send(PairWireResponse::Rejected {
                 reason: "Invalid device certificate request".into(),
             });
@@ -873,7 +874,7 @@ impl Service {
             host_name: session.host_name.clone(),
             backend_id: self.backend_id.clone(),
             server_pin: session.pin.clone(),
-            client_cert_der_b64: B64.encode(&cert_der),
+            client_cert_der_b64: STANDARD.encode(&cert_der),
             endpoints: session.endpoints.clone(),
             port: session.port,
         };
@@ -1079,9 +1080,9 @@ fn collect_ipv4_endpoints() -> Vec<String> {
             while !cur.is_null() {
                 let ifa = &*cur;
                 let iface_name = if !ifa.ifa_name.is_null() {
-                    std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy()
+                    CStr::from_ptr(ifa.ifa_name).to_string_lossy()
                 } else {
-                    std::borrow::Cow::Borrowed("")
+                    Cow::Borrowed("")
                 };
                 if !is_virtual_bridge_interface(&iface_name)
                     && !ifa.ifa_addr.is_null()
@@ -1239,10 +1240,13 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::net::TcpListener;
+
     use octarium_transport::remote_tls::{
         ClientKeyPair, PairedClient, connect_pairing, parse_pin_hex,
     };
+
+    use super::*;
 
     #[tokio::test]
     async fn begin_pair_approve_connect_and_revoke_lifecycle() {
@@ -1287,7 +1291,7 @@ mod tests {
                         token: None,
                         code: Some("000000".into()),
                         device_name: "Bad".into(),
-                        csr_der_b64: B64.encode(&csr),
+                        csr_der_b64: STANDARD.encode(&csr),
                     },
                     reply: tx,
                 })
@@ -1316,7 +1320,7 @@ mod tests {
             token: None,
             code: Some(session.code.clone()),
             device_name: "iPhone 18 Pro".into(),
-            csr_der_b64: B64.encode(&csr),
+            csr_der_b64: STANDARD.encode(&csr),
         };
         let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
             .await
@@ -1371,7 +1375,7 @@ mod tests {
         else {
             panic!("expected Approved");
         };
-        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
 
         // Connect over business mTLS.
         let paired_client = PairedClient::new(
@@ -1463,7 +1467,7 @@ mod tests {
 
     #[test]
     fn bind_remote_listener_preserves_saved_port_when_paired_devices_exist() {
-        let occupant = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let occupant = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let occupied_port = occupant.local_addr().unwrap().port();
         let err = bind_remote_listener(occupied_port, true).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
@@ -1515,7 +1519,7 @@ mod tests {
             token: Some(payload.token.clone()),
             code: Some(payload.code.clone()),
             device_name: "Unwanted Phone".into(),
-            csr_der_b64: B64.encode(&bad_csr),
+            csr_der_b64: STANDARD.encode(&bad_csr),
         })
         .unwrap();
         tls_decline
@@ -1580,7 +1584,7 @@ mod tests {
             token: Some(payload.token),
             code: Some(payload.code),
             device_name: "Remote iPhone".into(),
-            csr_der_b64: B64.encode(&csr),
+            csr_der_b64: STANDARD.encode(&csr),
         })
         .unwrap();
         tls_pair
@@ -1629,7 +1633,7 @@ mod tests {
         else {
             panic!("expected Approved");
         };
-        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
         let paired_client = PairedClient::new(
             vec!["127.0.0.1".into()],
             payload.port,
@@ -1668,7 +1672,7 @@ mod tests {
                 token: None,
                 code: Some(session.code.clone()),
                 device_name: "Gone".into(),
-                csr_der_b64: B64.encode(&csr),
+                csr_der_b64: STANDARD.encode(&csr),
             },
             dead_tx,
         );
@@ -1683,7 +1687,7 @@ mod tests {
                 token: None,
                 code: Some(session.code),
                 device_name: "Late".into(),
-                csr_der_b64: B64.encode(&csr),
+                csr_der_b64: STANDARD.encode(&csr),
             },
             tx,
         );

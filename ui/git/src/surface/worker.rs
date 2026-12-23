@@ -8,11 +8,11 @@ use octarium_ui_core::runtime::{
 };
 use octarium_ui_surface::plugin::{
     DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+    WorkspaceVcsService,
 };
 
-use crate::plugin::GitHandle;
-
 use super::{GitPlugin, state::GitState};
+use crate::plugin::GitHandle;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<GitBinding>>>;
 
@@ -97,9 +97,7 @@ impl Worker for GitWorker {
         );
         cx.services.register(state.state.clone());
         cx.services
-            .register(Rc::new(octarium_ui_surface::plugin::WorkspaceVcsService(
-                state.state.clone(),
-            )));
+            .register(Rc::new(WorkspaceVcsService(state.state.clone())));
         let scope = state.scope;
         let demand = self.demands.snapshot();
         effect(move || {

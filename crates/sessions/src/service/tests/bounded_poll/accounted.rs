@@ -638,7 +638,7 @@ fn each_limited_mode_uses_only_its_own_port() {
 
 #[test]
 fn one_receipt_moves_a_full_batch_across_quota_frames_and_maintenance() {
-    let all: Vec<RuntimeEvent> = (0..66)
+    let all: Vec<AgentEnvelope> = (0..66)
         .map(|index| event(&format!("q{index:02}")))
         .collect();
     let expected = all.clone();

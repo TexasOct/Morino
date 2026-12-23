@@ -1,4 +1,6 @@
 //! Production group mounts: cold descendants are deferred, visited ones retained.
+use std::{cell::RefCell, rc::Rc};
+
 use super::*;
 
 fn group_fixture(count: usize, grouped: bool, initially_open: bool) -> impl IntoElement {
@@ -19,7 +21,7 @@ fn group_fixture(count: usize, grouped: bool, initially_open: bool) -> impl Into
         HashMap::new()
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()

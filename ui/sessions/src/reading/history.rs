@@ -2,6 +2,8 @@
 
 use octarium_api::ErrorCode;
 
+use crate::controller::mailbox::PagingView;
+
 pub mod projection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,10 +40,7 @@ pub struct HistoryStatus {
 }
 
 impl HistoryStatus {
-    pub fn from_paging(
-        paging: Option<crate::controller::mailbox::PagingView>,
-        reader_revision: u64,
-    ) -> Self {
+    pub fn from_paging(paging: Option<PagingView>, reader_revision: u64) -> Self {
         let (load, pages, has_older, has_newer, cache_revision, stale) = match paging {
             None => (HistoryLoad::NotLoaded, 0, false, false, 0, false),
             Some(paging) => {

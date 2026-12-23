@@ -1,15 +1,19 @@
 use std::{
+    ffi::OsStr,
     io::{Read, Write},
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_api::terminal_agents::{
+    TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
+};
 use octarium_domain::workspace::TerminalAgentKind;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
-use crate::codec::Codec;
+use crate::{codec::Codec, inbox::Inbox};
 
 const FRAME_LIMIT: u64 = 8192;
 
@@ -31,7 +35,7 @@ pub(crate) struct Frame {
     pub state: Option<CurrentState>,
     /// Only the adapter reads this path; never forwarded to the Backend or UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transcript: Option<std::path::PathBuf>,
+    pub transcript: Option<PathBuf>,
     /// Native display metadata only; absent and explicitly unnamed differ.
     #[serde(
         default,
@@ -59,7 +63,7 @@ pub(crate) struct CurrentState {
     pub session_name: Option<Option<String>>,
 }
 
-fn present_name<'de, D: serde::Deserializer<'de>>(
+fn present_name<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
@@ -76,21 +80,20 @@ pub(crate) enum ObservedTurn {
     Interrupted,
 }
 
-impl From<ObservedTurn> for octarium_api::terminal_agents::TerminalAgentTurn {
+impl From<ObservedTurn> for AgentTurn {
     fn from(turn: ObservedTurn) -> Self {
-        use octarium_api::terminal_agents::TerminalAgentTurn as T;
         match turn {
-            ObservedTurn::Unknown => T::Unknown,
-            ObservedTurn::InProgress => T::InProgress,
-            ObservedTurn::Ended => T::Ended,
-            ObservedTurn::Failed => T::Failed,
-            ObservedTurn::Interrupted => T::Interrupted,
+            ObservedTurn::Unknown => AgentTurn::Unknown,
+            ObservedTurn::InProgress => AgentTurn::InProgress,
+            ObservedTurn::Ended => AgentTurn::Ended,
+            ObservedTurn::Failed => AgentTurn::Failed,
+            ObservedTurn::Interrupted => AgentTurn::Interrupted,
         }
     }
 }
 
 pub(crate) struct Receiver {
-    inbox: crate::inbox::Inbox,
+    inbox: Inbox,
     token: String,
     codec: Codec,
     fresh_until: Option<Instant>,
@@ -99,7 +102,7 @@ pub(crate) struct Receiver {
 impl Receiver {
     pub fn bind(path: &Path, token: String, kind: TerminalAgentKind) -> Result<Self, String> {
         Ok(Self {
-            inbox: crate::inbox::Inbox::bind(path, FRAME_LIMIT as usize)?,
+            inbox: Inbox::bind(path, FRAME_LIMIT as usize)?,
             token,
             codec: Codec::new(kind),
             fresh_until: None,
@@ -117,11 +120,11 @@ impl Receiver {
     pub(crate) fn watch_resume_name(&mut self, transcript: Option<&Path>) {
         self.codec.watch_resume_name(transcript);
     }
-    pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
+    pub fn drain(&mut self) -> Vec<Observation> {
         let mut result = Vec::new();
         for frame in self.inbox.drain(16) {
             let Ok((_, bytes)) = frame else {
-                result.push(TerminalAgentObservation::Lost);
+                result.push(Observation::Lost);
                 continue;
             };
             match serde_json::from_slice::<Frame>(&bytes) {
@@ -130,20 +133,21 @@ impl Receiver {
                     self.track_snapshot(&events, Instant::now());
                     result.extend(events);
                 }
-                _ => result.push(TerminalAgentObservation::Lost),
+                _ => result.push(Observation::Lost),
             }
         }
         if self.expire_snapshot(Instant::now()) {
-            result.push(TerminalAgentObservation::Lost);
+            result.push(Observation::Lost);
         }
         result.extend(self.codec.poll_name());
         result
     }
 
-    fn track_snapshot(&mut self, events: &[TerminalAgentObservation], now: Instant) {
-        use TerminalAgentObservation as O;
+    fn track_snapshot(&mut self, events: &[Observation], now: Instant) {
         if self.codec.expects_kilo_heartbeat()
-            && events.iter().any(|e| matches!(e, O::State { .. }))
+            && events
+                .iter()
+                .any(|e| matches!(e, Observation::State { .. }))
         {
             // Kilo renews an unchanged checkpoint every two seconds.
             self.fresh_until = Some(now + Duration::from_secs(6));
@@ -163,7 +167,7 @@ impl Receiver {
 /// tool identity so a PermissionRequest can be resolved by the matching
 /// PostToolUse; fall back to the native id or tool name. Parallel calls of the
 /// same tool in one turn intentionally share an identity.
-fn request_identity(value: &serde_json::Value) -> String {
+fn request_identity(value: &Value) -> String {
     let text = |key| {
         value
             .get(key)
@@ -182,7 +186,7 @@ fn request_identity(value: &serde_json::Value) -> String {
     }
 }
 
-fn hook_event(value: &serde_json::Value) -> String {
+fn hook_event(value: &Value) -> String {
     let event = value
         .get("hook_event_name")
         .and_then(|v| v.as_str())
@@ -210,7 +214,7 @@ fn hook_event(value: &serde_json::Value) -> String {
 /// Returns true only when the invocation belongs to this helper protocol.
 pub fn run_hook_helper() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--octarium-terminal-hook")) {
+    if args.next().as_deref() != Some(OsStr::new("--octarium-terminal-hook")) {
         return false;
     }
     let (Some(socket), Some(token)) = (args.next(), args.next()) else {
@@ -222,15 +226,13 @@ pub fn run_hook_helper() -> bool {
         .take(512 * 1024 + 1)
         .read_to_end(&mut input);
     let frame = if read.is_ok() && input.len() <= 512 * 1024 {
-        serde_json::from_slice::<serde_json::Value>(&input)
-            .ok()
-            .map(|value| {
-                let token = token.to_string_lossy().into_owned();
-                match format.as_deref().and_then(|format| format.to_str()) {
-                    None => frame_from_hook(&value, token),
-                    Some(format) => native_frame(format, &value, token),
-                }
-            })
+        serde_json::from_slice::<Value>(&input).ok().map(|value| {
+            let token = token.to_string_lossy().into_owned();
+            match format.as_deref().and_then(|format| format.to_str()) {
+                None => frame_from_hook(&value, token),
+                Some(format) => native_frame(format, &value, token),
+            }
+        })
     } else {
         None
     };
@@ -248,8 +250,8 @@ pub fn run_hook_helper() -> bool {
     true
 }
 
-fn native_frame(format: &str, value: &serde_json::Value, token: String) -> Frame {
-    let field = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+fn native_frame(format: &str, value: &Value, token: String) -> Frame {
+    let field = |key: &str| value.get(key).and_then(Value::as_str);
     let id = |key| field(key).filter(|id| valid_native_id(id));
     if format.starts_with("cursor:")
         && value.get("is_background_agent").and_then(|v| v.as_bool()) == Some(true)
@@ -297,7 +299,7 @@ fn valid_native_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 
-fn agy_status(value: &serde_json::Value, token: String) -> Frame {
+fn agy_status(value: &Value, token: String) -> Frame {
     let session = value.get("conversation_id").and_then(|v| v.as_str());
     let status = value.get("agent_state").and_then(|v| v.as_str());
     let permission = value
@@ -345,7 +347,7 @@ fn agy_status(value: &serde_json::Value, token: String) -> Frame {
     frame
 }
 
-pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame {
+pub(crate) fn frame_from_hook(value: &Value, token: String) -> Frame {
     let text = |key| {
         value
             .get(key)
@@ -356,8 +358,8 @@ pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame
     };
     Frame {
         name: value.get("session_title").and_then(|title| match title {
-            serde_json::Value::String(title) => Some(crate::names::clean(title)),
-            serde_json::Value::Null => Some(None),
+            Value::String(title) => Some(crate::names::clean(title)),
+            Value::Null => Some(None),
             _ => None,
         }),
         token,
@@ -371,7 +373,7 @@ pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame
             .get("transcript_path")
             .and_then(|v| v.as_str())
             .filter(|path| path.len() <= 4096 && Path::new(path).is_absolute())
-            .map(std::path::PathBuf::from),
+            .map(PathBuf::from),
     }
 }
 
@@ -379,12 +381,12 @@ pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame
 mod tests {
     use std::os::unix::net::UnixStream;
 
+    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
+
     use super::*;
 
     #[test]
     fn kilo_heartbeat_expires_once_and_a_fresh_snapshot_rearms_it() {
-        use TerminalAgentObservation as O;
-
         let root = tempfile::tempdir().unwrap();
         let mut receiver = Receiver::bind(
             &root.path().join("sock"),
@@ -393,11 +395,11 @@ mod tests {
         )
         .unwrap();
         let now = Instant::now();
-        let snapshot = [O::State {
+        let snapshot = [Observation::State {
             working: false,
             input: vec![],
             permission: vec![],
-            last_turn: octarium_api::terminal_agents::TerminalAgentTurn::Unknown,
+            last_turn: AgentTurn::Unknown,
         }];
         receiver.track_snapshot(&snapshot, now);
         assert!(!receiver.expire_snapshot(now + Duration::from_secs(5)));
@@ -433,7 +435,7 @@ mod tests {
         send(&path, serde_json::to_vec(&frame).unwrap().as_slice());
         assert_eq!(
             receiver.drain(),
-            vec![TerminalAgentObservation::Connected { complete: true }]
+            vec![Observation::Connected { complete: true }]
         );
 
         let frame = Frame {
@@ -448,7 +450,7 @@ mod tests {
             name: None,
         };
         send(&path, serde_json::to_vec(&frame).unwrap().as_slice());
-        assert_eq!(receiver.drain(), vec![TerminalAgentObservation::Lost]);
+        assert_eq!(receiver.drain(), vec![Observation::Lost]);
     }
 
     #[test]
@@ -552,22 +554,23 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         writer.join().unwrap();
-        assert_eq!(result, vec![TerminalAgentObservation::Lost]);
+        assert_eq!(result, vec![Observation::Lost]);
     }
 
     mod observation_scenarios {
         //! Offline contract replay: native hook payloads → socket receiver → observations.
         use std::{io::Write as _, os::unix::net::UnixStream};
 
-        use octarium_api::terminal_agents::TerminalAgentObservation as O;
-        use octarium_api::terminal_agents::TerminalAgentTurn as Turn;
-        use octarium_domain::workspace::TerminalAgentKind as Kind;
+        use octarium_api::terminal_agents::{
+            TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
+        };
+        use octarium_domain::workspace::TerminalAgentKind;
         use serde_json::{Value, json};
 
         use super::super::{Receiver, native_frame};
 
         trait ObservationScenario {
-            fn kind(&self) -> Kind;
+            fn kind(&self) -> TerminalAgentKind;
             fn steps(&self) -> Vec<Step>;
         }
 
@@ -575,7 +578,7 @@ mod tests {
             name: &'static str,
             format: &'static str,
             payload: Value,
-            expected: Vec<O>,
+            expected: Vec<Observation>,
         }
 
         impl Step {
@@ -583,7 +586,7 @@ mod tests {
                 name: &'static str,
                 format: &'static str,
                 payload: Value,
-                expected: [O; N],
+                expected: [Observation; N],
             ) -> Self {
                 Self {
                     name,
@@ -622,7 +625,7 @@ mod tests {
 
         /// The same behavioral contract, with each CLI's own hook names and ID key.
         struct HookLifecycle {
-            kind: Kind,
+            kind: TerminalAgentKind,
             id: &'static str,
             start: &'static str,
             submit: &'static str,
@@ -636,10 +639,10 @@ mod tests {
                 name: &'static str,
                 format: &'static str,
                 session: &str,
-                expected: [O; N],
+                expected: [Observation; N],
             ) -> Step {
                 let mut payload = json!({(self.id): session});
-                if self.kind == Kind::Droid && format == self.start {
+                if self.kind == TerminalAgentKind::Droid && format == self.start {
                     payload["source"] = json!("startup");
                 }
                 Step::new(name, format, payload, expected)
@@ -647,7 +650,7 @@ mod tests {
         }
 
         impl ObservationScenario for HookLifecycle {
-            fn kind(&self) -> Kind {
+            fn kind(&self) -> TerminalAgentKind {
                 self.kind
             }
 
@@ -659,20 +662,28 @@ mod tests {
                         "select a session without claiming readiness",
                         self.start,
                         "a",
-                        [O::SessionSelected, O::Connected { complete: false }],
+                        [
+                            Observation::SessionSelected,
+                            Observation::Connected { complete: false },
+                        ],
                     ),
-                    self.step("observe a submitted prompt", self.submit, "a", [O::Working]),
+                    self.step(
+                        "observe a submitted prompt",
+                        self.submit,
+                        "a",
+                        [Observation::Working],
+                    ),
                     self.step(
                         "a stop attempt does not prove idle",
                         self.stop,
                         "a",
-                        [O::StopAttempt],
+                        [Observation::StopAttempt],
                     ),
                     self.step(
                         "switch to a new session",
                         self.start,
                         "b",
-                        [O::SessionSelected],
+                        [Observation::SessionSelected],
                     ),
                     self.step("ignore a stale session ending", self.end, "a", []),
                     self.step("ignore a stale prompt", self.submit, "a", []),
@@ -680,13 +691,13 @@ mod tests {
                         "still observe the selected session",
                         self.submit,
                         "b",
-                        [O::Working],
+                        [Observation::Working],
                     ),
                     self.step(
                         "clear the selected session on end",
                         self.end,
                         "b",
-                        [O::SessionSelected],
+                        [Observation::SessionSelected],
                     ),
                     self.step("do not resurrect an ended session", self.submit, "b", []),
                 ]
@@ -694,7 +705,7 @@ mod tests {
         }
 
         const CURSOR: HookLifecycle = HookLifecycle {
-            kind: Kind::Cursor,
+            kind: TerminalAgentKind::Cursor,
             id: "conversation_id",
             start: "cursor:sessionStart",
             submit: "cursor:beforeSubmitPrompt",
@@ -703,7 +714,7 @@ mod tests {
         };
 
         const DROID: HookLifecycle = HookLifecycle {
-            kind: Kind::Droid,
+            kind: TerminalAgentKind::Droid,
             id: "session_id",
             start: "droid:SessionStart",
             submit: "droid:UserPromptSubmit",
@@ -724,7 +735,7 @@ mod tests {
         #[test]
         fn copilot_lifecycle() {
             replay(HookLifecycle {
-                kind: Kind::Copilot,
+                kind: TerminalAgentKind::Copilot,
                 id: "sessionId",
                 start: "copilot:sessionStart",
                 submit: "copilot:userPromptSubmitted",
@@ -736,8 +747,8 @@ mod tests {
         struct DroidNotifications;
 
         impl ObservationScenario for DroidNotifications {
-            fn kind(&self) -> Kind {
-                Kind::Droid
+            fn kind(&self) -> TerminalAgentKind {
+                TerminalAgentKind::Droid
             }
 
             fn steps(&self) -> Vec<Step> {
@@ -746,9 +757,17 @@ mod tests {
                         "select the parent session",
                         DROID.start,
                         "parent",
-                        [O::SessionSelected, O::Connected { complete: false }],
+                        [
+                            Observation::SessionSelected,
+                            Observation::Connected { complete: false },
+                        ],
                     ),
-                    DROID.step("start parent work", DROID.submit, "parent", [O::Working]),
+                    DROID.step(
+                        "start parent work",
+                        DROID.submit,
+                        "parent",
+                        [Observation::Working],
+                    ),
                     Step::new(
                         "a child start cannot replace the parent",
                         DROID.start,
@@ -765,7 +784,7 @@ mod tests {
                         "report cancellation only for the selected session",
                         "droid:Notification",
                         json!({"session_id":"parent", "notification_type":"idle_prompt"}),
-                        [O::Interrupted],
+                        [Observation::Interrupted],
                     ),
                 ]
             }
@@ -779,13 +798,13 @@ mod tests {
         struct AntigravityStatus;
 
         impl ObservationScenario for AntigravityStatus {
-            fn kind(&self) -> Kind {
-                Kind::Antigravity
+            fn kind(&self) -> TerminalAgentKind {
+                TerminalAgentKind::Antigravity
             }
 
             fn steps(&self) -> Vec<Step> {
                 let status = "antigravity-status";
-                let state = |working, confirmation| O::State {
+                let state = |working, confirmation| Observation::State {
                     working,
                     input: vec![],
                     permission: if confirmation {
@@ -793,27 +812,30 @@ mod tests {
                     } else {
                         vec![]
                     },
-                    last_turn: Turn::Unknown,
+                    last_turn: AgentTurn::Unknown,
                 };
                 vec![
                     Step::new(
                         "login is not readiness",
                         status,
                         json!({"agent_state":"authenticating", "conversation_id":""}),
-                        [O::Connected { complete: false }, O::Lost],
+                        [
+                            Observation::Connected { complete: false },
+                            Observation::Lost,
+                        ],
                     ),
                     Step::new(
                         "select the initializing conversation",
                         status,
                         json!({"agent_state":"initializing", "conversation_id":"one"}),
-                        [O::SessionSelected, O::Lost],
+                        [Observation::SessionSelected, Observation::Lost],
                     ),
                     Step::new(
                         "report native activity and title",
                         status,
                         json!({"agent_state":"tool_use", "conversation_id":"one", "conversation_title":"Example"}),
                         [
-                            O::SessionName {
+                            Observation::SessionName {
                                 name: Some("Example".into()),
                             },
                             state(true, false),
@@ -829,13 +851,13 @@ mod tests {
                         "reviewing alone is not permission or readiness",
                         status,
                         json!({"agent_state":"reviewing", "conversation_id":"one", "conversation_title":"Example"}),
-                        [O::Lost],
+                        [Observation::Lost],
                     ),
                     Step::new(
                         "ignore idle without an identity",
                         status,
                         json!({"agent_state":"idle"}),
-                        [O::Lost],
+                        [Observation::Lost],
                     ),
                     Step::new(
                         "an idle snapshot supplies readiness without inventing an outcome",
@@ -847,7 +869,11 @@ mod tests {
                         "clear the title on explicit deselection",
                         status,
                         json!({"agent_state":"initializing", "conversation_id":""}),
-                        [O::SessionSelected, O::SessionName { name: None }, O::Lost],
+                        [
+                            Observation::SessionSelected,
+                            Observation::SessionName { name: None },
+                            Observation::Lost,
+                        ],
                     ),
                 ]
             }

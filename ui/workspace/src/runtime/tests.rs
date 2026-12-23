@@ -1,4 +1,6 @@
-use octarium_domain::workspace::WorkspaceNaming;
+use std::path::{Path, PathBuf};
+
+use octarium_domain::workspace::{WorkspaceId, WorkspaceNaming};
 
 use super::*;
 use crate::registry::rename::Outcome;
@@ -32,7 +34,7 @@ fn test_env() -> RuntimeEnv {
         stop: Arc::new(AtomicBool::new(false)),
         worker_notify: Arc::new(Notify::new()),
         ui_wake: Arc::new(Notify::new()),
-        client_directory: std::path::PathBuf::new(),
+        client_directory: PathBuf::new(),
     }
 }
 
@@ -45,10 +47,10 @@ fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
         backend: BackendId::parse("ws-runtime-test").unwrap(),
         epoch: 1,
     };
-    let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/ws-proj")).unwrap();
+    let project = ProjectId::from_persisted_path(Path::new("/tmp/ws-proj")).unwrap();
     let workspace = WorkspaceKey {
         backend: service.backend.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("one").unwrap(),
+        workspace: WorkspaceId::parse("one").unwrap(),
     };
 
     let create = handle
@@ -79,7 +81,7 @@ fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
 
     assert!(create.lock_or_recover().as_ref().unwrap().is_err());
     assert!(draft.lock_or_recover().as_ref().unwrap().result.is_err());
-    assert!(matches!(ticket.phase(), RenamePhase::Failed(_)));
+    assert!(matches!(ticket.phase(), Phase::Failed(_)));
 
     let _ = std::mem::size_of::<DummyPrepared>();
 }

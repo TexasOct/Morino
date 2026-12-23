@@ -1,6 +1,7 @@
 //! Projection owner for the push-only directory source. No filesystem IO here.
 use std::{
     collections::VecDeque,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -10,14 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::settings::file_tree::FileTreePreferences;
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
 use octarium_sync::PoisonExt;
 use octarium_ui_core::store::{ClientStore, Patch, Selector};
+use tokio::{runtime::Handle, sync::Notify};
 
 use super::{
     FileBrowser, FilesAction, FilesIntent, FilesScope, FilesTreeModel, FilesTreePath, FilesView,
-    TreeProjectionKey, apply_intent, combine_errors,
+    TreeProjectionKey, WakeTarget, apply_intent, combine_errors,
 };
 use crate::DirectoryReplica;
 
@@ -95,7 +96,7 @@ impl FileBrowser {
             move |model: &mut FilesTreeModel,
                   replica: &mut Option<Box<dyn DirectoryReplica>>,
                   stream_error: &mut Option<String>,
-                  interest: &mut Vec<(std::path::PathBuf, u64)>,
+                  interest: &mut Vec<(PathBuf, u64)>,
                   intent_error: &mut Option<String>,
                   ignored_reads: &mut VecDeque<_>,
                   retry_failures: &mut u32,
@@ -213,8 +214,8 @@ impl FileBrowser {
 
         let init_scope = scope.clone();
         let init_expanded = disclosure.expanded;
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let notify = Arc::new(tokio::sync::Notify::new());
+        if let Ok(handle) = Handle::try_current() {
+            let notify = Arc::new(Notify::new());
             let task_notify = notify.clone();
             handle.spawn(async move {
                 let mut model =
@@ -275,7 +276,7 @@ impl FileBrowser {
                 stop,
                 request,
                 preferences,
-                worker: super::WakeTarget::Async(notify),
+                worker: WakeTarget::Async(notify),
             });
         }
 
@@ -338,7 +339,7 @@ impl FileBrowser {
             stop,
             request,
             preferences,
-            worker: super::WakeTarget::Thread(worker.thread().clone()),
+            worker: WakeTarget::Thread(worker.thread().clone()),
         })
     }
 }

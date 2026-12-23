@@ -527,6 +527,7 @@ fn unavailable(detail: &str) -> WireBackendError {
 mod tests {
     use std::process::Command;
 
+    use octarium_api::git::{GitRepository, GitStatus};
     use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
@@ -551,11 +552,11 @@ mod tests {
         }
     }
 
-    fn repository(value: &GitOverview) -> &octarium_api::git::GitRepository {
+    fn repository(value: &GitOverview) -> &GitRepository {
         value.repository().expect("repository overview")
     }
 
-    fn status(value: &GitOverview) -> &octarium_api::git::GitStatus {
+    fn status(value: &GitOverview) -> &GitStatus {
         value.status().expect("repository overview")
     }
 

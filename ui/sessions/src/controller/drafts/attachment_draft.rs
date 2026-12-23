@@ -1,17 +1,24 @@
 //! Worker-local occurrence custody. Equal payloads remain independent occurrences.
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fs::OpenOptions,
+    path::PathBuf,
+    sync::{Arc, mpsc::Receiver},
+};
 
 use octarium_api::{SessionKey, workspace::drafts::WorkspaceDraftAttachment};
 use octarium_domain::{
     ConversationDrafts,
-    session::{DraftMode, PromptImage},
+    session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputPolicy},
 };
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_text::image::Resolution;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AttachmentContent {
     Image(PromptImage),
-    Text(octarium_domain::session::PromptFile),
+    Text(PromptFile),
     Loading,
     Failed(UiText),
 }
@@ -29,11 +36,10 @@ impl AttachmentView {
     /// Project an immutable local draft attachment into the shared preview UI.
     pub fn from_workspace_draft(
         occurrence: u64,
-        attachment: &octarium_api::workspace::drafts::WorkspaceDraftAttachment,
+        attachment: &WorkspaceDraftAttachment,
         image_label: &str,
     ) -> Self {
         use base64::Engine as _;
-        use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
 
         match attachment {
             WorkspaceDraftAttachment::Image {
@@ -64,7 +70,7 @@ impl AttachmentView {
                 name: name.clone(),
                 mime_type: "text/plain; charset=utf-8".into(),
                 encoded_bytes: text.len(),
-                content: AttachmentContent::Text(octarium_domain::session::PromptFile {
+                content: AttachmentContent::Text(PromptFile {
                     name: name.clone(),
                     text: text.as_str().into(),
                 }),
@@ -93,15 +99,15 @@ pub struct ImportAttachments {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum AttachmentSource {
-    Path(std::path::PathBuf),
+    Path(PathBuf),
     ClipboardImage(String),
 }
-type PreviewCache = std::collections::HashMap<u64, (Arc<[u8]>, Option<Arc<str>>)>;
+type PreviewCache = HashMap<u64, (Arc<[u8]>, Option<Arc<str>>)>;
 
 #[derive(Default)]
 pub(super) struct Attachments {
     next: u64,
-    previews: std::cell::RefCell<PreviewCache>,
+    previews: RefCell<PreviewCache>,
     prompt: Vec<u64>,
     steer: Vec<u64>,
     follow_up: Vec<u64>,
@@ -275,10 +281,10 @@ impl Attachments {
 pub(super) struct ImportJob {
     pub id: u64,
     pub slot: DraftMode,
-    pub policy: Option<octarium_domain::session::prompt::PromptInputPolicy>,
+    pub policy: Option<PromptInputPolicy>,
     pub discovery_required: bool,
     pub name: String,
-    pub receiver: Option<std::sync::mpsc::Receiver<Result<AttachmentContent, UiText>>>,
+    pub receiver: Option<Receiver<Result<AttachmentContent, UiText>>>,
     pub error: Option<UiText>,
 }
 impl ImportJob {
@@ -355,7 +361,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
             if metadata.len() > MAX_FILE_BYTES as u64 {
                 return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
             }
-            let mut options = std::fs::OpenOptions::new();
+            let mut options = OpenOptions::new();
             options.read(true);
             #[cfg(unix)]
             {
@@ -408,11 +414,10 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     {
         use image::ImageEncoder as _;
         let raster =
-            octarium_ui_text::image::prepare(&bytes, octarium_ui_text::image::Resolution::Full)
-                .map_err(|reason| {
-                    UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
-                        .with_arg("reason", UiValue::Text(reason))
-                })?;
+            octarium_ui_text::image::prepare(&bytes, Resolution::Full).map_err(|reason| {
+                UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
+                    .with_arg("reason", UiValue::Text(reason))
+            })?;
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
             .write_image(
@@ -440,11 +445,10 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     };
     if let Some(mime) = mime {
         // Bounded image decoder verifies dimensions/content off the native thread.
-        octarium_ui_text::image::prepare(&bytes, octarium_ui_text::image::Resolution::Thumbnail)
-            .map_err(|reason| {
-                UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
-                    .with_arg("reason", UiValue::Text(reason))
-            })?;
+        octarium_ui_text::image::prepare(&bytes, Resolution::Thumbnail).map_err(|reason| {
+            UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
+                .with_arg("reason", UiValue::Text(reason))
+        })?;
         return Ok(AttachmentContent::Image(PromptImage {
             mime_type: mime.into(),
             data: base64::engine::general_purpose::STANDARD
@@ -469,19 +473,14 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     }
     let text = String::from_utf8(bytes)
         .map_err(|_| UiText::message(MessageId::ComposerAttachmentTextEncoding))?;
-    Ok(AttachmentContent::Text(
-        octarium_domain::session::PromptFile {
-            name: label,
-            text: Arc::from(text),
-        },
-    ))
+    Ok(AttachmentContent::Text(PromptFile {
+        name: label,
+        text: Arc::from(text),
+    }))
 }
 
 /// JSON string escaping makes embedded delimiters and untrusted names unambiguous.
-pub(super) fn delivery_text(
-    caption: &str,
-    files: &[octarium_domain::session::PromptFile],
-) -> String {
+pub(super) fn delivery_text(caption: &str, files: &[PromptFile]) -> String {
     octarium_domain::session::prompt::prompt_delivery_text(caption, files)
 }
 
@@ -490,9 +489,7 @@ pub(super) fn delivery_text(
 fn thumbnail(bytes: &[u8]) -> Option<Arc<str>> {
     use base64::Engine as _;
     use image::ImageEncoder as _;
-    let image =
-        octarium_ui_text::image::prepare(bytes, octarium_ui_text::image::Resolution::Thumbnail)
-            .ok()?;
+    let image = octarium_ui_text::image::prepare(bytes, Resolution::Thumbnail).ok()?;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(
@@ -513,6 +510,9 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<str>> {
 
 #[cfg(test)]
 mod tests {
+    use octarium_i18n::I18n;
+    use octarium_ui_text::image::Resolution;
+
     use super::*;
     #[test]
     fn bounded_worker_read_refuses_binary_pdf_oversize_directory_and_symlink_without_partial_import()
@@ -591,7 +591,7 @@ mod tests {
             error,
             UiText::message(MessageId::ComposerAttachmentClipboardEncoding)
         );
-        let mut i18n = octarium_i18n::I18n::new(SupportedLocale::EnUs);
+        let mut i18n = I18n::new(SupportedLocale::EnUs);
         assert!(i18n.render(&error).contains("encoding"));
         i18n.set_locale(SupportedLocale::ZhCn);
         assert!(i18n.render(&error).contains("编码"));
@@ -631,9 +631,7 @@ mod tests {
         let png = base64::engine::general_purpose::STANDARD
             .decode(image.data.as_ref())
             .unwrap();
-        let raster =
-            octarium_ui_text::image::prepare(&png, octarium_ui_text::image::Resolution::Full)
-                .unwrap();
+        let raster = octarium_ui_text::image::prepare(&png, Resolution::Full).unwrap();
         assert_eq!(raster.pixels(), [255, 0, 0, 255]);
     }
     #[test]

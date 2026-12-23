@@ -72,6 +72,7 @@ pub fn file_source(name: &str) -> ImageSrc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DirectoryFailure;
 
     macro_rules! original {
         ($flavor:literal, $svg:literal) => {
@@ -144,7 +145,7 @@ mod tests {
             (Loading, "loader", ColorRole::Muted),
             (
                 Error {
-                    error: crate::WorkspaceError::Denied,
+                    error: DirectoryFailure::Denied,
                 },
                 "alert-circle",
                 ColorRole::Danger,

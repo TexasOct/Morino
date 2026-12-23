@@ -2,13 +2,13 @@
 use std::{
     collections::HashSet,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     path::Path,
     sync::mpsc,
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_api::{BackendError, BackendId, ErrorCode, ServiceId};
 use octarium_transport::remote_tls::{ClientKeyPair, connect_pairing, parse_pin_hex};
 use octarium_ui_core::ipc::request::{RequestError, Requests};
@@ -22,6 +22,7 @@ use octarium_wire::{
     },
     schema_is_supported,
 };
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
@@ -50,7 +51,7 @@ fn service_request(
     operation: &str,
     schema: u32,
     service: &ServiceId,
-) -> Result<serde_json::Value, RequestError> {
+) -> Result<Value, RequestError> {
     requests.call(
         operation,
         serde_json::to_value(WirePairingServiceRequest {
@@ -227,7 +228,7 @@ pub fn parse_host_port_override(raw: &str, default_port: u16) -> Result<(String,
             return Err("missing closing bracket for IPv6 address".into());
         };
         let ip = addr
-            .parse::<std::net::Ipv6Addr>()
+            .parse::<Ipv6Addr>()
             .map_err(|_| "invalid IPv6 address".to_owned())?;
         let port = if after.is_empty() {
             default_port
@@ -237,7 +238,7 @@ pub fn parse_host_port_override(raw: &str, default_port: u16) -> Result<(String,
             return Err("invalid suffix after IPv6 address".into());
         };
         (ip.to_string(), port)
-    } else if let Ok(ip) = trimmed.parse::<std::net::Ipv6Addr>() {
+    } else if let Ok(ip) = trimmed.parse::<Ipv6Addr>() {
         (ip.to_string(), default_port)
     } else if let Some((h, port_str)) = trimmed.rsplit_once(':') {
         if h.contains(':') {
@@ -384,7 +385,7 @@ pub fn pair_with_host(
         token: input.token.filter(|t| !t.trim().is_empty()),
         code: input.code.filter(|c| !c.trim().is_empty()),
         device_name: input.device_name,
-        csr_der_b64: B64.encode(&csr),
+        csr_der_b64: STANDARD.encode(&csr),
     };
     let endpoints = input.endpoints.clone();
     let port = input.port;
@@ -413,7 +414,8 @@ pub fn pair_with_host(
             if received_pin != expected_pin {
                 return Err("Host identity pin changed during pairing".into());
             }
-            B64.decode(client_cert_der_b64.trim())
+            STANDARD
+                .decode(client_cert_der_b64.trim())
                 .map_err(|_| "Host returned invalid device certificate".to_owned())?;
             let expected_backend = BackendId::parse(backend_id)
                 .map_err(|e| format!("Host returned invalid backend id: {e}"))?;
@@ -421,7 +423,7 @@ pub fn pair_with_host(
                 device_id: device_id.clone(),
                 server_pin: input.pin.clone(),
                 client_cert_der_b64,
-                client_key_der_b64: B64.encode(client_key.key_der()),
+                client_key_der_b64: STANDARD.encode(client_key.key_der()),
             };
             CredentialStore::new(client_directory)
                 .save(&creds)

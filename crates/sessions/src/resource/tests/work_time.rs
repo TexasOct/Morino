@@ -1,3 +1,5 @@
+use octarium_domain::{TimelineItem, session::message::ExtensionMethod};
+
 use super::*;
 
 fn durations(resource: &SessionResource) -> Vec<Duration> {
@@ -6,7 +8,7 @@ fn durations(resource: &SessionResource) -> Vec<Duration> {
         .timeline
         .iter()
         .filter_map(|item| match item {
-            crate::domain::TimelineItem::WorkDuration(elapsed) => Some(*elapsed),
+            TimelineItem::WorkDuration(elapsed) => Some(*elapsed),
             _ => None,
         })
         .collect()
@@ -64,9 +66,9 @@ fn work_time_pauses_for_input_and_starts_fresh_on_the_real_resume_setter() {
     let mut session = resource("waiting");
     let start = Instant::now();
     session.apply_session_event_at((PiEvent::AgentStart).into(), start);
-    let request = crate::domain::session::message::ExtensionRequest {
+    let request = octarium_domain::session::message::ExtensionRequest {
         id: "input".into(),
-        method: crate::domain::session::message::ExtensionMethod::Confirm,
+        method: ExtensionMethod::Confirm,
         title: None,
         message: None,
         options: vec![],

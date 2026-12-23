@@ -1,11 +1,15 @@
-mod modern_tests;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Mutex, atomic::AtomicUsize},
+};
 
-use std::sync::{Arc, Mutex};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
+mod modern_tests;
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::I18n;
 use octarium_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
 
@@ -52,9 +56,7 @@ fn PersistedStateFixture() -> impl IntoElement {
     }
     let editor = EDITOR.with(|slot| slot.borrow().clone().unwrap());
     let copy = signal_with(
-        Rc::new(RefCell::new(I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only();
@@ -73,9 +75,7 @@ fn Fixture() -> impl IntoElement {
     let owner = signal(Some(editor));
     let composing = signal(false);
     let copy = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     )
     .read_only();
@@ -299,9 +299,7 @@ fn disposing_document_owner_does_not_read_disposed_local_composition() {
         let row = signal(snapshot.get_untracked().documents[0].clone()).read_only();
         let composing = signal(false);
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         )
         .read_only();
@@ -316,7 +314,7 @@ fn disposing_document_owner_does_not_read_disposed_local_composition() {
         );
         composing
     });
-    let failures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failures = Arc::new(AtomicUsize::new(0));
     let captured = failures.clone();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

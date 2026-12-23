@@ -8,8 +8,9 @@ use octarium_agent_protocol::HistoryAnchor;
 use octarium_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
 
 use super::*;
+use crate::backend::tests::Harness;
 
-fn retained_events(h: &crate::backend::tests::Harness) -> Vec<AgentEnvelope> {
+fn retained_events(h: &Harness) -> Vec<AgentEnvelope> {
     h.worker
         .state
         .services
@@ -236,7 +237,7 @@ fn history_response_under_pressure(
             .get_mut(&preview.session)
             .unwrap()
             .route_runtime_event(released),
-        crate::sessions::resource::RoutedEvent::Applied
+        octarium_sessions::resource::RoutedEvent::Applied
     );
     assert_eq!(
         h.trace.lock().unwrap().commands.len(),

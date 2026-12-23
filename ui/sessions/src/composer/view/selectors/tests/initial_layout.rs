@@ -1,7 +1,9 @@
 //! A picker mounted before the window receives its first usable size.
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 use nsh_core::{EventKind, EventPayload, Size};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::I18n;
 
 use super::*;
 
@@ -13,9 +15,7 @@ thread_local! {
 fn DraftPickerFixture() -> impl IntoElement {
     let narrow = NARROW_DRAFT_PICKER.get();
     let copy = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            octarium_domain::settings::locale::SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
     view().child(composer_picker(
@@ -27,7 +27,7 @@ fn DraftPickerFixture() -> impl IntoElement {
             }
         },
         copy.read_only(),
-        ComposerPickerSearch::new(),
+        PickerSearch::new(),
         || false,
         || "Draft picker".into(),
         || "Draft picker".into(),
@@ -64,7 +64,7 @@ fn draft_picker_options_get_usable_width_after_initial_window_layout() {
         });
         core.set_components(nsh_base::registry());
         core.mount_root(&Root::new::<DraftPickerFixture>(|| ()));
-        let mut labels = std::collections::HashMap::new();
+        let mut labels = HashMap::new();
         let mut settle = |core: &mut Core<ApproxTextEngine>| {
             for _ in 0..16 {
                 let mut events = Vec::new();

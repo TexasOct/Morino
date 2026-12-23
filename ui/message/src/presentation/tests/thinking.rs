@@ -1,12 +1,11 @@
 //! Tagged reasoning is display-only; original blocks and stream indexes stay intact.
-use super::*;
-use crate::{
-    domain::session::{
-        projection::StreamingMessage,
-        provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
-    },
-    input::LiveMessage,
+use octarium_domain::session::{
+    projection::StreamingMessage,
+    provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
 };
+
+use super::*;
+use crate::input::LiveMessage;
 
 fn epoch() -> StreamEpoch {
     StreamEpoch {

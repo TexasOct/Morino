@@ -1,12 +1,13 @@
 use octarium_domain::session::message::MessageRole;
-use octarium_ui_message::rows::TranscriptRow;
 use octarium_ui_message::{
     groups::ActivityGroups,
     input::{TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
     presentation::Presentation,
     rows,
+    rows::TranscriptRow,
 };
+use serde_json::Value;
 
 pub(crate) fn projected_with_roles(
     namespace: u64,
@@ -23,7 +24,7 @@ pub(crate) fn projected_with_roles(
             .push(TimelineItem::HistoryMessage(NormalizedMessage::new(
                 role,
                 vec![ContentBlock::Text(format!("Synthetic reading {index}"))],
-                serde_json::Value::Null,
+                Value::Null,
             )));
     }
     let mut presentation = Presentation::default();

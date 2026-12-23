@@ -1,5 +1,5 @@
 //! Durable historical native acknowledgement, never dispatch or replay authority.
-use octarium_domain::session::identity::SessionId;
+use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 use super::{WorkspaceDispatchArmed, WorkspaceReservationRecord};
@@ -15,7 +15,7 @@ use crate::{
 pub struct WorkspaceNativeAckReceipt {
     pub armed: WorkspaceDispatchArmed,
     pub backend: BackendId,
-    pub workspace: octarium_domain::workspace::WorkspaceId,
+    pub workspace: WorkspaceId,
     pub session: SessionId,
     #[serde(with = "epoch")]
     pub service_epoch: u128,
@@ -71,7 +71,7 @@ impl WorkspaceNativeAckReceipt {
 }
 
 mod epoch {
-    use serde::{Deserializer, Serializer, de};
+    use serde::{Deserialize, Deserializer, Serializer, de};
     pub(super) fn serialize<S: Serializer>(value: &u128, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&value.to_string())
     }
@@ -84,5 +84,4 @@ mod epoch {
         }
         value.parse().map_err(de::Error::custom)
     }
-    use serde::Deserialize;
 }

@@ -1,13 +1,16 @@
 //! Translation between shared session intents/operations and Pi's command
 //! vocabulary. No process state, request custody or lifecycle policy lives here.
 use octarium_agent_protocol::{
-    AgentCommandError, HistoryAnchor, PromptDelivery, SessionIntent, SessionOperation,
+    AgentCapabilities, AgentCommandError, Capability, HistoryAnchor, ModelIdentity, PromptDelivery,
+    SessionIntent, SessionOperation,
 };
+use octarium_domain::session::PromptImage;
+use serde_json::Value;
 
 use crate::protocol::{CommandKind, PiCommand, StreamingBehavior};
 
-pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCommandError> {
-    intent.validate_command_target(octarium_agent_protocol::AgentCapabilities::none())?;
+pub fn encode_intent(intent: SessionIntent) -> Result<Value, AgentCommandError> {
+    intent.validate_command_target(AgentCapabilities::none())?;
     let command = match intent {
         SessionIntent::Prompt {
             text,
@@ -28,12 +31,12 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
         },
         SessionIntent::DecidePermission { .. } => {
             return Err(AgentCommandError::Unsupported {
-                capability: octarium_agent_protocol::Capability::Approvals,
+                capability: Capability::Approvals,
             });
         }
         SessionIntent::SetOption(_) => {
             return Err(AgentCommandError::Unsupported {
-                capability: octarium_agent_protocol::Capability::SessionOptions,
+                capability: Capability::SessionOptions,
             });
         }
         SessionIntent::SetThinking { level } => PiCommand::SetThinkingLevel {
@@ -47,7 +50,7 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
         },
         SessionIntent::ResumeQueue => {
             return Err(AgentCommandError::Unsupported {
-                capability: octarium_agent_protocol::Capability::QueueResume,
+                capability: Capability::QueueResume,
             });
         }
         SessionIntent::ClearQueue => PiCommand::ClearQueue,
@@ -69,11 +72,11 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
 
 /// Compatibility ingress for wire fixtures and deferred extension controls.
 /// Live product orchestration constructs SessionIntent directly.
-pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, AgentCommandError> {
+pub fn intent_from_command(command: Value) -> Result<SessionIntent, AgentCommandError> {
     let text = |key: &str| {
         command
             .get(key)
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned()
     };
@@ -82,7 +85,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::GetEntries => SessionIntent::ReadHistory {
             anchor: command
                 .get("since")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .map(|v| HistoryAnchor::After(v.into()))
                 .unwrap_or(HistoryAnchor::Head),
         },
@@ -90,7 +93,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::GetAvailableThinkingLevels => SessionIntent::ReadThinkingLevels,
         CommandKind::GetCommands => SessionIntent::DiscoverCommands,
         CommandKind::SetModel => SessionIntent::SetModel {
-            model: octarium_agent_protocol::ModelIdentity::new(text("provider"), text("modelId")),
+            model: ModelIdentity::new(text("provider"), text("modelId")),
         },
         CommandKind::SetThinkingLevel => SessionIntent::SetThinking {
             level: text("level").into(),
@@ -101,7 +104,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::Compact => SessionIntent::Compact {
             instructions: command
                 .get("customInstructions")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .map(str::to_owned),
         },
         CommandKind::ClearQueue => SessionIntent::ClearQueue,
@@ -112,12 +115,12 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::Prompt => {
             let images = command
                 .get("images")
-                .and_then(serde_json::Value::as_array)
+                .and_then(Value::as_array)
                 .map(|images| {
                     images
                         .iter()
                         .filter_map(|v| {
-                            Some(octarium_domain::session::PromptImage {
+                            Some(PromptImage {
                                 mime_type: v.get("mimeType")?.as_str()?.to_owned(),
                                 data: v.get("data")?.as_str()?.into(),
                                 display_name: None,
@@ -141,22 +144,21 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
 }
 
 pub(super) fn operation_from_wire(tag: &str) -> SessionOperation {
-    use SessionOperation as O;
     match CommandKind::from(tag) {
-        CommandKind::Prompt => O::Prompt,
-        CommandKind::Bash => O::RunBash,
-        CommandKind::GetState => O::ReadSelection,
-        CommandKind::GetEntries => O::ReadHistory,
-        CommandKind::GetAvailableModels => O::ReadModels,
-        CommandKind::SetModel => O::SetModel,
-        CommandKind::GetAvailableThinkingLevels => O::ReadThinkingLevels,
-        CommandKind::SetThinkingLevel => O::SetThinking,
-        CommandKind::SetSessionName => O::RenameSession,
-        CommandKind::Compact => O::Compact,
-        CommandKind::ClearQueue => O::ClearQueue,
-        CommandKind::Abort => O::Abort,
-        CommandKind::GetCommands => O::DiscoverCommands,
-        other => O::Other(other.as_str().to_owned()),
+        CommandKind::Prompt => SessionOperation::Prompt,
+        CommandKind::Bash => SessionOperation::RunBash,
+        CommandKind::GetState => SessionOperation::ReadSelection,
+        CommandKind::GetEntries => SessionOperation::ReadHistory,
+        CommandKind::GetAvailableModels => SessionOperation::ReadModels,
+        CommandKind::SetModel => SessionOperation::SetModel,
+        CommandKind::GetAvailableThinkingLevels => SessionOperation::ReadThinkingLevels,
+        CommandKind::SetThinkingLevel => SessionOperation::SetThinking,
+        CommandKind::SetSessionName => SessionOperation::RenameSession,
+        CommandKind::Compact => SessionOperation::Compact,
+        CommandKind::ClearQueue => SessionOperation::ClearQueue,
+        CommandKind::Abort => SessionOperation::Abort,
+        CommandKind::GetCommands => SessionOperation::DiscoverCommands,
+        other => SessionOperation::Other(other.as_str().to_owned()),
     }
 }
 

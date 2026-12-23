@@ -1,4 +1,7 @@
-use octarium_domain::session::activity::ActivityTiming;
+use octarium_domain::{
+    self as domain,
+    session::{activity::ActivityTiming, event::SessionEvent},
+};
 
 use super::*;
 
@@ -44,7 +47,7 @@ fn tool_source_duration_is_not_the_local_reception_interval_or_detached_run_time
         session.conversation().activities["a"].execution_duration,
         Some(Duration::from_millis(57321))
     );
-    let snapshot = crate::domain::ConversationSnapshot::from(session.conversation());
+    let snapshot = domain::ConversationSnapshot::from(session.conversation());
     assert_eq!(
         snapshot.activities["a"].execution_duration,
         Some(Duration::from_millis(57321))
@@ -71,7 +74,7 @@ fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
         );
         // The retained observation is cloned, not mutated by a ticking clock.
         let snapshot =
-            crate::domain::session::projection::ConversationSnapshot::from(session.conversation());
+            domain::session::projection::ConversationSnapshot::from(session.conversation());
         assert_eq!(snapshot.tool_timings, session.conversation().tool_timings);
         session.apply_session_event_at((end("a", failed)).into(), now + Duration::from_secs(5));
         session.apply_session_event_at((end("a", failed)).into(), now + Duration::from_secs(9));
@@ -84,9 +87,9 @@ fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
         assert_eq!(
             session.conversation().activities["a"].state,
             if failed {
-                crate::domain::ActivityState::Failed
+                domain::ActivityState::Failed
             } else {
-                crate::domain::ActivityState::Succeeded
+                domain::ActivityState::Succeeded
             }
         );
         session.apply_session_event_at((start("a")).into(), now + Duration::from_secs(10));
@@ -147,7 +150,7 @@ fn background_tool_timing_survives_parent_settlement_and_another_turn_abort() {
     );
     assert_eq!(
         session.conversation().phase,
-        crate::domain::ConversationPhase::Settled
+        domain::ConversationPhase::Settled
     );
 }
 
@@ -164,16 +167,16 @@ fn settled_parent_exit_interrupts_only_unfinished_tools_and_omits_their_clocks()
     session.note_exit(Some(0));
     assert_eq!(
         session.conversation().phase,
-        crate::domain::ConversationPhase::Settled
+        domain::ConversationPhase::Settled
     );
     assert_eq!(session.summary().runtime_state, RuntimeState::Dormant);
     assert_eq!(
         session.conversation().activities["background"].state,
-        crate::domain::ActivityState::Interrupted
+        domain::ActivityState::Interrupted
     );
     assert_eq!(
         session.conversation().activities["done"].state,
-        crate::domain::ActivityState::Succeeded
+        domain::ActivityState::Succeeded
     );
     assert!(
         !session
@@ -196,10 +199,10 @@ fn tool_timing_omits_unfinished_on_exact_interruption_exit_and_matching_stop_onl
     let now = Instant::now();
     session.apply_session_event_at(start("a").into(), now);
     session.apply_session_event_at(
-        octarium_domain::session::event::SessionEvent::ToolStateUpdated {
+        SessionEvent::ToolStateUpdated {
             tool_call_id: "a".into(),
             tool_name: "bash".into(),
-            state: crate::domain::ActivityState::Interrupted,
+            state: domain::ActivityState::Interrupted,
         },
         now + Duration::from_secs(2),
     );

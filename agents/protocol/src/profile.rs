@@ -4,7 +4,16 @@
 //! category vocabulary. This descriptor does not replace existing UI layouts
 //! that also depend on tool arguments or specific affordances.
 
+use octarium_domain::session::{
+    subagents::{
+        SubagentInspectionRequest, SubagentInspectionTarget,
+        observation::{ObservationSteerRequest, ObservationTarget},
+    },
+    tool::ToolCategory,
+};
+
 use crate::{
+    Capability,
     approval::AutoApproveMode,
     capability::{AgentAvailability, AgentCapabilities},
     identity::AgentIdentity,
@@ -103,19 +112,18 @@ pub trait AgentProfile: Send + Sync {
     /// Native argument/encoding constraints remain implementation-owned.
     fn new_subagent_inspection(
         &self,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         limit: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, String> {
+    ) -> Result<SubagentInspectionRequest, String> {
         let _ = (target, limit);
         Err("subagent inspection is unsupported".into())
     }
 
     fn new_subagent_steering(
         &self,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String>
-    {
+    ) -> Result<ObservationSteerRequest, String> {
         let _ = (target, text);
         Err("subagent steering is unsupported".into())
     }
@@ -135,9 +143,7 @@ pub trait AgentProfile: Send + Sync {
     /// capability negotiation. Dynamic transports refine this in [`crate::AgentStartResult`].
     fn recovery_support(&self) -> SessionRecoverySupport {
         SessionRecoverySupport {
-            exact_native_load: self
-                .capabilities()
-                .supports(crate::Capability::SavedHistory),
+            exact_native_load: self.capabilities().supports(Capability::SavedHistory),
             history_replay: false,
             live_reattach: false,
         }
@@ -155,8 +161,6 @@ pub trait AgentProfile: Send + Sync {
         true
     }
 }
-
-use octarium_domain::session::tool::ToolCategory;
 
 /// One matching rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

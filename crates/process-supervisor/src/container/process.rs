@@ -1,6 +1,7 @@
 //! OS process container holding both PTY and piped-stdio children.
 use std::{
     collections::{HashMap, VecDeque},
+    ffi::OsStr,
     fs,
     future::poll_fn,
     io,
@@ -16,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
@@ -176,7 +177,7 @@ impl HostedProc {
         ack_cursor: u64,
         meta_b64: String,
     ) -> Result<ProcSummary, ContainerError> {
-        let decoded = B64
+        let decoded = STANDARD
             .decode(meta_b64.as_bytes())
             .map_err(|e| ContainerError::new("invalid_meta", format!("meta base64: {e}")))?;
         if decoded.len() > MAX_META_BYTES {
@@ -305,7 +306,7 @@ impl ContainerRegistry {
                 "argv must not be empty",
             ));
         }
-        let decoded = B64
+        let decoded = STANDARD
             .decode(meta_b64.as_bytes())
             .map_err(|e| ContainerError::new("invalid_meta", format!("meta base64: {e}")))?;
         if decoded.len() > MAX_META_BYTES {
@@ -495,12 +496,17 @@ async fn spawn_pty(
     }
     let cfg = cfg.build();
     let program = &argv[0];
-    let args: Vec<_> = argv[1..].iter().map(std::ffi::OsStr::new).collect();
+    let args: Vec<_> = argv[1..].iter().map(OsStr::new).collect();
     let (mut master, mut child) = NativePtySystem::spawn(program, &args, &cfg)
         .await
         .map_err(|e| ContainerError::new("spawn_failed", format!("pty spawn: {e}")))?;
     if pixel_width > 0 || pixel_height > 0 {
-        let _ = master.resize(WindowSize::with_pixels(cols, rows, pixel_width, pixel_height));
+        let _ = master.resize(WindowSize::with_pixels(
+            cols,
+            rows,
+            pixel_width,
+            pixel_height,
+        ));
     }
     let pid = child.pid();
     let hosted = Arc::new(HostedProc {

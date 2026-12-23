@@ -1,57 +1,78 @@
 #[cfg(test)]
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError};
-
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
-use octarium_api::{
-    BackendError, Command, CommandResult, ErrorCode, QueryResult,
-    events::BackendEvent,
-    files::SaveTarget,
-    identity::{RequestId, SessionKey, WorkspaceKey},
-    requests::RequestReceiver,
+use std::{
+    collections::HashMap,
+    sync::{Arc, PoisonError},
+    time::{Duration, Instant},
 };
 
-use super::{OwnedQuery, provisioning, session, terminal};
-use crate::REQUEST_CAPACITY;
-use crate::backend::handle::Inner;
-use crate::backend::queue::completion::CommandCompletion;
-use crate::backend::state::BackendState;
-use crate::domain::SessionId;
-use crate::workspaces::WorkspaceRegistryAdapter;
+use octarium_agent_protocol::AgentRuntimeHost;
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, QueryResult, RequestPoll,
+    events::BackendEvent,
+    files::SaveTarget,
+    identity::{FileKey, RequestId, SessionKey, WorkspaceKey},
+    requests::{RequestReceiver, RequestSequence},
+    snapshots::RegistrySnapshot,
+};
+use octarium_domain::{
+    RuntimeState, SessionId,
+    files::LineEnding,
+    session::{event::SessionEvent, presentation::ClosePhase},
+};
+use octarium_logging::{self as logging, LogScope};
+use octarium_sessions::{SettingsStage, service::RoutedExecutionEvent};
+use octarium_telemetry::{
+    DISPOSITION, OP_COMPLETED, OP_FAILED, PROMPT_CANCELLED, PROMPT_DELIVERED, PROMPT_FAILED,
+    PROMPT_SUPERSEDED, RESTORE_OPENED,
+};
+
+use super::{OwnedQuery, provisioning, session::reading::READ_REFRESH_INTERVAL, terminal};
+use crate::{
+    REQUEST_CAPACITY,
+    backend::{
+        handle::Inner,
+        preview::{PreviewPressure, PreviewReceiptScope},
+        queue::completion::CommandCompletion,
+        state::BackendState,
+    },
+    runtime::AgentEnvelope,
+    workspaces::{RegistryAccess, WorkspaceRegistryAdapter},
+};
 
 /// Owns the worker thread and the exclusive mutable state.
-pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
+pub struct LocalBackendWorker<A: AgentRuntimeHost + 'static> {
     pub(super) terminal_rx: terminal::Inbox,
     pub(super) reserved_rx: provisioning::Inbox,
     pub(super) inner: Arc<Inner>,
-    pub(super) sequence: octarium_api::requests::RequestSequence,
+    pub(super) sequence: RequestSequence,
     pub(super) state: BackendState<A>,
     pub(super) command_rx: RequestReceiver<Command, CommandResult>,
     pub(super) query_rx: RequestReceiver<OwnedQuery, QueryResult>,
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Install the coalescing wake that ends the owner thread's idle wait.
     ///
     /// Admission and runtime events then drain immediately instead of waiting
     /// for a poll interval; the owner still waits on [`Self::next_wake`] so
     /// short internal deadlines keep their cadence.
-    pub fn set_worker_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        self.sequence.set_wake(Some(std::sync::Arc::clone(&wake)));
+    pub fn set_worker_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.sequence.set_wake(Some(Arc::clone(&wake)));
         self.state.services.runtime.set_worker_wake(wake);
     }
 
     /// The earliest internal deadline that must interrupt an idle wait.
     /// `None` means only admission, runtime events or the caller's stop can
     /// advance the worker.
-    pub fn next_wake(&self) -> Option<std::time::Instant> {
+    pub fn next_wake(&self) -> Option<Instant> {
         let probe = self.state.lifecycle.preparations.next_probe();
         let refresh = self
             .state
             .services
             .reading
             .last_refresh
-            .map(|last| last + session::reading::READ_REFRESH_INTERVAL);
+            .map(|last| last + READ_REFRESH_INTERVAL);
         let recovery = self.state.services.runtime.next_recovery_deadline();
         let coalesce = self.state.history.live_coalescer.next_flush_deadline();
         [probe, refresh, recovery, coalesce]
@@ -68,7 +89,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         prompt: bool,
         won: bool,
     ) {
-        use crate::instrumentation as log;
         let completion = self
             .inner
             .command_completions
@@ -84,7 +104,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion
                 .as_ref()
                 .and_then(|completion| match completion.handle().try_poll() {
-                    Ok(octarium_api::RequestPoll::Ready(result)) => Some(result),
+                    Ok(RequestPoll::Ready(result)) => Some(result),
                     _ => None,
                 })
         } else {
@@ -108,36 +128,38 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(logger) = self.state.services.runtime.logger() else {
             return;
         };
-        let failure = log::command_failure(result);
-        let reason = failure.map(log::reason).unwrap_or("none");
+        let failure = octarium_telemetry::command_failure(result);
+        let reason = failure.map(octarium_telemetry::reason).unwrap_or("none");
         let spec = if !won {
-            &log::DISPOSITION
+            &DISPOSITION
         } else if prompt && (result.is_err() || matches!(result, Ok(CommandResult::Delivered(_)))) {
             match reason {
-                "none" => &log::PROMPT_DELIVERED,
-                "cancelled" => &log::PROMPT_CANCELLED,
-                "superseded" => &log::PROMPT_SUPERSEDED,
-                _ => &log::PROMPT_FAILED,
+                "none" => &PROMPT_DELIVERED,
+                "cancelled" => &PROMPT_CANCELLED,
+                "superseded" => &PROMPT_SUPERSEDED,
+                _ => &PROMPT_FAILED,
             }
         } else if matches!(reason, "cancelled" | "superseded") {
-            &log::DISPOSITION
+            &DISPOSITION
         } else if failure.is_none()
             && completion
                 .as_ref()
                 .is_some_and(|c| c.is_restore() && c.operation() == "open_session")
         {
-            &log::RESTORE_OPENED
+            &RESTORE_OPENED
         } else if failure.is_none() {
-            &log::OP_COMPLETED
+            &OP_COMPLETED
         } else {
-            &log::OP_FAILED
+            &OP_FAILED
         };
         let context = match result {
-            Ok(CommandResult::Delivered(receipt)) => log::delivered_context(logger, receipt),
-            Ok(CommandResult::RuntimeAttached { lease }) => {
-                log::attached_context(logger, request, lease)
+            Ok(CommandResult::Delivered(receipt)) => {
+                octarium_telemetry::delivered_context(logger, receipt)
             }
-            _ => log::request_context(logger, request),
+            Ok(CommandResult::RuntimeAttached { lease }) => {
+                octarium_telemetry::attached_context(logger, request, lease)
+            }
+            _ => octarium_telemetry::request_context(logger, request),
         };
         let operation = self
             .inner
@@ -147,8 +169,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .get(request)
             .map(CommandCompletion::operation)
             .unwrap_or("unknown");
-        octarium_logging::LogScope::new(logger.clone(), context).run(|| {
-            octarium_logging::event!(spec, |f: &mut octarium_logging::EventFields| {
+        LogScope::new(logger.clone(), context).run(|| {
+            logging::event!(spec, |f: &mut logging::EventFields| {
                 if let Some(duration) = duration {
                     f.unsigned(
                         "duration_ms",
@@ -158,7 +180,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 f.label("reason", reason);
                 f.label("kind", kind);
                 f.label("operation", operation);
-                f.label("result", log::result_kind(result));
+                f.label("result", octarium_telemetry::result_kind(result));
                 f.label(
                     "phase",
                     if completion
@@ -193,9 +215,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 );
             });
             if failure.is_some_and(|err| err.code == ErrorCode::UnknownOutcome) {
-                octarium_logging::event!(
-                    &log::RUNTIME_OPERATION_UNKNOWN_OUTCOME,
-                    |f: &mut octarium_logging::EventFields| {
+                logging::event!(
+                    &octarium_telemetry::RUNTIME_OPERATION_UNKNOWN_OUTCOME,
+                    |f: &mut logging::EventFields| {
                         f.label("operation", operation);
                         f.label("reason", "unknown_outcome");
                         f.label("result", "unknown_outcome");
@@ -215,11 +237,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// its completed outcomes. It never blocks on the runtime mutex.
     pub fn pump(&mut self) -> usize {
         self.drain_terminal_agents();
-        let budget = std::time::Duration::from_millis(4);
-        self.advance_queue_controls(std::time::Instant::now());
+        let budget = Duration::from_millis(4);
+        self.advance_queue_controls(Instant::now());
         self.state.services.runtime.pause_prompt_delivery(true);
         self.check_prompt_ownership();
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         self.state.services.runtime.tick_startups(now);
         self.tick_session_recoveries(now);
         let drain = self.state.services.runtime.drain(budget);
@@ -234,8 +256,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .sessions
                 .iter()
                 .filter_map(|(id, resource)| {
-                    crate::backend::preview::PreviewReceiptScope::capture(resource)
-                        .map(|scope| (id.clone(), scope))
+                    PreviewReceiptScope::capture(resource).map(|scope| (id.clone(), scope))
                 })
                 .collect();
             self.state.history.preview_receipt_scopes = scopes;
@@ -243,7 +264,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // Reuse the existing worker tick, not a separate catalog poller. All
         // resident scopes share this in-memory durable registry authority.
         if self.state.services.runtime.agent_directory().is_some()
-            && let Ok(crate::workspaces::RegistryAccess::Ready((revision, snapshot))) =
+            && let Ok(RegistryAccess::Ready((revision, snapshot))) =
                 self.state.services.registry.try_snapshot_with_revision()
             && self.state.services.published_registry_revision != Some(revision)
             && self.publish_registry_snapshot(snapshot).is_ok()
@@ -257,7 +278,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.collect_reserved_acceptance();
-        self.refresh_session_read_registry(std::time::Instant::now());
+        self.refresh_session_read_registry(Instant::now());
         let mut history_probes = 8;
         let mut history_scan = 64;
         let mut ended_history_checks: Vec<(SessionId, u64)> = Vec::new();
@@ -266,7 +287,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         while let Some(event) =
             self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
         {
-            if let crate::runtime::RuntimeEventKind::PromptDispatched { receipt } = &event.kind {
+            if let crate::runtime::AgentEvent::PromptDispatched { receipt } = &event.kind {
                 // A commit predating close/quarantine must retire unsent-payload
                 // custody even when its presentation event is no longer admitted.
                 // This helper independently fences exact service-owned generation.
@@ -281,7 +302,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 continue;
             }
-            if let crate::runtime::RuntimeEventKind::Response(response) = &event.kind
+            if let crate::runtime::AgentEvent::Response(response) = &event.kind
                 && self.project_detached_queue_response(
                     &event.session_id,
                     event.generation,
@@ -291,7 +312,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             }
             match self.state.services.runtime.route_event(event) {
-                crate::sessions::service::RoutedExecutionEvent::Delivered(event) => {
+                RoutedExecutionEvent::Delivered(event) => {
                     let event = *event;
                     let id = event.session_id.clone();
                     let generation = event.generation;
@@ -318,15 +339,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                     let bootstrap_source = matches!(
                         &event.kind,
-                        crate::runtime::RuntimeEventKind::HistoryBootstrapEntryUpdated(_)
+                        crate::runtime::AgentEvent::HistoryBootstrapEntryUpdated(_)
                     )
                     .then(|| self.prompt_bootstrap_source(&id, generation))
                     .flatten();
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
-                        if matches!(
-                            resource.runtime_state(),
-                            crate::domain::RuntimeState::Crashed { .. }
-                        ) {
+                        if matches!(resource.runtime_state(), RuntimeState::Crashed { .. }) {
                             event.observation.trace(
                                 self.state.services.runtime.logger(),
                                 &id.0,
@@ -338,29 +356,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             continue;
                         }
                         let extension_arrived = matches!(&event.kind,
-                            crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::ExtensionRequest(_)));
+                            crate::runtime::AgentEvent::Session(pi_event)
+                                if matches!(pi_event, SessionEvent::ExtensionRequest(_)));
                         let selection_feedback = matches!(&event.kind,
-                            crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::ThinkingLevelChanged { .. }))
+                            crate::runtime::AgentEvent::Session(pi_event)
+                                if matches!(pi_event, SessionEvent::ThinkingLevelChanged { .. }))
                             && resource.settings.operation.as_ref().is_some_and(|op| {
-                                op.stage == crate::sessions::SettingsStage::Synchronizing
-                                    && op.state_done
+                                op.stage == SettingsStage::Synchronizing && op.state_done
                             });
                         let settled = matches!(&event.kind,
-                            crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if (matches!(pi_event, octarium_domain::session::event::SessionEvent::AgentSettled
-                                    | octarium_domain::session::event::SessionEvent::ToolProcessExitPending { pending: false, .. })
-                                    || matches!(pi_event, octarium_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
+                            crate::runtime::AgentEvent::Session(pi_event)
+                                if (matches!(pi_event, SessionEvent::AgentSettled
+                                    | SessionEvent::ToolProcessExitPending { pending: false, .. })
+                                    || matches!(pi_event, SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
                         let ended = matches!(&event.kind,
-                            crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::MessageEnd { .. }));
+                            crate::runtime::AgentEvent::Session(pi_event)
+                                if matches!(pi_event, SessionEvent::MessageEnd { .. }));
                         let is_pure_delta = matches!(
                             &event.kind,
-                            crate::runtime::RuntimeEventKind::Session(
-                                octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
-                                    | octarium_domain::session::event::SessionEvent::ToolUpdate { .. }
-                                    | octarium_domain::session::event::SessionEvent::ToolOutputUpdated {
+                            crate::runtime::AgentEvent::Session(
+                                SessionEvent::MessageUpdate { .. }
+                                    | SessionEvent::ToolUpdate { .. }
+                                    | SessionEvent::ToolOutputUpdated {
                                         final_output: false,
                                         ..
                                     }
@@ -368,24 +385,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         );
                         let history_updated = matches!(
                             &event.kind,
-                            crate::runtime::RuntimeEventKind::HistoryEntryUpdated(_)
-                                | crate::runtime::RuntimeEventKind::HistoryBootstrapEntryUpdated(_)
+                            crate::runtime::AgentEvent::HistoryEntryUpdated(_)
+                                | crate::runtime::AgentEvent::HistoryBootstrapEntryUpdated(_)
                         );
                         let editor_text = match &event.kind {
-                            crate::runtime::RuntimeEventKind::Session(
-                                octarium_domain::session::event::SessionEvent::ExtensionEditorText {
-                                    text,
-                                    ..
-                                },
+                            crate::runtime::AgentEvent::Session(
+                                SessionEvent::ExtensionEditorText { text, .. },
                             ) => Some(text.clone()),
                             _ => None,
                         };
                         let consumed_request = match &event.kind {
-                            crate::runtime::RuntimeEventKind::Session(
-                                octarium_domain::session::event::SessionEvent::MessageStart {
-                                    message,
-                                },
-                            ) => self
+                            crate::runtime::AgentEvent::Session(SessionEvent::MessageStart {
+                                message,
+                            }) => self
                                 .state
                                 .services
                                 .runtime
@@ -393,15 +405,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             _ => None,
                         };
                         let manual_event = match &event.kind {
-                            crate::runtime::RuntimeEventKind::Session(pi_event) => {
-                                Some(pi_event.clone())
-                            }
+                            crate::runtime::AgentEvent::Session(pi_event) => Some(pi_event.clone()),
                             _ => None,
                         };
                         let observation = event.observation.clone();
                         let routed = Some(resource.route_runtime_event(event));
                         if let Some(routed) = routed {
-                            if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
+                            if matches!(routed, octarium_sessions::resource::RoutedEvent::Applied) {
                                 self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
                                 if let Some(event) = manual_event {
                                     self.observe_manual_compact(&id, generation, &event);
@@ -431,7 +441,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 }
                             }
                             if extension_arrived
-                                && matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
+                                && matches!(
+                                    routed,
+                                    octarium_sessions::resource::RoutedEvent::Applied
+                                )
                             {
                                 self.state
                                     .interaction
@@ -439,11 +452,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     .arrived(id.clone(), generation);
                             }
                             let editor_updated = editor_text.map(|text| {
-                                matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
+                                matches!(routed, octarium_sessions::resource::RoutedEvent::Applied)
                                     && self.record_editor_text(&id, generation, text)
                             });
                             let updated = match routed {
-                                crate::sessions::resource::RoutedEvent::RpcResponse(response) => {
+                                octarium_sessions::resource::RoutedEvent::RpcResponse(response) => {
                                     self.project_observed_session_response(
                                         &id,
                                         generation,
@@ -451,19 +464,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         Some(&observation),
                                     )
                                 }
-                                crate::sessions::resource::RoutedEvent::SelectionChanged(
+                                octarium_sessions::resource::RoutedEvent::SelectionChanged(
                                     selection,
                                 ) => self.project_observed_selection_changed(
                                     &id, generation, *selection,
                                 ),
-                                crate::sessions::resource::RoutedEvent::PromptDispatched(
+                                octarium_sessions::resource::RoutedEvent::PromptDispatched(
                                     receipt,
                                 ) => self
                                     .state
                                     .services
                                     .runtime
                                     .consume_dispatched_prompt(&id, generation, &receipt),
-                                crate::sessions::resource::RoutedEvent::Rejected(_) => false,
+                                octarium_sessions::resource::RoutedEvent::Rejected(_) => false,
                                 _ => editor_updated.unwrap_or(true),
                             };
                             if selection_feedback && updated {
@@ -485,7 +498,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                     }
                 }
-                crate::sessions::service::RoutedExecutionEvent::Released {
+                RoutedExecutionEvent::Released {
                     observation,
                     code,
                     session_id,
@@ -524,7 +537,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                     }
                 }
-                crate::sessions::service::RoutedExecutionEvent::Rejected => {}
+                RoutedExecutionEvent::Rejected => {}
             }
         }
         if self.state.services.runtime.queued_events() == 0 {
@@ -551,9 +564,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 changed.push(id);
             }
         }
-        self.tick_settings(std::time::Instant::now(), &mut changed);
-        self.advance_settings_reads(std::time::Instant::now(), &mut changed);
-        self.advance_history_reads(std::time::Instant::now(), &mut changed);
+        self.tick_settings(Instant::now(), &mut changed);
+        self.advance_settings_reads(Instant::now(), &mut changed);
+        self.advance_history_reads(Instant::now(), &mut changed);
         self.invalidate_opening_transitions(&mut changed);
         self.receive_opening(&mut changed);
         self.advance_runtime_intents();
@@ -597,15 +610,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 resource.runtime_generation(),
                 revision,
                 ready
-                    && matches!(
-                        resource.close_phase(),
-                        octarium_domain::session::presentation::ClosePhase::Open
-                    )
+                    && matches!(resource.close_phase(), ClosePhase::Open)
                     && !resource.workspace_switch_prepared(),
             );
         }
         self.state.services.runtime.pause_prompt_delivery(false);
-        self.advance_prompts(std::time::Instant::now());
+        self.advance_prompts(Instant::now());
         self.drain_reserved_intake();
         // Capture a Prompt-owned attempt before synchronization advances its opening fence.
         self.advance_runtime_intents();
@@ -616,20 +626,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.reconcile_extensions();
-        self.refresh_cold_sources(std::time::Instant::now());
+        self.refresh_cold_sources(Instant::now());
         self.prune_history_pages(false);
-        self.expire_inspections(std::time::Instant::now());
+        self.expire_inspections(Instant::now());
         self.tick_child_history(&mut changed);
         self.expire_command_discoveries();
         self.expire_native_commands();
-        self.advance_renames(std::time::Instant::now());
+        self.advance_renames(Instant::now());
         self.expire_permission_decisions();
         for id in self.reconcile_editor_text() {
             if !changed.contains(&id) {
                 changed.push(id);
             }
         }
-        let publish_now = std::time::Instant::now();
+        let publish_now = Instant::now();
         for id in self.state.history.live_coalescer.take_due(publish_now) {
             if !changed.contains(&id) {
                 changed.push(id);
@@ -653,12 +663,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .mark_published(&id, publish_now);
             let _ = self.publish_session(&id);
         }
-        self.advance_releases(std::time::Instant::now());
-        self.advance_queue_controls(std::time::Instant::now());
+        self.advance_releases(Instant::now());
+        self.advance_queue_controls(Instant::now());
         self.run_once()
     }
 
-    fn tick_session_recoveries(&mut self, now: std::time::Instant) {
+    fn tick_session_recoveries(&mut self, now: Instant) {
         let candidates: Vec<SessionId> = self
             .state
             .sessions
@@ -669,7 +679,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .then_some(id.clone())
             })
             .collect();
-        let mut selections = std::collections::HashMap::new();
+        let mut selections = HashMap::new();
         for id in candidates {
             let key = SessionKey {
                 workspace: self.state.services.workspace.clone(),
@@ -696,7 +706,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         history_probes: &mut usize,
         history_scan: &mut usize,
-    ) -> Option<crate::runtime::RuntimeEvent> {
+    ) -> Option<AgentEnvelope> {
         if self.state.services.runtime.event_dequeue_blocked() {
             // The head is retained while the dispatch result is registered.
             // Preserve any preview pressure already associated with it.
@@ -750,9 +760,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     {
                         Some(blocked) => blocked.source_changed(),
                         None => {
-                            *pressure = Some(crate::backend::preview::PreviewPressure::capture(
-                                event, resource, None,
-                            ));
+                            *pressure = Some(PreviewPressure::capture(event, resource, None));
                         }
                     }
                     return Err(());
@@ -781,11 +789,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match resource.check_runtime_event_admission(event) {
                     Ok(()) => Ok(()),
                     Err(required) => {
-                        *pressure = Some(crate::backend::preview::PreviewPressure::capture(
-                            event,
-                            resource,
-                            Some(required),
-                        ));
+                        *pressure = Some(PreviewPressure::capture(event, resource, Some(required)));
                         Err(())
                     }
                 }
@@ -804,7 +808,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.log_preview_blocked();
                 let history_reads = &self.state.history.accepted_history_reads;
                 let sessions = &self.state.sessions;
-                let now = std::time::Instant::now();
+                let now = Instant::now();
                 let reply = self
                     .state
                     .services
@@ -831,9 +835,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn probe_waiting_history_response(
         &mut self,
-        now: std::time::Instant,
+        now: Instant,
         remaining: &mut usize,
-    ) -> Option<crate::runtime::RuntimeEvent> {
+    ) -> Option<AgentEnvelope> {
         if *remaining == 0 {
             return None;
         }
@@ -880,7 +884,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn log_preview_resumed(&mut self, event: &crate::runtime::RuntimeEvent) {
+    fn log_preview_resumed(&mut self, event: &AgentEnvelope) {
         let Some(pressure) = self.state.history.preview_pressure.take() else {
             return;
         };
@@ -977,7 +981,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// requests were executed.
     pub fn run_once(&mut self) -> usize {
         let mut processed = self.abandon_session_closes();
-        processed += self.advance_preparation_admission(std::time::Instant::now());
+        processed += self.advance_preparation_admission(Instant::now());
         for _ in 0..REQUEST_CAPACITY {
             let Ok(admitted) = self.command_rx.try_recv() else {
                 break;
@@ -1027,7 +1031,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn publish_registry_snapshot(
         &mut self,
-        snapshot: octarium_api::snapshots::RegistrySnapshot,
+        snapshot: RegistrySnapshot,
     ) -> Result<(), BackendError> {
         self.inner.hub.publish(|state| {
             state.registry = snapshot.clone();
@@ -1041,11 +1045,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// result echoes the file, its new generation and the on-disk fingerprint.
     pub(super) fn save_file(
         &mut self,
-        file: octarium_api::identity::FileKey,
+        file: FileKey,
         generation: u64,
         text: &str,
         target: &SaveTarget,
-        _line_ending: octarium_domain::files::LineEnding,
+        _line_ending: LineEnding,
     ) -> Result<CommandResult, BackendError> {
         self.validate_workspace(&file.workspace)?;
         let fingerprint = self
@@ -1088,7 +1092,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub fn test_observe_stop(
         &self,
         lease: &octarium_api::identity::RuntimeLease,
-    ) -> Option<crate::sessions::service::TestStopObservation> {
+    ) -> Option<octarium_sessions::service::TestStopObservation> {
         self.validate_session(&lease.session).ok()?;
         self.state.services.runtime.test_observe_stop(lease)
     }
@@ -1097,7 +1101,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub fn test_capture_next_stop(
         &mut self,
         lease: octarium_api::identity::RuntimeLease,
-        sender: std::sync::mpsc::SyncSender<crate::sessions::service::WorkerJob>,
+        sender: std::sync::mpsc::SyncSender<octarium_sessions::service::WorkerJob>,
     ) {
         self.validate_session(&lease.session)
             .expect("actual retained session");

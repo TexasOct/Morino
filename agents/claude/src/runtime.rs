@@ -6,23 +6,26 @@
 use std::{
     any::Any,
     collections::{HashMap, HashSet, VecDeque},
+    ffi::OsString,
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     },
+    thread::Builder,
     time::{Duration, Instant},
 };
 
 use octarium_agent_protocol::{
-    AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
-    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
-    Capability, Generation, HistoryAnchor, NativeSessionIdentity, PreparedStart, Receipt,
-    ResponsePayload, SessionIntent, SessionOperation, StartPreparation, SubagentAction,
-    SubagentObserver, ThinkingLevel,
+    AgentCatalogError, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
+    AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
+    AgentStopOutcome, AgentWake, Capability, Generation, HistoryAnchor, NativeSessionIdentity,
+    PreparedStart, Receipt, ResponsePayload, SessionIntent, SessionOperation, StartPreparation,
+    SubagentAction, SubagentObserver, ThinkingLevel,
     intent::ExtensionReply,
     observation::{ObservationOrigin, ObservationProducer},
+    process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta},
 };
 use octarium_domain::{
     SessionId,
@@ -36,17 +39,24 @@ use octarium_domain::{
         subagents::{
             SessionLiveness, SubagentEvent, SubagentInspectionRequest,
             observation::{
-                ControlDeliveryState, OBSERVATION_CONTROL_KIND, ObservationControlReceipt,
-                ObservationEvent, ObservationInspection, ObservationSteerRequest,
-                ObservationTarget,
+                ControlDeliveryState, MAX_STEER_TEXT_BYTES, OBSERVATION_CONTROL_KIND,
+                ObservationControlReceipt, ObservationEvent, ObservationIdentity,
+                ObservationInspection, ObservationSteerRequest, ObservationTarget,
             },
         },
     },
 };
+use octarium_logging::LogContext;
 use octarium_sync::PoisonExt;
+use serde_json::Value;
 
 use crate::{
-    ClaudeConfig, MAX_PROMPT_BYTES, history, process, protocol, storage, subagents, tools,
+    ClaudeConfig, KEY, MAX_PROMPT_BYTES, history, process,
+    protocol::{
+        self, ControlReply, HOOKS_ID, HookCallback, INITIALIZE_ID, MODE_OPTION, MODEL_PROVIDER,
+        Projection, WirePermission,
+    },
+    storage, subagents, tools,
 };
 
 const EVENT_CAPACITY: usize = 256;
@@ -259,7 +269,7 @@ impl Completion {
         });
     }
 
-    fn finish_value(self, value: serde_json::Value) {
+    fn finish_value(self, value: Value) {
         let response = protocol::response_for(&self.operation, value);
         self.response(response);
     }
@@ -349,7 +359,7 @@ impl PermissionGate {
 struct PendingPermission {
     request: PermissionRequest,
     request_id: String,
-    input: serde_json::Value,
+    input: Value,
     epoch: u64,
 }
 
@@ -372,13 +382,13 @@ struct Worker {
     home: PathBuf,
     workspace: PathBuf,
     emitter: Emitter,
-    projection: protocol::Projection,
+    projection: Projection,
     owned: process::Owned<Command>,
     completions: HashMap<String, (Completion, ControlCheck)>,
     permissions: HashMap<String, PendingPermission>,
     gate: Arc<PermissionGate>,
     startup: Option<SyncSender<Result<NativeSessionIdentity, AgentStartError>>>,
-    pending_initialize: Option<Result<serde_json::Value, String>>,
+    pending_initialize: Option<Result<Value, String>>,
     receipt: u64,
     _claim: Option<storage::Claim>,
     expected_resume: Option<String>,
@@ -387,11 +397,11 @@ struct Worker {
     subagent_dir: Option<subagents::SessionDir>,
     subagent_revision: Arc<AtomicU64>,
     /// Registered hook callback state. `None` until the second handshake runs.
-    hooks_pending: Option<(std::time::Instant, serde_json::Value, NativeSessionIdentity)>,
+    hooks_pending: Option<(Instant, Value, NativeSessionIdentity)>,
     steer_available: bool,
-    steer_flag: Arc<std::sync::atomic::AtomicBool>,
+    steer_flag: Arc<AtomicBool>,
     steers: Vec<PendingSteer>,
-    adopted_init: Option<(NativeSessionIdentity, serde_json::Value, bool)>,
+    adopted_init: Option<(NativeSessionIdentity, Value, bool)>,
 }
 
 /// One accepted message waiting for its agent's next tool boundary.
@@ -419,7 +429,7 @@ impl Worker {
         }
     }
 
-    fn write(&mut self, frame: &serde_json::Value) -> Result<(), String> {
+    fn write(&mut self, frame: &Value) -> Result<(), String> {
         let text = serde_json::to_string(frame).map_err(|error| error.to_string())?;
         self.owned.write(&text).map_err(|error| error.to_string())
     }
@@ -511,12 +521,12 @@ impl Worker {
         });
     }
 
-    fn control_reply(&mut self, reply: protocol::ControlReply) {
-        if reply.request_id == protocol::INITIALIZE_ID {
+    fn control_reply(&mut self, reply: ControlReply) {
+        if reply.request_id == INITIALIZE_ID {
             self.pending_initialize = Some(reply.response);
             return;
         }
-        if reply.request_id == protocol::HOOKS_ID {
+        if reply.request_id == HOOKS_ID {
             // Steering is an enhancement: a refusal degrades the capability but
             // never fails the session.
             self.finish_initialize(reply.response.is_ok());
@@ -590,7 +600,7 @@ impl Worker {
                 } else {
                     let fallback = value
                         .get("model")
-                        .and_then(serde_json::Value::as_str)
+                        .and_then(Value::as_str)
                         .filter(|text| {
                             !text.is_empty()
                                 && text.len() <= 512
@@ -685,7 +695,7 @@ impl Worker {
     }
 
     /// First half: adopt native identity, then ask for the steering callback.
-    fn begin_initialize(&mut self, response: Result<serde_json::Value, String>) {
+    fn begin_initialize(&mut self, response: Result<Value, String>) {
         if self.startup.is_none() {
             return;
         }
@@ -748,7 +758,7 @@ impl Worker {
                 return;
             }
         };
-        self.hooks_pending = Some((std::time::Instant::now(), value, native));
+        self.hooks_pending = Some((Instant::now(), value, native));
         let _ = self.write(&protocol::hooks_frame());
     }
 
@@ -761,19 +771,17 @@ impl Worker {
         self.steer_available = steer;
         self.steer_flag.store(steer, Ordering::Release);
         self.subagents.set_steering(steer);
-        self.owned.update_meta(
-            octarium_agent_protocol::process_host::AgentHandoffMeta {
-                schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
-                agent_key: crate::KEY.to_owned(),
-                session_id: self.emitter.session.0.clone(),
-                workspace: self.workspace.clone(),
-                native_session_id: native.session_id.0.clone(),
-                agent_state: serde_json::json!({
-                    "init": value,
-                    "steer": steer,
-                }),
-            },
-        );
+        self.owned.update_meta(AgentHandoffMeta {
+            schema: AGENT_HANDOFF_SCHEMA,
+            agent_key: KEY.to_owned(),
+            session_id: self.emitter.session.0.clone(),
+            workspace: self.workspace.clone(),
+            native_session_id: native.session_id.0.clone(),
+            agent_state: serde_json::json!({
+                "init": value,
+                "steer": steer,
+            }),
+        });
         let events = self.projection.initialize(&value, steer);
         self.emit_all(events);
         self.publish_subagents();
@@ -848,7 +856,7 @@ impl Worker {
     fn control_receipt(
         &mut self,
         request_id: &str,
-        identity: &octarium_domain::session::subagents::observation::ObservationIdentity,
+        identity: &ObservationIdentity,
         state: ControlDeliveryState,
         reason: Option<String>,
     ) {
@@ -871,7 +879,7 @@ impl Worker {
         )));
     }
 
-    fn handle_hook(&mut self, hook: protocol::HookCallback) {
+    fn handle_hook(&mut self, hook: HookCallback) {
         let agent = hook.agent_id.clone();
         let position = self.steers.iter().position(|steer| {
             agent
@@ -923,7 +931,7 @@ impl Worker {
         }
     }
 
-    fn permission_request(&mut self, wire: protocol::WirePermission) {
+    fn permission_request(&mut self, wire: WirePermission) {
         let epoch = match self.gate.epoch() {
             Some(epoch) => epoch,
             None => {
@@ -1059,9 +1067,7 @@ impl Worker {
                 self.checked_control(id, frame, completion, ControlCheck::SetEffort(level));
             }
             SessionIntent::SetOption(change) => {
-                if change.id != protocol::MODE_OPTION
-                    || !self.projection.can_set_mode(&change.value)
-                {
+                if change.id != MODE_OPTION || !self.projection.can_set_mode(&change.value) {
                     completion
                         .fail("Unsupported Claude Code session option or permission mode".into());
                     return;
@@ -1106,7 +1112,7 @@ impl Worker {
             }
             // A new CLI session can answer the bootstrap history read before
             // its first transcript write. Never mask a missing resumed file.
-            Err(octarium_agent_protocol::AgentCatalogError::SourceMissing { .. })
+            Err(AgentCatalogError::SourceMissing { .. })
                 if self.awaiting_first_transcript && matches!(anchor, HistoryAnchor::Head) =>
             {
                 completion.finish(ResponsePayload::History(Some(
@@ -1191,7 +1197,7 @@ impl Worker {
         &mut self,
         request_id: String,
         operation: SessionOperation,
-        frame: serde_json::Value,
+        frame: Value,
         completion: Completion,
     ) {
         let mut completion = completion;
@@ -1202,7 +1208,7 @@ impl Worker {
     fn checked_control(
         &mut self,
         request_id: String,
-        frame: serde_json::Value,
+        frame: Value,
         completion: Completion,
         check: ControlCheck,
     ) {
@@ -1268,8 +1274,7 @@ impl Worker {
                 &self.workspace,
                 &native.session_id.0,
             )));
-            let dir =
-                subagents::SessionDir::new(&self.home, &self.workspace, &native.session_id.0);
+            let dir = subagents::SessionDir::new(&self.home, &self.workspace, &native.session_id.0);
             self.subagents.adopt_disk(&dir);
             self.subagent_dir = Some(dir);
             self.emit(AgentEvent::Session(SessionEvent::SessionLiveness(
@@ -1278,7 +1283,7 @@ impl Worker {
                     subagents_registered: true,
                 },
             )));
-            self.hooks_pending = Some((std::time::Instant::now(), value, native));
+            self.hooks_pending = Some((Instant::now(), value, native));
             self.finish_initialize(steer);
         } else {
             let _ = self.write(&protocol::initialize_frame());
@@ -1330,7 +1335,13 @@ impl Worker {
             let code = self.owned.try_wait();
             if let Some(code) = code {
                 if self.owned.is_handoff() {
-                    process::report_exit(&self.owned.channel, process::Exit { forced: false, code: Some(0) });
+                    process::report_exit(
+                        &self.owned.channel,
+                        process::Exit {
+                            forced: false,
+                            code: Some(0),
+                        },
+                    );
                     return;
                 }
                 while let Ok(line) = self.owned.lines.try_recv() {
@@ -1346,7 +1357,13 @@ impl Worker {
             }
             if let Some(started) = stopping {
                 if self.owned.is_handoff() {
-                    process::report_exit(&self.owned.channel, process::Exit { forced: false, code: Some(0) });
+                    process::report_exit(
+                        &self.owned.channel,
+                        process::Exit {
+                            forced: false,
+                            code: Some(0),
+                        },
+                    );
                     return;
                 }
                 let grace = process::GRACEFUL_STOP;
@@ -1377,8 +1394,7 @@ fn arguments(
     request: &AgentLaunchRequest,
     session: &str,
     resuming: bool,
-) -> Result<Vec<std::ffi::OsString>, AgentStartError> {
-    use std::ffi::OsString;
+) -> Result<Vec<OsString>, AgentStartError> {
     let mut arguments: Vec<OsString> = [
         "--print",
         "--input-format",
@@ -1403,7 +1419,7 @@ fn arguments(
         arguments.push(session.into());
     }
     if let Some(model) = &request.selection.model {
-        if model.provider != protocol::MODEL_PROVIDER {
+        if model.provider != MODEL_PROVIDER {
             return Err(AgentStartError::Unavailable {
                 reason: "Unsupported Claude Code startup model provider".into(),
                 hint: None,
@@ -1427,7 +1443,7 @@ fn arguments(
         .options
         .iter()
         .rev()
-        .find(|change| change.id == protocol::MODE_OPTION)
+        .find(|change| change.id == MODE_OPTION)
     {
         if !protocol::known_mode(&mode.value) {
             return Err(AgentStartError::Unavailable {
@@ -1487,14 +1503,14 @@ fn spawn(
     let expected_resume = expected.as_ref().map(|native| native.session_id.0.clone());
     let home_for_handle = home.clone();
     let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
-    let mut adopted_init: Option<(NativeSessionIdentity, serde_json::Value, bool)> = None;
+    let mut adopted_init: Option<(NativeSessionIdentity, Value, bool)> = None;
     let owned = {
         #[cfg(unix)]
         {
             if let Some(host) = &config.process_host {
                 let adopted = if let Some(native_id) = &expected_resume {
                     let key = octarium_agent_protocol::process_host::AdoptionKey {
-                        agent_key: crate::KEY.to_owned(),
+                        agent_key: KEY.to_owned(),
                         workspace: request.workspace.clone(),
                         native_session_id: native_id.clone(),
                     };
@@ -1517,7 +1533,7 @@ fn spawn(
                     let steer = meta
                         .agent_state
                         .get("steer")
-                        .and_then(serde_json::Value::as_bool)
+                        .and_then(Value::as_bool)
                         .unwrap_or(false);
                     if let Some(native) = expected.clone() {
                         adopted_init = Some((native, init_value, steer));
@@ -1535,7 +1551,7 @@ fn spawn(
                     );
                     let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
                         id: format!("claude-{}-{seq}", std::process::id()),
-                        label: crate::KEY.to_owned(),
+                        label: KEY.to_owned(),
                         argv,
                         cwd: request.workspace.clone(),
                         env: vec![
@@ -1545,9 +1561,9 @@ fn spawn(
                             ),
                             ("CLAUDE_CODE_ENTRYPOINT".to_owned(), "sdk-ts".to_owned()),
                         ],
-                        meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
-                            schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
-                            agent_key: crate::KEY.to_owned(),
+                        meta: AgentHandoffMeta {
+                            schema: AGENT_HANDOFF_SCHEMA,
+                            agent_key: KEY.to_owned(),
                             session_id: request.session.0.clone(),
                             workspace: request.workspace.clone(),
                             native_session_id: session.clone(),
@@ -1602,13 +1618,13 @@ fn spawn(
     let generation_atomic = Arc::clone(&emitter.generation);
     let generation = generation_atomic.load(Ordering::Acquire);
     let subagent_revision = Arc::new(AtomicU64::new(0));
-    let steer_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let steer_flag = Arc::new(AtomicBool::new(false));
     let worker = Worker {
         generation: Arc::clone(&generation_atomic),
         home,
         workspace: request.workspace.clone(),
         emitter: emitter.clone(),
-        projection: protocol::Projection::new(session.clone()),
+        projection: Projection::new(session.clone()),
         owned,
         completions: HashMap::new(),
         permissions: HashMap::new(),
@@ -1628,7 +1644,7 @@ fn spawn(
         steers: Vec::new(),
         adopted_init,
     };
-    let thread = std::thread::Builder::new()
+    let thread = Builder::new()
         .name("octarium-claude-session".into())
         .spawn(move || worker.run())
         .map_err(|error| AgentStartError::Transport {
@@ -1665,7 +1681,7 @@ struct ControlSession {
     channel: Arc<process::Channel>,
     emitter: Emitter,
     revision: Arc<AtomicU64>,
-    steer: Arc<std::sync::atomic::AtomicBool>,
+    steer: Arc<AtomicBool>,
 }
 
 impl ControlSession {
@@ -1746,8 +1762,7 @@ impl SubagentObserver for SubagentControl {
                         capability: Capability::SubagentControl,
                     });
                 }
-                if request.message.len()
-                    > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
+                if request.message.len() > MAX_STEER_TEXT_BYTES
                     || (!request.receipt_only && request.message.trim().is_empty())
                 {
                     return Err(AgentCommandError::InvalidCommand);
@@ -1852,8 +1867,7 @@ impl SubagentObserver for SubagentControl {
                 capability: Capability::SubagentControl,
             });
         }
-        if request.message.len()
-            > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
+        if request.message.len() > MAX_STEER_TEXT_BYTES
             || (!request.receipt_only && request.message.trim().is_empty())
         {
             return Err(AgentCommandError::InvalidCommand);
@@ -1890,7 +1904,7 @@ struct SessionHandle {
     home: PathBuf,
     workspace: PathBuf,
     subagent_revision: Arc<AtomicU64>,
-    steer_flag: Arc<std::sync::atomic::AtomicBool>,
+    steer_flag: Arc<AtomicBool>,
 }
 
 struct PreparedClaude {
@@ -1928,7 +1942,7 @@ pub struct ClaudeHost {
     generations: HashMap<SessionId, Generation>,
     started: HashSet<SessionId>,
     sink: Arc<Sink>,
-    identities: HashMap<SessionId, octarium_logging::LogContext>,
+    identities: HashMap<SessionId, LogContext>,
     permission_consumer: PermissionConsumer,
     receipt: u64,
     control: Option<SubagentControl>,
@@ -1986,11 +2000,7 @@ impl ClaudeHost {
 }
 
 impl AgentRuntimeHost for ClaudeHost {
-    fn bind_session_identity(
-        &mut self,
-        session: &SessionId,
-        context: octarium_logging::LogContext,
-    ) {
+    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
         self.identities.insert(session.clone(), context);
     }
 
@@ -2092,7 +2102,12 @@ impl AgentRuntimeHost for ClaudeHost {
             .remove(&session)
             .map(|context| ObservationProducer::default().with_session_identity(&context))
             .unwrap_or_default();
-        let emitter = Emitter::live(Arc::clone(&self.sink), session.clone(), generation, producer);
+        let emitter = Emitter::live(
+            Arc::clone(&self.sink),
+            session.clone(),
+            generation,
+            producer,
+        );
         let gate = Arc::new(PermissionGate::with_consumer(
             self.permission_consumer.clone(),
         ));

@@ -6,12 +6,17 @@ use std::{
     time::Duration,
 };
 
+use octarium_api::{ErrorCode, Query, QueryResult, RequestPoll, WorkspaceKey};
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use tempfile::tempdir;
 
 use super::{AdoptedSplit, HostError, LocalBackendHost, activate};
-use crate::persistence::{
-    MigrationError, SplitStorePaths, initialize_generation, load_activation, read_generation,
-    write_generation_backend_state,
+use crate::{
+    RuntimeDependencies,
+    persistence::{
+        MigrationError, SplitStorePaths, initialize_generation, load_activation, read_generation,
+        write_generation_backend_state,
+    },
 };
 
 mod idle;
@@ -24,7 +29,6 @@ fn project_root(dir: &Path) -> PathBuf {
 }
 
 fn seed_workspace(paths: &SplitStorePaths, root: &Path) -> AdoptedSplit {
-    use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
     let mut adopted = activate(paths).unwrap();
     let project_id = ProjectId::from_persisted_path(root).unwrap();
     let workspace_id = WorkspaceId::parse("ws-main").unwrap();
@@ -110,8 +114,7 @@ fn host_without_a_workspace_initializes_but_composes_no_service() {
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());
 
-    let mut host =
-        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
+    let mut host = LocalBackendHost::open(&paths, None, RuntimeDependencies::default()).unwrap();
     assert!(host.handle().is_none());
     assert!(host.service_id().is_none());
 
@@ -127,14 +130,14 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
     let root = project_root(dir.path());
     let paths = SplitStorePaths::new(dir.path());
     let adopted = seed_workspace(&paths, &root);
-    let workspace = octarium_api::WorkspaceKey {
+    let workspace = WorkspaceKey {
         backend: adopted.backend_id.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+        workspace: WorkspaceId::parse("ws-main").unwrap(),
     };
     let mut host = LocalBackendHost::open(
         &paths,
         Some(workspace.clone()),
-        crate::RuntimeDependencies::default(),
+        RuntimeDependencies::default(),
     )
     .unwrap();
 
@@ -149,12 +152,12 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
     assert_eq!(host.workspace(), Some(&workspace));
 
     // A registry query resolves through the activated durable registry.
-    let request = handle.query(octarium_api::Query::Registry).unwrap();
+    let request = handle.query(Query::Registry).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let snapshot = loop {
         match request.try_poll() {
-            Ok(octarium_api::RequestPoll::Ready(result)) => break result.unwrap(),
-            Ok(octarium_api::RequestPoll::Pending) => {
+            Ok(RequestPoll::Ready(result)) => break result.unwrap(),
+            Ok(RequestPoll::Pending) => {
                 // A transient lock contention is retried, not treated as a
                 // completion.
                 assert!(
@@ -163,7 +166,7 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy => {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "registry query stayed busy"
@@ -173,7 +176,7 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
             Err(other) => panic!("unexpected poll error: {other:?}"),
         }
     };
-    let octarium_api::QueryResult::Registry(registry) = snapshot else {
+    let QueryResult::Registry(registry) = snapshot else {
         panic!("expected a registry snapshot");
     };
     assert_eq!(registry.workspaces.len(), 1);
@@ -189,16 +192,12 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
     let root = project_root(dir.path());
     let paths = SplitStorePaths::new(dir.path());
     let adopted = seed_workspace(&paths, &root);
-    let workspace = octarium_api::WorkspaceKey {
+    let workspace = WorkspaceKey {
         backend: adopted.backend_id.clone(),
-        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+        workspace: WorkspaceId::parse("ws-main").unwrap(),
     };
-    let mut host = LocalBackendHost::open(
-        &paths,
-        Some(workspace),
-        crate::RuntimeDependencies::default(),
-    )
-    .expect("host opens");
+    let mut host = LocalBackendHost::open(&paths, Some(workspace), RuntimeDependencies::default())
+        .expect("host opens");
 
     host.shutdown(Duration::from_secs(2)).unwrap();
     // A second shutdown is a no-op success, not a fabricated failure.
@@ -213,8 +212,7 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
 fn shutdown_timeout_cannot_become_success_on_a_second_call() {
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());
-    let mut host =
-        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
+    let mut host = LocalBackendHost::open(&paths, None, RuntimeDependencies::default()).unwrap();
     let (release, held) = std::sync::mpsc::channel::<()>();
     host.worker = Some(std::thread::spawn(move || {
         let _ = held.recv();
@@ -232,8 +230,7 @@ fn shutdown_timeout_cannot_become_success_on_a_second_call() {
 fn shutdown_worker_panic_is_retained_as_failure() {
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());
-    let mut host =
-        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
+    let mut host = LocalBackendHost::open(&paths, None, RuntimeDependencies::default()).unwrap();
     host.worker = Some(std::thread::spawn(|| panic!("owned worker panic control")));
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
@@ -241,9 +238,10 @@ fn shutdown_worker_panic_is_retained_as_failure() {
 
 mod configured_discovery {
     use octarium_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::{Duration, LocalBackendHost, project_root, seed_workspace};
-    use crate::persistence::SplitStorePaths;
+    use crate::{RuntimeDependencies, persistence::SplitStorePaths};
 
     #[test]
     fn public_configured_open_and_published_open_use_exact_isolated_roots() {
@@ -253,7 +251,7 @@ mod configured_discovery {
         let adopted = seed_workspace(&paths, &root);
         let key = WorkspaceKey {
             backend: adopted.backend_id,
-            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+            workspace: WorkspaceId::parse("ws-main").unwrap(),
         };
         for (index, published) in [false, true].into_iter().enumerate() {
             let sessions = dir.path().join(format!("override-{index}"));
@@ -271,14 +269,14 @@ mod configured_discovery {
                     &paths,
                     Some(key.clone()),
                     Some(sessions.clone()),
-                    crate::RuntimeDependencies::default(),
+                    RuntimeDependencies::default(),
                 )
             } else {
                 LocalBackendHost::open_with_session_root_override(
                     &paths,
                     Some(key.clone()),
                     Some(sessions.clone()),
-                    crate::RuntimeDependencies::default(),
+                    RuntimeDependencies::default(),
                 )
             }
             .unwrap();
@@ -369,9 +367,12 @@ mod worker_wake {
 }
 
 mod runtime_poll_spawner {
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
     };
 
     use super::super::runtime_poll_spawner;
@@ -395,7 +396,7 @@ mod runtime_poll_spawner {
                     .push((index, std::thread::current().id()));
             }));
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {
             if order.lock().unwrap().len() == 4 {
                 break;
@@ -404,7 +405,7 @@ mod runtime_poll_spawner {
                 std::time::Instant::now() < deadline,
                 "poll jobs did not run"
             );
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
         seen.extend(order.lock().unwrap().iter().copied());
         assert_eq!(

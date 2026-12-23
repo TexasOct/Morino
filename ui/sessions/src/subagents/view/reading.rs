@@ -4,7 +4,10 @@
 //! `octarium_ui_message` presentation; rows render through the one shared
 //! `message_row` in its child style. Bounded producer evidence stays visible
 //! beside it, and an unavailable canonical reading keeps its own typed line.
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
@@ -33,7 +36,7 @@ pub(super) fn child_conversation(
     // group children), so a replaced child or a retired row never survives as
     // unbounded state.
     effect(move || {
-        let mut keys = std::collections::HashSet::new();
+        let mut keys = HashSet::new();
         rows.with(|rows| collect_keys(rows, &mut keys));
         disclosures.update(|states| states.retain(|key, _| keys.contains(key)));
     });
@@ -94,7 +97,7 @@ fn status(copy: SubagentsCopy, reading: Option<&ChildReading>) -> String {
 }
 
 /// Every row identity in the current tree, used to keep only live disclosures.
-fn collect_keys(rows: &[TranscriptRow], keys: &mut std::collections::HashSet<RowId>) {
+fn collect_keys(rows: &[TranscriptRow], keys: &mut HashSet<RowId>) {
     for row in rows {
         keys.insert(row.id);
         collect_keys(&row.children, keys);

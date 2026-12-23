@@ -154,9 +154,13 @@ impl PanelFocus {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
+    use nsh_core::{ApproxTextEngine, Core, Size, element::Root, time::Clock};
+    use octarium_ui_kit::occlusion::Lease;
+
     use super::*;
     use crate::plugin::test_snapshot;
-    use nsh_core::{ApproxTextEngine, Core, Size, element::Root, time::Clock};
 
     thread_local! {
         static REQUESTS: Cell<Vec<usize>> = const { Cell::new(Vec::new()) };
@@ -166,8 +170,8 @@ mod tests {
     fn FocusFixture() -> impl IntoElement {
         FocusWindow::install();
         Occlusion::install();
-        let outer = octarium_ui_kit::occlusion::Lease::new();
-        let inner = octarium_ui_kit::occlusion::Lease::focus_only();
+        let outer = Lease::new();
+        let inner = Lease::focus_only();
         let guards = GuardArbitrator::new();
         let selected = signal(0);
         let panel = |index| {
@@ -229,7 +233,7 @@ mod tests {
 
     #[test]
     fn click_cancels_pending_restore_and_guards_preserve_keyboard_custody() {
-        let clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
         let _entered = clock.enter();
         let mut core = Core::new(ApproxTextEngine, Size::new(px(400.), px(300.)));
         core.mount_root(&Root::new::<FocusFixture>(|| ()));

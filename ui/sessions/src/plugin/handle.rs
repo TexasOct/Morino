@@ -1,16 +1,23 @@
 //! Non-blocking UI handle for the Sessions runtime plugin.
 
-use std::sync::{
-    Arc, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering, mpsc::SyncSender,
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::SyncSender,
+    },
 };
 #[cfg(feature = "test-support")]
-use std::time::Instant;
+use std::{sync::atomic::AtomicUsize, time::Instant};
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::session::DraftMode;
 use octarium_sync::PoisonExt;
 #[cfg(feature = "test-support")]
 use octarium_ui_core::runtime::scope::ScopeStamp;
 use octarium_ui_core::runtime::scope::Scoped;
+use octarium_ui_sessions_demand::DemandSlotAlias;
 use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
@@ -20,8 +27,9 @@ use crate::{
         port::{CompositionPin, FileSearchTicket, SessionPort},
     },
     controller::{
-        AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments,
-        QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
+        AgentIntent, ClearIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent,
+        ImportAttachments, QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission,
+        StopIntent,
         closing::CloseIntent,
         details::MountedDemand,
         mailbox::SessionMailbox,
@@ -65,17 +73,13 @@ pub(super) enum SessionCommand {
 #[cfg(feature = "test-support")]
 pub(super) type TestSessionsSeedSlot = Arc<Mutex<Option<(ScopeStamp, Vec<SessionRow>)>>>;
 
-use std::collections::HashSet;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
-
 pub(super) type ReadingSessionsSlot = Arc<Mutex<(u64, Option<ServiceId>, HashSet<SessionKey>)>>;
 
 /// Non-blocking UI handle to the Sessions runtime plugin.
 #[derive(Clone)]
 pub struct SessionsHandle {
     pub(super) mailbox: Arc<SessionMailbox>,
-    pub(super) reading_demand: octarium_ui_sessions_demand::DemandSlotAlias,
+    pub(super) reading_demand: DemandSlotAlias,
     pub(super) reading_sessions: ReadingSessionsSlot,
     pub(super) request: Arc<AtomicU64>,
     pub(super) stop: Arc<AtomicBool>,
@@ -92,7 +96,8 @@ pub struct SessionsHandle {
 
 // Keep alias local so struct signature stays concise.
 mod octarium_ui_sessions_demand {
-    pub(super) type DemandSlotAlias = crate::controller::details::DemandSlot;
+    use crate::controller::details::DemandSlot;
+    pub(super) type DemandSlotAlias = DemandSlot;
 }
 
 impl SessionsHandle {
@@ -266,7 +271,7 @@ impl SessionPort for SessionsHandle {
     fn edit(
         &self,
         key: SessionKey,
-        slot: octarium_domain::session::DraftMode,
+        slot: DraftMode,
         binding: u64,
         restoration: u64,
         text: String,
@@ -301,7 +306,7 @@ impl SessionPort for SessionsHandle {
         &self,
         request: u64,
         key: SessionKey,
-        mode: octarium_domain::session::DraftMode,
+        mode: DraftMode,
     ) -> Result<(), String> {
         self.mailbox.select_queue_mode(request, key, mode)
     }
@@ -310,11 +315,7 @@ impl SessionPort for SessionsHandle {
         self.mailbox.change_queue_item(request, intent)
     }
 
-    fn clear_queue(
-        &self,
-        request: u64,
-        intent: crate::controller::ClearIntent,
-    ) -> Result<(), String> {
+    fn clear_queue(&self, request: u64, intent: ClearIntent) -> Result<(), String> {
         self.mailbox.clear_queue(request, intent)
     }
 

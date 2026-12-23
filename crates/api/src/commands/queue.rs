@@ -1,5 +1,6 @@
 //! Queue recovery, control and item-command payloads.
 use octarium_domain::session::prompt::PromptImage;
+use serde::{Deserialize, Serialize};
 
 use super::session::PromptMode;
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     identity::{QueueItemId, RequestId, RuntimeLease},
 };
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct QueueRecoveryKey {
     pub operation: RequestId,
     pub lease: RuntimeLease,

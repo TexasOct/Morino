@@ -1,7 +1,9 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use octarium_domain::session::{
     conversation::{HistoryApplyMode, TimelineItem},
+    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::{ContentBlock, MessageRole, NormalizedMessage},
     projection::ConversationState,
 };
 use octarium_pi::{
@@ -12,7 +14,6 @@ use serde_json::json;
 
 #[test]
 fn measured_work_boundaries_survive_full_incremental_and_repeated_history_replay() {
-    use std::time::Duration;
     let mut state = ConversationState::default();
     let start = Instant::now();
     let first = json!({"role":"assistant","content":"first response","timestamp":1});
@@ -106,19 +107,12 @@ fn queued_messages_block_archive_even_when_runtime_state_is_idle() {
 
 #[test]
 fn work_duration_precedes_post_agent_end_appended_user_and_follows_settled_short_end() {
-    use std::time::Duration;
-
-    use octarium_domain::session::{
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::{ContentBlock, MessageRole},
-    };
-
     let start = Instant::now();
     let mut state = ConversationState::default();
     let mut user_one =
         normalize_message(json!({"role":"user","content":"first prompt","timestamp":1}));
     user_one.source_entry_id = Some("u1".into());
-    let mut reply_one = octarium_domain::session::message::NormalizedMessage::new(
+    let mut reply_one = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text("full first reply".into())],
         json!({"role":"assistant","content":"full first reply","timestamp":2}),
@@ -131,14 +125,14 @@ fn work_duration_precedes_post_agent_end_appended_user_and_follows_settled_short
     });
     // Start a preview with a longer text, then end with a truncated body so
     // `retain_short_end` withholds it until the history receipt arrives.
-    let mut preview = octarium_domain::session::message::NormalizedMessage::new(
+    let mut preview = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text("full first reply".into())],
         json!({}),
     );
     preview.producer_message_id = Some("a1-producer".into());
     state.apply(PiEvent::MessageStart { message: preview });
-    let mut short_end = octarium_domain::session::message::NormalizedMessage::new(
+    let mut short_end = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::Text("full".into())],
         json!({}),
@@ -217,13 +211,6 @@ fn work_duration_precedes_post_agent_end_appended_user_and_follows_settled_short
 
 #[test]
 fn work_duration_survives_anchor_history_entry_update() {
-    use std::time::Duration;
-
-    use octarium_domain::session::{
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
-
     let start = Instant::now();
     let mut state = ConversationState::default();
     let mut reply = NormalizedMessage::new(

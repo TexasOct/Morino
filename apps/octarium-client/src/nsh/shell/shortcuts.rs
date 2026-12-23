@@ -2,7 +2,9 @@
 use nsh_core::{keymap::When, prelude::*};
 use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutPreferences};
 use octarium_ui_kit::occlusion::Occlusion;
+use octarium_ui_settings::surface::SETTINGS_KIND;
 use octarium_ui_surface::plugin::HostCommand;
+use serde_json::Value;
 
 use super::ShellState;
 
@@ -78,9 +80,8 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                     match action {
                         Shortcut::OpenSettings => {
                             let in_settings = state.read(|s| {
-                                s.main_page().is_some_and(|k| {
-                                    k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND
-                                })
+                                s.main_page()
+                                    .is_some_and(|k| k.resource.kind == SETTINGS_KIND)
                             });
                             if in_settings {
                                 state.close_page();
@@ -93,15 +94,13 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                         Shortcut::SaveActiveFile => {
                             let target = state.read(|s| {
                                 let leaf = s.active_leaf();
-                                s.panes()
-                                    .get(&leaf)
-                                    .and_then(|pane| pane.selected.clone())
+                                s.panes().get(&leaf).and_then(|pane| pane.selected.clone())
                             });
                             if let Some(resource) = target {
                                 state.read(|s| s.command_sink())(HostCommand::SendToPanel {
                                     resource,
                                     action: "save".to_owned(),
-                                    payload: serde_json::Value::Null,
+                                    payload: Value::Null,
                                 });
                             }
                         }

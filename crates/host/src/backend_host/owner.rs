@@ -4,15 +4,31 @@ use std::{
     collections::HashMap,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::Arc,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, BackendHandle, BackendId, ErrorCode, WorkspaceKey};
+use octarium_agent_protocol::{AgentCatalogError, ModelCatalogReader};
+use octarium_api::{
+    BackendError, BackendHandle, BackendId, ErrorCode, WorkspaceKey,
+    snapshots::ProjectAgentSettings,
+    workspace::{
+        drafts::{WorkspaceDraftPayload, WorkspaceDraftSettings},
+        provisioning::WorkspaceReservationPreflight,
+    },
+};
+use octarium_domain::workspace::ProjectId;
+use octarium_service::TerminalAgentAdmission;
 
-use super::{AdoptedSplit, HostBinding, HostError, LocalBackendHost, RuntimeDependencies};
-use crate::persistence::SplitStorePaths;
-use crate::workspaces::WorkspaceRegistryAdapter;
+use super::{
+    AdoptedSplit, HostBinding, HostError, LocalBackendHost, RuntimeDependencies,
+    execution::ExecutionReservations,
+};
+use crate::{
+    persistence::SplitStorePaths,
+    workspaces::{RegistryAccess, WorkspaceRegistryAdapter},
+};
 
 mod provisioning;
 
@@ -56,14 +72,12 @@ pub enum OwnerShutdownPoll {
 }
 
 struct UnavailableReservationPreflight;
-impl octarium_api::workspace::provisioning::WorkspaceReservationPreflight
-    for UnavailableReservationPreflight
-{
+impl WorkspaceReservationPreflight for UnavailableReservationPreflight {
     fn validate_session(
         &self,
         _agent: &str,
-        _settings: &octarium_api::workspace::drafts::WorkspaceDraftSettings,
-        _payload: &octarium_api::workspace::drafts::WorkspaceDraftPayload,
+        _settings: &WorkspaceDraftSettings,
+        _payload: &WorkspaceDraftPayload,
     ) -> Result<(), BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
@@ -99,7 +113,7 @@ pub struct LocalBackendOwner {
     paths: SplitStorePaths,
     adopted: AdoptedSplit,
     registry: WorkspaceRegistryAdapter,
-    reservations: super::execution::ExecutionReservations,
+    reservations: ExecutionReservations,
     session_root_override: Option<PathBuf>,
     runtime_dependencies: RuntimeDependencies,
     capacity: NonZeroUsize,
@@ -128,9 +142,7 @@ impl LocalBackendOwner {
             paths: paths.clone(),
             adopted,
             registry,
-            reservations: super::execution::ExecutionReservations::with_catalog(
-                runtime_dependencies.catalog(),
-            ),
+            reservations: ExecutionReservations::with_catalog(runtime_dependencies.catalog()),
             session_root_override,
             runtime_dependencies,
             capacity,
@@ -143,11 +155,11 @@ impl LocalBackendOwner {
     /// Captures the configured session-free reader, restricted to registered
     /// project roots. Invoke off the foreground thread; no workspace slot,
     /// runtime, session or persistent registration is created by this read.
-    pub fn project_settings_reader(&self) -> octarium_agent_protocol::ModelCatalogReader {
+    pub fn project_settings_reader(&self) -> ModelCatalogReader {
         let registry = self.registry.clone();
         let reader = self.runtime_dependencies.offline_reader();
         let directory = self.runtime_dependencies.agent_directory();
-        std::sync::Arc::new(move |root| {
+        Arc::new(move |root| {
             if !registry
                 .snapshot()
                 .projects
@@ -157,8 +169,8 @@ impl LocalBackendOwner {
                 return Err("Project is no longer registered".into());
             }
             if let Some(directory) = &directory {
-                let project = octarium_domain::workspace::ProjectId::from_persisted_path(root)
-                    .map_err(|error| error.to_string())?;
+                let project =
+                    ProjectId::from_persisted_path(root).map_err(|error| error.to_string())?;
                 directory.project_catalog(&registry, &project)
             } else {
                 reader(root)
@@ -171,12 +183,10 @@ impl LocalBackendOwner {
     /// dropping an observer or navigating away.
     pub fn project_agent_selection(
         &self,
-    ) -> std::sync::Arc<
-        dyn Fn(octarium_domain::workspace::ProjectId, String) -> Result<(), String> + Send + Sync,
-    > {
+    ) -> Arc<dyn Fn(ProjectId, String) -> Result<(), String> + Send + Sync> {
         let registry = self.registry.clone();
         let directory = self.runtime_dependencies.agent_directory();
-        std::sync::Arc::new(move |project, agent| {
+        Arc::new(move |project, agent| {
             directory
                 .as_ref()
                 .ok_or("Agent directory is unavailable")?
@@ -188,19 +198,13 @@ impl LocalBackendOwner {
     /// Side-effect-free agent/model access before a workspace exists.
     pub fn project_agent_settings_reader(
         &self,
-    ) -> std::sync::Arc<
-        dyn Fn(
-                octarium_domain::workspace::ProjectId,
-                Option<String>,
-            ) -> Result<octarium_api::snapshots::ProjectAgentSettings, String>
-            + Send
-            + Sync,
-    > {
+    ) -> Arc<dyn Fn(ProjectId, Option<String>) -> Result<ProjectAgentSettings, String> + Send + Sync>
+    {
         let registry = self.registry.clone();
         let directory = self.runtime_dependencies.agent_directory();
         let reader = self.project_settings_reader();
         let profile = self.runtime_dependencies.profile();
-        std::sync::Arc::new(move |project, agent| {
+        Arc::new(move |project, agent| {
             if let Some(directory) = &directory {
                 directory.project_settings(&registry, &project, agent.as_deref())
             } else {
@@ -212,7 +216,7 @@ impl LocalBackendOwner {
                 if agent.as_ref().is_some_and(|agent| agent != &selected) {
                     return Err("Agent is not registered".into());
                 }
-                Ok(octarium_api::snapshots::ProjectAgentSettings::new(
+                Ok(ProjectAgentSettings::new(
                     identity
                         .map(|identity| {
                             vec![octarium_api::snapshots::AgentOption::new(
@@ -224,7 +228,7 @@ impl LocalBackendOwner {
                         })
                         .unwrap_or_default(),
                     selected,
-                    crate::agents::settings_snapshot(&reader(project.as_path())?),
+                    octarium_agents::settings_snapshot(&reader(project.as_path())?),
                 ))
             }
         })
@@ -235,21 +239,16 @@ impl LocalBackendOwner {
     /// An explicit successful project settings read must have populated evidence.
     pub fn workspace_reservation_preflight(
         &self,
-        project: &octarium_domain::workspace::ProjectId,
-    ) -> std::sync::Arc<
-        dyn octarium_api::workspace::provisioning::WorkspaceReservationPreflight + Send + Sync,
-    > {
+        project: &ProjectId,
+    ) -> Arc<dyn WorkspaceReservationPreflight + Send + Sync> {
         match self.runtime_dependencies.agent_directory() {
             Some(directory) => directory.workspace_reservation_preflight(project),
-            None => std::sync::Arc::new(UnavailableReservationPreflight),
+            None => Arc::new(UnavailableReservationPreflight),
         }
     }
 
     /// Captured adapter storage policy, including the configured override.
-    pub fn session_storage_root(
-        &self,
-        workspace: &Path,
-    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
+    pub fn session_storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         self.session_root_override
             .clone()
             .map(Ok)
@@ -444,8 +443,8 @@ impl LocalBackendOwner {
             ));
         }
         let registered = match self.registry.try_registered_access(&workspace.workspace)? {
-            crate::workspaces::RegistryAccess::WouldBlock => return Ok(None),
-            crate::workspaces::RegistryAccess::Ready(registered) => registered,
+            RegistryAccess::WouldBlock => return Ok(None),
+            RegistryAccess::Ready(registered) => registered,
         };
         if registered.is_none() {
             return Err(BackendError::new(
@@ -588,7 +587,7 @@ impl LocalBackendOwner {
     pub fn terminal_agent_admission(
         &self,
         token: &WorkspaceAcquireToken,
-    ) -> Result<crate::backend::TerminalAgentAdmission, BackendError> {
+    ) -> Result<TerminalAgentAdmission, BackendError> {
         self.admit(&token.workspace)?;
         let slot = self.slots.get(&token.workspace).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "workspace acquisition is not retained")

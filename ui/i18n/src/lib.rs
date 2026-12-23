@@ -1,4 +1,5 @@
 //! GPUI-free application localization. Create one instance per window's resolved locale.
+use std::time::{Duration, SystemTime};
 pub mod catalog;
 pub mod diagnostics;
 pub mod format;
@@ -48,8 +49,8 @@ impl I18n {
 
     pub fn relative_time(
         &mut self,
-        instant: std::time::SystemTime,
-        now: std::time::SystemTime,
+        instant: SystemTime,
+        now: SystemTime,
         zone: &impl format::TimeZoneSource,
     ) -> String {
         format::format_relative(&mut self.catalog, self.locale, instant, now, zone)
@@ -57,7 +58,7 @@ impl I18n {
 
     pub fn absolute_time(
         &mut self,
-        instant: std::time::SystemTime,
+        instant: SystemTime,
         zone: &impl format::TimeZoneSource,
     ) -> String {
         format::format_absolute(&mut self.catalog, self.locale, instant, zone)
@@ -71,7 +72,7 @@ impl I18n {
         format::format_count(&mut self.catalog, self.locale, count)
     }
 
-    pub fn countdown(&mut self, remaining: std::time::Duration) -> String {
+    pub fn countdown(&mut self, remaining: Duration) -> String {
         format::format_countdown(&mut self.catalog, self.locale, remaining)
     }
 }

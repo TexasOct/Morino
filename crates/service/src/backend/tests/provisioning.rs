@@ -1,15 +1,16 @@
 //! Real durable winner -> concrete local intake -> exact positive native ACK.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionOperation};
+use octarium_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload, SessionOperation};
 use octarium_api::{
     BackendError,
     identity::{RuntimeLease, SessionKey},
     workspace::{drafts::*, provisioning::*},
 };
+use octarium_pi::{process::RuntimeEventKind, test_support::FixtureProfile};
 use octarium_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
 
-use super::*;
+use super::{super::ReservedPromptAcceptance, *};
 
 mod startup;
 
@@ -72,7 +73,7 @@ fn fresh_fixture() -> (Harness, WorkspaceReservationRecord) {
         WorkerSpawner::queued(h.jobs.clone()),
         h._dir.path().join("sessions"),
     )
-    .with_agent_profile(Some(Arc::new(octarium_pi::test_support::FixtureProfile)));
+    .with_agent_profile(Some(Arc::new(FixtureProfile)));
     let config = LocalBackendConfig {
         backend_id: h.workspace.backend.clone(),
         workspace: h.workspace.clone(),
@@ -166,7 +167,7 @@ fn dispatch(
     record: &WorkspaceReservationRecord,
     lease: &RuntimeLease,
     incarnation: u64,
-) -> super::super::ReservedPromptAcceptance {
+) -> ReservedPromptAcceptance {
     let original = h
         .backend
         .dispatch_reserved_prompt(lease.clone(), incarnation, winner(h, record))
@@ -267,10 +268,10 @@ fn reserved_local_intake_early_ack_is_held_until_the_exact_transport_receipt_is_
         .expect("reserved send job")();
     let request = h.issued("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
             serde_json::json!({"type":"response","id":request,"command":"prompt","success":true,"data":{"queued":false}}),
         )),
     });

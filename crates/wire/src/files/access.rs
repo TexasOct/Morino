@@ -1,5 +1,7 @@
 //! Owned editor, image and directory-watch messages. Filesystem authority stays
 //! in the daemon; neither a lexical path nor a watch id grants another scope.
+use serde::{Deserialize, Serialize};
+
 use crate::{
     files::{WireFileFingerprint, WireLineEnding, WireSaveTarget},
     ids::{WirePath, WireWorkspaceKey},
@@ -9,13 +11,13 @@ pub const OPERATION_FILE_ACCESS: &str = "files.access";
 pub const FILE_IMAGE_CHUNK_BYTES: usize = 256 * 1024;
 pub const MAX_FILE_WATCH_DIRECTORIES: usize = 256;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireFileAccess {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
     pub operation: WireFileOperation,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireFileOperation {
     Resolve {
@@ -62,13 +64,13 @@ pub enum WireFileOperation {
         watch: u64,
     },
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireFileReply {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
     pub outcome: Result<WireFileValue, WireFileFailure>,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireFileValue {
     Resolved {
@@ -110,7 +112,7 @@ pub enum WireFileValue {
     },
     Closed,
 }
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireFileNode {
     pub name: String,
     pub path: WirePath,
@@ -119,13 +121,13 @@ pub struct WireFileNode {
     pub size: Option<u64>,
     pub modified: Option<u64>,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireDirectoryChanges {
     pub directories: Vec<Option<WirePath>>,
     pub all: bool,
     pub failure: Option<String>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireFileFailure {
     Denied,

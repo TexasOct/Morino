@@ -288,13 +288,13 @@ impl CloseQueue {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
+    use octarium_i18n::message::UiText;
+
     use super::{ClosePhase, CloseQueue};
     use crate::{
         frame::close::{CloseDecision, CloseJob, CloseProgress, ClosePrompt},
-        plugin::InstanceKey,
-        plugin::ResourceKey,
+        plugin::{InstanceKey, ResourceKey},
     };
-    use octarium_i18n::message::UiText;
 
     struct DecisionJob {
         decisions: Rc<RefCell<Vec<CloseDecision>>>,

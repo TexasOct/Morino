@@ -4,12 +4,16 @@ use std::{
     collections::VecDeque,
     fs,
     io::{self, Read, Write},
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::Receiver,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -20,7 +24,7 @@ use crate::{
     container::{
         process::ContainerRegistry,
         protocol::{PROTOCOL_VERSION, WorkerHealth, WorkerStatus},
-        server::{ContainerControl, ControlHandler, bind_container_socket, serve as serve_container},
+        server::{ContainerControl, ControlHandler, bind_container_socket},
     },
     fs_guard::{
         StateLock, ensure_private_directory, is_absent, prepare_private_socket_path, read_json,
@@ -66,7 +70,7 @@ fn install_signal_handlers() {
 struct Worker {
     child: Child,
     stderr: Arc<Mutex<VecDeque<u8>>>,
-    drained: std::sync::mpsc::Receiver<()>,
+    drained: Receiver<()>,
 }
 
 struct Supervisor {
@@ -168,7 +172,7 @@ impl Supervisor {
         };
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
-            match std::os::unix::net::UnixStream::connect(endpoint) {
+            match UnixStream::connect(endpoint) {
                 Ok(_) => thread::sleep(Duration::from_millis(20)),
                 Err(error) if is_absent(&error) => return,
                 Err(_) => return,
@@ -206,7 +210,7 @@ impl Supervisor {
         }
         let blocked = self.attempts.len() >= self.config.max_restarts;
         if let Some(endpoint) = &self.config.worker.endpoint {
-            match std::os::unix::net::UnixStream::connect(endpoint) {
+            match UnixStream::connect(endpoint) {
                 Ok(_) => {
                     if blocked {
                         return Ok(());
@@ -308,7 +312,7 @@ impl Supervisor {
 
 struct ContainerHost {
     socket_path: PathBuf,
-    control_rx: std::sync::mpsc::Receiver<(
+    control_rx: Receiver<(
         ContainerControl,
         usize,
         std::sync::mpsc::Sender<Result<WorkerStatus, String>>,
@@ -373,7 +377,7 @@ impl ContainerHost {
         let thread = thread::Builder::new()
             .name("sup-container-host".into())
             .spawn(move || {
-                runtime.block_on(serve_container(
+                runtime.block_on(crate::container::server::serve(
                     &task_sock,
                     listener,
                     registry,
@@ -436,7 +440,10 @@ pub fn serve(config: SupervisorConfig) -> Result<(), ControlError> {
         "endpoint",
         prepare_private_socket_path(&control_path).map_err(Into::into),
     )?;
-    let listener = step("endpoint", UnixListener::bind(&control_path).map_err(Into::into))?;
+    let listener = step(
+        "endpoint",
+        UnixListener::bind(&control_path).map_err(Into::into),
+    )?;
     step(
         "endpoint",
         fs::set_permissions(&control_path, fs::Permissions::from_mode(0o600)).map_err(Into::into),
@@ -475,9 +482,7 @@ pub fn serve(config: SupervisorConfig) -> Result<(), ControlError> {
         next_autostart: None,
     };
 
-    if autostart
-        && let Err(error) = supervisor.ensure()
-    {
+    if autostart && let Err(error) = supervisor.ensure() {
         let _ = supervisor.publish(WorkerState::Failed, Some(error.to_string()));
     }
 
@@ -510,10 +515,8 @@ pub fn serve(config: SupervisorConfig) -> Result<(), ControlError> {
             while let Ok((action, hosted_procs, reply_tx)) = host.control_rx.try_recv() {
                 match action {
                     ContainerControl::Observe => {
-                        let _ = reply_tx.send(Ok(worker_status_from(
-                            &supervisor.snapshot,
-                            hosted_procs,
-                        )));
+                        let _ = reply_tx
+                            .send(Ok(worker_status_from(&supervisor.snapshot, hosted_procs)));
                     }
                     ContainerControl::WorkerRestart { planned } => {
                         let result = if planned {
@@ -536,12 +539,10 @@ pub fn serve(config: SupervisorConfig) -> Result<(), ControlError> {
                         }
                     }
                     ContainerControl::ShutdownAll => {
-                        let _ = supervisor
-                            .stop_graceful(stop_grace, "stopped by container shutdown");
-                        let _ = reply_tx.send(Ok(worker_status_from(
-                            &supervisor.snapshot,
-                            hosted_procs,
-                        )));
+                        let _ =
+                            supervisor.stop_graceful(stop_grace, "stopped by container shutdown");
+                        let _ = reply_tx
+                            .send(Ok(worker_status_from(&supervisor.snapshot, hosted_procs)));
                         should_stop = true;
                         break;
                     }
@@ -634,9 +635,8 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use crate::model::{SupervisorConfig, SupervisorSnapshot, WorkerSpec, WorkerState};
-
     use super::Supervisor;
+    use crate::model::{SupervisorConfig, SupervisorSnapshot, WorkerSpec, WorkerState};
 
     fn make_supervisor(
         directory: &Path,

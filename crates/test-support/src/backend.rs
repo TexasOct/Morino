@@ -4,24 +4,43 @@
 //! request completion controls. This helper constructs the real services only;
 //! it does not interpret events or supply a UI execution loop.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::atomic::AtomicU64};
 
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_agent_protocol::{AgentRegistration, AgentRuntimeHost};
+use octarium_api::{
+    Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
+    ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
+    SnapshotSubscription, Wake, WorkspaceKey,
+    events::{BackendEvent, EventHub},
+    identity::{EventCursor, ResourceKey},
+    requests::{
+        AdmittedRequest, Completion, RequestPoll, RequestQueue, RequestReceiver, RequestSequence,
+        RetainedOutcome,
+    },
+    snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
+};
+use octarium_domain::{
+    SessionSummary,
+    session::subagents::{
+        MAX_INSPECTION_MESSAGES, SubagentInspectionRequest, SubagentInspectionTarget,
+        observation::{ObservationInspectRequest, ObservationSteerRequest, ObservationTarget},
+    },
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceNaming},
+};
 use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use octarium_sessions::service::RuntimeService;
-use octarium_sessions::service::WorkerSpawner;
+use octarium_sessions::service::{RuntimeService, WorkerSpawner};
 use octarium_store::{
     files::{FileServiceAdapter, WorkspaceService},
     workspaces::WorkspaceRegistryAdapter,
 };
 
-pub fn compose<R: RuntimeAdapter + 'static>(
+pub fn compose<R: AgentRuntimeHost + 'static>(
     config: LocalBackendConfig,
     adapter: R,
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: octarium_agent_protocol::AgentRegistration,
+    registration: AgentRegistration,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     compose_with_spawner(
         config,
@@ -38,15 +57,15 @@ pub fn compose<R: RuntimeAdapter + 'static>(
 /// Composition with a caller-selected job executor, so a fixture can own the
 /// exact worker chronology instead of racing OS threads.
 #[allow(clippy::too_many_arguments)]
-pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
+pub fn compose_with_spawner<R: AgentRuntimeHost + 'static>(
     config: LocalBackendConfig,
     adapter: R,
     spawner: WorkerSpawner,
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: octarium_agent_protocol::AgentRegistration,
-    initial: Option<octarium_domain::SessionSummary>,
+    registration: AgentRegistration,
+    initial: Option<SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     let (backend, worker, _) = compose_with_spawner_and_runtime(
         config,
@@ -63,15 +82,15 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
 
 /// Retains the actual service admission mutex for contention tests.
 #[allow(clippy::too_many_arguments)]
-pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
+pub fn compose_with_spawner_and_runtime<R: AgentRuntimeHost + 'static>(
     config: LocalBackendConfig,
     adapter: R,
     spawner: WorkerSpawner,
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: octarium_agent_protocol::AgentRegistration,
-    initial: Option<octarium_domain::SessionSummary>,
+    registration: AgentRegistration,
+    initial: Option<SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_catalog_runtime(
         octarium_service::allocate_service_id(config.backend_id.clone()),
@@ -117,19 +136,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{
-    Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
-    ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
-    SnapshotSubscription, Wake, WorkspaceKey,
-    events::{BackendEvent, EventHub},
-    identity::{EventCursor, ResourceKey},
-    requests::{
-        AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence,
-        RetainedOutcome,
-    },
-    snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
-};
-use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 use octarium_sync::PoisonExt;
 
 type CommandReceiver = RequestReceiver<Command, CommandResult>;
@@ -187,7 +193,7 @@ impl ControlledBackend {
                 host_name: None,
                 workspace_naming: HashMap::from([(
                     workspace.workspace.clone(),
-                    octarium_domain::workspace::WorkspaceNaming::user(),
+                    WorkspaceNaming::user(),
                 )]),
                 projects: vec![],
                 workspaces: vec![WorkspaceDefinition {
@@ -271,12 +277,8 @@ impl ControlledBackend {
             .get(request)
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "unknown original request"))?;
         let outcome = match original.handle().try_poll()? {
-            octarium_api::requests::RequestPoll::Pending => {
-                RetainedOutcome::Pending(original.phase()?)
-            }
-            octarium_api::requests::RequestPoll::Ready(result) => {
-                RetainedOutcome::Command(result.map(Box::new))
-            }
+            RequestPoll::Pending => RetainedOutcome::Pending(original.phase()?),
+            RequestPoll::Ready(result) => RetainedOutcome::Command(result.map(Box::new)),
         };
         Ok(QueryResult::RequestOutcome(outcome))
     }
@@ -285,14 +287,10 @@ impl ControlledBackend {
 impl Backend for ControlledBackend {
     fn new_subagent_inspection(
         &self,
-        target: octarium_domain::session::subagents::SubagentInspectionTarget,
+        target: SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
-        use octarium_domain::session::subagents::{
-            SubagentInspectionRequest, SubagentInspectionTarget,
-            observation::ObservationInspectRequest,
-        };
-        if !(1..=octarium_domain::session::subagents::MAX_INSPECTION_MESSAGES).contains(&lines) {
+    ) -> Result<SubagentInspectionRequest, BackendError> {
+        if !(1..=MAX_INSPECTION_MESSAGES).contains(&lines) {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "invalid fixture inspection limit",
@@ -311,20 +309,15 @@ impl Backend for ControlledBackend {
     }
     fn new_subagent_steering(
         &self,
-        target: octarium_domain::session::subagents::observation::ObservationTarget,
+        target: ObservationTarget,
         text: String,
-    ) -> Result<
-        octarium_domain::session::subagents::observation::ObservationSteerRequest,
-        BackendError,
-    > {
-        Ok(
-            octarium_domain::session::subagents::observation::ObservationSteerRequest {
-                request_id: next_fixture_request(),
-                target,
-                message: text,
-                receipt_only: false,
-            },
-        )
+    ) -> Result<ObservationSteerRequest, BackendError> {
+        Ok(ObservationSteerRequest {
+            request_id: next_fixture_request(),
+            target,
+            message: text,
+            receipt_only: false,
+        })
     }
     fn identity(&self) -> ServiceId {
         self.service.clone()
@@ -382,7 +375,7 @@ impl Backend for ControlledBackend {
 
 // Deterministic identity for controlled semantic requests, no native wire encoder.
 fn next_fixture_request() -> String {
-    static REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    static REQUEST: AtomicU64 = AtomicU64::new(1);
     format!(
         "fixture_{}",
         REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

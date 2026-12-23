@@ -4,10 +4,15 @@ use std::{
 };
 
 use anyhow::Result;
+use octarium_domain::SessionId;
+use octarium_logging::IdentityKind;
 use serde_json::Value;
 
 use super::{RuntimeStatus, RuntimeSupervisor};
-use crate::domain::SessionId;
+use crate::{
+    instrumentation::{COMMAND_ADMITTED, COMMAND_REJECTED},
+    protocol::ExtensionUiResponse,
+};
 
 /// A command could not be handed to a Pi runtime.
 ///
@@ -106,7 +111,7 @@ impl RuntimeSupervisor {
             let events = self.session_events(session_id);
             if let Some(logger) = &events.logger {
                 logger.emit(
-                    &crate::instrumentation::COMMAND_REJECTED,
+                    &COMMAND_REJECTED,
                     &events.producer.context(
                         logger,
                         &session_id.0,
@@ -145,23 +150,20 @@ impl RuntimeSupervisor {
             let mut context = events.producer.context(logger, &session_id.0, generation);
             let parent = logger
                 .reference(
-                    octarium_logging::IdentityKind::RuntimeOwner,
+                    IdentityKind::RuntimeOwner,
                     None,
                     &events.producer.owner_key(),
                 )
                 .expect("bounded owner");
-            if let Some(id) = logger.reference(
-                octarium_logging::IdentityKind::RpcRequest,
-                Some(&parent),
-                &actual_id,
-            ) {
-                context = context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
+            if let Some(id) = logger.reference(IdentityKind::RpcRequest, Some(&parent), &actual_id)
+            {
+                context = context.with_reference(IdentityKind::RpcRequest, id);
             }
             logger.emit(
                 if admission.is_ok() {
-                    &crate::instrumentation::COMMAND_ADMITTED
+                    &COMMAND_ADMITTED
                 } else {
-                    &crate::instrumentation::COMMAND_REJECTED
+                    &COMMAND_REJECTED
                 },
                 &context,
                 |f| {
@@ -225,7 +227,7 @@ impl RuntimeSupervisor {
     pub fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: crate::protocol::ExtensionUiResponse,
+        response: ExtensionUiResponse,
     ) -> Result<()> {
         self.deliver(session_id, serde_json::to_value(response)?)
             .map_err(anyhow::Error::from)

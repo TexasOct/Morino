@@ -1,6 +1,6 @@
 //! The workspace observation owner and its immutable projection. This is the
 //! controller's one subscription, not a second transport or draft owner.
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use octarium_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Wake, WorkspaceKey,
@@ -48,11 +48,11 @@ impl WorkspaceState {
         service: &ServiceId,
     ) -> Result<(), BackendError> {
         self.validate_cursor(&snapshot.cursor, workspace, service, false)?;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for session in &snapshot.sessions {
             if !seen.insert(&session.key) {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::InvalidInput,
+                    ErrorCode::InvalidInput,
                     "duplicate workspace session",
                 ));
             }
@@ -82,30 +82,27 @@ impl WorkspaceState {
                 service.validate_service(&lease.service)?;
                 if lease.session.workspace != *workspace || lease.generation == 0 {
                     return Err(BackendError::new(
-                        octarium_api::ErrorCode::InvalidInput,
+                        ErrorCode::InvalidInput,
                         "foreign or zero-generation session release",
                     ));
                 }
             }
             BackendEvent::SessionRemoved(key) if &key.workspace != workspace => {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::InvalidInput,
+                    ErrorCode::InvalidInput,
                     "foreign session removal",
                 ));
             }
             BackendEvent::WorkspaceReleased(key) if key != workspace => {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::InvalidInput,
+                    ErrorCode::InvalidInput,
                     "foreign workspace release",
                 ));
             }
             _ => {}
         }
         let snapshot = self.snapshot.as_mut().ok_or_else(|| {
-            BackendError::new(
-                octarium_api::ErrorCode::NotOpen,
-                "event has no canonical bootstrap",
-            )
+            BackendError::new(ErrorCode::NotOpen, "event has no canonical bootstrap")
         })?;
         snapshot.cursor = event.cursor.clone();
         match &event.value {
@@ -147,7 +144,7 @@ impl WorkspaceState {
         service.validate_service(&cursor.service)?;
         if service.epoch == 0 {
             return Err(BackendError::new(
-                octarium_api::ErrorCode::StaleService,
+                ErrorCode::StaleService,
                 "zero canonical service epoch",
             ));
         }
@@ -157,7 +154,7 @@ impl WorkspaceState {
                 || (strict && cursor.revision == previous.cursor.revision)
             {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::StaleRevision,
+                    ErrorCode::StaleRevision,
                     "canonical workspace cursor regressed or repeated",
                 ));
             }
@@ -180,7 +177,7 @@ impl WorkspaceState {
                 .is_some_and(|opening| opening.incarnation == 0)
         {
             return Err(BackendError::new(
-                octarium_api::ErrorCode::InvalidInput,
+                ErrorCode::InvalidInput,
                 "invalid canonical session identity",
             ));
         }
@@ -192,7 +189,7 @@ impl WorkspaceState {
         }) {
             if session.summary.workspace_root != previous.summary.workspace_root {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::InvalidInput,
+                    ErrorCode::InvalidInput,
                     "canonical session workspace root changed",
                 ));
             }
@@ -202,7 +199,7 @@ impl WorkspaceState {
                 .is_some_and(|(next, old)| next < old)
             {
                 return Err(BackendError::new(
-                    octarium_api::ErrorCode::StaleGeneration,
+                    ErrorCode::StaleGeneration,
                     "canonical session generation regressed",
                 ));
             }
@@ -221,7 +218,7 @@ impl WorkspaceState {
         {
             let current = lease.as_ref().ok_or_else(|| {
                 BackendError::new(
-                    octarium_api::ErrorCode::StaleGeneration,
+                    ErrorCode::StaleGeneration,
                     "session metadata has no current runtime",
                 )
             })?;
@@ -356,7 +353,7 @@ impl SessionController {
                     .map(|session| session.key.clone()),
             );
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         result.dirty_sessions.retain(|key| seen.insert(key.clone()));
         result.needs_frame |= !result.dirty_sessions.is_empty();
         result

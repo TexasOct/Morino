@@ -1,4 +1,4 @@
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use octarium_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, NativeSessionRef};
 use octarium_api::BackendId;
 use octarium_domain::{
     SessionId,
@@ -119,9 +119,7 @@ fn composer_round_trips_in_both_formats_and_is_pruned_with_membership() {
             .is_empty()
     );
     let choices = SessionComposerSettings {
-        model: Some(octarium_agent_protocol::ModelIdentity::new(
-            "provider", "model",
-        )),
+        model: Some(ModelIdentity::new("provider", "model")),
         thinking: Some("opaque".to_string().into()),
         options: vec![octarium_domain::session::settings::SessionOptionChange::new("mode", "plan")],
     };

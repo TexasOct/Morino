@@ -8,16 +8,17 @@
 use std::{
     collections::HashMap,
     fs,
+    io::ErrorKind,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, Weak},
+    sync::{Arc, Condvar, LazyLock, Mutex, Weak},
 };
 
 use anyhow::{Context as _, Result, bail};
 use redb::Database;
 
-static DATABASES: std::sync::LazyLock<Mutex<HashMap<PathBuf, Weak<PooledDatabase>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static DATABASES: LazyLock<Mutex<HashMap<PathBuf, Weak<PooledDatabase>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static DATABASE_CLOSED: Condvar = Condvar::new();
 
 pub struct PooledDatabase {
@@ -84,7 +85,7 @@ pub fn open_existing(path: &Path) -> Result<Option<Arc<PooledDatabase>>> {
                 bail!("database path is not a regular file: {}", path.display());
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     }
     let key = normalized_key(path, false)?;
@@ -92,7 +93,7 @@ pub fn open_existing(path: &Path) -> Result<Option<Arc<PooledDatabase>>> {
         match fs::symlink_metadata(key) {
             Ok(metadata) if metadata.is_file() => {}
             Ok(_) => bail!("database path is not a regular file: {}", key.display()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         }
         Ok(Some(Database::open(key)?))

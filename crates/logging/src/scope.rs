@@ -4,6 +4,7 @@ use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
+    time::Instant,
 };
 
 use crate::{
@@ -30,7 +31,7 @@ pub enum OperationOrigin {
 pub struct LogScope {
     logger: Logger,
     context: LogContext,
-    started: std::time::Instant,
+    started: Instant,
     origin: OperationOrigin,
 }
 
@@ -39,7 +40,7 @@ impl LogScope {
         Self {
             logger,
             context,
-            started: std::time::Instant::now(),
+            started: Instant::now(),
             origin: OperationOrigin::Interactive,
         }
     }
@@ -52,11 +53,11 @@ impl LogScope {
         self.origin
     }
 
-    pub fn with_start(mut self, started: std::time::Instant) -> Self {
+    pub fn with_start(mut self, started: Instant) -> Self {
         self.started = started;
         self
     }
-    pub fn started(&self) -> std::time::Instant {
+    pub fn started(&self) -> Instant {
         self.started
     }
     pub fn context(&self) -> &LogContext {

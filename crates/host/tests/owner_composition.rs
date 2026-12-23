@@ -13,7 +13,6 @@ use octarium_api::{
     commands::{SessionInitialState, SessionOpenSource},
 };
 use octarium_domain::SessionId;
-
 use octarium_host::{
     LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };

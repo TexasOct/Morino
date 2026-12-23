@@ -8,13 +8,14 @@
 
 use std::{future::Future, path::PathBuf, pin::Pin, time::SystemTime};
 
-use nsh_core::access::file_url_path;
-use nsh_core::element::{ClipboardImage, clipboard_files, clipboard_image, clipboard_text};
-use nsh_core::platform::clipboard::decode_data_uri;
+use nsh_core::{
+    access::file_url_path,
+    element::{ClipboardImage, clipboard_files, clipboard_image, clipboard_text},
+    platform::clipboard::decode_data_uri,
+};
 use octarium_api::{BackendError, ErrorCode};
 
-use crate::image_paste;
-use crate::view::protocol;
+use crate::{image_paste, view::protocol::MAX_PASTE};
 
 enum FileImage {
     NotImage,
@@ -96,7 +97,7 @@ where
 }
 
 fn bounded(text: String) -> Option<String> {
-    (!text.is_empty() && text.len() <= protocol::MAX_PASTE).then_some(text)
+    (!text.is_empty() && text.len() <= MAX_PASTE).then_some(text)
 }
 
 pub(super) async fn read_clipboard_paste<F>(stage: F) -> Option<String>
@@ -126,8 +127,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::{Duration, UNIX_EPOCH};
+
+    use tokio::runtime::Builder;
+
+    use super::*;
 
     fn stamp(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
@@ -158,9 +162,7 @@ mod tests {
 
     #[test]
     fn an_image_file_stages_remotely_and_falls_back_only_when_unsupported() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
+        let rt = Builder::new_current_thread().build().unwrap();
         rt.block_on(async {
             let source_directory = std::env::temp_dir().join("octarium paste source");
             std::fs::create_dir_all(&source_directory).unwrap();
@@ -229,10 +231,7 @@ mod tests {
     #[test]
     fn pasted_payloads_stay_within_the_terminal_paste_limit() {
         assert_eq!(bounded(String::new()), None);
-        assert_eq!(bounded("a".repeat(protocol::MAX_PASTE + 1)), None);
-        assert_eq!(
-            bounded("a".repeat(protocol::MAX_PASTE)),
-            Some("a".repeat(protocol::MAX_PASTE))
-        );
+        assert_eq!(bounded("a".repeat(MAX_PASTE + 1)), None);
+        assert_eq!(bounded("a".repeat(MAX_PASTE)), Some("a".repeat(MAX_PASTE)));
     }
 }

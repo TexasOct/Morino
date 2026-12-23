@@ -1,12 +1,13 @@
 //! The plugin contract: a plugin registers providers, a provider makes
 //! instances, an instance owns one panel's body and lifetime.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use nsh_core::prelude::{AnyElement, Memo};
 use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::style::StatusLight;
+use serde_json::Value;
 
 use crate::{
     frame::{
@@ -72,14 +73,14 @@ pub struct TabPresentation {
     pub close_title: Memo<String>,
     pub accessibility: Memo<String>,
     pub dirty: Memo<bool>,
-    pub decoration: std::rc::Rc<dyn Fn() -> AnyElement>,
+    pub decoration: Rc<dyn Fn() -> AnyElement>,
 }
 
 /// Inline on-tab editor supplied by an instance when a tab is being renamed.
 #[derive(Clone)]
 pub struct TabInlineEditor {
-    pub active: Memo<Option<std::rc::Rc<()>>>,
-    pub mount: std::rc::Rc<dyn Fn() -> AnyElement>,
+    pub active: Memo<Option<Rc<()>>>,
+    pub mount: Rc<dyn Fn() -> AnyElement>,
 }
 
 /// One extensible contribution to a tab's context menu.
@@ -87,8 +88,8 @@ pub struct TabMenuEntry {
     pub id: &'static str,
     pub icon: &'static str,
     pub label: UiText,
-    pub disabled: std::rc::Rc<dyn Fn() -> bool>,
-    pub on_select: std::rc::Rc<dyn Fn(nsh_core::prelude::ElementRef)>,
+    pub disabled: Rc<dyn Fn() -> bool>,
+    pub on_select: Rc<dyn Fn(nsh_core::prelude::ElementRef)>,
 }
 
 /// How an instance may be dragged.
@@ -172,7 +173,7 @@ pub trait PanelInstance: 'static {
     fn mount(&self) -> AnyElement;
 
     /// A main page may replace the workspace directory while it is active.
-    fn mount_navigation(&self, _on_select: std::rc::Rc<dyn Fn()>) -> Option<AnyElement> {
+    fn mount_navigation(&self, _on_select: Rc<dyn Fn()>) -> Option<AnyElement> {
         None
     }
 
@@ -235,14 +236,14 @@ pub trait PanelInstance: 'static {
     /// Optional leading artwork for this panel's sidebar row. `None` reuses
     /// `tab_presentation().decoration`. A panel whose tab decoration embeds
     /// a trailing status indicator can supply the plain leading mark here.
-    fn tab_sidebar_decoration(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         None
     }
 
     /// Optional always-resident trailing status indicator for this panel's
     /// sidebar row. When present it is rendered on the trailing edge even in
     /// the normal state; when absent the row uses `tab_status()`.
-    fn tab_sidebar_status(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+    fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         None
     }
 
@@ -262,7 +263,7 @@ pub trait PanelInstance: 'static {
         Ok(None)
     }
 
-    fn handle_action(&self, _action: &str, _payload: &serde_json::Value) {}
+    fn handle_action(&self, _action: &str, _payload: &Value) {}
 
     fn on_lifecycle(&self, _event: LifecycleEvent) {}
 }

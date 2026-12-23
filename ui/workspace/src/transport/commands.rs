@@ -4,12 +4,11 @@
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc::TryRecvError},
     task::{Wake, Waker},
     time::Duration,
 };
 
-use super::exchange::{CommandReceipt, ExchangeError};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, RequestHandle, SessionKey, WorkspaceKey,
     requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence},
@@ -20,6 +19,8 @@ use octarium_ui_core::ipc::{
     request::{RequestError, Requests},
 };
 use tokio::sync::Notify;
+
+use super::exchange::{CommandReceipt, ExchangeError};
 
 const WORKER_IDLE: Duration = Duration::from_millis(200);
 
@@ -256,11 +257,11 @@ async fn run_async(
             loop {
                 match receiver.try_recv() {
                     Ok(req) => waiting.push_back((target(&req.payload.command), req)),
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err(TryRecvError::Disconnected) => {
                         disconnected = true;
                         break;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(TryRecvError::Empty) => break,
                 }
             }
             if !waiting.is_empty() && !active.contains_key(&None) {

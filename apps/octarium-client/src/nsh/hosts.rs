@@ -1,6 +1,10 @@
 //! Host management modal and sidebar host switcher.
 //! Saved connections and daemon-owned settings have separate receipts.
 
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 pub(in crate::nsh) mod details;
 pub(in crate::nsh) mod editor;
 pub(in crate::nsh) mod list;
@@ -9,30 +13,27 @@ pub(in crate::nsh) mod pairing;
 pub(in crate::nsh) mod secure_listener;
 pub(in crate::nsh) mod selector;
 
-use std::cell::RefCell;
-
 use details::{Detail, HostTarget};
 use editor::{action, localize, name_form, profile_form};
 use list::profile_list;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use list::{attached_row, local_row};
+pub(in crate::nsh) use manager::HostManager;
 use manager::Page;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::button::with_availability;
 use octarium_ui_kit::{
-    occlusion::{modal as occlusion_modal, region},
+    button::with_availability,
+    occlusion::{self, region},
     style::{self, ColorRole, dimension, motion, space},
 };
 use octarium_ui_surface::{
     frame::dialog,
     plugin::{GuardKind, GuardLease},
 };
+pub(in crate::nsh) use selector::host_menu_pill;
 
 use crate::nsh::{app::Locale, shell::ShellState};
-
-pub(in crate::nsh) use manager::HostManager;
-pub(in crate::nsh) use selector::host_menu_pill;
 
 pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {
     let manager = use_context::<HostManager>().expect("host manager");
@@ -57,7 +58,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
     });
     if state.link.connection.is_some() {
         let state = state.clone();
-        set_interval(std::time::Duration::from_millis(100), move || {
+        set_interval(Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
             let open = manager.open.get_untracked();
             let (local_visible, pair_target, pair_client_visible) =
@@ -142,9 +143,9 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 true
             });
             let close = element_ref();
-            let focused = stored(std::cell::Cell::new(false));
+            let focused = stored(Cell::new(false));
             let subpage_motion = motion();
-            let mounted_page = stored(std::cell::Cell::new(false));
+            let mounted_page = stored(Cell::new(false));
             effect(move || {
                 manager.page.get();
                 if mounted_page.with(|m| m.replace(true)) && !reduce_motion() {
@@ -157,10 +158,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             KeyframeTiming::new(motion::FAST_MS).easing(Easing::EaseOut),
                         )
                         .values(MotionChannel::Opacity, [0.0, 1.0])
-                        .values(
-                            MotionChannel::TranslateY,
-                            [motion::TAB_CONTENT_SLIDE, 0.0],
-                        ),
+                        .values(MotionChannel::TranslateY, [motion::TAB_CONTENT_SLIDE, 0.0]),
                     );
                 }
             });
@@ -185,7 +183,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             dialog::overlay(50)
                 .test_id("host-manager")
                 .label(move || SharedString::from(page_title()))
-                .child(when(|| true, occlusion_modal))
+                .child(when(|| true, occlusion::modal))
                 .child(dialog::backdrop().element_ref(&scrim).on_press(
                     move |event: &PressEvent| {
                         // On macOS, clicking the top titlebar drag strip to raise or focus an
@@ -245,129 +243,135 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )
                                         },
                                     ))
-                                    .child(
-                                        view().w_full().bind_motion(&subpage_motion).child(dynamic(
-                                            move || {
-                                                let page = manager.page.get();
-                                                let body =
-                                                    view().flex_col().gap(px(space::MD)).w_full();
-                                        let catalog = manager.catalog.get();
-                                        let blocked = move || manager.busy.get() || composing();
-                                        let detail = Detail {
-                                            state: &form_state,
-                                            manager,
-                                            copy,
-                                            blocked,
-                                        };
-                                        match page {
-                                            Page::List => {
-                                                #[cfg(not(any(
-                                                    target_os = "ios",
-                                                    target_os = "android"
-                                                )))]
-                                                let body = body
-                                                    .child(local_row(
-                                                        &form_state,
-                                                        manager,
-                                                        copy,
-                                                        blocked,
-                                                    ))
-                                                    .child(attached_row(
-                                                        &form_state,
-                                                        manager,
-                                                        copy,
-                                                        blocked,
-                                                    ));
-                                                if let Some(catalog) = catalog {
-                                                    profile_list(
-                                                        body,
-                                                        &catalog,
-                                                        manager,
-                                                        copy,
-                                                        blocked,
-                                                        &form_state,
-                                                    )
-                                                } else {
-                                                    body.child(dialog::actions().child(action(
-                                                        copy,
-                                                        MessageId::NavigatorHostProfilesReload,
-                                                        move || manager.busy.get() || composing(),
-                                                        move || manager.busy.get(),
-                                                        {
-                                                            let reload = reload.clone();
-                                                            move || manager.reload(&reload)
-                                                        },
-                                                    )))
-                                                }
-                                            }
-                                            Page::Details(target) => {
-                                                detail.host(body, target, catalog.as_ref())
-                                            }
-                                            Page::Project(target, project) => {
-                                                detail.project(body, target, project)
-                                            }
-                                            Page::Name {
-                                                target,
-                                                scope,
-                                                project,
-                                            } => name_form(
-                                                body,
-                                                &form_state,
+                                    .child(view().w_full().bind_motion(&subpage_motion).child(
+                                        dynamic(move || {
+                                            let page = manager.page.get();
+                                            let body =
+                                                view().flex_col().gap(px(space::MD)).w_full();
+                                            let catalog = manager.catalog.get();
+                                            let blocked = move || manager.busy.get() || composing();
+                                            let detail = Detail {
+                                                state: &form_state,
                                                 manager,
                                                 copy,
                                                 blocked,
-                                                target,
-                                                scope,
-                                                project,
-                                                name_composing,
-                                            ),
-                                            Page::PairHost {
-                                                target,
-                                                return_to_details,
-                                            } => {
-                                                let back_state = form_state.clone();
-                                                let back_target = target.clone();
-                                                manager.host_pairing.host_view(
-                                                    &form_state,
+                                            };
+                                            match page {
+                                                Page::List => {
+                                                    #[cfg(not(any(
+                                                        target_os = "ios",
+                                                        target_os = "android"
+                                                    )))]
+                                                    let body = body
+                                                        .child(local_row(
+                                                            &form_state,
+                                                            manager,
+                                                            copy,
+                                                            blocked,
+                                                        ))
+                                                        .child(attached_row(
+                                                            &form_state,
+                                                            manager,
+                                                            copy,
+                                                            blocked,
+                                                        ));
+                                                    if let Some(catalog) = catalog {
+                                                        profile_list(
+                                                            body,
+                                                            &catalog,
+                                                            manager,
+                                                            copy,
+                                                            blocked,
+                                                            &form_state,
+                                                        )
+                                                    } else {
+                                                        body.child(dialog::actions().child(action(
+                                                            copy,
+                                                            MessageId::NavigatorHostProfilesReload,
+                                                            move || {
+                                                                manager.busy.get() || composing()
+                                                            },
+                                                            move || manager.busy.get(),
+                                                            {
+                                                                let reload = reload.clone();
+                                                                move || manager.reload(&reload)
+                                                            },
+                                                        )))
+                                                    }
+                                                }
+                                                Page::Details(target) => {
+                                                    detail.host(body, target, catalog.as_ref())
+                                                }
+                                                Page::Project(target, project) => {
+                                                    detail.project(body, target, project)
+                                                }
+                                                Page::Name {
                                                     target,
-                                                    copy,
-                                                    blocked,
-                                                    move || {
-                                                        manager.host_pairing.cancel(&back_state);
-                                                        if return_to_details {
-                                                            manager.inspect(back_target.clone());
-                                                        } else {
-                                                            manager.show(Page::List);
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                            Page::PairClient => manager.client_pairing.client_view(
-                                                copy,
-                                                name_composing,
-                                                address_composing,
-                                                blocked,
-                                                move || manager.show(Page::List),
-                                            ),
-                                            Page::Add | Page::Edit(_) | Page::Remove(_) => {
-                                                let Some(catalog) = catalog else {
-                                                    return body;
-                                                };
-                                                profile_form(
+                                                    scope,
+                                                    project,
+                                                } => name_form(
                                                     body,
+                                                    &form_state,
                                                     manager,
                                                     copy,
-                                                    form_state.clone(),
-                                                    catalog.revision,
-                                                    page,
-                                                    name_composing,
-                                                    address_composing,
                                                     blocked,
-                                                )
+                                                    target,
+                                                    scope,
+                                                    project,
+                                                    name_composing,
+                                                ),
+                                                Page::PairHost {
+                                                    target,
+                                                    return_to_details,
+                                                } => {
+                                                    let back_state = form_state.clone();
+                                                    let back_target = target.clone();
+                                                    manager.host_pairing.host_view(
+                                                        &form_state,
+                                                        target,
+                                                        copy,
+                                                        blocked,
+                                                        move || {
+                                                            manager
+                                                                .host_pairing
+                                                                .cancel(&back_state);
+                                                            if return_to_details {
+                                                                manager
+                                                                    .inspect(back_target.clone());
+                                                            } else {
+                                                                manager.show(Page::List);
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                                Page::PairClient => {
+                                                    manager.client_pairing.client_view(
+                                                        copy,
+                                                        name_composing,
+                                                        address_composing,
+                                                        blocked,
+                                                        move || manager.show(Page::List),
+                                                    )
+                                                }
+                                                Page::Add | Page::Edit(_) | Page::Remove(_) => {
+                                                    let Some(catalog) = catalog else {
+                                                        return body;
+                                                    };
+                                                    profile_form(
+                                                        body,
+                                                        manager,
+                                                        copy,
+                                                        form_state.clone(),
+                                                        catalog.revision,
+                                                        page,
+                                                        name_composing,
+                                                        address_composing,
+                                                        blocked,
+                                                    )
+                                                }
                                             }
-                                        }
-                                    })),
-                                    ),
+                                        }),
+                                    )),
                             ),
                         ),
                 )

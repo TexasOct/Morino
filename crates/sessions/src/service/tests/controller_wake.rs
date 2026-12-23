@@ -1,19 +1,20 @@
 //! Original controller poll/wake cases at their canonical execution/resource owners.
-use std::{sync::atomic::Ordering, time::Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
 
 use octarium_agent_protocol::RecordedSelection;
+use octarium_domain::{DiagnosticOrigin, SessionId, TimelineItem};
+use octarium_pi::{
+    process::{RuntimeEvent, RuntimeEventKind},
+    protocol::{DecodedRecord, PiEvent},
+};
 
 use super::{Arc, Duration, Harness};
 use crate::{
-    domain::{DiagnosticOrigin, SessionId, TimelineItem},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{DecodedRecord, PiEvent},
-    },
-    sessions::{
-        resource::SessionResource,
-        service::{ExecutionFeedback, RoutedExecutionEvent},
-    },
+    resource::SessionResource,
+    service::{ExecutionFeedback, RoutedExecutionEvent},
 };
 
 fn attached(probe: &mut Harness, id: &SessionId) -> SessionResource {
@@ -102,7 +103,7 @@ fn slow_poll_drains_startups_once_then_idle_tick_only_checks_idle_release() {
 #[test]
 fn nonempty_poll_wakes_the_ui_and_reports_work() {
     let mut probe = Harness::new();
-    let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wake_count = Arc::new(AtomicUsize::new(0));
     let wake = Arc::clone(&wake_count);
     probe.service.set_worker_wake(Arc::new(move || {
         wake.fetch_add(1, Ordering::SeqCst);

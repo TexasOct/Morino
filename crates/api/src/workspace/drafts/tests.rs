@@ -1,3 +1,5 @@
+use octarium_domain::session::prompt::PromptFile;
+
 use super::*;
 
 #[test]
@@ -20,7 +22,7 @@ fn ordinary_first_prompt_keeps_frozen_text_occurrences_and_separate_images() {
         ErrorCode::Unsupported
     );
     let (text, images) = payload.into_first_prompt().unwrap();
-    let file = octarium_domain::session::prompt::PromptFile {
+    let file = PromptFile {
         name: "my 中.txt".into(),
         text: "line one\n\"line two\"".into(),
     };

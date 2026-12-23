@@ -1,22 +1,22 @@
 //! Unix-socket server exposing the frozen `supervisor.v2` container protocol.
-use std::{
-    fs, io,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs, io, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Serialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    net::{
+        UnixListener, UnixStream,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
+    },
     sync::{Semaphore, watch},
 };
 
-use super::process::{ContainerRegistry, HostedProc, ProcCommand};
-use super::protocol::{
-    ClientFrame, PROTOCOL_VERSION, Request, Response, ServerFrame, WorkerHealth, WorkerStatus,
+use super::{
+    process::{ContainerRegistry, HostedProc, ProcCommand},
+    protocol::{
+        ClientFrame, PROTOCOL_VERSION, Request, Response, ServerFrame, WorkerHealth, WorkerStatus,
+    },
 };
 use crate::fs_guard::prepare_private_socket_path;
 
@@ -83,7 +83,7 @@ pub async fn serve(
 
 async fn write_json_line(
     writer: &mut (impl AsyncWriteExt + Unpin),
-    value: &impl serde::Serialize,
+    value: &impl Serialize,
 ) -> io::Result<()> {
     let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
     line.push(b'\n');
@@ -205,11 +205,8 @@ async fn handle_connection(
             let proc = match registry.get(&id) {
                 Ok(p) => p,
                 Err(e) => {
-                    return write_json_line(
-                        &mut write_half,
-                        &Response::err(e.code, e.detail),
-                    )
-                    .await;
+                    return write_json_line(&mut write_half, &Response::err(e.code, e.detail))
+                        .await;
                 }
             };
             proc.mark_attached();
@@ -223,8 +220,8 @@ async fn handle_connection(
 async fn serve_attach(
     proc: Arc<HostedProc>,
     mut cursor: u64,
-    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
-    mut write_half: tokio::net::unix::OwnedWriteHalf,
+    reader: BufReader<OwnedReadHalf>,
+    mut write_half: OwnedWriteHalf,
 ) -> io::Result<()> {
     let mut stderr_seen = 0u64;
     let mut exit_sent = false;
@@ -239,7 +236,7 @@ async fn serve_attach(
                     first,
                     next,
                     gap,
-                    data_b64: B64.encode(&data),
+                    data_b64: STANDARD.encode(&data),
                 };
                 if write_json_line(&mut write_half, &frame).await.is_err() {
                     return Ok(());
@@ -256,7 +253,7 @@ async fn serve_attach(
             stderr_seen = new_total;
             for chunk in err_chunks {
                 let frame = ServerFrame::Stderr {
-                    data_b64: B64.encode(&chunk),
+                    data_b64: STANDARD.encode(&chunk),
                 };
                 if write_json_line(&mut write_half, &frame).await.is_err() {
                     return Ok(());
@@ -285,7 +282,7 @@ async fn serve_attach(
                         };
                         match frame {
                             ClientFrame::Write { data_b64 } => {
-                                if let Ok(data) = B64.decode(data_b64.as_bytes()) {
+                                if let Ok(data) = STANDARD.decode(data_b64.as_bytes()) {
                                     let _ = proc.tx.send(ProcCommand::Write(data)).await;
                                 }
                             }

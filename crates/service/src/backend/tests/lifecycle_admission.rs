@@ -4,12 +4,13 @@
 use octarium_agent_protocol::{
     AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ExitReason,
 };
-
 use octarium_api::CommandResult;
+use octarium_domain::session::event::SessionEvent;
+use octarium_pi::process::RuntimeEventKind;
+use octarium_sessions::service::ConnectionLifecycle;
 
 use super::*;
 use crate::backend::lifecycle::admission::{AdmissionPolicyDecision, SessionOperationKind};
-use crate::sessions::service::ConnectionLifecycle;
 
 #[test]
 fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
@@ -96,7 +97,7 @@ fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
         observation: AgentObservation::synthetic(),
         session_id: attached.session.clone(),
         generation: g1,
-        kind: AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled),
+        kind: AgentEvent::Session(SessionEvent::AgentSettled),
     });
     h.drain_runtime();
     h.worker
@@ -117,7 +118,7 @@ fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
         observation: AgentObservation::synthetic(),
         session_id: attached.session.clone(),
         generation: g1,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(9) },
+        kind: RuntimeEventKind::Exited { code: Some(9) },
     });
     assert_eq!(
         h.worker

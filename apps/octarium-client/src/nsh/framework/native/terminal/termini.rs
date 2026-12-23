@@ -1,13 +1,15 @@
 //! Local opt-in Termini projection. The AppKit grid remains the input owner.
 use std::{
     ffi::{CString, c_char, c_int, c_void},
+    path::Path,
     sync::{Arc, OnceLock},
 };
 
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
-
 use octarium_ui_terminal::termini::Stream;
+
+use super::protocol::Font;
 
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
@@ -28,7 +30,7 @@ fn api() -> Option<&'static Api> {
     API.get_or_init(|| {
         use std::os::unix::ffi::OsStrExt as _;
         let path = std::env::var_os("MORINO_TERMINI_BRIDGE")?;
-        let path = std::path::Path::new(&path);
+        let path = Path::new(&path);
         if !path.is_absolute() {
             eprintln!("Termini: MORINO_TERMINI_BRIDGE must be an absolute path; using Alacritty");
             return None;
@@ -96,12 +98,7 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub(super) fn tick(
-        &mut self,
-        parent: &NSView,
-        mount: u64,
-        font: Option<&super::protocol::Font>,
-    ) {
+    pub(super) fn tick(&mut self, parent: &NSView, mount: u64, font: Option<&Font>) {
         let Some(api) = api() else { return };
         if self.mount != mount {
             self.clear();
@@ -165,7 +162,7 @@ impl Projection {
         }
     }
 
-    pub(super) fn font(&self, font: Option<&super::protocol::Font>) {
+    pub(super) fn font(&self, font: Option<&Font>) {
         if let (Some(api), Some(surface)) = (api(), self.surface.as_deref()) {
             let size = font.and_then(|font| font.size).unwrap_or_default();
             let family = font

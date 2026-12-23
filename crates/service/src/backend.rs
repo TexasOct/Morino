@@ -2,7 +2,7 @@
 //!
 //! [`LocalBackend`] is the single local owner behind [`octarium_api::Backend`]. It
 //! composes the headless session execution service
-//! ([`crate::sessions::service::RuntimeService`], B1-E), the contained file adapter
+//! ([`octarium_sessions::service::RuntimeService`], B1-E), the contained file adapter
 //! ([`crate::files::FileServiceAdapter`], B1-M) and the durable workspace registry
 //! adapter ([`crate::workspaces::WorkspaceRegistryAdapter`], B1-M), and it publishes
 //! change notifications through one [`octarium_api::events::EventHub`].
@@ -20,8 +20,10 @@
 //! - snapshot capture and listener registration share one revision barrier;
 //! - request outcomes are retained separately from the event stream.
 
+use octarium_agent_protocol::ModelCatalogReader;
 use octarium_api::{
     Capabilities, CommandResult, Query, QueryResult,
+    backend::HistoryPageOwner,
     identity::{BackendId, WorkspaceKey},
     requests::{Completion, RequestHandle},
 };
@@ -29,7 +31,7 @@ use octarium_api::{
 type CommandRequest = RequestHandle<CommandResult>;
 pub use terminal::agents::{TerminalAgentAdmission, TerminalAgentReporter};
 
-type OwnedQuery = (Query, Option<octarium_api::backend::HistoryPageOwner>);
+type OwnedQuery = (Query, Option<HistoryPageOwner>);
 type QueryRequest = RequestHandle<QueryResult>;
 type QueryCompletion = Completion<QueryResult>;
 
@@ -44,7 +46,7 @@ pub struct LocalBackendConfig {
     /// Production captures [`octarium_agent_protocol::AgentCatalog::model_catalog`]; tests
     /// inject a deterministic semantic reader. It never consults a developer SDK store
     /// unless the caller supplies it.
-    pub offline_reader: octarium_agent_protocol::ModelCatalogReader,
+    pub offline_reader: ModelCatalogReader,
 }
 
 mod compose;

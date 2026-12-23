@@ -1,14 +1,29 @@
 //! End-to-end port proof through the real Owner and its shared ReservedRuntime.
 //! No native codec, JSON frame, provider or process is used by this fake.
+use std::collections::VecDeque;
+
 use octarium_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentObservation,
     AgentProfile, AgentRegistration, AgentRegistry, AgentResponse, AgentRuntimeHost,
-    AgentStartError, AgentStatus, AgentStopOutcome, AgentWake, Capability, CapturedHistory,
-    ExtensionReply, ModelCatalog, NativeSessionRef, Receipt, RecordedSelection, ResponsePayload,
-    SavedHistory, SavedOpening, SavedSession, SessionIntent, SessionSelection,
+    AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake, Capability,
+    CapturedHistory, ExtensionReply, ModelCatalog, NativeSessionRef, Receipt, RecordedSelection,
+    ResponsePayload, SavedHistory, SavedOpening, SavedSession, SessionIntent, SessionSelection,
+    catalog::ExecutionSource,
 };
-use octarium_domain::session::history::HistoryBatch;
+use octarium_api::{
+    BackendError, ErrorCode, RequestHandle, SessionKey,
+    commands::{PromptMode, SessionOpenSource},
+    identity::RuntimeLease,
+};
+use octarium_domain::{
+    self as domain, ConversationPhase,
+    session::{
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    },
+};
 
 use super::*;
 
@@ -17,15 +32,13 @@ impl AgentCatalog for MemoryCatalog {
     fn execution_source(
         &self,
         request: &AgentLaunchRequest,
-    ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+    ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         match &request.resume {
             Some(native) if native == &NativeSessionRef::opaque("memory", "one-shared-record") => {
-                Ok(Some(
-                    octarium_agent_protocol::catalog::ExecutionSource::Opaque {
-                        namespace: "memory".into(),
-                        key: "one-shared-record".into(),
-                    },
-                ))
+                Ok(Some(ExecutionSource::Opaque {
+                    namespace: "memory".into(),
+                    key: "one-shared-record".into(),
+                }))
             }
             None => Ok(None),
             _ => Err(AgentCatalogError::Unsupported),
@@ -40,7 +53,7 @@ impl AgentCatalog for MemoryCatalog {
         _: &Path,
     ) -> Result<Vec<SavedSession>, AgentCatalogError> {
         Ok(vec![SavedSession {
-            summary: crate::domain::SessionSummary {
+            summary: domain::SessionSummary {
                 id: SessionId::new("record"),
                 session_file: None,
                 workspace_root: workspace.into(),
@@ -48,7 +61,7 @@ impl AgentCatalog for MemoryCatalog {
                 first_message: None,
                 name_display: None,
                 last_activity: 0,
-                runtime_state: crate::domain::RuntimeState::Dormant,
+                runtime_state: domain::RuntimeState::Dormant,
                 unread_activity: false,
             },
             native: NativeSessionRef::opaque("memory", "one-shared-record"),
@@ -132,7 +145,7 @@ impl AgentFactory for MemoryAgent {
 struct MemoryHost {
     trace: Arc<Mutex<Trace>>,
     running: Option<(SessionId, u64)>,
-    events: std::collections::VecDeque<AgentEnvelope>,
+    events: VecDeque<AgentEnvelope>,
     wake: Option<AgentWake>,
     receipt: u64,
     replied: bool,
@@ -149,14 +162,11 @@ impl AgentRuntimeHost for MemoryHost {
             _ => AgentStatus::NotRunning,
         }
     }
-    fn start(
-        &mut self,
-        request: AgentLaunchRequest,
-    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let native = crate::test_support::native_identity(&request);
         self.running = Some((request.session.clone(), 1));
         self.trace.lock().unwrap().starts.push(request);
-        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
+        Ok(AgentStartResult::new(1, native))
     }
     fn send(
         &mut self,
@@ -176,10 +186,6 @@ impl AgentRuntimeHost for MemoryHost {
                 ..Default::default()
             })),
             SessionIntent::ReadHistory { .. } => {
-                use octarium_domain::session::{
-                    history::{EntryMeta, SessionEntry, SessionEntryKind},
-                    message::{ContentBlock, MessageRole, NormalizedMessage},
-                };
                 let entries = if self.replied {
                     vec![SessionEntry {
                         meta: EntryMeta::new(
@@ -230,10 +236,7 @@ impl AgentRuntimeHost for MemoryHost {
         });
         if prompt {
             self.replied = true;
-            use octarium_domain::session::{
-                event::SessionEvent,
-                message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-            };
+
             for event in [
                 SessionEvent::AgentStart,
                 SessionEvent::MessageStart {
@@ -292,15 +295,13 @@ impl AgentRuntimeHost for MemoryHost {
     }
 }
 
-fn wait<T: Clone>(
-    request: octarium_api::RequestHandle<T>,
-) -> Result<T, octarium_api::BackendError> {
+fn wait<T: Clone>(request: RequestHandle<T>) -> Result<T, BackendError> {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match request.try_poll() {
             Ok(RequestPoll::Ready(result)) => return result,
             Ok(RequestPoll::Pending) => {}
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+            Err(error) if error.code == ErrorCode::Busy => {}
             Err(error) => return Err(error),
         }
         assert!(Instant::now() < until, "original Backend request stalled");
@@ -354,7 +355,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         };
         let token = owner.acquire_workspace(key.clone()).unwrap();
         let (_, handle) = ready(&mut owner, &token);
-        let session = octarium_api::SessionKey {
+        let session = SessionKey {
             workspace: key,
             session: SessionId::new("record"),
         };
@@ -372,36 +373,34 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
     assert_eq!(
         handles[0]
             .new_subagent_inspection(
-                octarium_domain::session::subagents::SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":"record","providerId":"memory","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap()),
+                domain::session::subagents::SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":"record","providerId":"memory","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap()),
                 10
             )
             .unwrap_err()
             .code,
-        octarium_api::ErrorCode::Unsupported
+        ErrorCode::Unsupported
     );
     // Explicit SavedFile cannot be adapted by this catalog and must not create a fresh record.
     let unsupported = wait(
         handles[0]
             .command(Command::OpenSessionAt {
-                session: octarium_api::SessionKey {
+                session: SessionKey {
                     session: SessionId::new("explicit-file"),
                     ..keys[0].clone()
                 },
-                source: octarium_api::commands::SessionOpenSource::SavedFile(
-                    dir.path().join("not-supported"),
-                ),
+                source: SessionOpenSource::SavedFile(dir.path().join("not-supported")),
                 workspace_root: dir.path().join("memory-a"),
             })
             .unwrap(),
     )
     .unwrap_err();
-    assert_eq!(unsupported.code, octarium_api::ErrorCode::Unsupported);
+    assert_eq!(unsupported.code, ErrorCode::Unsupported);
     assert!(unsupported.detail.contains("unsupported"));
     assert!(trace.lock().unwrap().starts.is_empty());
     let prompt = |index: usize| Command::Prompt {
         session: keys[index].clone(),
         text: format!("prompt-{index}"),
-        mode: octarium_api::commands::PromptMode::Prompt,
+        mode: PromptMode::Prompt,
     };
     assert!(matches!(
         wait(handles[0].command(prompt(0)).unwrap()).unwrap(),
@@ -421,7 +420,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             .unwrap()
             .snapshot;
         if snapshot.sessions.iter().any(|session| session.conversation.timeline.iter().any(|item| matches!(item,
-            octarium_domain::session::conversation::TimelineItem::Message(message) | octarium_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply"))) { break snapshot; }
+            domain::session::conversation::TimelineItem::Message(message) | domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply"))) { break snapshot; }
         assert!(
             Instant::now() < until,
             "typed streamed reply never reached the public conversation snapshot"
@@ -433,8 +432,8 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         .iter()
         .find(|session| session.summary.id == keys[0].session)
         .unwrap();
-    assert!(session.conversation.timeline.iter().any(|item| matches!(item, octarium_domain::session::conversation::TimelineItem::Message(message) | octarium_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply")), "typed streamed reply must reach the public conversation snapshot: {:?}", session.conversation.timeline);
-    let lease = octarium_api::identity::RuntimeLease {
+    assert!(session.conversation.timeline.iter().any(|item| matches!(item, domain::session::conversation::TimelineItem::Message(message) | domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply")), "typed streamed reply must reach the public conversation snapshot: {:?}", session.conversation.timeline);
+    let lease = RuntimeLease {
         service: handles[0].identity(),
         session: keys[0].clone(),
         generation: session.generation.unwrap(),
@@ -459,7 +458,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         );
     }
     assert_eq!(trace.lock().unwrap().prompts, ["prompt-0", "prompt-1"]);
-    let fresh = octarium_api::SessionKey {
+    let fresh = SessionKey {
         session: SessionId::new("explicit-file"),
         ..keys[0].clone()
     };
@@ -467,7 +466,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         handles[0]
             .command(Command::OpenSessionAt {
                 session: fresh.clone(),
-                source: octarium_api::commands::SessionOpenSource::Pathless,
+                source: SessionOpenSource::Pathless,
                 workspace_root: dir.path().join("memory-a"),
             })
             .unwrap(),
@@ -478,7 +477,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             .command(Command::Prompt {
                 session: fresh.clone(),
                 text: "explicit-fresh".into(),
-                mode: octarium_api::commands::PromptMode::Prompt,
+                mode: PromptMode::Prompt,
             })
             .unwrap(),
     )
@@ -511,9 +510,9 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             if !snapshot.settings.pending
                 && snapshot.settings.operation.is_none()
                 && snapshot.conversation.leaf_id.as_deref() == Some("reply")
-                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+                && snapshot.conversation.phase == ConversationPhase::Settled
             {
-                break octarium_api::identity::RuntimeLease {
+                break RuntimeLease {
                     service: handles[index].identity(),
                     session: snapshot.key.clone(),
                     generation: snapshot.generation.expect("retained attached generation"),

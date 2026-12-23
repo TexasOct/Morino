@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use octarium_client::service_tests::{BackendOwner, LocalProfile, scripted_registry_daemon};
 use octarium_service_tests::process::SpawnedDaemon;
+use octarium_wire::ids::{WireBackendId, WireServiceId};
 
 #[path = "backend_owner/managed.rs"]
 mod managed;
@@ -86,8 +87,8 @@ fn connect_link_validates_bootstrap_without_reading_workspace_registry() {
 
     let registry_calls = Arc::new(AtomicUsize::new(0));
     let seen_calls = registry_calls.clone();
-    let expected_service = octarium_wire::ids::WireServiceId {
-        backend: octarium_wire::ids::WireBackendId {
+    let expected_service = WireServiceId {
+        backend: WireBackendId {
             value: "split-connect".into(),
         },
         epoch: 9,

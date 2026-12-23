@@ -7,10 +7,11 @@
 #![cfg(unix)]
 
 use std::{
+    ffi::OsString,
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::Command as ProcessCommand,
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -22,19 +23,20 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_client::{
     LocalDaemon, RemoteWorkspace,
-    daemon::ProfileEndpoint,
+    daemon::{ProfileEndpoint, ProfileId},
     service_tests::{
         ClientDraftPersistenceHost, ClientInstaller, Connection, DeviceFileTreePreferences,
         LocalProfile, PairInput, pair_with_host,
     },
 };
 use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTerminalId};
+use octarium_protocol::ClientIdentity;
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_core::{
     ipc::async_runtime,
     runtime::activity::{ClientActivityMode, NetworkChange, NetworkKind, PlatformSignal},
 };
-use octarium_ui_files::runtime::FilesHandle;
+use octarium_ui_files::{browser::FilesView, runtime::FilesHandle};
 use octarium_ui_git::{plugin::GitHandle, reader::GitView};
 use octarium_ui_terminal::{
     binding::BindingOwner as _,
@@ -44,9 +46,9 @@ use octarium_ui_terminal::{
     runtime::TerminalSize,
 };
 use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath, pty::WirePtySize};
 
-fn daemon_binary() -> std::ffi::OsString {
+fn daemon_binary() -> OsString {
     std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>")
 }
@@ -81,7 +83,7 @@ fn free_port() -> u16 {
 }
 
 fn run_git(repo: &Path, args: &[&str]) {
-    let output = ProcessCommand::new("git")
+    let output = Command::new("git")
         .current_dir(repo)
         .args(args)
         .output()
@@ -156,8 +158,8 @@ fn wait_files(
     connection: &Connection,
     timeout: Duration,
     label: &str,
-    mut predicate: impl FnMut(&octarium_ui_files::browser::FilesView) -> bool,
-) -> octarium_ui_files::browser::FilesView {
+    mut predicate: impl FnMut(&FilesView) -> bool,
+) -> FilesView {
     let files = connection
         .feature::<FilesHandle<RemoteWorkspace>>()
         .expect("files feature installed");
@@ -468,7 +470,7 @@ fn sleep_over_blackholed_tcp_proxy_triggers_wake_fast_disconnect_and_full_recove
         |m| m.connected,
     );
 
-    let remote_id = octarium_client::daemon::ProfileId::parse("tcp-proxy-b").unwrap();
+    let remote_id = ProfileId::parse("tcp-proxy-b").unwrap();
     connection
         .add_daemon_url(
             remote_id,
@@ -955,7 +957,7 @@ fn real_daemon_pty_output_stream_drop_auto_reattaches_at_cursor_without_replayin
     let workspace = RemoteWorkspace::open_key(
         &socket,
         ws.clone(),
-        octarium_protocol::ClientIdentity {
+        ClientIdentity {
             name: "sync-pty-test".into(),
             version: "test".into(),
         },
@@ -965,7 +967,7 @@ fn real_daemon_pty_output_stream_drop_auto_reattaches_at_cursor_without_replayin
     let remote_pty = workspace
         .pty_opener()
         .open_terminal(
-            octarium_wire::pty::WirePtySize {
+            WirePtySize {
                 rows: 24,
                 columns: 80,
                 pixel_width: 640,

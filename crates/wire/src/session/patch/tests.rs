@@ -1,9 +1,13 @@
 use octarium_api::{
-    BackendId, SessionKey, WorkspaceKey,
+    BackendId, MessageKey, SessionKey, SessionReadState, UnreadCount, WorkspaceKey,
     commands::{ModelChoice, ThinkingChoice},
-    snapshots::{Selection, SessionCommandInventory, SessionSettingsAvailability},
+    snapshots::{ReadingWindow, Selection, SessionCommandInventory, SessionSettingsAvailability},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_domain::{
+    ConversationState, RuntimeState, SessionId, SessionSummary,
+    session::settings::SessionOptionChoice, workspace::WorkspaceId,
+};
+use serde_json::Value;
 
 use super::*;
 
@@ -18,7 +22,7 @@ fn snapshot() -> SessionSnapshot {
     SessionSnapshot {
         reading_window: None,
         read_state: Default::default(),
-        summary: octarium_domain::SessionSummary {
+        summary: SessionSummary {
             id: key.session.clone(),
             session_file: None,
             workspace_root: "/tmp/session-update".into(),
@@ -26,7 +30,7 @@ fn snapshot() -> SessionSnapshot {
             name_display: None,
             first_message: None,
             last_activity: 0,
-            runtime_state: octarium_domain::RuntimeState::Idle,
+            runtime_state: RuntimeState::Idle,
             unread_activity: false,
         },
         key,
@@ -41,9 +45,9 @@ fn snapshot() -> SessionSnapshot {
         editor_text: None,
         revision: 1,
         transcript: Default::default(),
-        conversation: (&octarium_domain::ConversationState::default()).into(),
+        conversation: (&ConversationState::default()).into(),
         settings: Default::default(),
-        runtime: octarium_domain::RuntimeState::Idle,
+        runtime: RuntimeState::Idle,
         queue: vec![],
         queue_state: None,
     }
@@ -56,8 +60,7 @@ fn stream_pair() -> (SessionSnapshot, SessionSnapshot) {
         provenance::StreamEpoch,
     };
     let mut before = snapshot();
-    let mut message =
-        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null);
     message.observation_sequence = Some(11);
     let mut draft = StreamingMessage {
         message: Some(message),
@@ -160,7 +163,7 @@ fn stream_delta_rejects_replay_wrong_offset_and_source_without_mutating_baseline
     );
 }
 
-fn roundtrip(before: &SessionSnapshot, after: &SessionSnapshot) -> serde_json::Value {
+fn roundtrip(before: &SessionSnapshot, after: &SessionSnapshot) -> Value {
     let update = WireSessionUpdate::between_with_stream_delta(before, after, 7, None).unwrap();
     let bytes = serde_json::to_vec(&update).unwrap();
     let decoded: WireSessionUpdate = serde_json::from_slice(&bytes).unwrap();
@@ -207,16 +210,15 @@ fn model_and_thinking_updates_do_not_resend_each_others_catalog_or_history() {
     });
     before.settings.session_settings = Some(
         SessionSettingsAvailability::new(1, true, true).with_choices(
-            vec![octarium_domain::session::settings::SessionOptionChoice::new("a", "Model A")],
-            vec![octarium_domain::session::settings::SessionOptionChoice::new("high", "High")],
+            vec![SessionOptionChoice::new("a", "Model A")],
+            vec![SessionOptionChoice::new("high", "High")],
         ),
     );
     let mut thinking = before.clone();
     thinking.settings.confirmed.as_mut().unwrap().thinking = Some(ThinkingChoice("low".into()));
     let availability = thinking.settings.session_settings.as_mut().unwrap();
     availability.revision = 2;
-    availability.thinking_choices =
-        vec![octarium_domain::session::settings::SessionOptionChoice::new("low", "Low")];
+    availability.thinking_choices = vec![SessionOptionChoice::new("low", "Low")];
     let encoded = roundtrip(&before, &thinking);
     let text = encoded.to_string();
     for unrelated in [
@@ -275,7 +277,7 @@ fn history_update_preserves_settings_and_slash_inventory() {
 fn historical_coverage_is_patched_and_can_be_cleared_explicitly() {
     let before = snapshot();
     let mut after = before.clone();
-    after.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    after.reading_window = Some(ReadingWindow {
         timeline_start: 40,
         omitted_entries: 60,
     });
@@ -306,15 +308,15 @@ fn mismatched_identity_and_missing_nested_baseline_are_rejected() {
 fn read_state_only_patch_roundtrips_without_timeline_or_settings() {
     let before = snapshot();
     let mut after = before.clone();
-    let latest = octarium_api::MessageKey {
+    let latest = MessageKey {
         session: before.key.clone(),
         source_epoch: 3,
         native_session: SessionId::new("native-patch"),
         entry_id: "entry-2".into(),
     };
-    after.read_state = octarium_api::SessionReadState {
+    after.read_state = SessionReadState {
         read_through: Some(latest.clone()),
-        unread: octarium_api::UnreadCount::Count(1),
+        unread: UnreadCount::Count(1),
         latest: Some(latest),
     };
     let encoded = roundtrip(&before, &after);

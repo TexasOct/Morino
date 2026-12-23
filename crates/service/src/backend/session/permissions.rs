@@ -2,25 +2,22 @@
 //! response. Pending permission facts live in SessionResource, not this ledger.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{
-    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionIntent,
-};
+use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
 use octarium_api::{
-    BackendError, CommandResult, ErrorCode,
+    BackendError, CommandResult, ErrorCode, PermissionDecisionOwner, RequestId,
     identity::RuntimeLease,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::session::permission::PermissionDecision;
+use octarium_domain::{SessionId, session::permission::PermissionDecision};
+use octarium_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
 
 use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
-use crate::domain::SessionId;
-use crate::sessions::service::InspectionAttemptError;
 
 pub(in crate::backend) struct PendingDecision {
     lease: RuntimeLease,
     epoch: u64,
-    permission_owner: Option<octarium_api::PermissionDecisionOwner>,
-    owner: crate::sessions::resource::RetainedOwner,
+    permission_owner: Option<PermissionDecisionOwner>,
+    owner: RetainedOwner,
     // None is retained, not-yet-sent work waiting only for the poll mutex.
     // Once a receipt exists this decision must never be dispatched again.
     receipt: Option<String>,
@@ -38,7 +35,7 @@ pub(in crate::backend) fn withdrawn() -> BackendError {
 }
 
 fn with_permission_owner<T>(
-    owner: Option<&octarium_api::PermissionDecisionOwner>,
+    owner: Option<&PermissionDecisionOwner>,
     admission: impl FnOnce() -> Result<T, BackendError>,
 ) -> Result<T, BackendError> {
     match owner {
@@ -47,7 +44,7 @@ fn with_permission_owner<T>(
     }
 }
 
-impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_permission_decision(
         &mut self,
         lease: RuntimeLease,
@@ -375,7 +372,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
     pub(in crate::backend) fn pending_permission_outcome(
         &self,
-        request: &octarium_api::RequestId,
+        request: &RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .interaction

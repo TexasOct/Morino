@@ -1,8 +1,8 @@
 //! Reserve/Inspect transport over the real store, including refusal non-effects.
-use std::sync::Arc;
+use std::{path::Path, process::Command, sync::Arc};
 
 use octarium_api::{
-    BackendError, ErrorCode, ServiceId,
+    BackendError, BackendId, ErrorCode, ServiceId,
     workspace::{
         drafts::{
             WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftId, WorkspaceDraftIntent,
@@ -179,8 +179,7 @@ fn reserve_returns_durable_membership_facts_and_exact_duplicates_reread() {
 fn reserve_refuses_unregistered_project_and_missing_policy_without_allocating() {
     let (_dir, state) = fixture();
     let missing_project =
-        ProjectId::from_persisted_path(std::path::Path::new("/tmp/octarium-unregistered-project"))
-            .unwrap();
+        ProjectId::from_persisted_path(Path::new("/tmp/octarium-unregistered-project")).unwrap();
     let unregistered = request(
         &state,
         missing_project,
@@ -231,7 +230,7 @@ fn stale_full_service_and_foreign_backend_refuse_without_effects() {
     let foreign = state
         .answer_provisioning(WorkspaceProvisioningCommand::Reserve {
             expected: ServiceId {
-                backend: octarium_api::BackendId::parse("other-backend").unwrap(),
+                backend: BackendId::parse("other-backend").unwrap(),
                 epoch: state.service.epoch,
             },
             request: Box::new(request.clone()),
@@ -393,7 +392,7 @@ fn named_dispatch_refuses_unknown_fields_spoofed_client_and_foreign_backend() {
     }
 
     let mut foreign = api_request;
-    foreign.intent.target.backend = octarium_api::BackendId::parse("other-backend").unwrap();
+    foreign.intent.target.backend = BackendId::parse("other-backend").unwrap();
     let error = answer(
         &state,
         WireWorkspaceProvisioningAction::Reserve {
@@ -418,7 +417,7 @@ fn provisioning_client_is_one_stable_backend_local_namespace() {
 }
 
 pub(super) fn fixture_git(project: &ProjectId, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = Command::new("git")
         .current_dir(project.as_path())
         .args([
             "-c",

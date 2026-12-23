@@ -1,10 +1,14 @@
 //! Correlated results, decoded by implementations before orchestration.
-use octarium_domain::session::history::HistoryBatch;
+use std::{ops::Deref, path::PathBuf};
+
+use octarium_domain::session::{
+    history::HistoryBatch,
+    message::{ContentBlock, NormalizedMessage},
+    model::ThinkingLevel,
+};
 use serde_json::Value;
 
-use octarium_domain::session::model::ThinkingLevel;
-
-use crate::{AvailableModel, SessionSelection};
+use crate::{AvailableModel, SessionSelection, SubagentCapabilities};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClearedQueue {
@@ -33,9 +37,9 @@ pub enum ResponsePayload {
     /// and must never authorize an automatic retry of the original setter.
     UnknownOutcome,
     Commands(Result<CommandInventory, String>),
-    Compaction(Option<octarium_domain::session::message::NormalizedMessage>),
+    Compaction(Option<NormalizedMessage>),
     Bash {
-        blocks: Vec<octarium_domain::session::message::ContentBlock>,
+        blocks: Vec<ContentBlock>,
     },
     Selection(Result<SessionSelection, String>),
     Model(Result<AvailableModel, String>),
@@ -69,7 +73,7 @@ pub struct CommandInventory {
     /// None preserves read-only discovery for peers without live observations.
     pub revision: Option<u64>,
     pub commands: Vec<AgentCommand>,
-    pub subagents: crate::SubagentCapabilities,
+    pub subagents: SubagentCapabilities,
 }
 impl CommandInventory {
     /// Bound and canonicalize a full observation before retaining or comparing
@@ -145,7 +149,7 @@ pub struct AgentCommand {
 pub struct SelectionMetadata {
     pub session_id: Option<String>,
     pub name: Option<Option<String>>,
-    pub file: Option<std::path::PathBuf>,
+    pub file: Option<PathBuf>,
 }
 
 /// Operation identity, independent of a peer's wire tag. The labels are stable
@@ -201,7 +205,7 @@ impl SessionOperation {
         }
     }
 }
-impl std::ops::Deref for SessionOperation {
+impl Deref for SessionOperation {
     type Target = str;
     fn deref(&self) -> &str {
         self.as_str()

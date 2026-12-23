@@ -5,6 +5,9 @@
 //! [`crate::presentation`]; action chains stay in [`crate::groups`]. This module
 //! only turns their rows into immutable records a renderer can key and paint.
 use std::{
+    borrow::Cow,
+    collections::HashMap,
+    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -12,16 +15,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_domain::{
+    ActivityState,
+    session::{
+        PromptFile,
+        activity::ActivityTiming,
+        message::{ExtensionNotificationLevel, MessageRole},
+    },
+};
+use octarium_i18n::{
+    format::SentAt,
+    message::{MessageId, UiValue},
+};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_text::native::ReadingKind;
 
 use crate::{
     content::{Content, ContentKind, PreparedImage},
-    domain::{
-        ActivityState,
-        session::message::{ExtensionNotificationLevel, MessageRole},
-    },
     groups::ActivityGroups,
     locale::{self, SessionLocale},
     presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, SectionKind},
@@ -74,7 +84,7 @@ pub struct Section {
     pub formatted: Option<Arc<str>>,
     pub markdown_context: Option<Arc<str>>,
     pub image: Option<PreparedImage>,
-    pub file: Option<octarium_domain::session::PromptFile>,
+    pub file: Option<PromptFile>,
 }
 
 impl Section {
@@ -82,14 +92,14 @@ impl Section {
         self.image.is_some() || self.file.is_some()
     }
 
-    pub fn formatted_display(&self) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn formatted_display(&self) -> Option<Cow<'_, str>> {
         if let Some(formatted) = &self.formatted {
-            return Some(std::borrow::Cow::Borrowed(formatted.as_ref()));
+            return Some(Cow::Borrowed(formatted.as_ref()));
         }
         if matches!(&self.kind, ReadingKind::Code(Some(lang)) if lang == "json") {
             return crate::content::json::formatted(&self.text)
                 .filter(|formatted| formatted.as_str() != self.text.as_ref())
-                .map(std::borrow::Cow::Owned);
+                .map(Cow::Owned);
         }
         None
     }
@@ -145,7 +155,7 @@ pub enum ActivityVisual {
 #[derive(Clone, Debug)]
 pub struct TranscriptRow(Arc<RowRecord>);
 
-impl std::ops::Deref for TranscriptRow {
+impl Deref for TranscriptRow {
     type Target = RowRecord;
 
     fn deref(&self) -> &Self::Target {
@@ -208,7 +218,7 @@ pub struct RowRecord {
     pub repeat_count: u32,
     pub sections: Vec<Section>,
     /// Authoritative producer send/result instant, formatted only at the local-time UI boundary.
-    pub sent_at: Option<octarium_i18n::format::SentAt>,
+    pub sent_at: Option<SentAt>,
     /// Real start of the live work timer; `None` for every other row.
     pub work_started_at: Option<Instant>,
     /// Typed work footer, including settled durations and the live timer.
@@ -332,19 +342,13 @@ pub fn project_reusing(
     started: Option<Instant>,
     previous: &[TranscriptRow],
 ) -> Vec<TranscriptRow> {
-    fn index<'a>(
-        rows: &'a [TranscriptRow],
-        previous: &mut std::collections::HashMap<RowId, &'a TranscriptRow>,
-    ) {
+    fn index<'a>(rows: &'a [TranscriptRow], previous: &mut HashMap<RowId, &'a TranscriptRow>) {
         for row in rows {
             previous.insert(row.id, row);
             index(&row.children, previous);
         }
     }
-    fn retain(
-        row: &mut TranscriptRow,
-        previous: &std::collections::HashMap<RowId, &TranscriptRow>,
-    ) {
+    fn retain(row: &mut TranscriptRow, previous: &HashMap<RowId, &TranscriptRow>) {
         let record = Arc::get_mut(&mut row.0).expect("newly projected row");
         for child in &mut record.children {
             retain(child, previous);
@@ -355,7 +359,7 @@ pub fn project_reusing(
             *row = (*old).clone();
         }
     }
-    let mut old = std::collections::HashMap::new();
+    let mut old = HashMap::new();
     index(previous, &mut old);
     let mut projected = project(namespace, groups, locale, started);
     for row in &mut projected {
@@ -547,8 +551,8 @@ fn native_row(
             if native.status_is_activity {
                 native.execution_duration = info.execution_duration.or(match info.timing {
                     Some(
-                        crate::domain::session::activity::ActivityTiming::Completed { elapsed }
-                        | crate::domain::session::activity::ActivityTiming::Reported { elapsed },
+                        ActivityTiming::Completed { elapsed }
+                        | ActivityTiming::Reported { elapsed },
                     ) => Some(elapsed),
                     _ => None,
                 });
@@ -586,10 +590,10 @@ fn native_row(
                 && info.state.is_some_and(|state| {
                     matches!(
                         state,
-                        crate::domain::ActivityState::Succeeded
-                            | crate::domain::ActivityState::Failed
-                            | crate::domain::ActivityState::Cancelled
-                            | crate::domain::ActivityState::Interrupted
+                        ActivityState::Succeeded
+                            | ActivityState::Failed
+                            | ActivityState::Cancelled
+                            | ActivityState::Interrupted
                     )
                 })
                 && info

@@ -2,19 +2,19 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::frame::{
-    LeafId, Placements, Projection, RetainedContent, retained_tile_body_with_header,
+use octarium_i18n::I18n;
+use octarium_ui_surface::{
+    frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body_with_header},
+    plugin::InstanceKey,
 };
-use octarium_ui_surface::plugin::InstanceKey;
 use octarium_ui_syntax::service::SyntaxService;
 
+use super::{DocumentHost, DocumentKey, DocumentLineJump, RetainedEditors, document_hosts};
 use crate::{
     browser::FilesScope,
     editor::Editor,
     plugin::identity::{FileResource, workspace_scope},
 };
-
-use super::{DocumentHost, DocumentKey, RetainedEditors, document_hosts};
 
 type EditorFocus = Rc<dyn Fn()>;
 type ActiveEditor = Rc<dyn Fn(&WorkspaceKey) -> Option<(Editor, FilesScope)>>;
@@ -24,13 +24,13 @@ type SelectDocument = Rc<dyn Fn(LeafId, &DocumentKey)>;
 pub struct FileDock {
     pub editors: RetainedEditors,
     pub composing: Signal<bool>,
-    pub line_jump: Signal<Option<super::DocumentLineJump>>,
+    pub line_jump: Signal<Option<DocumentLineJump>>,
     pub projection: Memo<Projection>,
     pub placements: Signal<Placements>,
     pub workspace_visible: Memo<bool>,
     pub header_visible: Memo<bool>,
     pub family: Memo<String>,
-    pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
     pub syntax: Option<SyntaxService>,
     pub selected_workspace: Rc<dyn Fn() -> Option<WorkspaceKey>>,
     pub request: Rc<dyn Fn() -> u64>,

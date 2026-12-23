@@ -404,11 +404,15 @@ impl SessionController {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::controller::drafts::composer::test_snapshot;
-    use crate::controller::workspace::client::tests::CommandBackend;
-    use octarium_api::snapshots::OpeningSnapshot;
     use std::num::NonZeroU64;
+
+    use octarium_api::{BackendError, snapshots::OpeningSnapshot};
+    use serde_json::Value;
+
+    use super::*;
+    use crate::controller::{
+        drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
+    };
 
     fn fixture() -> (
         std::sync::Arc<CommandBackend>,
@@ -435,7 +439,7 @@ mod tests {
             placeholder: None,
             prefill: None,
             timeout_ms: Some(30_000),
-            raw: serde_json::Value::Null,
+            raw: Value::Null,
         });
         let target = ExtensionTarget::from_snapshot(&backend.service, &snapshot).unwrap();
         (backend, snapshot, target)
@@ -483,10 +487,7 @@ mod tests {
         );
         request
             .completion
-            .complete(Err(octarium_api::BackendError::new(
-                ErrorCode::Rejected,
-                "expired",
-            )))
+            .complete(Err(BackendError::new(ErrorCode::Rejected, "expired")))
             .unwrap();
         assert_eq!(responses.tick(), vec![target.session.clone()]);
         assert!(!responses.responses[0].blocked);

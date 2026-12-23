@@ -3,29 +3,57 @@
 #[cfg(feature = "test-support")]
 use std::sync::{Mutex, atomic::AtomicUsize};
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, TryRecvError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
-    BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor,
+    BackendHandle, BackendSnapshot, Command, CommandResult, MessageKey, Query, QueryResult,
+    RequestHandle, RequestPoll, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor,
     snapshots::SessionSnapshot,
 };
 use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{
-    activity::ClientActivityMode,
-    scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
-    tasks::FeatureTasks,
-    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+use octarium_ui_core::{
+    self as ui_core,
+    runtime::{
+        activity::ClientActivityMode,
+        scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
+        tasks::FeatureTasks,
+        worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+    },
+    store::{ClientStore, LayoutRecord, Selector},
 };
-use octarium_ui_core::store::{LayoutRecord, Selector};
+use tokio::runtime::Handle;
+
+use super::{
+    handle::{ReadingSessionsSlot, SessionCommand},
+    prewarm::{PrewarmEvent, SessionsPrewarms},
+    publication::{SessionsPublication, SessionsSlot},
+};
+use crate::{
+    composer::port::FileSearchTicket,
+    controller::{
+        DraftFactory, SessionController, SessionHandle, closing,
+        creation::{CreationUpdate, Creations},
+        details::{DemandSlot, DetailProjection, DetailRestore, Details},
+        mailbox::{self, Admission, Outcome, Projection, SessionInbox},
+        naming::{self, SessionCapture, SessionTicket},
+    },
+    reading::{history::projection::HistoryProjection, row::SessionRow, viewport_cache},
+    runtime::{
+        SessionsWorkspaceOwner,
+        projection::{merge_sessions_with, removed_session_keys},
+    },
+    window::tab::SessionTabSnapshot,
+};
 
 /// One worker turn's facts and services.
 ///
@@ -42,31 +70,8 @@ pub(super) struct WorkerCx<'a> {
 
 #[cfg(feature = "test-support")]
 use super::handle::TestSessionsSeedSlot;
-use super::{
-    handle::SessionCommand,
-    prewarm::{PrewarmEvent, SessionsPrewarms},
-    publication::{SessionsPublication, SessionsSlot},
-};
 #[cfg(feature = "test-support")]
 use crate::controller::closing::CloseAuthority;
-use crate::{
-    controller::{
-        DraftFactory, SessionController, SessionHandle,
-        closing::{self},
-        creation::{CreationUpdate, Creations},
-        details::{DetailProjection, DetailRestore, Details},
-        mailbox::{self, Admission, Outcome, Projection, SessionInbox},
-        naming::{self, SessionCapture, SessionTicket},
-    },
-    reading::history::projection::HistoryProjection,
-    reading::row::SessionRow,
-    reading::viewport_cache,
-    runtime::{
-        SessionsWorkspaceOwner,
-        projection::{merge_sessions_with, removed_session_keys},
-    },
-    window::tab::SessionTabSnapshot,
-};
 
 struct ActiveScope<O> {
     owner: Arc<O>,
@@ -94,10 +99,10 @@ struct Assembly {
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
     pub(super) mailbox: Arc<mailbox::SessionMailbox>,
-    pub(super) runtime: tokio::runtime::Handle,
+    pub(super) runtime: Handle,
     pub(super) inbox: SessionInbox,
-    pub(super) reading_demand: crate::controller::details::DemandSlot,
-    pub(super) reading_sessions: super::handle::ReadingSessionsSlot,
+    pub(super) reading_demand: DemandSlot,
+    pub(super) reading_sessions: ReadingSessionsSlot,
     pub(super) commands: Receiver<SessionCommand>,
     pub(super) publication: Arc<SessionsSlot>,
     active: Option<ActiveScope<O>>,
@@ -123,15 +128,9 @@ pub struct SessionsFeature<O> {
     connected: bool,
     locale_dirty: bool,
     activity_mode: ClientActivityMode,
-    pub(super) mark_reads: HashMap<
-        SessionKey,
-        (
-            ServiceId,
-            octarium_api::MessageKey,
-            octarium_api::RequestHandle<octarium_api::CommandResult>,
-        ),
-    >,
-    pub(super) marked_read: HashMap<SessionKey, (ServiceId, octarium_api::MessageKey)>,
+    pub(super) mark_reads:
+        HashMap<SessionKey, (ServiceId, MessageKey, RequestHandle<CommandResult>)>,
+    pub(super) marked_read: HashMap<SessionKey, (ServiceId, MessageKey)>,
     #[cfg(feature = "test-support")]
     pub(super) test_close_authorities: Arc<Mutex<Vec<(u64, CloseAuthority)>>>,
     #[cfg(feature = "test-support")]
@@ -145,10 +144,10 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
     pub(super) fn new(
         env: RuntimeEnv,
         mailbox: Arc<mailbox::SessionMailbox>,
-        runtime: tokio::runtime::Handle,
+        runtime: Handle,
         inbox: SessionInbox,
-        reading_demand: crate::controller::details::DemandSlot,
-        reading_sessions: super::handle::ReadingSessionsSlot,
+        reading_demand: DemandSlot,
+        reading_sessions: ReadingSessionsSlot,
         commands: Receiver<SessionCommand>,
         publication: Arc<SessionsSlot>,
         viewport_cache: viewport_cache::Cache,
@@ -276,8 +275,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let mut settled = Vec::new();
         for (key, (_, _, handle)) in &self.mark_reads {
             match handle.try_poll() {
-                Ok(octarium_api::RequestPoll::Pending) => {}
-                Ok(octarium_api::RequestPoll::Ready(_)) | Err(_) => {
+                Ok(RequestPoll::Pending) => {}
+                Ok(RequestPoll::Ready(_)) | Err(_) => {
                     settled.push(key.clone());
                 }
             }
@@ -329,7 +328,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             {
                 continue;
             }
-            match active.backend.command(octarium_api::Command::MarkRead {
+            match active.backend.command(Command::MarkRead {
                 service: active.service.clone(),
                 through: latest.clone(),
             }) {
@@ -423,7 +422,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         workspace: WorkspaceKey,
         query: String,
         limit: u16,
-        ticket: crate::composer::port::FileSearchTicket,
+        ticket: FileSearchTicket,
     ) {
         if self.env.stop.load(Ordering::Acquire)
             || self.env.request.load(Ordering::Acquire) != captured_request
@@ -441,7 +440,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             ticket.resolve(Err("The active workspace is unavailable".into()));
             return;
         };
-        let query_cmd = octarium_api::Query::SearchWorkspaceFiles {
+        let query_cmd = Query::SearchWorkspaceFiles {
             workspace,
             query,
             limit,
@@ -455,29 +454,27 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                     return;
                 }
             };
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 match handle.try_poll() {
-                    Ok(octarium_api::RequestPoll::Pending) => {
+                    Ok(RequestPoll::Pending) => {
                         if tokio::time::Instant::now() >= deadline {
                             ticket.resolve(Err("Workspace file search timed out".into()));
                             break;
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        tokio::time::sleep(Duration::from_millis(5)).await;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Ok(
-                        octarium_api::QueryResult::WorkspaceFiles(matches),
-                    ))) => {
+                    Ok(RequestPoll::Ready(Ok(QueryResult::WorkspaceFiles(matches)))) => {
                         ticket.resolve(Ok(matches));
                         break;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Ok(_))) => {
+                    Ok(RequestPoll::Ready(Ok(_))) => {
                         ticket.resolve(Err(
                             "Unexpected query result for workspace file search".into()
                         ));
                         break;
                     }
-                    Ok(octarium_api::RequestPoll::Ready(Err(error))) | Err(error) => {
+                    Ok(RequestPoll::Ready(Err(error))) | Err(error) => {
                         ticket.resolve(Err(error.to_string()));
                         break;
                     }
@@ -854,7 +851,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
-        _control: &dyn std::any::Any,
+        _control: &dyn Any,
         _ctx: &mut WorkerCx<'_>,
     ) {
         self.active_request = request;
@@ -975,8 +972,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
-        store: Option<&octarium_ui_core::store::ClientStore>,
-        hints: &dyn std::any::Any,
+        store: Option<&ClientStore>,
+        hints: &dyn Any,
         ctx: &mut WorkerCx<'_>,
     ) {
         let layout = store.map(|store| store.read(&Selector::layout(workspace.clone())).value);
@@ -1333,35 +1330,29 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             WorkerEvent::ScopeDetached { scope, reason } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 let mapped = match reason {
-                    octarium_ui_core::runtime::worker::DetachReason::Archived => {
+                    ui_core::runtime::worker::DetachReason::Archived => {
                         self.on_workspace_archived(scope.workspace, &mut cx);
                         None
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Unselected => {
+                    ui_core::runtime::worker::DetachReason::Unselected => {
                         Some(if scope.reconnecting {
                             DetachReason::Reconnect
                         } else {
                             DetachReason::Navigate
                         })
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::LinkLost => {
+                    ui_core::runtime::worker::DetachReason::LinkLost => {
                         Some(DetachReason::LinkLost)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Parked => {
-                        Some(DetachReason::Parked)
-                    }
-                    octarium_ui_core::runtime::worker::DetachReason::Reconnect => {
+                    ui_core::runtime::worker::DetachReason::Parked => Some(DetachReason::Parked),
+                    ui_core::runtime::worker::DetachReason::Reconnect => {
                         Some(DetachReason::Reconnect)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Released => {
+                    ui_core::runtime::worker::DetachReason::Released => {
                         Some(DetachReason::Released)
                     }
-                    octarium_ui_core::runtime::worker::DetachReason::Reset => {
-                        Some(DetachReason::Reset)
-                    }
-                    octarium_ui_core::runtime::worker::DetachReason::Stopped => {
-                        Some(DetachReason::Shutdown)
-                    }
+                    ui_core::runtime::worker::DetachReason::Reset => Some(DetachReason::Reset),
+                    ui_core::runtime::worker::DetachReason::Stopped => Some(DetachReason::Shutdown),
                 };
                 if let Some(reason) = mapped
                     && let Err(error) = self.on_scope_detached(reason, &mut cx)

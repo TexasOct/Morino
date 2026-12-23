@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use octarium_domain::session::{
     conversation::{ConversationPhase, DiagnosticOrigin, TimelineItem},
-    message::{ExtensionNotificationLevel, ExtensionRequest},
+    message::{ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest},
     projection::ConversationState,
 };
 use octarium_pi::protocol::{DecodedRecord, PiEvent, decode_record};
@@ -85,7 +85,7 @@ fn dialog_timeout_expires_without_sending_a_late_response() {
     let mut state = ConversationState::default();
     state.apply(PiEvent::ExtensionRequest(ExtensionRequest {
         id: "request-1".into(),
-        method: octarium_domain::session::message::ExtensionMethod::Confirm,
+        method: ExtensionMethod::Confirm,
         title: Some("Continue?".into()),
         message: None,
         options: Vec::new(),

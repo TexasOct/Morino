@@ -2,10 +2,16 @@
 //! records its own mutations without reacquiring a contended runtime mutex.
 use std::{
     sync::{Arc, mpsc},
+    thread::JoinHandle,
     time::Duration,
 };
 
-use octarium_api::{Backend, CommandResult, SessionKey};
+use octarium_api::{
+    Backend, CommandResult, Query, QueryResult, SessionKey,
+    commands::PromptMode,
+    requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
+};
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::{
     Command, ErrorCode, Harness, RequestPoll, admit_test_prompt, editor_arrival, harness,
@@ -23,8 +29,8 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
             .state
             .services
             .registry
-            .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
-                id: octarium_domain::workspace::WorkspaceId::new(),
+            .register_workspace(WorkspaceDefinition {
+                id: WorkspaceId::new(),
                 project_id: h.worker.state.services.registry.snapshot().projects[0]
                     .id
                     .clone(),
@@ -54,12 +60,12 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         };
         let query = h
             .backend
-            .query(octarium_api::Query::WorkspaceReleaseProgress {
+            .query(Query::WorkspaceReleaseProgress {
                 token: preparation.token.clone(),
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) =
+        let RequestPoll::Ready(Ok(QueryResult::ReleaseProgress(progress))) =
             query.try_poll().unwrap()
         else {
             panic!("original release must settle");
@@ -163,7 +169,7 @@ fn registry_admission_parked_by_keeps_original_authority_through_aba() {
         .find(|row| row.id == h.workspace.workspace)
         .unwrap()
         .clone();
-    let deadline = std::time::Instant::now() + octarium_api::requests::PREPARATION_ADMISSION_BUDGET;
+    let deadline = std::time::Instant::now() + PREPARATION_ADMISSION_BUDGET;
     let request = h
         .backend
         .command(Command::PrepareWorkspaceReleaseBy {
@@ -304,7 +310,7 @@ fn registry_admission_original_authority_rejects_rename_aba_replacement() {
             }
             let query = h
                 .backend
-                .query(octarium_api::Query::ValidateWorkspaceRelease {
+                .query(Query::ValidateWorkspaceRelease {
                     token: preparation.token.clone(),
                 })
                 .unwrap();
@@ -461,12 +467,12 @@ fn workspace_preparation_retains_original_owned_opening_transition_and_membershi
     for _ in 0..2 {
         let request = h
             .backend
-            .query(octarium_api::Query::ValidateWorkspaceRelease {
+            .query(Query::ValidateWorkspaceRelease {
                 token: preparation.token.clone(),
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseValidated(validated))) =
+        let RequestPoll::Ready(Ok(QueryResult::ReleaseValidated(validated))) =
             request.try_poll().unwrap()
         else {
             panic!("original preparation remains valid");
@@ -497,7 +503,7 @@ fn workspace_preparation_retains_original_owned_opening_transition_and_membershi
     h.worker.open_session(extra).unwrap();
     let request = h
         .backend
-        .query(octarium_api::Query::ValidateWorkspaceRelease {
+        .query(Query::ValidateWorkspaceRelease {
             token: preparation.token.clone(),
         })
         .unwrap();
@@ -513,7 +519,7 @@ fn workspace_preparation_retains_original_owned_opening_transition_and_membershi
 
 pub(super) struct HeldPoll {
     release: Option<mpsc::Sender<()>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for HeldPoll {
@@ -733,9 +739,7 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         h.worker.pending_prompt_outcome(&prompt_id),
-        Some(octarium_api::requests::RetainedOutcome::Pending(
-            octarium_api::requests::RequestPhase::Executing
-        ))
+        Some(RetainedOutcome::Pending(RequestPhase::Executing))
     ));
     let unsent = h
         .worker
@@ -748,7 +752,7 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
     assert!(unsent.images.is_empty());
     assert_eq!(
         (unsent.queue, unsent.mode),
-        crate::backend::session::composer_for(octarium_api::commands::PromptMode::Prompt)
+        crate::backend::session::composer_for(PromptMode::Prompt)
     );
     assert!(unsent.version > 0);
     assert!(unsent.request_id.is_none());
@@ -898,9 +902,7 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
         assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
         assert!(matches!(
             h.worker.pending_prompt_outcome(&prompt_id),
-            Some(octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
-            ))
+            Some(RetainedOutcome::Pending(RequestPhase::Executing))
         ));
     }
     assert_eq!(

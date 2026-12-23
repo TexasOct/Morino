@@ -1,24 +1,30 @@
 //! Authenticated socket fixture shared by IPC and App bootstrap tests.
 
 use std::{
+    fs::Permissions,
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
+    path::PathBuf,
     thread,
     time::Duration,
 };
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
-    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, encode_chunk, serialize,
-    split_borrowed,
+    ChannelId, ChunkTarget, Epoch, ErrorBody, FrameKind, Limits, OperationRequest, OperationResult,
+    Outcome, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, encode_chunk,
+    serialize, split_borrowed,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
 use octarium_wire::{
-    catalog::{WireBootstrap, WireCapabilities},
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
     ids::WireServiceId,
+    lifecycle::{OPERATION_REGISTRY_SNAPSHOT, OPERATION_UNSUBSCRIBE},
+    observe::OPERATION_OBSERVE_MEMBERS,
 };
+use serde_json::Value;
 
 #[cfg(test)]
 use crate::ClientControl;
@@ -27,13 +33,13 @@ use crate::ClientControl;
 #[cfg(test)]
 pub(crate) struct ScriptedControl {
     pub(crate) control: ClientControl,
-    pub(crate) socket: std::path::PathBuf,
+    pub(crate) socket: PathBuf,
     server: Option<thread::JoinHandle<()>>,
     _socket_directory: tempfile::TempDir,
 }
 #[cfg(test)]
 impl ScriptedControl {
-    pub(crate) fn new(registry: serde_json::Value) -> Self {
+    pub(crate) fn new(registry: Value) -> Self {
         Self::with_files(registry, |_| panic!("unexpected files operation"))
     }
 
@@ -53,7 +59,7 @@ impl ScriptedControl {
     }
 
     pub(crate) fn with_files(
-        registry: serde_json::Value,
+        registry: Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
         + 'static,
@@ -84,7 +90,7 @@ impl ScriptedControl {
     }
 
     fn with_operations(
-        registry: serde_json::Value,
+        registry: Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
         + 'static,
@@ -104,7 +110,7 @@ impl ScriptedControl {
     }
 
     fn with_operations_at(
-        registry: serde_json::Value,
+        registry: Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
         + 'static,
@@ -115,7 +121,7 @@ impl ScriptedControl {
     }
 
     fn with_metadata(
-        registry: serde_json::Value,
+        registry: Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
         + 'static,
@@ -128,13 +134,13 @@ impl ScriptedControl {
                 return outcome;
             }
             let body = match request.name.as_str() {
-                octarium_wire::catalog::OPERATION_BOOTSTRAP => {
+                OPERATION_BOOTSTRAP => {
                     let mut capabilities = WireCapabilities::catalog();
                     capabilities.features.push(
                         octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE.to_owned(),
                     );
                     serde_json::to_value(WireBootstrap {
-                        schema: octarium_wire::WIRE_SCHEMA_VERSION,
+                        schema: WIRE_SCHEMA_VERSION,
                         service: service.clone(),
                         capabilities,
                         can_manage_host: true,
@@ -142,7 +148,7 @@ impl ScriptedControl {
                     })
                     .unwrap()
                 }
-                octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
+                OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
                 octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
                     let definitions = |field: &str| {
                         registry[field]
@@ -203,34 +209,27 @@ impl ScriptedControl {
 pub fn scripted_registry_daemon(
     service: WireServiceId,
     before_registry_reply: impl Fn() + Send + 'static,
-) -> (
-    tempfile::TempDir,
-    std::path::PathBuf,
-    thread::JoinHandle<()>,
-) {
+) -> (tempfile::TempDir, PathBuf, thread::JoinHandle<()>) {
     scripted_daemon(service.clone(), None, move |request| {
         let body = match request.name.as_str() {
-            octarium_wire::catalog::OPERATION_BOOTSTRAP => serde_json::to_value(WireBootstrap {
-                schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            OPERATION_BOOTSTRAP => serde_json::to_value(WireBootstrap {
+                schema: WIRE_SCHEMA_VERSION,
                 service: service.clone(),
                 capabilities: WireCapabilities::catalog(),
                 can_manage_host: true,
                 can_manage_pairing: true,
             })
             .unwrap(),
-            octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => {
+            OPERATION_REGISTRY_SNAPSHOT => {
                 before_registry_reply();
                 serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}})
             }
-            octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
+            OPERATION_OBSERVE_MEMBERS => {
                 return Outcome::Failed {
-                    error: octarium_protocol::ErrorBody::new(
-                        "unsupported",
-                        "No member feed in this fixture",
-                    ),
+                    error: ErrorBody::new("unsupported", "No member feed in this fixture"),
                 };
             }
-            octarium_wire::lifecycle::OPERATION_UNSUBSCRIBE => serde_json::Value::Null,
+            OPERATION_UNSUBSCRIBE => Value::Null,
             other => panic!("unexpected operation {other}"),
         };
         Outcome::Completed { body }
@@ -241,11 +240,7 @@ pub(crate) fn scripted_daemon(
     service: WireServiceId,
     hostname: Option<String>,
     respond: impl Fn(&OperationRequest) -> Outcome + Send + 'static,
-) -> (
-    tempfile::TempDir,
-    std::path::PathBuf,
-    thread::JoinHandle<()>,
-) {
+) -> (tempfile::TempDir, PathBuf, thread::JoinHandle<()>) {
     let (dir, socket, listener) = scripted_listener();
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
@@ -254,12 +249,12 @@ pub(crate) fn scripted_daemon(
     (dir, socket, server)
 }
 
-fn scripted_listener() -> (tempfile::TempDir, std::path::PathBuf, UnixListener) {
+fn scripted_listener() -> (tempfile::TempDir, PathBuf, UnixListener) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("daemon.sock");
     let token = octarium_bootstrap::token_path(&socket);
     std::fs::write(&token, "ab01cd23ef45").unwrap();
-    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&token, Permissions::from_mode(0o600)).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
     (dir, socket, listener)
 }
@@ -281,10 +276,7 @@ fn serve_script(
             hostname,
         },
         Limits::default(),
-        WireSchemaRange::new(
-            octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-            octarium_wire::WIRE_SCHEMA_VERSION,
-        ),
+        WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
         |hello| {
             hello.check()?;
             assert_eq!(hello.credential.as_deref(), Some("ab01cd23ef45"));

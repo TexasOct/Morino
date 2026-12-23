@@ -1,3 +1,13 @@
+use std::time::Instant;
+
+use octarium_agent_protocol::{AgentObservation, ModelCatalog};
+use octarium_api::{
+    CommandResult, QueryResult,
+    commands::{ModelChoice, SettingsIntent, ThinkingChoice},
+    events::{BackendEvent, SubscriptionPoll},
+};
+use octarium_pi::process::RuntimeEventKind;
+
 use super::*;
 
 #[test]
@@ -56,7 +66,7 @@ fn catalog_retry_preserves_deferred_diagnostics_while_original_history_is_pendin
                     .backend
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: octarium_api::commands::SettingsIntent::Retry,
+                        intent: SettingsIntent::Retry,
                     })
                     .unwrap();
                 h.worker.inner.run_once();
@@ -96,7 +106,7 @@ fn catalog_retry_preserves_deferred_diagnostics_while_original_history_is_pendin
                     ("first catalog failed", 1),
                     ("retry catalog failed", usize::from(catalog_failure)),
                 ] {
-                    assert_eq!(conversation.timeline.iter().filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == detail)).count(), expected);
+                    assert_eq!(conversation.timeline.iter().filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == detail)).count(), expected);
                 }
                 assert_eq!(fs::read_to_string(path).unwrap(), bytes);
                 assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -108,7 +118,6 @@ fn catalog_retry_preserves_deferred_diagnostics_while_original_history_is_pendin
 
 #[test]
 fn attached_settings_ack_reads_clamp_and_no_op_with_generation_consistent_events() {
-    use octarium_api::events::{BackendEvent, SubscriptionPoll};
     let mut h = harness();
     let key = open_and_attach(&mut h, "confirmed");
     let generation = h.worker.attached_generation(&key).unwrap();
@@ -241,14 +250,14 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
         .operation
         .as_mut()
         .unwrap()
-        .deadline = std::time::Instant::now();
+        .deadline = Instant::now();
     h.worker.pump();
     assert_eq!(
         h.settings_snapshot(&key).failure.unwrap().code,
         ErrorCode::SynchronizationFailed
     );
     h.worker
-        .settings(key.clone(), octarium_api::commands::SettingsIntent::Retry)
+        .settings(key.clone(), SettingsIntent::Retry)
         .unwrap();
     h.worker
         .state
@@ -427,10 +436,10 @@ fn stale_state_keeps_identity_quarantine_and_exit_invalidates_confirmation_witho
     h.thinking_setter(&key);
     let count = h.command_count("set_thinking_level");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
+        kind: RuntimeEventKind::Exited { code: Some(1) },
     });
     h.drain_runtime();
     let settings = h.settings_snapshot(&key);
@@ -442,7 +451,6 @@ fn stale_state_keeps_identity_quarantine_and_exit_invalidates_confirmation_witho
 
 #[test]
 fn attached_settings_rejection_is_visible_in_query_and_event() {
-    use octarium_api::events::{BackendEvent, SubscriptionPoll};
     let mut h = harness();
     let key = open_and_attach(&mut h, "rejected-settings");
     let generation = h.worker.attached_generation(&key).unwrap();
@@ -464,10 +472,6 @@ fn attached_settings_rejection_is_visible_in_query_and_event() {
 
 #[test]
 fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
-    use octarium_api::{
-        commands::{ModelChoice, SettingsIntent, ThinkingChoice},
-        events::{BackendEvent, SubscriptionPoll},
-    };
     for (acknowledge, expected, recovery) in [
         (false, ErrorCode::UnknownOutcome, SettingsIntent::Retry),
         (
@@ -477,7 +481,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
         ),
     ] {
         let mut h = harness();
-        let catalog: octarium_agent_protocol::ModelCatalog = serde_json::from_value(serde_json::json!({
+        let catalog: ModelCatalog = serde_json::from_value(serde_json::json!({
             "models":[{"provider":"p","id":"m","name":"Model","reasoning":true}],
             "capabilities":[{"model":{"provider":"p","modelId":"m"},"levels":["low","high"],"defaultThinking":"high","continuationThinking":"low","isVirtual":false}],
             "default":{"model":{"provider":"p","modelId":"m"},"thinking":"high"}
@@ -514,7 +518,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
                 })
                 .unwrap();
             h.worker.run_once();
-            let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(settings))) =
+            let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) =
                 handle.try_poll().unwrap()
             else {
                 panic!("production settings query")
@@ -545,10 +549,10 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
             assert_eq!(query(&mut h).failure.unwrap().code, expected);
         }
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
-            kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
+            kind: RuntimeEventKind::Exited { code: Some(1) },
         });
         h.drain_runtime();
         assert!(h.worker.attached_generation(&key).is_none());
@@ -651,7 +655,7 @@ fn stale_effective_state_cannot_confirm_and_retry_never_replays_the_setter() {
         .operation
         .as_mut()
         .unwrap()
-        .deadline = std::time::Instant::now();
+        .deadline = Instant::now();
     h.worker.pump();
     let expired = format!("{:?}", h.settings_snapshot(&key));
     h.reply(
@@ -664,7 +668,7 @@ fn stale_effective_state_cannot_confirm_and_retry_never_replays_the_setter() {
     assert_eq!(format!("{:?}", h.settings_snapshot(&key)), expired);
     assert_eq!(h.command_count("get_available_thinking_levels"), 1); // no new levels from stale state
     h.worker
-        .settings(key.clone(), octarium_api::commands::SettingsIntent::Retry)
+        .settings(key.clone(), SettingsIntent::Retry)
         .unwrap();
     assert_eq!(h.command_count("set_thinking_level"), 1);
     let state = h.issued("get_state");
@@ -695,7 +699,7 @@ fn flush_persistence_reports_a_durable_revision() {
     let mut h = harness();
     let flush = h.backend.command(Command::FlushPersistence).unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::PersistenceFlushed { revision })) =
+    let RequestPoll::Ready(Ok(CommandResult::PersistenceFlushed { revision })) =
         flush.try_poll().unwrap()
     else {
         panic!("expected a persistence flush");
@@ -721,7 +725,7 @@ fn flush_persistence_reports_a_durable_revision() {
     };
     let flush = h.backend.command(Command::FlushPersistence).unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::PersistenceFlushed { revision: later })) =
+    let RequestPoll::Ready(Ok(CommandResult::PersistenceFlushed { revision: later })) =
         flush.try_poll().unwrap()
     else {
         panic!("expected a persistence flush");
@@ -741,9 +745,7 @@ fn query_session_and_settings_project_the_retained_resource() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(snapshot))) =
-        session.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = session.try_poll().unwrap() else {
         panic!("expected a session snapshot");
     };
     assert_eq!(snapshot.key, key);
@@ -756,9 +758,7 @@ fn query_session_and_settings_project_the_retained_resource() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(_))) =
-        settings.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(QueryResult::Settings(_))) = settings.try_poll().unwrap() else {
         panic!("expected settings");
     };
 }
@@ -786,9 +786,7 @@ fn history_query_returns_an_empty_batch_for_a_dormant_identity() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::History(batch))) =
-        history.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(QueryResult::History(batch))) = history.try_poll().unwrap() else {
         panic!("expected a history batch");
     };
     // No session file: the identity has no history, and the batch is empty
@@ -830,13 +828,11 @@ fn settings_refresh_reads_the_offline_catalog_without_starting_pi() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Refresh,
+            intent: SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
-        refresh.try_poll().unwrap()
-    else {
+    let RequestPoll::Ready(Ok(CommandResult::Applied { .. })) = refresh.try_poll().unwrap() else {
         panic!("expected a catalog refresh");
     };
     // The refresh performed a real read and never started a runtime.
@@ -850,8 +846,7 @@ fn settings_refresh_reads_the_offline_catalog_without_starting_pi() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(snapshot))) =
-        settings.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(QueryResult::Settings(snapshot))) = settings.try_poll().unwrap()
     else {
         panic!("expected settings");
     };
@@ -879,7 +874,7 @@ fn a_failing_catalog_read_is_a_typed_error() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: octarium_api::commands::SettingsIntent::Retry,
+            intent: SettingsIntent::Retry,
         })
         .unwrap();
     h.worker.run_once();

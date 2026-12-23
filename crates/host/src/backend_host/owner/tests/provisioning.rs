@@ -1,11 +1,13 @@
 //! Real reservation/acquisition/attachment; forwarding itself creates nothing.
 
+use octarium_agent_protocol::AgentObservation;
 use octarium_api::{
     commands::{InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice},
     identity::{RuntimeLease, SessionKey},
     snapshots::SessionSnapshot,
     workspace::{drafts::*, provisioning::*},
 };
+use octarium_pi as pi;
 use octarium_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
 
 use super::*;
@@ -219,12 +221,12 @@ impl Fixture {
     fn acknowledge(&self, lease: &RuntimeLease, request: &str, success: bool) {
         self.source.publish(
             &self.trace,
-            crate::pi::process::RuntimeEvent {
-                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            pi::process::RuntimeEvent {
+                observation: AgentObservation::synthetic(),
                 session_id: lease.session.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::process::RuntimeEventKind::Record(
-                    crate::pi::protocol::decode_record(serde_json::json!({
+                kind: pi::process::RuntimeEventKind::Record(
+                    pi::protocol::decode_record(serde_json::json!({
                         "type":"response", "id":request, "command":"prompt", "success":success,
                         "data":{}, "error":if success { None } else { Some("native original denial") },
                     })),

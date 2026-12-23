@@ -1,8 +1,10 @@
 //! Source-owned tool adaptation. No native item keys escape into generic UI logic.
+use std::time::Duration;
+
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
-    message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
+    message::{ContentBlock, MessageDuration, MessageRole, NormalizedMessage, PayloadCoverage},
     tool::{TerminalObservation, TerminalOrigin, ToolCategory, ToolPresentation},
 };
 use serde_json::{Value, json};
@@ -257,9 +259,7 @@ impl CompletedTool {
             tool_name: self.name,
             result: self.result,
             is_error: self.failed,
-            execution_duration: item["durationMs"]
-                .as_u64()
-                .map(std::time::Duration::from_millis),
+            execution_duration: item["durationMs"].as_u64().map(Duration::from_millis),
             projection: None,
         };
         [presentation, output, end]
@@ -381,11 +381,9 @@ pub(crate) fn project_messages(
     response.tool_name = Some(name.clone());
     response.is_error = *failed;
     response.state = facts_presentation.state;
-    response.reported_duration = item["durationMs"].as_u64().map(|duration| {
-        octarium_domain::session::message::MessageDuration::ToolExecution(
-            std::time::Duration::from_millis(duration),
-        )
-    });
+    response.reported_duration = item["durationMs"]
+        .as_u64()
+        .map(|duration| MessageDuration::ToolExecution(Duration::from_millis(duration)));
     response.coverage = coverage(item);
     response.result_presentation = Some(facts_presentation.clone());
     Some(vec![call, response])

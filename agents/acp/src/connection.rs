@@ -1,4 +1,6 @@
 use std::{
+    error::Error,
+    fmt::{Debug, Display, Formatter},
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, OnceLock,
@@ -16,8 +18,22 @@ use agent_client_protocol::{
         SessionUpdate, SetSessionConfigOptionResponse,
     },
 };
+use octarium_agent_protocol::process_host::ProcessHost;
+use octarium_domain::session::{
+    permission::{PermissionConsumer, PermissionRequest},
+    prompt::{PromptContentBudget, PromptInputPolicy},
+};
+use tokio::{
+    runtime::{Builder, Handle, Runtime},
+    sync::Notify,
+    task::JoinHandle,
+};
 
-use crate::driver::{self, Command, Shared, StartupFailureKind};
+use crate::{
+    driver::{self, Command, Shared, StartupFailureKind},
+    permissions::CAPACITY,
+    storage::ReplayCapture,
+};
 
 pub(crate) const EVENT_CAPACITY: usize = 128;
 pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
@@ -30,16 +46,15 @@ pub struct SessionOptions {
     pub workspace: PathBuf,
     pub resume: Option<SessionId>,
     pub startup_timeout: Duration,
-    pub permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    pub permission_consumer: PermissionConsumer,
     pub(crate) history_scope: Option<String>,
-    pub(crate) process_host:
-        Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    pub(crate) process_host: Option<Arc<dyn ProcessHost>>,
     pub(crate) agent_key: Option<String>,
     pub(crate) session_id: Option<String>,
 }
 
-impl std::fmt::Debug for SessionOptions {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SessionOptions {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("SessionOptions")
             .field("workspace", &self.workspace)
@@ -69,7 +84,7 @@ impl SessionOptions {
 
     pub fn with_process_host(
         mut self,
-        process_host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+        process_host: Arc<dyn ProcessHost>,
         agent_key: impl Into<String>,
         session_id: impl Into<String>,
     ) -> Self {
@@ -79,10 +94,7 @@ impl SessionOptions {
         self
     }
 
-    pub fn with_permission_consumer(
-        mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) -> Self {
+    pub fn with_permission_consumer(mut self, consumer: PermissionConsumer) -> Self {
         self.permission_consumer = consumer;
         self
     }
@@ -106,12 +118,12 @@ pub enum ConnectionError {
     Transport(String),
 }
 
-impl std::fmt::Display for ConnectionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ConnectionError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
-impl std::error::Error for ConnectionError {}
+impl Error for ConnectionError {}
 
 /// A configuration failure whose remote effect may not be knowable. Only
 /// explicit protocol refusal codes are classified as rejected; transport and
@@ -143,7 +155,7 @@ pub enum Event {
     PermissionDenied {
         session: SessionId,
     },
-    PermissionRequested(octarium_domain::session::permission::PermissionRequest),
+    PermissionRequested(PermissionRequest),
     PermissionSettled {
         request: String,
         timed_out: bool,
@@ -181,7 +193,7 @@ pub struct AcpConnection {
     session_response: NewSessionResponse,
     resumed_without_replay: bool,
     adopted_live_process: bool,
-    startup_history: Mutex<crate::storage::ReplayCapture>,
+    startup_history: Mutex<ReplayCapture>,
     commands: async_channel::Sender<Command>,
     cancel: async_channel::Sender<()>,
     cancel_requested: Arc<AtomicU64>,
@@ -196,7 +208,7 @@ pub struct AcpConnection {
     pending: Arc<AtomicU64>,
     configuration: Arc<AtomicU64>,
     auto_approve: Arc<AtomicBool>,
-    space_notify: Arc<tokio::sync::Notify>,
+    space_notify: Arc<Notify>,
     prompt_custody: AtomicBool,
     configuration_custody: AtomicBool,
     wake: Arc<Mutex<Option<EventWake>>>,
@@ -208,7 +220,7 @@ pub struct AcpConnection {
 }
 
 struct AsyncTaskHandle {
-    handle: tokio::task::JoinHandle<()>,
+    handle: JoinHandle<()>,
     done: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -224,11 +236,11 @@ impl AsyncTaskHandle {
     }
 }
 
-pub(crate) fn standalone_runtime() -> &'static tokio::runtime::Handle {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+pub(crate) fn standalone_runtime() -> &'static Handle {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
+            Builder::new_multi_thread()
                 .worker_threads(1)
                 .thread_name("octarium-acp-tasks")
                 .enable_all()
@@ -249,7 +261,7 @@ impl AcpConnection {
     pub fn connect_on(
         config: AcpAgentConfig,
         options: SessionOptions,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Result<Self, ConnectionError> {
         Self::connect_on_classified(config, options, runtime).map_err(|(error, _)| error)
     }
@@ -257,7 +269,7 @@ impl AcpConnection {
     pub(crate) fn connect_on_classified(
         config: AcpAgentConfig,
         options: SessionOptions,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
     ) -> Result<Self, (ConnectionError, StartupFailureKind)> {
         if !options.workspace.is_absolute() || !options.workspace.is_dir() {
             return Err((
@@ -285,7 +297,7 @@ impl AcpConnection {
         let decision_slots = Arc::new(AtomicUsize::new(0));
         let event_lock = Arc::new(Mutex::new(()));
         let auto_approve = Arc::new(AtomicBool::new(false));
-        let space_notify = Arc::new(tokio::sync::Notify::new());
+        let space_notify = Arc::new(Notify::new());
         let shared = Shared {
             events: events_tx,
             bytes: bytes.clone(),
@@ -468,7 +480,7 @@ impl AcpConnection {
         Ok(id)
     }
 
-    pub(crate) fn take_startup_history(&self) -> crate::storage::ReplayCapture {
+    pub(crate) fn take_startup_history(&self) -> ReplayCapture {
         std::mem::take(
             &mut *self
                 .startup_history
@@ -495,8 +507,7 @@ impl AcpConnection {
 
     /// Budget for the adapter's simple text/image content array, not the RPC
     /// envelope. Serializer parity is checked against the pinned SDK in tests.
-    pub fn input_policy(&self) -> octarium_domain::session::prompt::PromptInputPolicy {
-        use octarium_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+    pub fn input_policy(&self) -> PromptInputPolicy {
         PromptInputPolicy::new(
             self.initialized
                 .agent_capabilities
@@ -631,7 +642,7 @@ impl AcpConnection {
         if self
             .decision_slots
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < crate::permissions::CAPACITY).then_some(count + 1)
+                (count < CAPACITY).then_some(count + 1)
             })
             .is_err()
         {
@@ -889,13 +900,17 @@ fn try_coalesce_update(
 mod tests {
     use std::time::Instant;
 
+    use agent_client_protocol::v1::schema::{
+        ContentBlock, ContentChunk, SessionId, SessionNotification, SessionUpdate, StopReason,
+        TextContent,
+    };
     use octarium_domain::session::permission::PermissionConsumer;
+    use tokio::sync::Notify;
 
     use super::*;
 
     #[test]
     fn immediate_cancel_follows_each_exact_prompt_without_a_peer_started_barrier() {
-        use agent_client_protocol::v1::schema::{StopReason, TextContent};
         let config = AcpAgentConfig::new("python3").args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
             "cancel".into(),
@@ -1010,10 +1025,6 @@ mod tests {
     #[test]
     fn explicit_message_id_text_chunks_coalesce_within_budget_without_crossing_turns_or_anonymous_chunks()
      {
-        use agent_client_protocol::v1::schema::{
-            ContentBlock, ContentChunk, SessionId, SessionNotification, SessionUpdate, TextContent,
-        };
-
         let sid = SessionId::new("s-1");
         let make_chunk = |msg_id: Option<&str>, text: &str, thought: bool| {
             let mut chunk = ContentChunk::new(ContentBlock::Text(TextContent::new(text)));
@@ -1100,7 +1111,7 @@ mod tests {
             order: Arc::new(AtomicU64::new(1)),
             event_lock: Arc::new(Mutex::new(())),
             cancel_requested: Arc::new(AtomicU64::new(0)),
-            space_notify: Arc::new(tokio::sync::Notify::new()),
+            space_notify: Arc::new(Notify::new()),
         };
         let _ = shared.fail("ACP event bytes exceed capacity");
         assert!(backpressure_exceeded.load(Ordering::Acquire));

@@ -162,7 +162,10 @@ pub fn decode_chunk(payload: &[u8], limits: &Limits) -> Result<ChunkFrame, Codec
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler},
+        *,
+    };
     use crate::codec::decode_payload;
 
     fn frame(target: &ChunkTarget) -> ChunkFrameRef<'_> {
@@ -258,11 +261,7 @@ mod tests {
             ..limits
         };
         let decoded = decode_chunk(payload, &small).unwrap();
-        let mut assembler = super::super::ChunkAssembler::for_connection(
-            1,
-            super::super::CHUNK_REASSEMBLY_TIMEOUT,
-            &small,
-        );
+        let mut assembler = ChunkAssembler::for_connection(1, CHUNK_REASSEMBLY_TIMEOUT, &small);
         assert!(matches!(
             assembler.push(decoded, std::time::Instant::now()),
             Err(super::super::ChunkError::Oversized {
@@ -295,11 +294,7 @@ mod tests {
         let mut payload = encoded[HEADER_BYTES..].to_vec();
         payload[17..25].copy_from_slice(&(MAX_CHUNKED_BYTES + 1).to_be_bytes());
         let decoded = decode_chunk(&payload, &limits).expect("bounded envelope is valid");
-        let mut assembler = super::super::ChunkAssembler::for_connection(
-            1,
-            super::super::CHUNK_REASSEMBLY_TIMEOUT,
-            &limits,
-        );
+        let mut assembler = ChunkAssembler::for_connection(1, CHUNK_REASSEMBLY_TIMEOUT, &limits);
         assert!(matches!(
             assembler.push(decoded, std::time::Instant::now()),
             Err(super::super::ChunkError::Oversized { total_bytes, limit })

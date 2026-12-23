@@ -1,6 +1,10 @@
 //! Physical save evidence and retained adoption are different facts.
+use std::path::Path;
+
 use octarium_domain::files::FileOperationError;
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use octarium_logging::{
+    EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger, OpaqueRef,
+};
 const FIELDS: &[FieldSpec] = &[
     FieldSpec::new("file_ref", FieldKind::Reference),
     FieldSpec::new("write_generation", FieldKind::Unsigned),
@@ -97,8 +101,8 @@ pub(super) fn reason(error: &FileOperationError) -> &'static str {
 pub(super) fn context(
     logger: &Logger,
     workspace: &str,
-    file: &std::path::Path,
-) -> (LogContext, Option<octarium_logging::OpaqueRef>) {
+    file: &Path,
+) -> (LogContext, Option<OpaqueRef>) {
     let parent = logger.reference(IdentityKind::Workspace, None, workspace);
     let file_ref = logger.reference(
         IdentityKind::Operation,
@@ -113,8 +117,9 @@ pub(super) fn context(
 }
 #[cfg(test)]
 mod tests {
+    use super::INVENTORY;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(INVENTORY).unwrap();
     }
 }

@@ -1,24 +1,23 @@
 //! The opt-in Chromium browser lives on the macOS application thread.
-mod application;
-mod client;
-
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    ptr::NonNull,
     rc::{Rc, Weak},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+mod application;
+mod client;
 
 use block2::RcBlock;
 use cef::{ImplBrowser, ImplBrowserHost, library_loader::LibraryLoader};
+pub(super) use client::{CHROMIUM_COMPONENT, native_host};
 use objc2::{MainThreadMarker, msg_send, rc::Retained, runtime::AnyClass};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use tokio::sync::oneshot;
-
-pub(super) use client::{COMPONENT, native_host};
 
 // The NSH engine builds Dock elements on its own thread.
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -76,7 +75,7 @@ pub(super) fn available() -> bool {
     AVAILABLE.load(Ordering::Acquire)
 }
 
-fn initialize(executable: &std::path::Path) -> Result<(), &'static str> {
+fn initialize(executable: &Path) -> Result<(), &'static str> {
     let loader = LibraryLoader::new(executable, false);
     if !loader.load()
         || cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0).is_null()
@@ -106,7 +105,7 @@ fn initialize(executable: &std::path::Path) -> Result<(), &'static str> {
     {
         return Err("CEF initialization failed");
     }
-    let block = RcBlock::new(|_: std::ptr::NonNull<NSTimer>| tick());
+    let block = RcBlock::new(|_: NonNull<NSTimer>| tick());
     // SAFETY: the timer and the CEF API both run on the main thread. Common modes
     // keep Chromium responsive while AppKit tracks a menu or live resize.
     let timer = unsafe {

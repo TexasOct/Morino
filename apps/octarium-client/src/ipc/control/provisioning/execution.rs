@@ -2,9 +2,9 @@
 //! Native acceptance is historical evidence, not a lease or draft settlement.
 use octarium_api::{BackendError, ServiceId, workspace::drafts::WorkspaceDraftExecution};
 use octarium_protocol::RequestId;
-use octarium_ui_workspace::provisioning::WorkspaceExecutionOutcome;
 use octarium_ui_workspace::provisioning::{
-    Execute, ExecutionOriginal, Prepared, draft_execution, inspect_execution,
+    Execute, ExecutionOriginal, Prepared, WorkspaceExecutionOutcome, draft_execution,
+    inspect_execution,
 };
 use octarium_wire::workspace::provisioning::{
     FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceExecutionReply,
@@ -17,24 +17,32 @@ use crate::{ClientControl, RemoteClient, RemoteError};
 #[cfg(test)]
 mod tests {
     //! Real authenticated lanes: complete correlation and no replacement replay.
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
 
     use octarium_api::{
         BackendId, SessionKey, WorkspaceKey,
         workspace::{
             drafts::{
-                WorkspaceDraftAgent, WorkspaceDraftId, WorkspaceDraftIntent, WorkspaceDraftModel,
-                WorkspaceDraftPayload, WorkspaceDraftSettings, WorkspaceDraftTarget,
+                WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftId,
+                WorkspaceDraftIntent, WorkspaceDraftModel, WorkspaceDraftPayload,
+                WorkspaceDraftProvisioningOriginal, WorkspaceDraftSettings, WorkspaceDraftTarget,
                 WorkspaceProvisioningId,
             },
             provisioning::WorkspaceReservationState,
         },
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_domain::{
+        SessionId,
+        workspace::{ProjectId, WorkspaceId},
+    };
     use octarium_protocol::{OperationRequest, Outcome};
     use octarium_wire::{
         WIRE_SCHEMA_VERSION,
-        catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
+        catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
         ids::WireBackendId,
         workspace::provisioning::{
             OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
@@ -42,6 +50,7 @@ mod tests {
             WireWorkspaceExecutionState,
         },
     };
+    use serde::Serialize;
 
     use super::*;
     use crate::ipc::fixtures::ScriptedControl;
@@ -59,10 +68,7 @@ mod tests {
         let target = WorkspaceDraftTarget {
             worktree_base: None,
             backend: service(7).backend,
-            project: octarium_domain::workspace::ProjectId::from_persisted_path(
-                std::path::Path::new("/tmp/project"),
-            )
-            .unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
             agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
             settings: WorkspaceDraftSettings {
                 model: Some(WorkspaceDraftModel {
@@ -102,14 +108,14 @@ mod tests {
         .unwrap()
     }
 
-    fn completed(value: impl serde::Serialize) -> Outcome {
+    fn completed(value: impl Serialize) -> Outcome {
         Outcome::Completed {
             body: serde_json::to_value(value).unwrap(),
         }
     }
 
     fn bootstrap(expected: &ServiceId, feature: bool) -> WireBootstrap {
-        let mut capabilities = octarium_wire::catalog::WireCapabilities::catalog();
+        let mut capabilities = WireCapabilities::catalog();
         capabilities.backend = WireBackendId {
             value: expected.backend.as_str().into(),
         };
@@ -227,7 +233,7 @@ mod tests {
     fn images_require_the_negotiated_image_route_and_never_fall_back_to_text() {
         let mut reservation = original().reservation().clone();
         reservation.intent.payload.attachments.push(
-            octarium_api::workspace::drafts::WorkspaceDraftAttachment::Image {
+            WorkspaceDraftAttachment::Image {
                 mime_type: "image/png".into(),
                 data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1FUAAAAASUVORK5CYII=".into(),
                 display_name: None,
@@ -286,9 +292,6 @@ mod tests {
 
     #[test]
     fn compact_reservation_requires_complete_local_original_before_dropping_payload() {
-        use octarium_api::workspace::drafts::{
-            WorkspaceDraftAttachment, WorkspaceDraftProvisioningOriginal,
-        };
         let mut receipt = original().reservation().clone();
         receipt.intent.payload.attachments = vec![
             WorkspaceDraftAttachment::TextFile {
@@ -328,10 +331,7 @@ mod tests {
                 3 => changed.intent.target.backend = BackendId::parse("other").unwrap(),
                 4 => {
                     changed.intent.target.project =
-                        octarium_domain::workspace::ProjectId::from_persisted_path(
-                            std::path::Path::new("/other"),
-                        )
-                        .unwrap()
+                        ProjectId::from_persisted_path(Path::new("/other")).unwrap()
                 }
                 5 => {
                     changed.intent.target.agent = WorkspaceDraftAgent::Session {
@@ -509,9 +509,7 @@ mod tests {
         });
         *peer.control.control_lane.lock().unwrap() = replacement.control.client().clone();
         let executing = std::thread::spawn(move || prepared.execute());
-        received
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .unwrap();
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
         peer.control
             .client()
             .disconnect("lost after Execute entered");

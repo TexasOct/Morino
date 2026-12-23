@@ -10,12 +10,17 @@ use std::{
 };
 
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, Epoch, FrameKind,
-    Limits, OperationResult, Outcome, RequestId, decode, deserialize, encode_payload, serialize,
+    CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, Epoch,
+    FrameHeader, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome, RequestId, decode,
+    deserialize, encode_payload, serialize,
 };
 use octarium_wire::{
+    catalog::WireQueryResult,
+    conversation::{
+        WireEntryMetadata, WireSessionEntry, WireSessionEntryKind, WireSessionHistoryPage,
+    },
     error::WireBackendError,
-    ids::{WireBackendId, WireResourceKey},
+    ids::{WireBackendId, WireResourceKey, WireServiceId, WireSessionKey, WireWorkspaceKey},
     lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
 };
 use serde::{Serialize, Serializer};
@@ -202,16 +207,14 @@ fn receive_payload(
                 .recv_timeout(Duration::from_secs(5))
                 .expect("a queued frame");
             queued_bytes.fetch_sub(frame.len(), Ordering::AcqRel);
-            let header =
-                octarium_protocol::FrameHeader::decode(&frame[..octarium_protocol::HEADER_BYTES])
-                    .expect("frame header");
+            let header = FrameHeader::decode(&frame[..HEADER_BYTES]).expect("frame header");
             assert_eq!(header.channel, ChannelId::CONTROL);
             if header.kind == kind {
                 assert_eq!(
                     expected_index, 0,
                     "no partial chunked object before a normal frame"
                 );
-                return (frame[octarium_protocol::HEADER_BYTES..].to_vec(), false);
+                return (frame[HEADER_BYTES..].to_vec(), false);
             }
             assert_eq!(header.kind, FrameKind::Chunk);
             let (_, payload) =
@@ -252,15 +255,8 @@ fn results_roundtrip_through_a_bounded_writer_queue_including_chunked_results() 
 
 #[test]
 fn history_page_stream_exceeds_the_generic_object_limit() {
-    use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
+    use octarium_domain::session::history::CanonicalEntryKind;
     use octarium_protocol::{HistoryData, decode_payload};
-    use octarium_wire::{
-        catalog::WireQueryResult,
-        conversation::{
-            WireEntryMetadata, WireSessionEntry, WireSessionEntryKind, WireSessionHistoryPage,
-        },
-        ids::{WireBackendId, WireServiceId, WireSessionKey, WireWorkspaceKey},
-    };
 
     let limits = Limits {
         max_control_frame: 1024,
@@ -292,7 +288,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
                 parent_id: None,
                 timestamp: None,
                 raw: json!({ "content": "雪🦀".repeat(12_000) }).into(),
-                canonical_kind: WireCanonicalEntryKind::Unknown,
+                canonical_kind: CanonicalEntryKind::Unknown,
             },
             kind: WireSessionEntryKind::Usage,
         }],

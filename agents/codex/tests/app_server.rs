@@ -536,3 +536,75 @@ fn out_of_order_tool_progress_is_buffered_without_transport_failure() {
     assert!(host.status(&session).is_running());
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
 }
+
+#[test]
+fn stderr_flood_keeps_failed_tool_and_next_turn_live() {
+    let (root, mut host, session, wake) = host("stderr-flood");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    for turn in 1..=2 {
+        let receipt = host.send(&session, prompt()).unwrap();
+        let events = wait(&mut host, &wake, settled);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(&e.kind, AgentEvent::Stderr(_) | AgentEvent::Exited { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && r.success)));
+        if turn == 1 {
+            assert!(events.iter().any(|e| matches!(&e.kind,
+                AgentEvent::Session(SessionEvent::ToolEnd { state: octarium_domain::ActivityState::Failed, result, .. })
+                if result["exitCode"] == 1 && result["content"][0]["text"] == "command failed")));
+        }
+    }
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}
+
+#[test]
+fn stderr_on_startup_exit_reaches_launch_error() {
+    let (root, mut host, session, _) = host("stderr-startup-exit");
+    let error = host
+        .start(AgentLaunchRequest::new(session, root.path()))
+        .unwrap_err();
+    assert!(
+        matches!(&error, AgentStartError::Transport { detail, .. }
+        if detail.contains("fixture initialization failure")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn stderr_on_abnormal_exit_is_bounded_and_precedes_exit() {
+    let (root, mut host, session, wake) = host("stderr-exit");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    assert!(matches!(
+        events.last().map(|e| &e.kind),
+        Some(AgentEvent::Exited { code: Some(23) })
+    ));
+    let details: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, detail })
+                if code == "codex_transport" =>
+            {
+                Some(detail)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(details.len(), 1);
+    assert_eq!(
+        details[0],
+        &format!(
+            "Codex exited with status 23\nCodex stderr: {}final marker",
+            "界".repeat(500)
+        )
+    );
+}

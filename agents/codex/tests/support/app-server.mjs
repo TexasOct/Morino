@@ -27,6 +27,10 @@ for await (const line of read) {
     assert.equal(typeof request.params.clientInfo.version, "string");
     assert.ok(request.params.clientInfo.version.length > 0);
     if (mode === "silent") continue;
+    if (mode === "stderr-startup-exit") {
+      fs.writeSync(2, "fixture initialization failure");
+      process.exit(17);
+    }
     reply(request, { userAgent: "fixture/0.165.0", codexHome: process.cwd(), platformFamily: "unix", platformOs: "fixture" });
   } else if (request.method === "initialized") {
     initialized = true;
@@ -201,6 +205,21 @@ for await (const line of read) {
       }
     }
     reply(request, { turn: { id: turn, status: "inProgress", items: [] } });
+    if (mode === "stderr-exit") {
+      await new Promise(resolve => process.stderr.write("old marker" + "界".repeat(4096) + "final marker", resolve));
+      process.exit(23);
+    }
+    if (mode === "stderr-flood" && turnCount === 1) {
+      const command = { id: "noisy", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "inProgress" };
+      notify("item/started", { turnId: turn, item: command });
+      const chunk = Buffer.alloc(1024 * 1024, "x");
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => process.stderr.write(chunk, resolve));
+        notify("item/commandExecution/outputDelta", { turnId: turn, itemId: command.id, delta: "progress\n" });
+      }
+      process.stderr.write("ERROR codex_core::shell_snapshot: Shell snapshot validation failed\n");
+      notify("item/completed", { turnId: turn, item: { ...command, status: "failed", aggregatedOutput: "command failed", exitCode: 1 } });
+    }
     if (mode === "skills") {
       fs.writeFileSync("turn-input.json", JSON.stringify(request.params.input));
       if (fs.existsSync("emit-skills-changed")) {

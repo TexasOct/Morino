@@ -89,6 +89,32 @@ fn terminate(pid: u32) {
     }
 }
 
+/// Process diagnostics never compete with protocol events for queue capacity.
+#[derive(Default)]
+struct StderrTail(VecDeque<u8>);
+
+impl StderrTail {
+    const CAPACITY: usize = 8 * 1024;
+
+    fn push(&mut self, bytes: &[u8]) {
+        let bytes = &bytes[bytes.len().saturating_sub(Self::CAPACITY)..];
+        let discard = (self.0.len() + bytes.len()).saturating_sub(Self::CAPACITY);
+        self.0.drain(..discard);
+        self.0.extend(bytes);
+    }
+
+    fn with_detail(&mut self, mut message: String) -> String {
+        let text = String::from_utf8_lossy(self.0.make_contiguous());
+        let text = text.trim();
+        if !text.is_empty() {
+            let start = text.char_indices().rev().nth(511).map_or(0, |(i, _)| i);
+            message.push_str("\nCodex stderr: ");
+            message.push_str(&text[start..]);
+        }
+        message
+    }
+}
+
 struct TerminalReservation {
     emitter: Emitter,
     remaining: usize,
@@ -162,7 +188,24 @@ fn prepare_shutdown(
     outcome: Result<(), String>,
 ) {
     let handoff = worker.child.is_handoff();
-    if !handoff && let Err(error) = outcome {
+    let unexpected_exit = !handoff
+        && worker.physical.stop.lock_or_recover().is_none()
+        && matches!(worker.exit, Some(code) if code != Some(0));
+    if !handoff && (outcome.is_err() || unexpected_exit || worker.startup.is_some()) {
+        // One bounded nonblocking pass catches final writes without waiting on
+        // descendants that inherited the pipe. Preserve the original failure.
+        if !worker.error_eof {
+            let _ = worker.read_stderr();
+        }
+    }
+    let error = outcome.err().or_else(|| {
+        unexpected_exit.then(|| match worker.exit.flatten() {
+            Some(code) => format!("Codex exited with status {code}"),
+            None => "Codex terminated without an exit code".into(),
+        })
+    });
+    if !handoff && let Some(error) = error {
+        let error = worker.stderr_tail.with_detail(error);
         if let Some(startup) = worker.startup.take() {
             let _ = startup.send(Err(failure(error.clone(), "handshake")));
         }
@@ -212,7 +255,9 @@ fn complete_shutdown(
     let code = worker.exit.flatten();
     if let Some(startup) = worker.startup.take() {
         let _ = startup.send(Err(failure(
-            "Codex exited during initialization",
+            worker
+                .stderr_tail
+                .with_detail("Codex exited during initialization".into()),
             "handshake",
         )));
     }
@@ -599,7 +644,7 @@ pub(super) fn spawn(
         write_bytes: 0,
         stdout_buffer: vec![],
         first_prompt_accepted: is_adopted,
-        stderr_buffer: vec![],
+        stderr_tail: StderrTail::default(),
         output_eof: false,
         error_eof: false,
         projection: adopted_projection,
@@ -721,7 +766,7 @@ struct Worker {
     write_bytes: usize,
     stdout_buffer: Vec<u8>,
     first_prompt_accepted: bool,
-    stderr_buffer: Vec<u8>,
+    stderr_tail: StderrTail,
     output_eof: bool,
     error_eof: bool,
     projection: Option<Projection>,
@@ -906,7 +951,6 @@ impl Worker {
                 }
                 self.stale_skills_refreshes.push_back(stale_id);
             }
-            // Drain already-readable startup logs before stdout can open the stream.
             let stderr_drained = if self.error_eof {
                 true
             } else {
@@ -1057,18 +1101,10 @@ impl Worker {
                     self.error_eof = true;
                     return Ok(true);
                 }
-                Ok(_) if !self.first_prompt_accepted => continue,
-                Ok(count) => self.stderr_buffer.extend_from_slice(&bytes[..count]),
+                Ok(count) => self.stderr_tail.push(&bytes[..count]),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return Err("Codex stderr failed".into()),
-            }
-            if self.stderr_buffer.len() >= 4096 || self.stderr_buffer.contains(&b'\n') {
-                let text = String::from_utf8_lossy(&self.stderr_buffer).into_owned();
-                self.stderr_buffer.clear();
-                if !self.emitter.event(AgentEvent::Stderr(text)) {
-                    return Err("Codex stderr queue capacity exceeded".into());
-                }
             }
         }
         Ok(false)

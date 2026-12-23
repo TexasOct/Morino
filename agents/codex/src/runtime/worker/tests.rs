@@ -29,3 +29,14 @@ fn server_resolution_withdraws_only_unwritten_exact_native_id() {
         assert_eq!(bytes, if offset == 0 { 8 } else { 11 });
     }
 }
+
+#[test]
+fn stderr_tail_evicts_old_bytes_across_reads() {
+    let mut tail = super::StderrTail::default();
+    for _ in 0..3 {
+        tail.push(&[b'x'; 4096]);
+    }
+    tail.push(b"end");
+    assert_eq!(tail.0.len(), 8192);
+    assert!(tail.0.make_contiguous().ends_with(b"end"));
+}

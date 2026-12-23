@@ -4,7 +4,7 @@ use nsh_core::{element::WebNavigation, prelude::*};
 use octarium_domain::workspace::BrowserUrl;
 use serde_json::{Value, json};
 
-use super::{CHROMIUM_COMPONENT, ChromiumHost};
+use crate::component;
 
 #[derive(Clone, Copy)]
 pub(super) struct Surface {
@@ -14,7 +14,12 @@ pub(super) struct Surface {
 
 impl Surface {
     pub(super) fn new() -> Self {
-        let available = use_context::<ChromiumHost>().is_some_and(|host| (host.0)());
+        #[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
+        let available = crate::chromium::available();
+        #[cfg(not(all(feature = "chromium", target_os = "macos", target_arch = "aarch64")))]
+        let available = false;
+        #[cfg(test)]
+        let available = use_context::<super::TestChromiumAvailable>().is_some() || available;
         Self {
             element: element_ref(),
             available,
@@ -30,27 +35,27 @@ impl Surface {
     }
 
     pub(super) fn load(self, url: &BrowserUrl) {
-        self.element.command("load", json!(url.as_str()));
+        self.element.command(component::LOAD, json!(url.as_str()));
     }
 
     pub(super) fn go_back(self) {
-        self.command("back");
+        self.command(component::BACK);
     }
 
     pub(super) fn go_forward(self) {
-        self.command("forward");
+        self.command(component::FORWARD);
     }
 
     pub(super) fn reload(self) {
-        self.command("reload");
+        self.command(component::RELOAD);
     }
 
     pub(super) fn stop_loading(self) {
-        self.command("stop");
+        self.command(component::STOP);
     }
 
     pub(super) fn dev_tools(self) {
-        self.command("devTools");
+        self.command(component::DEV_TOOLS);
     }
 
     fn command(self, name: &str) {
@@ -66,10 +71,10 @@ impl Surface {
         error: impl Fn(&str) + 'static,
         navigation: impl Fn(&WebNavigation) + 'static,
         page_changed: impl Fn(&WebNavigation) + 'static,
-        popup: impl Fn(&str) + 'static,
+        popup: impl Fn(Option<BrowserUrl>) + 'static,
     ) -> AnyElement {
-        let native = native(CHROMIUM_COMPONENT)
-            .prop("initialUrl", json!(source))
+        let native = native(component::CHROMIUM_COMPONENT)
+            .prop(component::INITIAL_URL, json!(source))
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
@@ -77,15 +82,15 @@ impl Surface {
             .element_ref(&self.element)
             .on_native_event(move |event: &nsh_core::element::NativeEvent| {
                 match event.name.as_ref() {
-                    "unavailable" => unavailable(""),
-                    "error" => error(""),
-                    "navigation" => navigation(&WebNavigation {
+                    component::UNAVAILABLE => unavailable(""),
+                    component::ERROR => error(""),
+                    component::NAVIGATION => navigation(&WebNavigation {
                         loading: event.data["loading"].as_bool() == Some(true),
                         can_go_back: event.data["canGoBack"].as_bool() == Some(true),
                         can_go_forward: event.data["canGoForward"].as_bool() == Some(true),
                         ..Default::default()
                     }),
-                    "loaded" | "address" => {
+                    component::LOADED | component::ADDRESS => {
                         if let Some(url) = event.data.as_str() {
                             page_changed(&WebNavigation {
                                 url: url.to_owned(),
@@ -93,7 +98,7 @@ impl Surface {
                             });
                         }
                     }
-                    "title" => {
+                    component::TITLE => {
                         if let Some(value) = event.data.as_str() {
                             page_changed(&WebNavigation {
                                 title: value.to_owned(),
@@ -101,7 +106,7 @@ impl Surface {
                             });
                         }
                     }
-                    "popup" => popup(event.data.as_str().unwrap_or("")),
+                    component::POPUP => dispatch_popup(&event.data, &popup),
                     _ => {}
                 }
             });
@@ -120,5 +125,41 @@ impl Surface {
                     .style_when(covered, |style| style.hidden())
             },
         )
+    }
+}
+
+fn dispatch_popup(data: &Value, open: impl FnOnce(Option<BrowserUrl>)) {
+    match data.as_str() {
+        Some("" | "about:blank") => open(None),
+        Some(url) => {
+            if let Some(target) = BrowserUrl::parse(url) {
+                open(Some(target));
+            }
+        }
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_blank_and_web_popups_open_tabs() {
+        let mut opened = Vec::new();
+        for data in [
+            json!(""),
+            json!("about:blank"),
+            json!("https://example.com/"),
+            json!("file:///tmp/x"),
+            json!("javascript:void(0)"),
+            Value::Null,
+        ] {
+            dispatch_popup(&data, |target| opened.push(target));
+        }
+        assert_eq!(
+            opened,
+            vec![None, None, BrowserUrl::parse("https://example.com/")]
+        );
     }
 }

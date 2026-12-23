@@ -648,22 +648,15 @@ impl BrowserChrome {
                                     *load_suppress.borrow_mut() = None;
                                 }
                                 if (url_changed || title_changed) && !suppressed {
-                                    host_save.browser_window().notify_local_nav(
-                                        key.0.clone(),
-                                        key.1.clone(),
-                                        parsed_url,
-                                        page_title,
-                                    );
+                                    host_save
+                                        .browser_window()
+                                        .notify_local_nav(key.0.clone(), key.1.clone());
                                 }
                             }
                         },
-                        move |url: &str| {
-                            if !popup_host.is_browser_selected() {
-                                return;
-                            }
-                            let target = BrowserUrl::parse(url);
-                            if target.is_some() || url.is_empty() || url == "about:blank" {
-                                BrowserApi::open_browser_at(&popup_host, popup_leaf, target);
+                        move |target| {
+                            if popup_host.is_browser_selected() {
+                                popup_host.open_browser_at(popup_leaf, target);
                             }
                         },
                     )
@@ -671,18 +664,4 @@ impl BrowserChrome {
             ))
             .into_element()
     }
-}
-
-pub fn mount(
-    host: BrowserApi,
-    id: BrowserTabId,
-    copy: TabCopy,
-    interactive: Memo<bool>,
-) -> AnyElement {
-    let feedback = use_context::<BrowserFeedback>();
-    let cb: Rc<dyn Fn(UiText, FeedbackLevel)> = match feedback {
-        Some(feedback) => Rc::new(move |message, level| (feedback.0)(message, level)),
-        None => Rc::new(|_, _| {}),
-    };
-    BrowserChrome::new(host, id, copy, interactive, cb).mount_body()
 }

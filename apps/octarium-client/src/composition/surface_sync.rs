@@ -1,14 +1,16 @@
 //! L5 feature-crate adapter bridging `octarium-ui-{sessions,terminal,files,git,browser}`
 //! identities and metadata tables with the shell's neutral `SurfaceSync` coordinator.
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
-    BrowserTabId, BrowserUrl, ClientFormFactor, SyncedTabKey, SyncedTabPayload, TerminalAgentKind,
-    WorkspaceFileId, WorkspaceTabsState, WorkspaceTerminalId,
+    ClientFormFactor, SyncedTabKey, SyncedTabPayload, SyncedTabRecord, WorkspaceFileId,
+    WorkspaceTabsState, WorkspaceTerminalId,
 };
-use octarium_ui_browser::{surface::BROWSER_KIND, window::BrowserWindowState};
+use octarium_ui_browser::{
+    BROWSER_KIND, resource as browser_resource, sync as browser_sync, tab_id as browser_tab_id,
+};
 use octarium_ui_files::{plugin::identity::tab_key, surface::FILE_KIND};
 use octarium_ui_git::surface::GIT_KIND;
 use octarium_ui_sessions::{
@@ -21,9 +23,6 @@ use octarium_ui_terminal::surface::{
 };
 use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
 use serde::Deserialize;
-
-pub(crate) type BrowserNavSyncCallback =
-    Rc<dyn Fn(WorkspaceKey, BrowserTabId, Option<String>, Option<String>)>;
 
 pub(crate) fn static_kind_for(kind: &str) -> Option<&'static str> {
     match kind {
@@ -53,7 +52,7 @@ pub(crate) fn resource_key_for_synced_tab(
             GIT_KIND,
             serde_json::to_string(workspace).unwrap_or_default(),
         ),
-        SyncedTabKey::Browser { browser } => octarium_ui_browser::tab::resource(browser),
+        SyncedTabKey::Browser { browser } => browser_resource(browser),
     }
 }
 
@@ -105,19 +104,26 @@ pub(crate) fn synced_tab_key_for_resource(
             (ws == *workspace).then_some(SyncedTabKey::Git)
         }
         BROWSER_KIND => {
-            let browser = octarium_ui_browser::tab::tab_id(resource)?;
+            let browser = browser_tab_id(resource)?;
             Some(SyncedTabKey::Browser { browser })
         }
         _ => None,
     }
 }
 
-pub(crate) fn terminal_persisted_label(
+pub(crate) fn persisted_label(
     workspace: &WorkspaceKey,
-    terminal: &WorkspaceTerminalId,
-    agent: Option<TerminalAgentKind>,
+    record: &SyncedTabRecord,
 ) -> Option<String> {
-    encode_saved_terminal_label(workspace, terminal, agent)
+    match (&record.key, &record.payload) {
+        (SyncedTabKey::Terminal { terminal }, SyncedTabPayload::Terminal { agent_kind, .. }) => {
+            encode_saved_terminal_label(workspace, terminal, *agent_kind)
+        }
+        (SyncedTabKey::Browser { .. }, SyncedTabPayload::Browser { url, .. }) => {
+            browser_sync::persisted_label(url)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn open_tab_mutation(
@@ -158,19 +164,12 @@ pub(crate) fn open_tab_mutation(
             form_factor: Some(form_factor),
         }),
         SyncedTabKey::Browser { browser } => {
-            let (url, page_title) = browser_tab_snapshot(services, workspace, browser);
-            let title = page_title.clone().unwrap_or_else(|| {
-                if url.is_empty() {
-                    "Browser".to_owned()
-                } else {
-                    url.clone()
-                }
-            });
+            let (title, payload) = browser_sync::open_metadata(services, workspace, browser);
             Some(WireSurfaceMutation::OpenTab {
                 workspace: wire_ws,
                 key: key.clone(),
                 title,
-                payload: SyncedTabPayload::Browser { url, page_title },
+                payload,
                 focus,
                 form_factor: Some(form_factor),
             })
@@ -210,54 +209,29 @@ pub(crate) fn apply_workspace_tab_metadata(
         }
         meta.set_workspace_entries(workspace, entries);
     }
-    if let Some(browser) = services.service::<BrowserWindowState>() {
-        for record in &ws_tabs.tabs {
-            if let (
-                SyncedTabKey::Browser { browser: id },
-                SyncedTabPayload::Browser { url, page_title },
-            ) = (&record.key, &record.payload)
-            {
-                let parsed_url = BrowserUrl::parse(url);
-                browser.apply_remote_state(
-                    workspace.clone(),
-                    id.clone(),
-                    parsed_url,
-                    page_title.clone(),
-                );
-            }
-        }
-    }
+    browser_sync::apply_metadata(services, workspace, ws_tabs);
 }
 
-pub(crate) fn install_browser_nav_sync(
+pub(crate) fn install_tab_sync(
     services: &ServiceContainer,
-    handler: BrowserNavSyncCallback,
+    can_send: impl Fn(&WorkspaceKey) -> bool + 'static,
+    send: impl Fn(&WorkspaceKey, WireSurfaceMutation) + 'static,
 ) {
-    if let Some(browser_state) = services.service::<BrowserWindowState>() {
-        browser_state.set_local_nav_handler(Some(Rc::new(move |ws, id, url, page_title| {
-            handler(ws, id, url.map(|u| u.as_str().to_owned()), page_title);
-        })));
-    }
+    browser_sync::install(services, can_send, send);
 }
 
-pub(crate) fn clear_browser_nav_sync(services: &ServiceContainer) {
-    if let Some(browser_state) = services.service::<BrowserWindowState>() {
-        browser_state.set_local_nav_handler(None);
-    }
-}
-
-pub(crate) fn browser_tab_snapshot(
-    services: &ServiceContainer,
+pub(crate) fn close_tab_mutation(
     workspace: &WorkspaceKey,
-    id: &BrowserTabId,
-) -> (String, Option<String>) {
-    let Some(browser_state) = services.service::<BrowserWindowState>() else {
-        return (String::new(), None);
-    };
-    let url = browser_state
-        .url(workspace, id)
-        .map(|u| u.as_str().to_owned())
-        .unwrap_or_default();
-    let title = browser_state.title(workspace, id);
-    (url, title)
+    key: &SyncedTabKey,
+) -> Option<WireSurfaceMutation> {
+    match key {
+        SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => {
+            Some(WireSurfaceMutation::CloseTab {
+                workspace: WireWorkspaceKey::from(workspace),
+                key: key.clone(),
+            })
+        }
+        // Sessions and terminals are exclusively closed by daemon authority hooks.
+        SyncedTabKey::Session { .. } | SyncedTabKey::Terminal { .. } => None,
+    }
 }

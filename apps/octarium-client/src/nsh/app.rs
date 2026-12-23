@@ -664,10 +664,6 @@ pub fn App() -> impl IntoElement {
 }
 
 pub(in crate::nsh) fn app_view() -> impl IntoElement {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    provide_context(octarium_ui_browser::view::ChromiumHost(
-        crate::nsh::chromium::available,
-    ));
     adopt_nsh_runtime();
     nsh_core::element::set_tokens(style::tokens());
     let updates = super::updates::install();

@@ -1,8 +1,7 @@
 # octarium-ui-browser
 
-Client-owned Chromium browser built-in plugin: tab metadata, window URL state,
-toolbar and page view, workspace links modal, and the plugin seam over the
-desktop host's embedded Chromium.
+The plugin owns Chromium initialization, browser tabs, navigation sync,
+the toolbar and page view, and the workspace links modal.
 
 ## Entry points
 
@@ -13,7 +12,10 @@ desktop host's embedded Chromium.
 | `src/window.rs` | `BrowserWindowState` (`urls`, `titles`, `remote_loads` and local navigation callback), `BrowserScope`, and the narrow `BrowserApi` host port |
 | `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
 | `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `octarium-ui-core::ipc` |
-| `src/view.rs` | shared view context: `ChromiumHost`, `BrowserFeedback`, `CHROMIUM_COMPONENT` |
+| `src/sync.rs` | tab metadata, remote state application and debounced navigation updates |
+| `src/component.rs` | native component, property, command and event names |
+| `src/chromium.rs`, `src/chromium/` | CEF initialization, profile, helper entry point, event pump, native views and shutdown |
+| `src/view.rs` | shared feedback and translation helpers |
 | `src/view/surface.rs` | Chromium native component element, commands, event decoding and `WebNavigation` projection |
 | `src/view/browser.rs` | dock browser toolbar, address field, navigation state, title/address/popup handling and native body mount |
 | `src/view/links.rs` | `Links` workspace shared-links dialog modal |
@@ -23,27 +25,24 @@ desktop host's embedded Chromium.
 The plugin renders only the host's Chromium component. There is no WebView
 element, engine switch, or fallback path.
 
-- **Host seam.** The desktop host provides `ChromiumHost(fn() -> bool)` and
-  registers the native component named by `CHROMIUM_COMPONENT`. `Surface::new`
-  reads `ChromiumHost`; a missing or not-ready host renders the
-  `BrowserUnavailable` notice and mounts neither a Chromium view nor a WebView.
-  Both macOS hosts register the CEF component; other targets compile the plugin
-  and show the unavailable notice.
+- **Host seam.** Both macOS arm64 hosts register `CHROMIUM_COMPONENT` and
+  adapt the plugin's component to the client's `NativeView`. The plugin checks
+  runtime readiness. Without the `chromium` feature, a supported target and a
+  ready runtime, the panel shows `BrowserUnavailable`.
 - **Component contract.** The plugin mounts `chromium-browser` with the
   `initialUrl` prop and talks to it through `ElementRef::command`:
-  `load`, `back`, `forward`, `reload`, `stop`, `devTools`. The host emits native
+  `load`, `back`, `forward`, `reload`, `stop`, `devTools`. The CEF adapter emits native
   events that the plugin decodes in `view/surface.rs`: `navigation`, `loaded`,
   `address`, `title`, `popup`, `error`, `unavailable`, `focused`.
 - **Navigation state.** Successful loads and same-document address changes update the address bar and the
   saved window URL; `title` feeds the tab title with `tab::title` as fallback;
   `popup` opens a new Dock browser tab through `BrowserApi::open_browser_at`
-  for HTTP(S) and blank targets while the host suppresses native CEF popup
+  for HTTP(S) and blank targets while the CEF adapter suppresses native CEF popup
   windows. `navigation` drives back/forward/reload/stop controls.
-- **State ownership.** The plugin owns the window-scoped URL table and Dock
-  layout metadata; the host owns the CEF runtime, profile directory and native
-  view lifecycle. Layout stores only the tab id and last loaded HTTP(S) URL.
-  Page cookies, history and profile data live in the host's Chromium profile,
-  not in layout state and not on the daemon.
+- **State ownership.** The plugin owns window-scoped URLs and titles. It
+  creates the Chromium profile under the client data directory. Cookies and
+  history stay in that local profile. The shell supplies workspace eligibility
+  and transport callbacks for the plugin's navigation updates.
 - **Lifecycle.** Browser tabs are client-owned (`tab::REQUIRES_BACKEND ==
   false`) and open no daemon stream or `FeatureRuntime`. Closing a tab removes
   its saved URL. With `workspace.surface_sync.v1`, the daemon synchronizes tab
@@ -53,9 +52,9 @@ element, engine switch, or fallback path.
   `BrowserApi` and `BrowserFeedback`; refreshing the dialog never navigates the
   page. Native view occlusion follows the Frame's modal/overlay contract.
 
-Packaging, CEF initialization, profile path and helper-process ownership are the
-client host's responsibility; see the macOS client README for the pinned CEF
-payload and signing contract.
+The client coordinates startup and shutdown and provides the helper binary
+entry point. Packaging pins and signs the CEF payload. See the macOS client
+README for the bundle contract.
 
 ## Boundaries
 
@@ -66,7 +65,7 @@ payload and signing contract.
 - Notification toasts are delivered through the optional `BrowserFeedback` UI
   context installed by the client feedback seam.
 - `nsh-base`, `octarium-ui-kit` and `octarium-ui-surface` own the visual and
-  plugin contracts; this crate owns browser-specific views and state only.
+  plugin contracts; this crate owns the browser implementation.
 
 ```sh
 cargo nextest run -p octarium-ui-browser --lib --locked --offline

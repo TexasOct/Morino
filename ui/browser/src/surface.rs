@@ -499,7 +499,7 @@ mod tests {
 
     #[component]
     fn ChromiumBrowserHarness() -> impl IntoElement {
-        nsh_core::prelude::provide_context(crate::view::ChromiumHost(|| true));
+        nsh_core::prelude::provide_context(crate::view::TestChromiumAvailable);
         let mut registry = PluginRegistry::new();
         registry.install(&BrowserPlugin::new()).unwrap();
         let provider = registry.provider(BROWSER_KIND).unwrap();

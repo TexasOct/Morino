@@ -24,9 +24,6 @@ path = "src/main.rs"
 name = "morino-cef-helper"
 path = "src/bin/cef_helper.rs"
 
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-cef = { version = "=158.0.0", default-features = false, features = ["sandbox"] }
-
 [dependencies]
 base64.workspace                  = true
 chrono                            = { version = "0.4", default-features = false, features = ["std"] }
@@ -52,7 +49,7 @@ octarium-paths.workspace        = true
 octarium-protocol.workspace     = true
 octarium-sync.workspace         = true
 octarium-transport.workspace    = true
-octarium-ui-browser.workspace   = true
+octarium-ui-browser = { workspace = true, features = ["chromium"] }
 octarium-ui-core.workspace      = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true

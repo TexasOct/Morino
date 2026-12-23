@@ -8,7 +8,7 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspacePanelPayload};
+use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 use octarium_ui_surface::{
     frame::LeafId,
     plugin::{LinkPhase, PendingRpc},
@@ -24,8 +24,7 @@ pub type BrowserTitles = HashMap<(WorkspaceKey, BrowserTabId), String>;
 pub type BrowserRemoteLoads = HashMap<(WorkspaceKey, BrowserTabId), (u64, BrowserUrl)>;
 
 /// Callback notified when local browser navigation updates URL or page title.
-pub type BrowserNavCallback =
-    Rc<dyn Fn(WorkspaceKey, BrowserTabId, Option<BrowserUrl>, Option<String>)>;
+pub type BrowserNavCallback = Rc<dyn Fn(WorkspaceKey, BrowserTabId)>;
 
 /// Window-scoped URL and title table for client-owned browser dock tabs.
 #[derive(Clone)]
@@ -146,45 +145,12 @@ impl BrowserWindowState {
         *self.local_nav_handler.borrow_mut() = handler;
     }
 
-    pub fn notify_local_nav(
-        &self,
-        workspace: WorkspaceKey,
-        id: BrowserTabId,
-        url: Option<BrowserUrl>,
-        page_title: Option<String>,
-    ) {
+    pub fn notify_local_nav(&self, workspace: WorkspaceKey, id: BrowserTabId) {
         let handler = self.local_nav_handler.borrow().clone();
         if let Some(handler) = handler {
-            handler(workspace, id, url, page_title);
+            handler(workspace, id);
         }
     }
-
-    /// The saved layout payload for one browser id.
-    pub fn save_tab(
-        &self,
-        workspace: &WorkspaceKey,
-        id: &BrowserTabId,
-    ) -> Option<WorkspacePanelPayload> {
-        let url = self.url(workspace, id);
-        Some(WorkspacePanelPayload::Browser {
-            id: id.clone(),
-            url,
-        })
-    }
-}
-
-/// The browser id for one saved layout payload.
-pub fn restore_browser_tab(payload: WorkspacePanelPayload) -> Option<BrowserTabId> {
-    let WorkspacePanelPayload::Browser { id, .. } = payload else {
-        return None;
-    };
-    Some(id)
-}
-
-/// Ask the window to open a Browser tab in the given leaf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OpenBrowser {
-    pub leaf: LeafId,
 }
 
 /// Bound workspace/service/leaf scope for workspace shared links queries.

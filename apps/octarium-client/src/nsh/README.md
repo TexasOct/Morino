@@ -15,7 +15,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `hosts.rs`、`hosts/` | 主机管理：`HostManager`（`manager.rs`）、选择器（`selector.rs`）、主机列表/详情/编辑器/配对与样式配方（`list.rs`、`details.rs`、`editor.rs`、`pairing.rs`、`style.rs`） |
 | `projects.rs`、`projects/` | 项目与工作区管理：项目注册（`registration.rs`）、打开/移除（`actions.rs`）、重命名（`naming.rs`）与归档恢复（`archive.rs`） |
 | `framework.rs` | 平台框架边界：宿主选择、`Host` 与统一运行入口；AppKit/GPUI 只在 `framework/` 内出现 |
-| `chromium.rs`、`chromium/` | macOS arm64 内嵌 Chromium/CEF runtime：持久 profile、原生组件桥、导航/标题/弹窗事件、应用级事件泵与退出协调；仅由宿主调用 |
+| `chromium.rs` | macOS arm64 的 NativeView 适配与启动、退出接线。CEF 运行时、Profile、事件和 Helper 实现在 `ui/browser` |
 | `framework/startup.rs` | 两个桌面宿主共用的启动/收尾：参数、单实例锁、日志、profile 与偏好存储 |
 | `framework/appkit.rs` | NSH AppKit 宿主：原生组件注册与事件循环 |
 | `framework/gpui.rs`、`framework/gpui/` | GPUI Fast 宿主：原生 surface、输入交接与退出桥 |

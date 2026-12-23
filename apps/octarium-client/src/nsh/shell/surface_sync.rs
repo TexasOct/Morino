@@ -11,10 +11,9 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{
-    BrowserTabId, ClientFormFactor, DesktopLayoutSnapshot, DesktopPaneSnapshot, DesktopSplitAxis,
+    ClientFormFactor, DesktopLayoutSnapshot, DesktopPaneSnapshot, DesktopSplitAxis,
     DesktopStageSnapshot, DesktopTilingNode, DrawerLayoutSnapshot, FormFactorWorkspaceLayout,
-    MobileLayoutSnapshot, SyncedTabKey, SyncedTabPayload, SyncedTabRecord, WorkspaceFocusState,
-    WorkspaceTabsState,
+    MobileLayoutSnapshot, SyncedTabKey, SyncedTabRecord, WorkspaceFocusState, WorkspaceTabsState,
 };
 use octarium_ui_surface::{
     frame::{
@@ -28,15 +27,13 @@ use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
 use super::ShellState;
 use crate::{
     composition::surface_sync::{
-        apply_workspace_tab_metadata, browser_tab_snapshot, clear_browser_nav_sync,
-        install_browser_nav_sync, open_tab_mutation, resource_key_for_synced_tab, static_kind_for,
-        synced_tab_key_for_resource, terminal_persisted_label,
+        apply_workspace_tab_metadata, close_tab_mutation, install_tab_sync, open_tab_mutation,
+        persisted_label, resource_key_for_synced_tab, static_kind_for, synced_tab_key_for_resource,
     },
     ipc::surface::client_form_factor,
 };
 
 const LAYOUT_SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
-const BROWSER_NAV_THROTTLE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FocusDecision {
@@ -281,17 +278,7 @@ fn persisted_label_for_record(
     if let Some(existing) = existing_labels.get(&resource) {
         return Some(existing.clone());
     }
-    match (&record.key, &record.payload) {
-        (SyncedTabKey::Terminal { terminal }, SyncedTabPayload::Terminal { agent_kind, .. }) => {
-            terminal_persisted_label(workspace, terminal, *agent_kind)
-        }
-        (SyncedTabKey::Browser { .. }, SyncedTabPayload::Browser { url, .. })
-            if !url.trim().is_empty() =>
-        {
-            Some(url.clone())
-        }
-        _ => None,
-    }
+    persisted_label(workspace, record)
 }
 
 fn persisted_resource_for_record(
@@ -638,19 +625,6 @@ fn current_synced_focus(workspace: &WorkspaceKey, shell: &ShellState) -> Option<
     synced_tab_key_for_resource(workspace, &res)
 }
 
-fn close_tab_mutation(workspace: &WorkspaceKey, key: &SyncedTabKey) -> Option<WireSurfaceMutation> {
-    match key {
-        SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => {
-            Some(WireSurfaceMutation::CloseTab {
-                workspace: WireWorkspaceKey::from(workspace),
-                key: key.clone(),
-            })
-        }
-        // Sessions and terminals are exclusively closed by daemon authority hooks.
-        SyncedTabKey::Session { .. } | SyncedTabKey::Terminal { .. } => None,
-    }
-}
-
 #[derive(Default)]
 struct SurfaceSyncState {
     needs_focus_sync: bool,
@@ -666,7 +640,6 @@ struct SurfaceSyncState {
     last_synced_layout: HashMap<WorkspaceKey, FormFactorWorkspaceLayout>,
     last_applied_layout_rev: HashMap<WorkspaceKey, u64>,
     pending_layout_timer: Option<Spawned<()>>,
-    pending_browser_timers: HashMap<(WorkspaceKey, BrowserTabId), Spawned<()>>,
 }
 
 pub(super) fn install_surface_sync(
@@ -684,80 +657,30 @@ pub(super) fn install_surface_sync(
 
     let services = shell.frame.borrow().state().services().services.clone();
     let cleanup_state = state.clone();
-    let cleanup_services = services.clone();
     cleanup(move || {
         let mut guard = cleanup_state.borrow_mut();
         if let Some(timer) = guard.pending_layout_timer.take() {
             timer.cancel();
         }
-        for (_, timer) in guard.pending_browser_timers.drain() {
-            timer.cancel();
-        }
-        clear_browser_nav_sync(&cleanup_services);
     });
 
-    // Wire local browser URL/title navigation updates -> throttled UpdateTab mutation.
-    {
-        let nav_state = state.clone();
-        let nav_conn = connection.clone();
-        let nav_model = shell.link.model;
-        let nav_services = services.clone();
-        install_browser_nav_sync(
-            &services,
-            Rc::new(move |ws, id, url, page_title| {
-                let can_send = {
-                    let guard = nav_state.borrow();
-                    guard.workspace_synced
-                        && guard.active_workspace.as_ref() == Some(&ws)
-                        && nav_model
-                            .with_untracked(|m| m.surface_sync_backends.contains(&ws.backend))
-                };
-                if !can_send {
-                    return;
-                }
-                let key = (ws.clone(), id.clone());
-                let prev = nav_state.borrow_mut().pending_browser_timers.remove(&key);
-                if let Some(timer) = prev {
-                    timer.cancel();
-                }
-                let timer_state = nav_state.clone();
-                let timer_conn = nav_conn.clone();
-                let timer_services = nav_services.clone();
-                let timer_key = key.clone();
-                let timer = set_timeout(BROWSER_NAV_THROTTLE, move || {
-                    timer_state
-                        .borrow_mut()
-                        .pending_browser_timers
-                        .remove(&timer_key);
-                    let (fallback_url, fallback_title) =
-                        browser_tab_snapshot(&timer_services, &timer_key.0, &timer_key.1);
-                    let latest_url = url.clone().unwrap_or(fallback_url);
-                    let latest_title = page_title.clone().or(fallback_title);
-                    let tab_title = latest_title.clone().filter(|t| !t.trim().is_empty());
-                    let _ = timer_conn.send_surface_mutation(
-                        &timer_key.0.backend,
-                        WireSurfaceMutation::UpdateTab {
-                            workspace: WireWorkspaceKey::from(&timer_key.0),
-                            key: SyncedTabKey::Browser {
-                                browser: timer_key.1.clone(),
-                            },
-                            title: tab_title,
-                            payload: Some(SyncedTabPayload::Browser {
-                                url: latest_url,
-                                page_title: latest_title,
-                            }),
-                        },
-                    );
-                });
-                nav_state
-                    .borrow_mut()
-                    .pending_browser_timers
-                    .insert(key, timer);
-            }),
-        );
-    }
+    let sync_state = state.clone();
+    let model = shell.link.model;
+    let sender = connection.clone();
+    install_tab_sync(
+        &services,
+        move |ws| {
+            let guard = sync_state.borrow();
+            guard.workspace_synced
+                && guard.active_workspace.as_ref() == Some(ws)
+                && model.with_untracked(|m| m.surface_sync_backends.contains(&ws.backend))
+        },
+        move |ws, mutation| {
+            let _ = sender.send_surface_mutation(&ws.backend, mutation);
+        },
+    );
 
-    // Inbound effect: apply terminal/browser metadata and frame reconcile.
+    // Inbound effect: apply tab metadata and reconcile the frame.
     // Sidebar project and workspace order is strictly local-only.
     let inbound_shell = shell.clone();
     let inbound_state = state.clone();
@@ -836,7 +759,7 @@ pub(super) fn install_surface_sync(
         let empty_ws = WorkspaceTabsState::default();
         let ws_tabs = snap.workspaces.get(&ws.workspace).unwrap_or(&empty_ws);
 
-        // Push daemon terminal & browser metadata into feature tables.
+        // Push daemon tab metadata into feature tables.
         apply_workspace_tab_metadata(&ws, ws_tabs, &inbound_services);
 
         let local_doc = inbound_shell.frame.borrow().layout_document();
@@ -978,7 +901,7 @@ pub(super) fn install_surface_sync(
         }
     });
 
-    // Outbound effect: report user-initiated File/Git/Browser open/close, focus, and debounced layout.
+    // Outbound effect: report user-initiated tab open/close, focus, and debounced layout.
     let outbound_shell = shell.clone();
     let outbound_state = state;
     let outbound_conn = connection;
@@ -1077,7 +1000,8 @@ mod tests {
     use octarium_domain::{
         SessionId,
         workspace::{
-            SyncedTabRecord, SyncedTerminalStatus, WorkspaceFileId, WorkspaceId, WorkspaceTerminalId,
+            BrowserTabId, SyncedTabPayload, SyncedTabRecord, SyncedTerminalStatus, WorkspaceFileId,
+            WorkspaceId, WorkspaceTerminalId,
         },
     };
 

@@ -1,6 +1,6 @@
 //! Built-in Surface feature plugin catalog and worker registration.
 
-use octarium_ui_browser::surface::BrowserPlugin;
+use octarium_ui_browser::BrowserPlugin;
 use octarium_ui_files::surface::FilesPlugin;
 use octarium_ui_git::surface::GitPlugin;
 use octarium_ui_sessions::surface::SessionsPlugin;
@@ -58,7 +58,7 @@ mod tests {
 
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
     use octarium_i18n::I18n;
-    use octarium_ui_browser::surface::BROWSER_KIND;
+    use octarium_ui_browser::BROWSER_KIND;
     use octarium_ui_core::ipc::request::WorkspaceRequestLane;
     use octarium_ui_files::surface::{FILE_KIND, FILES_DRAWER_KIND};
     use octarium_ui_git::surface::{GIT_DRAWER_KIND, GIT_KIND};

@@ -14,3 +14,15 @@ octarium-ui-kit.workspace         = true
 octarium-ui-surface.workspace     = true
 octarium-wire.workspace           = true
 serde_json.workspace              = true
+
+[features]
+chromium = ["dep:block2", "dep:cef", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:octarium-paths", "dep:tokio"]
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+block2 = { version = "0.6.2", optional = true }
+cef = { optional = true, version = "=158.0.0", default-features = false, features = ["sandbox"] }
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSApplication", "NSEvent", "NSView", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSGeometry", "NSRunLoop", "NSTimer", "NSString", "block2", "objc2-core-foundation"] }
+octarium-paths = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }

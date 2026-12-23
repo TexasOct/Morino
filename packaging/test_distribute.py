@@ -211,6 +211,29 @@ class LayoutTests(unittest.TestCase):
             self.assertIn("--timestamp=none", args)
             self.assertEqual(args[args.index("--keychain") + 1], "nightly")
 
+    def test_cef_self_signed_helpers_skip_hardened_runtime(self):
+        framework = self.root / chromium.FRAMEWORK
+        helpers = {self.root / f"{name}.app" for name in chromium.HELPERS}
+        calls = []
+
+        def record(*args):
+            entitlements = {}
+            if "--entitlements" in args:
+                with args[args.index("--entitlements") + 1].open("rb") as stream:
+                    entitlements = plistlib.load(stream)
+            calls.append((args[-1], "runtime" in args, entitlements))
+
+        chromium.sign(
+            framework, helpers, "fingerprint", record,
+            keychain="nightly", hardened=False,
+        )
+        self.assertEqual(calls[0], (framework, False, {}))
+        self.assertEqual({bundle for bundle, _, _ in calls[1:]}, helpers)
+        for bundle, hardened, entitlements in calls[1:]:
+            self.assertFalse(hardened)
+            jit = bundle.stem.endswith((" (GPU)", " (Renderer)"))
+            self.assertEqual(entitlements, {"com.apple.security.cs.allow-jit": True} if jit else {})
+
     def test_bad_cef_archive_is_rejected_before_extraction(self):
         archive = self.root / "cef.tar.bz2"
         archive.write_bytes(b"not the pinned CEF archive")
@@ -649,6 +672,40 @@ class FormalReleaseTests(unittest.TestCase):
             final_tar = index(lambda a: a[0] == "/usr/bin/tar" and "-c" in a and archive in a)
             self.assertLess(app_staple, final_tar)
             self.assertLess(final_tar, image)
+
+    def test_self_signed_nightly_helpers_are_not_hardened(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage, daemon, supervisor = self.fixture(root)
+            calls = []
+            env = {
+                "MORINO_SELF_SIGNED_FINGERPRINT": "AB" * 20,
+                "MORINO_SELF_SIGNED_KEYCHAIN": str(root / "nightly.keychain-db"),
+            }
+            with (
+                patch.dict(os.environ, env),
+                patch.object(distribute, "find_nsh", return_value="nsh"),
+                patch.object(distribute, "run", side_effect=self.fake_tools(calls)),
+                patch.object(
+                    distribute,
+                    "collect_notices",
+                    side_effect=lambda s, n: (s / "licenses").mkdir(),
+                ),
+            ):
+                distribute.macos(
+                    stage, daemon, supervisor,
+                    cef_payload=self.cef_payload(root),
+                    cef_helper=self.cef_helper(root),
+                )
+            helper_names = {f"{name}.app" for name in chromium.HELPERS}
+            helper_signs = [
+                args for args in calls
+                if args[0] == "codesign" and "--sign" in args
+                and str(args[-1]).split("/")[-1] in helper_names
+            ]
+            self.assertEqual(len(helper_signs), len(chromium.HELPERS))
+            for args in helper_signs:
+                self.assertNotIn("--options", args)
 
     def predecessor(self, root):
         app = root / "previous" / "Morino.app"

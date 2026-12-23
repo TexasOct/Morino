@@ -416,7 +416,8 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     )
     fingerprint = os.environ.get("MORINO_SELF_SIGNED_FINGERPRINT")
     keychain = os.environ.get("MORINO_SELF_SIGNED_KEYCHAIN")
-    if fingerprint or keychain:
+    self_signed = bool(fingerprint or keychain)
+    if self_signed:
         if release or not fingerprint or not re.fullmatch(r"[A-F0-9]{40}", fingerprint) or not keychain:
             raise RuntimeError("Self-signed Nightly requires its certificate fingerprint and keychain")
         password_file = Path(keychain).with_name("unlock-password")
@@ -449,7 +450,10 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
                     signing_identity,
                     p,
                 )
-        chromium.sign(framework, helpers, signing_identity, run, keychain=keychain)
+        chromium.sign(
+            framework, helpers, signing_identity, run,
+            keychain=keychain, hardened=not self_signed,
+        )
         outer_args = ["codesign", "--force", *sign_args]
         if entitlements_path is not None and entitlements_path.is_file():
             outer_args.extend(["--entitlements", entitlements_path])

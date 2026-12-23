@@ -128,17 +128,19 @@ def validate(frameworks):
     return framework, helpers
 
 
-def sign(framework, helpers, identity, run, *, keychain=None):
+def sign(framework, helpers, identity, run, *, keychain=None, hardened=True):
     """Sign CEF bundles after the enclosing packager signs their leaf libraries."""
     options = ("--timestamp=none", "--keychain", keychain) if keychain else ("--timestamp",)
     args = ("codesign", "--force", *options, "--sign", identity)
     run(*args, framework)
-    # Renderer and GPU use JIT memory on Apple Silicon. Other helpers use
-    # Hardened Runtime without additional entitlements.
+    # Renderer and GPU use JIT memory on Apple Silicon. Hardened Runtime
+    # helpers cannot load CEF libraries under a self-signed identity without
+    # a Team ID, so the self-signed Nightly path leaves it off.
     with tempfile.TemporaryDirectory(prefix="octarium-cef-sign-") as directory:
         jit = Path(directory) / "jit.plist"
         with jit.open("wb") as stream:
             plistlib.dump({"com.apple.security.cs.allow-jit": True}, stream)
+        runtime = ("--options", "runtime") if hardened else ()
         for helper in sorted(helpers):
             entitlements = ("--entitlements", jit) if helper.stem.endswith((" (GPU)", " (Renderer)")) else ()
-            run(*args, "--options", "runtime", *entitlements, helper)
+            run(*args, *runtime, *entitlements, helper)

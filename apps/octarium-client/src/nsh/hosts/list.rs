@@ -10,7 +10,7 @@ use octarium_ui_kit::{
     occlusion::menu,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
-use octarium_ui_surface::frame::dialog::{self, Action};
+use octarium_ui_surface::frame::dialog;
 
 use super::{
     details::{HostTarget, status},
@@ -326,35 +326,20 @@ pub(super) fn rail(
     let mut body = view()
         .flex_col()
         .w_full()
-        .gap(px(space::MD - 2.0))
+        .gap(px(space::XXS))
         .px(px(space::SM))
         .py(px(space::XS));
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        body = body.child(
-            view()
-                .flex_col()
-                .gap(px(space::XXS))
-                .child(host_style::section_head(
-                    move || localize(copy, MessageId::NavigatorHostLocal),
-                    None,
-                ))
-                .child(local_rail_row(state, manager, copy, blocked))
-                .child(attached_rail_row(state, manager, copy, blocked)),
-        );
+        body = body
+            .child(local_rail_row(state, manager, copy, blocked))
+            .child(attached_rail_row(state, manager, copy, blocked));
     }
 
-    let remote_count = catalog.map(|c| c.profiles.len());
-    let mut remote_section = view().flex_col().gap(px(space::XXS)).child(
-        host_style::section_head(
-            move || localize(copy, MessageId::NavigatorHostRemote),
-            remote_count.map(|n| computed(move || Some(n))),
-        ),
-    );
     if let Some(catalog) = catalog {
         if catalog.profiles.is_empty() {
-            remote_section = remote_section.child(
+            body = body.child(
                 text(move || localize(copy, MessageId::NavigatorHostProfilesEmpty))
                     .modern_type(typography::SECONDARY)
                     .text_color(style::color(ColorRole::Quiet))
@@ -508,12 +493,12 @@ pub(super) fn rail(
                                 host_style::RAIL_MENU_TRIGGER_SIZE,
                             )),
                     );
-                remote_section = remote_section.child(row);
+                body = body.child(row);
             }
         }
     } else {
         let reload_state = state.clone();
-        remote_section = remote_section.child(
+        body = body.child(
             view().px(px(space::XS)).py(px(space::XS)).child(action(
                 copy,
                 MessageId::NavigatorHostProfilesReload,
@@ -523,7 +508,7 @@ pub(super) fn rail(
             )),
         );
     }
-    body.child(remote_section)
+    body
 }
 
 /// Mobile push-stack host list (grouped cards, >=44pt touch rows).
@@ -547,106 +532,90 @@ pub(super) fn mobile_list(
         });
         let busy = computed(move || manager.busy.get());
         body.child(
-            view()
-                .flex_col()
-                .gap(px(space::SM))
-                .child(host_style::section_head(
-                    move || localize(copy, MessageId::NavigatorHostLocal),
-                    None,
-                ))
-                .child(
-                    host_style::group_surface().test_id("host-manager-local").child(
-                        with_availability(
-                            nsh_base::button()
-                                .test_id("host-local-details")
-                                .flex_row()
-                                .items_center()
-                                .w_full()
-                                .min_h(px(dimension::MOBILE_ROW_TALL_HEIGHT))
-                                .px(px(space::MOBILE_ROW_INSET_X))
-                                .py(px(space::MOBILE_ROW_INSET_Y))
-                                .gap(px(space::SM))
-                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
-                                .hover(|s| s.bg(style::wash_surface()))
-                                .active(|s| s.bg(style::line_border()))
-                                .accessibility_label(move || {
-                                    Some(localize(copy, MessageId::NavigatorHostLocal).into())
-                                })
-                                .disabled(blocked)
-                                .on_press(move || manager.inspect(HostTarget::Local))
-                                .child(host_dot(|| 0, move || local_online.get()))
+            host_style::group_surface().test_id("host-manager-local").child(
+                with_availability(
+                    nsh_base::button()
+                        .test_id("host-local-details")
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .min_h(px(dimension::MOBILE_ROW_TALL_HEIGHT))
+                        .px(px(space::MOBILE_ROW_INSET_X))
+                        .py(px(space::MOBILE_ROW_INSET_Y))
+                        .gap(px(space::SM))
+                        .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
+                        .hover(|s| s.bg(style::wash_surface()))
+                        .active(|s| s.bg(style::line_border()))
+                        .accessibility_label(move || {
+                            Some(localize(copy, MessageId::NavigatorHostLocal).into())
+                        })
+                        .disabled(blocked)
+                        .on_press(move || manager.inspect(HostTarget::Local))
+                        .child(host_dot(|| 0, move || local_online.get()))
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap(px(space::MOBILE_ROW_TEXT_GAP))
                                 .child(
-                                    view()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .gap(px(space::MOBILE_ROW_TEXT_GAP))
-                                        .child(
-                                            text(move || {
-                                                model.with(|m| {
-                                                    HostTarget::Local
-                                                        .row(&m.daemons)
-                                                        .and_then(|r| r.hostname.clone())
-                                                        .unwrap_or_else(|| {
-                                                            localize(
-                                                                copy,
-                                                                MessageId::NavigatorHostLocal,
-                                                            )
-                                                        })
+                                    text(move || {
+                                        model.with(|m| {
+                                            HostTarget::Local
+                                                .row(&m.daemons)
+                                                .and_then(|r| r.hostname.clone())
+                                                .unwrap_or_else(|| {
+                                                    localize(
+                                                        copy,
+                                                        MessageId::NavigatorHostLocal,
+                                                    )
                                                 })
-                                            })
-                                            .modern_type(typography::MOBILE_UI)
-                                            .font_weight(weight::EMPHASIS)
-                                            .text_color(style::color(ColorRole::Text))
-                                            .truncate(),
-                                        )
-                                        .child(
-                                            view()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(dimension::DETAIL_GAP))
-                                                .child(connection_dot(move || local_online.get()))
-                                                .child(
-                                                    text(move || {
-                                                        let st = model.with(|m| {
-                                                            status(
-                                                                HostTarget::Local.row(&m.daemons),
-                                                            )
-                                                        });
-                                                        localize(copy, st)
-                                                    })
-                                                    .modern_type(typography::MOBILE_META)
-                                                    .text_color(style::color(ColorRole::Muted)),
-                                                ),
-                                        ),
+                                        })
+                                    })
+                                    .modern_type(typography::MOBILE_UI)
+                                    .font_weight(weight::EMPHASIS)
+                                    .text_color(style::color(ColorRole::Text))
+                                    .truncate(),
                                 )
                                 .child(
-                                    style::adaptive_icon(
-                                        "chevron-right",
-                                        dimension::COMPACT_ICON,
-                                        dimension::MOBILE_ICON_XS,
-                                    )
-                                    .text_color(style::color(ColorRole::Quiet))
-                                    .accessibility_elements_hidden(true),
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(dimension::DETAIL_GAP))
+                                        .child(connection_dot(move || local_online.get()))
+                                        .child(
+                                            text(move || {
+                                                let st = model.with(|m| {
+                                                    status(
+                                                        HostTarget::Local.row(&m.daemons),
+                                                    )
+                                                });
+                                                localize(copy, st)
+                                            })
+                                            .modern_type(typography::MOBILE_META)
+                                            .text_color(style::color(ColorRole::Muted)),
+                                        ),
                                 ),
-                            busy,
+                        )
+                        .child(
+                            style::adaptive_icon(
+                                "chevron-right",
+                                dimension::COMPACT_ICON,
+                                dimension::MOBILE_ICON_XS,
+                            )
+                            .text_color(style::color(ColorRole::Quiet))
+                            .accessibility_elements_hidden(true),
                         ),
-                    ),
+                    busy,
                 ),
+            ),
         )
     };
 
     let mut body = body;
     if let Some(catalog) = catalog {
-        let count = catalog.profiles.len();
-        let mut section = view().flex_col().gap(px(space::SM)).child(
-            host_style::section_head(
-                move || localize(copy, MessageId::NavigatorHostRemote),
-                Some(computed(move || Some(count))),
-            ),
-        );
         if catalog.profiles.is_empty() {
-            section = section.child(dialog::notice(
+            body = body.child(dialog::notice(
                 "server",
                 move || localize(copy, MessageId::NavigatorHostProfilesEmpty),
                 ColorRole::Muted,
@@ -810,9 +779,8 @@ pub(super) fn mobile_list(
                         ),
                 );
             }
-            section = section.child(list);
+            body = body.child(list);
         }
-        body = body.child(section);
     } else {
         let reload = state.clone();
         body = body.child(dialog::actions().child(action(
@@ -823,26 +791,7 @@ pub(super) fn mobile_list(
             move || manager.reload(&reload),
         )));
     }
-
-    body.child(
-        dialog::actions().child(with_availability(
-            host_style::pill_action("link", Action::Primary)
-                .flex_1()
-                .test_id("host-manager-pair")
-                .accessibility_label(move || {
-                    Some(localize(copy, MessageId::NavigatorPairWithHost).into())
-                })
-                .disabled(blocked)
-                .on_press(move || {
-                    manager.client_pairing.reset_and_discover();
-                    manager.show(Page::PairClient);
-                })
-                .child(text(move || {
-                    localize(copy, MessageId::NavigatorPairWithHost)
-                })),
-            computed(move || manager.busy.get()),
-        )),
-    )
+    body
 }
 
 fn endpoint_hint(record: &ProfileRecord) -> Option<String> {

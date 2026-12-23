@@ -152,7 +152,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     wait_for(&clock, &mut app, |app| {
         app.has_test_id("host-profile-details")
     });
-    assert!(!app.labels.contains_key("Add host"));
+    assert!(app.labels.contains_key("Add host"));
     assert!(!app.labels.contains_key("Remove host"));
     // Master–Detail opens with Local details already visible, without TLS toggle or copy.
     assert!(!app.labels.contains_key("Secure listener"));
@@ -370,13 +370,13 @@ fn pair_host_and_client_pages_keep_modal_open() {
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
     wait_for(&clock, &mut app, |app| {
-        app.has_test_id("host-manager-pair")
-            && app.disabled.get(&app.ids["host-manager-pair"]).copied() == Some(false)
+        app.has_test_id("host-manager-add")
+            && app.disabled.get(&app.ids["host-manager-add"]).copied() == Some(false)
     });
     // Offline hosts must not advertise pairing as available.
     assert!(!app.has_test_id("host-pair-device-button"));
 
-    app.press("Pair with host");
+    app.press("Add host");
     assert!(app.has_test_id("host-manager"));
     assert!(app.has_test_id("pair-refresh-nearby"));
     assert!(!app.has_test_id("pair-code-input"));
@@ -408,8 +408,8 @@ fn pair_host_and_client_pages_keep_modal_open() {
     app.escape();
     assert!(app.has_test_id("host-manager"));
     wait_for(&clock, &mut app, |app| {
-        app.has_test_id("host-manager-pair")
-            && app.disabled.get(&app.ids["host-manager-pair"]).copied() == Some(false)
+        app.has_test_id("host-manager-add")
+            && app.disabled.get(&app.ids["host-manager-add"]).copied() == Some(false)
     });
 
     app.escape();

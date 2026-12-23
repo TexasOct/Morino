@@ -29,7 +29,7 @@ use octarium_ui_kit::{
     },
 };
 use octarium_ui_surface::{
-    frame::dialog::{self, Action},
+    frame::dialog,
     plugin::{GuardKind, GuardLease},
 };
 use pairing::ClientStep;
@@ -360,6 +360,22 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         .text_color(kit_style::color(ColorRole::Text))
                                         .truncate(),
                                     )
+                                    .child(when(
+                                        move || matches!(manager.page.get(), Page::List),
+                                        move || {
+                                            style::circle_nav_button(
+                                                "plus",
+                                                move || tr(MessageId::NavigatorHostAdd),
+                                                blocked_val,
+                                                computed(move || manager.busy.get()),
+                                                move || {
+                                                    manager.client_pairing.reset_and_discover();
+                                                    manager.show(Page::PairClient);
+                                                },
+                                            )
+                                            .test_id("host-manager-add")
+                                        },
+                                    ))
                                     .child(with_availability(
                                         style::circle_close_button()
                                             .element_ref(&close)
@@ -535,10 +551,25 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         )
                                         .child(
                                             text(move || tr(MessageId::NavigatorHostManage))
+                                                .flex_1()
+                                                .min_w(px(0.0))
                                                 .modern_type(typography::PROJECT)
                                                 .font_weight(weight::STRONG)
                                                 .text_color(kit_style::color(ColorRole::Text))
                                                 .truncate(),
+                                        )
+                                        .child(
+                                            style::circle_nav_button(
+                                                "plus",
+                                                move || tr(MessageId::NavigatorHostAdd),
+                                                blocked_val,
+                                                computed(move || manager.busy.get()),
+                                                move || {
+                                                    manager.client_pairing.reset_and_discover();
+                                                    manager.show(Page::PairClient);
+                                                },
+                                            )
+                                            .test_id("host-manager-add"),
                                         ),
                                 )
                                 .child(
@@ -554,38 +585,6 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )
                                         }),
                                     ),
-                                )
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_none()
-                                        .items_center()
-                                        .p(px(space::SM))
-                                        .child(with_availability(
-                                            style::pill_action("link", Action::Primary)
-                                                .flex_1()
-                                                .h(px(32.0))
-                                                .min_w(px(0.0))
-                                                .test_id("host-manager-pair")
-                                                .accessibility_label(move || {
-                                                    Some(
-                                                        tr(MessageId::NavigatorPairWithHost).into(),
-                                                    )
-                                                })
-                                                .disabled(blocked_val)
-                                                .on_press(move || {
-                                                    manager.client_pairing.reset_and_discover();
-                                                    manager.show(Page::PairClient);
-                                                })
-                                                .child(
-                                                    text(move || {
-                                                        tr(MessageId::NavigatorPairWithHost)
-                                                    })
-                                                    .font_weight(weight::STRONG)
-                                                    .truncate(),
-                                                ),
-                                            computed(move || manager.busy.get()),
-                                        )),
                                 ),
                         )
                         .child(

@@ -1229,7 +1229,7 @@ pub(in crate::nsh) fn navigation(
                             },
                             |s| s.hidden(),
                         )
-                        .child(style::divider())
+                        .child(style::divider().bg(style::line_border()))
                         .child(when(
                             move || {
                                 sidebar_mode.get()

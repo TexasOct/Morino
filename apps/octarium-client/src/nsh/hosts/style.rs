@@ -10,7 +10,7 @@ use octarium_ui_kit::{
 };
 use octarium_ui_surface::frame::dialog::{self, Action};
 
-/// Desktop Master–Detail Host Manager dimensions (aligned with prototype).
+/// Desktop Master–Detail Host Manager dimensions.
 pub(super) const DESKTOP_WORKBENCH_WIDTH: f32 = 760.0;
 pub(super) const DESKTOP_WORKBENCH_HEIGHT: f32 = 560.0;
 pub(super) const DESKTOP_RAIL_WIDTH: f32 = 224.0;

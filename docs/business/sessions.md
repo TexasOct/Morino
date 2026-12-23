@@ -156,6 +156,10 @@ agent 的输出被归一化为 `TimelineItem`：
 pending/live 尾部：这些行没有已确认分页源可回填（例如 ACP turn 结束前的用户消息、工具
 条目与流式预览），必须整段保留，直到历史回执确认后才允许随已确认历史一起被裁剪和分页。
 
+实时回合由 `LiveProjection` 维护并经 `LiveStreamCoalescer` 合批推送；订阅走统一的
+baseline/change 通道，游标、view 或 revision 不匹配时返回 `ResyncRequired` 重新获取
+基线，合法页不再按 `timeline_limit` 总额拒绝。
+
 ## 权限
 
 ```

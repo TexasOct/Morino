@@ -12,12 +12,10 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | --- | --- | --- | --- |
 | 理解进程、分层、依赖方向 | [架构总览](architecture/README.md) | 根 `Cargo.toml`、各 crate `lib.rs` | `cargo metadata` |
 | 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/octarium-daemon`、`apps/octarium-client/src/ipc` | `cargo nextest run -p octarium-daemon` |
-| 改息屏、休眠、长失焦、移动端后台/切网同步与断流自愈 | [息屏与休眠同步韧性方案](sync-resilience-plan.md) | `ui/core`、`crates/transport`、`apps/octarium-client`、`ui/git`、`ui/files`、`ui/terminal`、`ui/sessions`、`ui/browser` | 方案内 P0/P1 验证矩阵 |
-| 改多端标签同步、聚焦恢复与按端型隔离的布局/排序 | [多端标签与布局同步计划](multi-client-tab-sync-plan.md) | `crates/domain`、`crates/store`、`crates/wire`、`apps/octarium-daemon`、`ui/surface`、`ui/sessions`、`ui/terminal`、`ui/files`、`ui/browser`、`ui/git`、`apps/octarium-client` | 计划内验证矩阵 |
+| 改息屏、休眠、长失焦、移动端后台/切网同步与断流自愈 | [运行时与生命周期](architecture/runtime.md#失败与恢复) · [同步韧性后续计划](sync-resilience-plan.md) | `ui/core`、`crates/transport`、`apps/octarium-client`、`ui/git`、`ui/files`、`ui/terminal`、`ui/sessions`、`ui/browser` | 方案内验证矩阵 |
+| 改多端标签同步、聚焦恢复与按端型隔离的布局/排序 | [工作区与文件](business/workspaces.md#dock-与布局) · [持久化与身份](architecture/persistence.md) | `crates/domain`、`crates/store`、`crates/wire`、`apps/octarium-daemon`、`ui/surface`、`ui/sessions`、`ui/terminal`、`ui/files`、`ui/browser`、`ui/git`、`apps/octarium-client` | `python3 scripts/test_client_daemon.py --test surface_sync` |
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
-| 执行会话加载、历史分页与实时流重构 | [会话读取与实时流计划](session-reading-plan.md) · [会话](business/sessions.md#历史读取) | `crates/domain`、`crates/api`、`crates/wire`、`crates/service`、`ui/sessions`、`ui/message` | 计划内验证矩阵 |
-| 执行待发送队列顺序交替与即时插队施工 | [施工计划](session-queue-plan.md) · [会话](business/sessions.md#输入与队列) | `crates/api`、`crates/sessions`、`crates/service`、`ui/sessions` | 计划内验证矩阵 |
 | 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`ui/files`、`ui/surface` | `cargo nextest run -p octarium-store` |
 | 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | 指南内的定向验证和[适配结果维度报表](agent-adapters.md#适配结果维度报表) |
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |

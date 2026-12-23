@@ -1,6 +1,8 @@
 # 息屏、休眠与长失焦同步韧性方案
 
-本方案定义 Morino 在**macOS、Windows、Linux、iOS、Android**五端上应对息屏、系统休眠、长时间失焦、后台节流/挂起、网络路径切换和局部流滞后的统一同步韧性架构与分阶段路线。会话历史分页、增量追平与实时流合批契约见 [会话读取与实时流计划](session-reading-plan.md)。
+状态：P0/P1 已落地，现行行为见 [运行时与生命周期](architecture/runtime.md#失败与恢复)；P2 待实施。
+
+本方案定义 Morino 在**macOS、Windows、Linux、iOS、Android**五端上应对息屏、系统休眠、长时间失焦、后台节流/挂起、网络路径切换和局部流滞后的统一同步韧性架构与分阶段路线。会话历史分页与实时流合批契约见 [会话](business/sessions.md#历史读取)。
 
 ## 1. 当前根因
 
@@ -70,7 +72,7 @@
 | 业务域 | 恢复规则 | 分类 |
 | --- | --- | --- |
 | **1. Host & Workspace 链路、Registry、Members** | 五端 `SyncClock` + `WakeFast` 快探 + 休眠冻结退避 + Primary 醒来解除 `exhausted` + 取消卡死 `SecondaryDial` + Workspace `resnapshot` 失败重试 + 淘汰后台 2s registry 轮询 | 只读观察 |
-| **2. Session 对话与历史** | P0/P1 醒来清零 detail 退避重试；P2 承接 [session-reading-plan.md](session-reading-plan.md) 的 `LiveStreamCoalescer`、`{ epoch, seq }` `After` 追平与 `LiveBaseline` | 只读观察 |
+| **2. Session 对话与历史** | P0/P1 醒来清零 detail 退避重试；`LiveStreamCoalescer` 与 `{ epoch, seq }` `After` 追平已落地；`LiveBaseline` 独立恢复待实施 | 只读观察 |
 | **3. Session 权限审批与扩展问答** | 保持 fail-closed 安全不变量（非法 grant / release ACK 失配必须断链）；Mobile Graceful Park 断开前有序释放 `PermissionConsumerGuard`，重连后在新连接按最新快照重建弹窗 | 连接级租约 |
 | **4. Session 待发送队列与队列恢复** | Mobile Graceful Park 断开前有序释放 `QueueRecoveryConsumer`；重连后重新获取 grant 并呈现待认领恢复批次；本地队列草稿天然保留 | 连接级租约 |
 | **5. Session 子代理观察** | `observe_until` 改用 `AwakeDeadline` 防止 Windows 休眠跳表误超时；醒来不自动重放 `Steer` | 只读观察 / 写禁重放 |
@@ -103,7 +105,7 @@
 
 ### P2：协议级增量追平、后台合批与移动端冷恢复（后续承接）
 
-- 与 [session-reading-plan.md](session-reading-plan.md) M2–M4 协同落地：`LiveStreamCoalescer`（50–60ms 合批，后台可放宽至 250–500ms）、`{ epoch, seq }` `After` 增量追平与 `LiveBaseline` 独立恢复。
-- 新增 `ClientPresence`（`Active / Background / Parked`）控制提示与可合批状态流 Latest-Wins 覆盖策略。
+- 已随会话读取重构落地：`LiveStreamCoalescer`（50–60ms 合批）、`{ epoch, seq }` 三向分页与 `After` 增量追平；后台合批放宽至 250–500ms 待接入。
+- `LiveBaseline` 独立恢复；新增 `ClientPresence`（`Active / Background / Parked`）控制提示与可合批状态流 Latest-Wins 覆盖策略。
 - 移动端冷启动阅读检查点与跨连接写操作幂等 `client_intent_id`。
 - 接通 Windows / Linux / iOS / Android 原生宿主信号源并向 `PlatformSignal` 通道投递；接入 `octarium-telemetry` 同步韧性指标。

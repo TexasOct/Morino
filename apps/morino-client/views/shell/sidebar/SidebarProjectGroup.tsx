@@ -1,5 +1,5 @@
 import { Icon, MOTION_CLASS, TYPE } from "@morino/kit";
-import { signal, Text, token, View } from "nsh";
+import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -8,48 +8,57 @@ import {
   getHostFilter,
   getSidebarSearch,
   getWorkspaceOrder,
+  isCompactLayout,
   isProjectCollapsed,
   reorderProjects,
   t,
-  toggleProject,
+  uiTypeStyle,
   workspace,
 } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { sidebarGroupTarget } from "./drag";
-import { projectPath, workspacesForProject as modelWorkspacesForProject } from "./model";
+import {
+  isHostConnected,
+  isLocalHost,
+  projectPath,
+  workspacesForProject as modelWorkspacesForProject,
+} from "./model";
 import { sidebarOrderDrag, sidebarOrderDragging, sidebarOrderTransformStyle } from "./orderDrag";
+import { sidebarTooltip } from "./SidebarControls";
 import { SidebarWorkspaceRow } from "./SidebarWorkspaceRow";
 
 function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
   const project = () => props.project();
+  const hostOnline = () => isHostConnected(workspace(), project().hostKey);
+  const localHost = () => isLocalHost(workspace(), project().hostKey);
   return (
     <>
       <MenuItem
         testID="sidebar-project-new-workspace"
-        disabled={isSurfaceBlocked()}
+        disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" })}
         class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="plus" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-new-workspace")}</Text>
+        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-new-workspace")}</Text>
       </MenuItem>
       <MenuItem
         testID="sidebar-project-rename"
-        disabled={isSurfaceBlocked()}
+        disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title })}
         class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="pencil" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-rename-project")}</Text>
+        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-project")}</Text>
       </MenuItem>
       <MenuItem
         testID="sidebar-project-remove"
-        disabled={isSurfaceBlocked()}
+        disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title })}
         class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="trash" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-remove-project")}</Text>
+        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-remove-project")}</Text>
       </MenuItem>
       <MenuSeparator class="my-1 h-px bg-border" />
       <MenuItem
@@ -59,17 +68,19 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("git-copy-path")}</Text>
+        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("git-copy-path")}</Text>
       </MenuItem>
-      <MenuItem
-        testID="sidebar-project-reveal"
-        disabled={isSurfaceBlocked()}
-        onSelect={() => MorinoRuntime.revealInFinder(projectPath(project()))}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
-      >
-        <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-open-project-folder")}</Text>
-      </MenuItem>
+      <If when={localHost()}>
+        <MenuItem
+          testID="sidebar-project-reveal"
+          disabled={isSurfaceBlocked()}
+          onSelect={() => MorinoRuntime.revealInFinder(projectPath(project()))}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
+        </MenuItem>
+      </If>
     </>
   );
 }
@@ -78,6 +89,10 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
   const project = () => props.project();
   const hovered = signal(false);
   const optionsOpen = signal(false);
+  const creating = signal(false);
+  const hostOnline = () => isHostConnected(workspace(), project().hostKey);
+  const compact = () => isCompactLayout();
+  const canReorder = () => !isSurfaceBlocked() && getSidebarSearch().trim().length === 0;
   const orderMeta = () => ({
     kind: "project" as const,
     id: project().id,
@@ -87,14 +102,22 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
   const order = sidebarOrderDrag(
     orderMeta,
     (target, after) => reorderProjects(project().id, target, after),
+    canReorder,
   );
   const dragging = () => sidebarOrderDragging(orderMeta());
+  const showActions = () => (hovered() || optionsOpen() || compact()) && !dragging();
   const createDefaultWorkspace = () => {
+    if (isSurfaceBlocked() || !hostOnline() || creating()) return;
+    creating.set(true);
     void dispatch({
       type: "CreateWorkspace",
       projectId: project().id,
       title: t("workspace-create-title"),
-    });
+    })
+      .then((ok) => {
+        if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
+      })
+      .finally(() => creating.set(false));
   };
   return (
     <View
@@ -104,78 +127,111 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
       style={sidebarOrderTransformStyle(orderMeta())}
     >
       <View
-        {...order.handlers}
         class="relative w-full"
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
       >
-        <ContextMenu
-          disabled={isSurfaceBlocked()}
-          trigger={
-            <BaseButton
-              testID={`sidebar-project-header-${project().id}`}
-              accessibilityLabel={project().title}
-              onPress={() => void dispatch({ type: "ToggleProject", projectId: project().id })}
-              class={`w-full min-h-[35px] flex-row items-center gap-[3px] rounded-[8px] pl-[8.25px] py-[6.75px] pr-[8.25px] ${MOTION_CLASS.row} ${
-                dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
-              }`}
-              style={hovered() || optionsOpen() ? { paddingRight: 41 } : undefined}
-            >
-              <View class="w-[14px] h-[14px] items-center justify-center flex-none">
-                <Icon
-                  name={isProjectCollapsed(project().id) ? "folder" : "folder-open"}
-                  size={14}
-                  tintColor={token(hovered() ? "foreground" : "muted-foreground")}
-                />
-              </View>
-              <Text
-                class={`flex-1 ${TYPE.projectTitle} ${hovered() ? "text-foreground" : "text-muted-foreground"}`}
-                style={{ numberOfLines: 1, fontWeight: 550, lineHeight: 18 }}
+        <View {...(compact() ? {} : order.handlers)} class="w-full">
+          <ContextMenu
+            disabled={isSurfaceBlocked()}
+            trigger={
+              <BaseButton
+                testID={`sidebar-project-header-${project().id}`}
+                accessibilityLabel={project().title}
+                accessibilityState={{ expanded: !isProjectCollapsed(project().id) }}
+                onPress={() => void dispatch({ type: "ToggleProject", projectId: project().id })}
+                class={`w-full min-h-[35px] flex-row items-center gap-[7px] rounded-[8px] pl-[8.25px] py-[6.75px] ${MOTION_CLASS.row} ${
+                  dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
+                }`}
+                style={{
+                  paddingRight: showActions() ? (compact() ? 104.25 : 66.25) : 8.25,
+                }}
               >
-                {project().title}
-              </Text>
-            </BaseButton>
-          }
-          popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-          popupStartingClass={MOTION_CLASS.menuStartingDown}
-          popupEndingClass={MOTION_CLASS.menuEndingDown}
-        >
-          <ProjectRowMenuItems project={project} />
-        </ContextMenu>
-        <If when={(hovered() || optionsOpen()) && !isSurfaceBlocked() && !dragging()}>
-          <View
-            class="absolute right-[8.25px] top-0 bottom-0 flex-row items-center gap-0.5"
-            style={{ pointerEvents: "auto" }}
-          >
-            <BaseButton
-              testID={`sidebar-project-add-workspace-${project().id}`}
-              accessibilityLabel={t("navigator-new-workspace")}
-              onPress={createDefaultWorkspace}
-              class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
-            >
-              <Icon name="plus" size={12} tintColor={token("muted-foreground")} />
-            </BaseButton>
-            <Menu
-              open={isSurfaceBlocked() ? false : null}
-              onOpenChange={(event) => optionsOpen.set(event.open)}
-              trigger={
                 <View
-                  testID={`sidebar-project-options-${project().id}`}
-                  accessibilityLabel={t("navigator-project-options")}
-                  class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
-                  style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+                  class={`w-[14px] h-[14px] items-center justify-center flex-none ${
+                    reduceMotion() ? "" : MOTION_CLASS.chevron
+                  }`}
+                  style={{
+                    transform: [{ rotate: isProjectCollapsed(project().id) ? "0deg" : "90deg" }],
+                  }}
                 >
-                  <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+                  <Icon
+                    name="chevron-right"
+                    size={13.5}
+                    tintColor={token(hovered() ? "foreground" : "muted-foreground")}
+                  />
                 </View>
-              }
-              popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-              popupStartingClass={MOTION_CLASS.menuStartingDown}
-              popupEndingClass={MOTION_CLASS.menuEndingDown}
+                <View
+                  class="flex-1 min-w-0 overflow-hidden"
+                  tooltip={sidebarTooltip(() => project().title)}
+                >
+                  <Text
+                    class={`w-full ${TYPE.projectTitle} ${hovered() ? "text-foreground" : "text-muted-foreground"}`}
+                    style={uiTypeStyle("projectTitle", { fontWeight: 550, numberOfLines: 1 })}
+                  >
+                    {project().title}
+                  </Text>
+                </View>
+              </BaseButton>
+            }
+            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupStartingClass={MOTION_CLASS.menuStartingDown}
+            popupEndingClass={MOTION_CLASS.menuEndingDown}
+          >
+            <ProjectRowMenuItems project={project} />
+          </ContextMenu>
+        </View>
+        <View
+          class={`absolute right-[8.25px] top-0 bottom-0 flex-row items-center gap-0.5 ${
+            showActions() ? "opacity-100" : "opacity-0 focus-within:opacity-100"
+          }`}
+          style={{ pointerEvents: showActions() ? "auto" : "none" }}
+        >
+          <BaseButton
+            testID={`sidebar-project-add-workspace-${project().id}`}
+            accessibilityLabel={t("navigator-new-workspace")}
+            tooltip={sidebarTooltip(() => t("navigator-new-workspace"))}
+            disabled={isSurfaceBlocked() || !hostOnline() || creating()}
+            disabledStyle={{ opacity: hostOnline() ? 1 : 0.45 }}
+            onPress={createDefaultWorkspace}
+            class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+          >
+            <Icon name="plus" size={12} tintColor={token("muted-foreground")} />
+          </BaseButton>
+          <Menu
+            open={isSurfaceBlocked() ? false : null}
+            onOpenChange={(event) => optionsOpen.set(event.open)}
+            placement="bottom"
+            align="start"
+            offset={4}
+            trigger={
+              <View
+                testID={`sidebar-project-options-${project().id}`}
+                accessibilityLabel={t("navigator-project-options")}
+                tooltip={sidebarTooltip(() => t("navigator-project-options"))}
+                class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+              >
+                <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+              </View>
+            }
+            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupStartingClass={MOTION_CLASS.menuStartingDown}
+            popupEndingClass={MOTION_CLASS.menuEndingDown}
+          >
+            <ProjectRowMenuItems project={project} />
+          </Menu>
+          <If when={compact() && canReorder()}>
+            <View
+              {...order.handlers}
+              testID="sidebar-drag-handle"
+              accessibilityLabel={t("navigator-reorder-project")}
+              class="h-[36px] w-[36px] items-center justify-center rounded-[8px] flex-none"
             >
-              <ProjectRowMenuItems project={project} />
-            </Menu>
-          </View>
-        </If>
+              <Icon name="grip-vertical" size={16} tintColor={token(dragging() ? "foreground" : "muted-foreground")} />
+            </View>
+          </If>
+        </View>
       </View>
       <If when={!isProjectCollapsed(project().id)}>
         <View class="flex-col gap-0.5">

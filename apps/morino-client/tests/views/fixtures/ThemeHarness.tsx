@@ -13,6 +13,8 @@ applyPreferencesSnapshot({
   materialEnabled: false,
   materialIntensity: 72,
   uiFontFamily: "system-ui",
+  uiFontStack: "system-ui",
+  uiFontScale: 1,
   uiFontSize: 13,
   terminalFontFamily: "Hack Nerd Font Mono",
   terminalFontSize: 12,

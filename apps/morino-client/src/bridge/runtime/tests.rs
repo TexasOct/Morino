@@ -168,3 +168,18 @@ fn project_snapshot_with_statuses_clears_stale_active_error_and_projects_archive
     assert_eq!(projected.archive_entries[0].name, "Old Work");
     assert_eq!(projected.archive_entries[0].project, "Alpha");
 }
+
+#[test]
+fn project_host_and_id_parses_primary_remote_and_bare_ids() {
+    let (host, project) = project_host_and_id(":primary::/repo/app").unwrap();
+    assert_eq!(host, Some(":primary"));
+    assert_eq!(project.as_path(), std::path::Path::new("/repo/app"));
+
+    let (host, project) = project_host_and_id("fedora-texas::/home/u/repo").unwrap();
+    assert_eq!(host, Some("fedora-texas"));
+    assert_eq!(project.as_path(), std::path::Path::new("/home/u/repo"));
+
+    let (host, project) = project_host_and_id("/bare/repo").unwrap();
+    assert_eq!(host, None);
+    assert_eq!(project.as_path(), std::path::Path::new("/bare/repo"));
+}

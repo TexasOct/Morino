@@ -1,14 +1,15 @@
 import { Button, Dialog, TYPE } from "@morino/kit";
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { MorinoRuntime } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { closeProjectActionDialog, projectActionDialog, type ProjectActionDialog } from "@/shell/dialogs";
-import { t, workspace } from "@/state";
+import { t, uiTypeStyle, workspace } from "@/state";
 import { validateRegistryName, validateWorkspaceName } from "./lifecycle";
 
 const actionValue = signal("");
 const actionError = signal("");
+const submitting = signal(false);
+const composing = signal(false);
 
 function actionTitle(action: ProjectActionDialog): string {
   if (!action) return "";
@@ -27,15 +28,28 @@ function actionDescription(action: ProjectActionDialog): string {
   return t("navigator-rename-new-name");
 }
 
-function submitAction() {
+function failureMessage(action: NonNullable<ProjectActionDialog>): string {
+  return action.kind === "rename-project" || action.kind === "rename-workspace"
+    ? t("navigator-rename-unavailable")
+    : t("navigator-status-error");
+}
+
+async function submitAction() {
   const action = projectActionDialog();
-  if (!action) return;
+  if (!action || submitting()) return;
   if (action.kind === "remove-project") {
-    void dispatch({ type: "RemoveProject", projectId: action.projectId });
-    closeProjectActionDialog();
+    submitting.set(true);
+    actionError.set("");
+    try {
+      const ok = await dispatch({ type: "RemoveProject", projectId: action.projectId });
+      if (ok) closeProjectActionDialog();
+      else actionError.set(failureMessage(action));
+    } finally {
+      submitting.set(false);
+    }
     return;
   }
-  const value = actionValue();
+  const value = actionValue().trim();
   const validation = action.kind === "rename-workspace"
     ? validateWorkspaceName(workspace(), action.workspaceKey, value)
     : validateRegistryName(value);
@@ -51,22 +65,29 @@ function submitAction() {
     );
     return;
   }
-  if (action.kind === "rename-project") {
-    void dispatch({ type: "RenameProject", projectId: action.projectId, title: value });
-  } else if (action.kind === "rename-workspace") {
-    void dispatch({ type: "RenameWorkspace", workspaceKey: action.workspaceKey, title: value });
-  } else {
-    void dispatch({ type: "CreateWorkspace", projectId: action.projectId, title: value });
+  submitting.set(true);
+  actionError.set("");
+  try {
+    const ok = action.kind === "rename-project"
+      ? await dispatch({ type: "RenameProject", projectId: action.projectId, title: value })
+      : action.kind === "rename-workspace"
+        ? await dispatch({ type: "RenameWorkspace", workspaceKey: action.workspaceKey, title: value })
+        : await dispatch({ type: "CreateWorkspace", projectId: action.projectId, title: value });
+    if (ok) closeProjectActionDialog();
+    else actionError.set(failureMessage(action));
+  } finally {
+    submitting.set(false);
   }
-  closeProjectActionDialog();
 }
 
 export function ProjectActionModal() {
   const action = () => projectActionDialog();
   effect(() => {
     const current = action();
-    if (!current) return;
     queueMicrotask(() => {
+      submitting.set(false);
+      composing.set(false);
+      if (!current) return;
       actionError.set("");
       actionValue.set(current.kind === "rename-project" || current.kind === "rename-workspace" ? current.title : "");
     });
@@ -76,7 +97,7 @@ export function ProjectActionModal() {
       testID="project-action-dialog"
       occlusionReason="project-action"
       open={action() !== null}
-      onOpenChange={(next) => { if (!next) closeProjectActionDialog(); }}
+      onOpenChange={(next) => { if (!next && !submitting()) closeProjectActionDialog(); }}
       title={actionTitle(action())}
       description={actionDescription(action())}
       footer={
@@ -85,6 +106,7 @@ export function ProjectActionModal() {
             testID="project-action-cancel"
             variant="secondary"
             size="sm"
+            disabled={submitting()}
             label={t("navigator-cancel")}
             onPress={closeProjectActionDialog}
           />
@@ -92,8 +114,9 @@ export function ProjectActionModal() {
             testID="project-action-confirm"
             variant={action()?.kind === "remove-project" ? "destructive" : "primary"}
             size="sm"
+            disabled={submitting()}
             label={action()?.kind === "remove-project" ? t("navigator-remove-project") : t("navigator-save")}
-            onPress={submitAction}
+            onPress={() => void submitAction()}
           />
         </View>
       }
@@ -109,11 +132,22 @@ export function ProjectActionModal() {
               if (actionValue() !== value) actionValue.set(value);
               if (actionError()) actionError.set("");
             }}
+            onCompositionChange={(event) => composing.set(event.composing)}
+            onKeyDown={(e: { key: string; preventDefault?: () => void }) => {
+              if (composing()) return;
+              if (e.key === "Enter") {
+                e.preventDefault?.();
+                void submitAction();
+              }
+            }}
             class={`h-8 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+            style={uiTypeStyle("bodySmall")}
           />
         </If>
         <If when={actionError().length > 0}>
-          <Text testID="project-action-error" class={`${TYPE.small} text-destructive`}>{actionError()}</Text>
+          <Text testID="project-action-error" class={`${TYPE.small} text-destructive`} style={uiTypeStyle("small")}>
+            {actionError()}
+          </Text>
         </If>
       </View>
     </Dialog>

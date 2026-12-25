@@ -304,20 +304,25 @@ impl MorinoRuntime {
 
     /// Validates and starts a project rename through the shared workspace handle.
     pub fn rename_project(project_id: String, name: String) -> bool {
-        let Some(project) = project_path_from_id(&project_id) else {
+        let Some((host_key, project)) = project_host_and_id(&project_id) else {
             return false;
         };
         if validate_registry_name(&name).is_err() {
             return false;
         }
-        let Some((_connection, handle, snapshot, service, request)) = active_registry_scope()
+        let Some((_connection, handle, snapshot, service, request, version)) =
+            registry_scope_for_host(host_key)
         else {
             return false;
         };
-        let Some(version) = snapshot.registry_version.clone() else {
+        let Some(row) = snapshot
+            .projects_for_backend(&service.backend)
+            .iter()
+            .find(|row| row.id == project)
+        else {
             return false;
         };
-        let Some(row) = snapshot.projects.iter().find(|row| row.id == project) else {
+        let Some(version) = row.version.clone().or(version) else {
             return false;
         };
         let capture = ProjectCapture {
@@ -335,12 +340,13 @@ impl MorinoRuntime {
         let Ok(key) = serde_json::from_str::<WorkspaceKey>(&workspace_key) else {
             return false;
         };
-        let Some((_connection, handle, snapshot, service, request)) = active_registry_scope()
+        let Some((_connection, handle, snapshot, service, request, _version)) =
+            registry_scope_for_backend(&key.backend)
         else {
             return false;
         };
         let Some(row) = snapshot
-            .workspaces
+            .workspaces_for_backend(&service.backend)
             .iter()
             .find(|row| row.key == key)
             .cloned()
@@ -451,10 +457,11 @@ impl MorinoRuntime {
         title: String,
         worktree_base: Option<String>,
     ) -> bool {
-        let Some(project) = project_path_from_id(&project_id) else {
+        let Some((host_key, project)) = project_host_and_id(&project_id) else {
             return false;
         };
-        let Some((connection, handle, _snapshot, service, request)) = active_registry_scope()
+        let Some((connection, handle, _snapshot, service, request, _version)) =
+            registry_scope_for_host(host_key)
         else {
             return false;
         };
@@ -513,14 +520,12 @@ impl MorinoRuntime {
 
     /// Queues project removal after the UI confirmation dialog.
     pub fn remove_project(project_id: String) -> bool {
-        let Some(project) = project_path_from_id(&project_id) else {
+        let Some((host_key, project)) = project_host_and_id(&project_id) else {
             return false;
         };
-        let Some((_connection, handle, snapshot, service, request)) = active_registry_scope()
+        let Some((_connection, handle, _snapshot, service, request, Some(version))) =
+            registry_scope_for_host(host_key)
         else {
-            return false;
-        };
-        let Some(version) = snapshot.registry_version.clone() else {
             return false;
         };
         handle
@@ -635,9 +640,104 @@ pub(super) fn active_registry_scope() -> Option<(
     Some((connection, handle, snapshot, service, request))
 }
 
+pub(super) fn project_host_and_id(id: &str) -> Option<(Option<&str>, ProjectId)> {
+    let (host_key, path) = match id.split_once("::") {
+        Some((host, path)) if !host.is_empty() => (Some(host), path),
+        Some((_, path)) => (None, path),
+        None => (None, id),
+    };
+    let project = ProjectId::from_persisted_path(std::path::Path::new(path)).ok()?;
+    Some((host_key, project))
+}
+
+pub(super) fn registry_scope_for_host(
+    host_key: Option<&str>,
+) -> Option<(
+    Rc<Connection>,
+    WorkspaceHandle,
+    Snapshot,
+    morino_api::ServiceId,
+    u64,
+    Option<morino_api::snapshots::RegistryVersion>,
+)> {
+    let connection = ACTIVE_CONNECTION.with(|slot| slot.borrow().as_ref().cloned())?;
+    let snapshot = LATEST_SNAPSHOT.with(|slot| slot.borrow().clone())?;
+    let handle = connection.feature::<WorkspaceHandle>()?.clone();
+    if let Some(host_key) = host_key
+        && !snapshot.daemons.is_empty()
+    {
+        let daemon = snapshot
+            .daemons
+            .iter()
+            .find(|daemon| daemon.key == host_key && daemon.connected)?;
+        let service = daemon.service.clone()?;
+        return Some((
+            connection,
+            handle,
+            snapshot.clone(),
+            service,
+            snapshot.request,
+            daemon.registry_version.clone(),
+        ));
+    }
+    let service = snapshot.registry_service.clone().or_else(|| {
+        snapshot
+            .daemons
+            .iter()
+            .find(|daemon| daemon.connected && daemon.primary)
+            .and_then(|daemon| daemon.service.clone())
+    })?;
+    let request = snapshot.request;
+    if !snapshot.matches_registry(request, &service) {
+        return None;
+    }
+    let version = snapshot.registry_version.clone();
+    Some((connection, handle, snapshot, service, request, version))
+}
+
+pub(super) fn registry_scope_for_backend(
+    backend: &morino_api::BackendId,
+) -> Option<(
+    Rc<Connection>,
+    WorkspaceHandle,
+    Snapshot,
+    morino_api::ServiceId,
+    u64,
+    Option<morino_api::snapshots::RegistryVersion>,
+)> {
+    let connection = ACTIVE_CONNECTION.with(|slot| slot.borrow().as_ref().cloned())?;
+    let snapshot = LATEST_SNAPSHOT.with(|slot| slot.borrow().clone())?;
+    let handle = connection.feature::<WorkspaceHandle>()?.clone();
+    if !snapshot.daemons.is_empty() {
+        let daemon = snapshot.daemons.iter().find(|daemon| {
+            daemon.connected
+                && (daemon
+                    .service
+                    .as_ref()
+                    .is_some_and(|service| &service.backend == backend)
+                    || daemon.verified_backend.as_ref() == Some(backend))
+        })?;
+        let service = daemon.service.clone()?;
+        return Some((
+            connection,
+            handle,
+            snapshot.clone(),
+            service,
+            snapshot.request,
+            daemon.registry_version.clone(),
+        ));
+    }
+    let service = snapshot.registry_service.clone()?;
+    let request = snapshot.request;
+    if !snapshot.matches_registry(request, &service) {
+        return None;
+    }
+    let version = snapshot.registry_version.clone();
+    Some((connection, handle, snapshot, service, request, version))
+}
+
 pub(super) fn project_path_from_id(id: &str) -> Option<ProjectId> {
-    let path = id.split_once("::").map(|(_, path)| path).unwrap_or(id);
-    ProjectId::from_persisted_path(std::path::Path::new(path)).ok()
+    project_host_and_id(id).map(|(_, project)| project)
 }
 
 fn handle_workspace_switch(link: &crate::core::client::ClientLink, path: &str) -> bool {

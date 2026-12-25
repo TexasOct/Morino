@@ -15,6 +15,12 @@ export const isSurfaceBlocked = () =>
   projectActionDialog() !== null ||
   isDialogModalOpen();
 
+/** Blocking conditions that also prevent modal-submitted registry actions from running. */
+export const isModalActionBlocked = () =>
+  getPendingClose() !== null ||
+  isCloseCustodyBusy() ||
+  hasConfirmation();
+
 /** Rust `focus::boundary` gating: visible, foreground, unoccluded, not blocked. */
 export function canFocusContent(resource: string): boolean {
   if (!isWindowOpen() || !isWindowForeground()) return false;

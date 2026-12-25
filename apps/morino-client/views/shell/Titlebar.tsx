@@ -34,6 +34,7 @@ import {
   isSidebarOpen,
   sidebarWidth,
   t,
+  uiTypeStyle,
   workspace,
 } from "@/state";
 import { titlebarHeight } from "@/host/window";
@@ -69,61 +70,84 @@ export function HostPill() {
     if (list.length === 1) return list[0]!.hostname || list[0]!.label;
     return workspace().serverHostname || t("navigator-host-remote");
   });
-  const totalWorkspaces = () => (workspace().workspaces ?? []).filter((ws) => !ws.archived).length;
   const anyConnected = () => workspace().connected || hosts().some((h) => h.connected);
   const blocked = () => isSurfaceBlocked();
+  const allSelected = () => getHostFilter() === null;
   return (
     <Menu
       open={blocked() ? false : null}
+      placement="bottom"
+      align="start"
+      offset={4}
       trigger={
         <View
           testID="host-pill"
           desktop={{ windowDrag: false }}
           accessibilityLabel={t("navigator-host-menu-title")}
           class={`h-[30px] max-w-[180px] flex-row items-center gap-[3px] rounded-[8px] px-[5px] hover:bg-hover/80 ${MOTION_CLASS.button}`}
-          style={{ opacity: blocked() ? 1 : 1 }}
+          style={{ opacity: 1 }}
         >
           <If when={isCompactLayout()}>
             <StatusDot tone={anyConnected() ? "done" : "error"} size={6} />
           </If>
           <Text
             class={`${TYPE.workspace} font-semibold text-primary`}
-            style={{ numberOfLines: 1 }}
+            style={uiTypeStyle("workspace", { fontWeight: 600, numberOfLines: 1 })}
           >
             {currentLabel()}
           </Text>
           <Icon name="chevron-down" size={13} tintColor={token("primary")} />
         </View>
       }
-      popupClass={`min-w-[244px] max-w-[340px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+      popupClass={`min-w-[228px] max-w-[300px] rounded-[12px] border border-border bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
-      <View class="px-[8px] pt-[7px] pb-[5px]">
-        <Text class={`${TYPE.secondary} font-medium text-muted-foreground`}>{t("navigator-host-menu-title")}</Text>
+      <View class="px-[10px] pt-[5px] pb-[6px]">
+        <Text
+          class={`${TYPE.secondary} font-medium text-muted-foreground`}
+          style={uiTypeStyle("secondary", { fontWeight: 500 })}
+        >
+          {t("navigator-host-menu-title")}
+        </Text>
       </View>
       <MenuItem
-        checked={getHostFilter() === null}
+        testID="host-menu-all"
+        checked={allSelected()}
         onSelect={() => {
           if (isSurfaceBlocked()) return;
           void dispatch({ type: "SetHostFilter", hostKey: null });
         }}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[8px] py-[7px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+          allSelected()
+            ? "bg-selected-row shadow-sm"
+            : "hover:bg-foreground/6 focus:bg-foreground/6"
+        }`}
       >
-        <Icon
-          name="check"
-          size={14}
-          tintColor={token("primary")}
-          class={getHostFilter() === null ? "opacity-100" : "opacity-0"}
-        />
-        <Icon name="server" size={14} tintColor={token("muted-foreground")} />
+        <View class="w-[16px] h-[16px] items-center justify-center flex-none">
+          <Icon
+            name="server"
+            size={14}
+            tintColor={token(allSelected() ? "foreground" : "muted-foreground")}
+          />
+        </View>
         <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
-          <Text class={`${TYPE.menu} text-popover-foreground`} style={{ numberOfLines: 1 }}>{t("navigator-host-all")}</Text>
-          <Text class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`} style={{ numberOfLines: 1 }}>
+          <Text
+            class={`${TYPE.menu} ${allSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
+            style={uiTypeStyle("menu", {
+              fontWeight: allSelected() ? 550 : undefined,
+              numberOfLines: 1,
+            })}
+          >
+            {t("navigator-host-all")}
+          </Text>
+          <Text
+            class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
+            style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
+          >
             {t("navigator-host-all-summary", { count: hosts().length })}
           </Text>
         </View>
-        <Text class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}>{String(totalWorkspaces())}</Text>
       </MenuItem>
       <Each of={hosts()} key={(host) => host.key}>
         {(host) => {
@@ -149,49 +173,63 @@ export function HostPill() {
           };
           return (
             <MenuItem
+              testID={`host-menu-item-${host().key}`}
               checked={isSelected()}
               onSelect={() => {
                 if (isSurfaceBlocked()) return;
                 void dispatch({ type: "SetHostFilter", hostKey: host().key });
               }}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[8px] py-[7px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+                isSelected()
+                  ? "bg-selected-row shadow-sm"
+                  : "hover:bg-foreground/6 focus:bg-foreground/6"
+              }`}
             >
-              <Icon
-                name="check"
-                size={14}
-                tintColor={token("primary")}
-                class={isSelected() ? "opacity-100" : "opacity-0"}
-              />
-              <View
-                class={`flex-none rounded-full ${hostDotClass(idx())}`}
-                style={{ width: 6, height: 6, opacity: host().connected ? 1 : 0.4 }}
-              />
+              <View class="w-[16px] h-[16px] items-center justify-center flex-none">
+                <View
+                  class={`rounded-full ${hostDotClass(idx())}`}
+                  style={{ width: 7, height: 7, opacity: host().connected ? 1 : 0.45 }}
+                />
+              </View>
               <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
-                <Text class={`${TYPE.menu} text-popover-foreground`} style={{ numberOfLines: 1 }}>
+                <Text
+                  class={`${TYPE.menu} ${isSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
+                  style={uiTypeStyle("menu", {
+                    fontWeight: isSelected() ? 550 : undefined,
+                    numberOfLines: 1,
+                  })}
+                >
                   {host().hostname || host().label}
                 </Text>
-                <Text class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                <Text
+                  class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
+                  style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
+                >
                   {subtitle()}
                 </Text>
               </View>
-              <Text class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}>
-                {String((workspace().workspaces ?? []).filter((w) => w.hostKey === host().key && !w.archived).length)}
-              </Text>
             </MenuItem>
           );
         }}
       </Each>
-      <MenuSeparator class="my-1 h-px bg-border/60" />
+      <MenuSeparator class="my-[5px] h-px bg-border/60" />
       <MenuItem
         testID="host-manage-open"
         disabled={blocked()}
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[8px] py-[7px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/6 focus:bg-foreground/6`}
       >
-        <Icon name="settings-2" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-host-manage")}</Text>
+        <View class="w-[16px] h-[16px] items-center justify-center flex-none">
+          <Icon name="settings-2" size={14} tintColor={token("muted-foreground")} />
+        </View>
+        <Text
+          class={`${TYPE.menu} text-popover-foreground`}
+          style={uiTypeStyle("menu")}
+        >
+          {t("navigator-host-manage")}
+        </Text>
       </MenuItem>
     </Menu>
   );

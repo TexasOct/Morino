@@ -1,11 +1,25 @@
 import { Icon, LAYOUT, MOTION_CLASS, TYPE } from "@morino/kit";
 import { computed, signal, Text, token, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { MorinoUpdates } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { updateBannerInfo } from "@/shell/updateModel";
-import { getNavigatorMode, getUpdateSnapshot, t } from "@/state";
+import { getNavigatorMode, getUpdateSnapshot, t, uiTypeStyle } from "@/state";
 import { getSidebarDragVisual } from "./drag";
+
+export function sidebarTooltip(label: () => string) {
+  return (
+    <Tooltip
+      class="rounded-[8px] border border-border bg-popover px-2 py-1 shadow-md"
+      startingClass="opacity-0 transition-none"
+      endingClass="opacity-0 duration-100 ease-in"
+    >
+      <Text class={`${TYPE.secondary} text-popover-foreground`} style={uiTypeStyle("secondary")}>
+        {label()}
+      </Text>
+    </Tooltip>
+  );
+}
 
 export function UpdateBanner() {
   const snapshot = () => getUpdateSnapshot();
@@ -14,7 +28,7 @@ export function UpdateBanner() {
     <If when={info().visible}>
       <View testID="sidebar-update-banner" class="flex-col gap-1.5 px-3 py-2 border-t border-border/35">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class={`flex-1 ${TYPE.workspaceMetadata} text-foreground`} style={{ numberOfLines: 1 }}>
+          <Text class={`flex-1 ${TYPE.workspaceMetadata} text-foreground`} style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}>
             {t(info().labelKey)}
           </Text>
           <View class={`h-2 w-2 rounded-full ${info().tone === "error" ? "bg-destructive" : info().tone === "done" ? "bg-status-done" : "bg-status-running"}`} />
@@ -31,7 +45,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.checkNow(); }}
               class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
             >
-              <Text class={`${TYPE.secondary} text-foreground`}>{t("settings-updates-check")}</Text>
+              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-check")}</Text>
             </BaseButton>
           </If>
           <If when={info().canDownload}>
@@ -40,7 +54,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.download(); }}
               class="h-6 px-2 items-center rounded-[6px] bg-primary"
             >
-              <Text class={`${TYPE.secondary} text-primary-foreground`}>{t("settings-updates-download")}</Text>
+              <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-download")}</Text>
             </BaseButton>
           </If>
           <If when={info().canCancel}>
@@ -49,7 +63,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.cancel(); }}
               class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
             >
-              <Text class={`${TYPE.secondary} text-foreground`}>{t("settings-updates-cancel-download")}</Text>
+              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-cancel-download")}</Text>
             </BaseButton>
           </If>
           <If when={info().canOpen}>
@@ -58,7 +72,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.openPage(); }}
               class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
             >
-              <Text class={`${TYPE.secondary} text-foreground`}>{t("settings-updates-open")}</Text>
+              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-open")}</Text>
             </BaseButton>
           </If>
           <If when={info().canInstall}>
@@ -67,7 +81,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.installAndRestart(); }}
               class="h-6 px-2 items-center rounded-[6px] bg-primary"
             >
-              <Text class={`${TYPE.secondary} text-primary-foreground`}>{t("settings-updates-install-restart")}</Text>
+              <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-install-restart")}</Text>
             </BaseButton>
           </If>
           <If when={info().canRemind}>
@@ -76,7 +90,7 @@ export function UpdateBanner() {
               onPress={() => { MorinoUpdates.remindLater(); }}
               class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
             >
-              <Text class={`${TYPE.secondary} text-foreground`}>{t("settings-updates-later")}</Text>
+              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-later")}</Text>
             </BaseButton>
           </If>
         </View>
@@ -101,6 +115,7 @@ export function ViewSwitcher() {
         testID="sidebar-mode-projects"
         selected={mode() === "projects"}
         accessibilityLabel={t("navigator-view-projects")}
+        tooltip={sidebarTooltip(() => t("navigator-view-projects"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "projects" })}
         class={`h-6 w-[26px] items-center justify-center rounded-[8px] ${MOTION_CLASS.button} ${
           mode() === "projects"
@@ -120,6 +135,7 @@ export function ViewSwitcher() {
         testID="sidebar-mode-activity"
         selected={mode() === "activity"}
         accessibilityLabel={t("navigator-view-activity")}
+        tooltip={sidebarTooltip(() => t("navigator-view-activity"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "activity" })}
         class={`h-6 w-[26px] items-center justify-center rounded-[8px] ${MOTION_CLASS.button} ${
           mode() === "activity"
@@ -173,7 +189,7 @@ export function SidebarDragLayer() {
               height: ghost()!.height,
             }}
           >
-            <Text class={`${TYPE.small} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+            <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500, numberOfLines: 1 })}>
               {visual()?.title ?? ""}
             </Text>
           </View>

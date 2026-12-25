@@ -85,3 +85,91 @@ fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
 
     let _ = std::mem::size_of::<DummyPrepared>();
 }
+
+#[test]
+fn registry_capture_command_supports_connected_secondary_daemon() {
+    use morino_api::snapshots::RegistryVersion;
+    use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ProjectRow, WorkspaceRow};
+
+    let primary_backend = BackendId::parse("primary").unwrap();
+    let remote_backend = BackendId::parse("remote").unwrap();
+    let primary_service = ServiceId {
+        backend: primary_backend.clone(),
+        epoch: 1,
+    };
+    let remote_service = ServiceId {
+        backend: remote_backend.clone(),
+        epoch: 2,
+    };
+    let project = ProjectId::from_persisted_path(Path::new("/home/u/repo")).unwrap();
+    let ws_key = WorkspaceKey {
+        backend: remote_backend.clone(),
+        workspace: WorkspaceId::parse("ws-remote").unwrap(),
+    };
+    let version = RegistryVersion {
+        generation: "g2".into(),
+        revision: 3,
+    };
+    let naming = WorkspaceNaming::user();
+
+    let mut snap = Snapshot::connecting(5);
+    snap.connected = true;
+    snap.registry_request = Some(5);
+    snap.registry_service = Some(primary_service);
+    snap.daemons = vec![DaemonRow {
+        key: "remote-1".to_owned(),
+        id: None,
+        label: "fedora-texas".to_owned(),
+        primary: false,
+        endpoint: DaemonEndpointSummary::Remote {
+            host: "10.0.0.2".to_owned(),
+            port: 7777,
+        },
+        service: Some(remote_service.clone()),
+        hostname: Some("fedora-texas".to_owned()),
+        verified_backend: Some(remote_backend),
+        connecting: false,
+        connected: true,
+        connect_supported: true,
+        can_manage_host: true,
+        can_manage_pairing: true,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        reconnect: Default::default(),
+        error: None,
+        registry_version: Some(version.clone()),
+        projects: vec![ProjectRow {
+            id: project.clone(),
+            title: "RemoteApp".to_owned(),
+            archived: false,
+            version: Some(version.clone()),
+        }],
+        workspaces: vec![WorkspaceRow {
+            key: ws_key.clone(),
+            title: "Old".to_owned(),
+            project: "RemoteApp".to_owned(),
+            project_id: project.clone(),
+            checkout: None,
+            naming: Some(naming.clone()),
+        }],
+    }];
+
+    let ws_cmd = RegistryCapture::Workspace(WorkspaceCapture {
+        request: 5,
+        service: remote_service.clone(),
+        workspace: ws_key,
+        naming,
+    })
+    .command(&snap, "New");
+    assert!(ws_cmd.is_ok(), "secondary workspace rename must succeed: {ws_cmd:?}");
+
+    let proj_cmd = RegistryCapture::Project(ProjectCapture {
+        request: 5,
+        service: remote_service,
+        project,
+        title: "RemoteApp".to_owned(),
+        version,
+    })
+    .command(&snap, "RenamedApp");
+    assert!(proj_cmd.is_ok(), "secondary project rename must succeed: {proj_cmd:?}");
+}

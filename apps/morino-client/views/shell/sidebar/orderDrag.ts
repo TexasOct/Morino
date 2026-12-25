@@ -1,4 +1,4 @@
-import { cleanup, signal, type ViewRef, type ViewStyle } from "nsh";
+import { cleanup, reduceMotion, signal, type ViewRef, type ViewStyle } from "nsh";
 
 export type SidebarOrderKind = "project" | "workspace";
 
@@ -189,7 +189,7 @@ function beginSettle(
 }
 
 function finishReturnSettle(state: DragState) {
-  if (typeof reduceMotionEnabled() && reduceMotionEnabled()) {
+  if (reduceMotion()) {
     beginSettle({
       kind: state.kind,
       projectId: state.projectId,
@@ -208,10 +208,6 @@ function finishReturnSettle(state: DragState) {
     animating: true,
     settleSiblings: true,
   }, true);
-}
-
-function reduceMotionEnabled(): boolean {
-  return false;
 }
 
 function finishDrop(
@@ -239,6 +235,12 @@ function finishDrop(
   const targetTop = newSlotTop(fromIndex, targetIndex, rows);
   const offset = source.top + state.delta - targetTop;
   drag.set(null);
+  if (reduceMotion()) {
+    clearSettleTimers();
+    settle.set(null);
+    onDrop(target.id, after);
+    return true;
+  }
   beginSettle({
     kind: state.kind,
     projectId: state.projectId,
@@ -318,6 +320,7 @@ export function sidebarOrderTransformStyle(meta: SidebarOrderRowMeta): ViewStyle
 export function sidebarOrderDrag(
   meta: () => SidebarOrderRowMeta,
   onDrop: (targetId: string, after: boolean) => void,
+  enabled?: () => boolean,
 ) {
   let active = false;
   let seq = 0;
@@ -407,6 +410,7 @@ export function sidebarOrderDrag(
     target: sidebarOrderTarget(meta),
     handlers: {
       onMoveShouldSetResponderCapture: (_: unknown, gesture: { dx: number; dy: number }) =>
+        (!enabled || enabled()) &&
         Math.abs(gesture.dy) >= 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
       onResponderGrant: (e: { pageX: number; pageY: number }) => {
         releasePending = false;

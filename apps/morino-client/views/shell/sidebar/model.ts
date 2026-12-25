@@ -1,5 +1,5 @@
 import type { PanelInstance } from "@morino/sdk";
-import type { ProjectSummary, WorkspaceBridgeSnapshot, WorkspaceSummary } from "morino-client/native";
+import type { HostSummary, ProjectSummary, WorkspaceBridgeSnapshot, WorkspaceSummary } from "morino-client/native";
 
 export type SidebarActivity = "normal" | "done" | "running" | "error";
 export type SidebarTone = "idle" | "running" | "done" | "warning" | "error";
@@ -266,6 +266,24 @@ export function flattenSearchResults(
     })),
     ...results.panels,
   ];
+}
+
+export function hostForKey(snapshot: WorkspaceBridgeSnapshot, hostKey: string): HostSummary | null {
+  return (snapshot.hosts ?? []).find((host) => host.key === hostKey) ?? null;
+}
+
+export function isHostConnected(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
+  const hosts = snapshot.hosts ?? [];
+  if (hosts.length === 0) return snapshot.connected;
+  return hosts.find((host) => host.key === hostKey)?.connected ?? false;
+}
+
+export function isLocalHost(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
+  const hosts = snapshot.hosts ?? [];
+  if (hosts.length === 0) return true;
+  const host = hosts.find((entry) => entry.key === hostKey);
+  if (!host) return false;
+  return host.isLocal || host.endpointKind === "local";
 }
 
 export function reorderKeys(keys: readonly string[], moving: string, target: string, after: boolean): string[] {

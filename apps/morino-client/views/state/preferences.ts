@@ -1,5 +1,5 @@
-import { type AppearanceMode, type ThemePresetId } from "@morino/kit";
-import { effect, setTheme, signal } from "nsh";
+import { TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
+import { effect, setTheme, signal, type TextStyle } from "nsh";
 import {
   type Accessor,
   type LocaleEntry,
@@ -24,10 +24,44 @@ let localeBound = false;
 
 let appliedThemeKey: string | null = null;
 
+export function uiFontStack(): string {
+  const prefs = getPreferences();
+  const stack = (prefs.uiFontStack ?? "").trim();
+  if (stack) return stack;
+  const family = (prefs.uiFontFamily ?? "").trim();
+  if (!family || family === "system-ui") return "system-ui";
+  return family.includes("system-ui") ? family : `${family}, system-ui`;
+}
+
+export function monoFontStack(): string {
+  const prefs = getPreferences();
+  const family = (prefs.fileFontFamily || prefs.terminalFontFamily || "monospace").trim();
+  if (!family) return "monospace";
+  return family.toLowerCase().includes("monospace") ? family : `${family}, monospace`;
+}
+
+export function uiFontScale(): number {
+  const scale = getPreferences().uiFontScale;
+  return typeof scale === "number" && Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+export function uiTypeStyle(role: keyof typeof TYPO, extra?: TextStyle): TextStyle {
+  const metric = TYPO[role];
+  const scale = uiFontScale();
+  return {
+    fontSize: metric.size * scale,
+    lineHeight: metric.lineHeight * scale,
+    fontFamily: uiFontStack(),
+    ...extra,
+  };
+}
+
 export function applyRustTheme(next: PreferencesSnapshot) {
+  const uiStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
   const key = [
     next.preset,
-    next.uiFontFamily,
+    uiStack,
+    String(next.uiFontScale ?? 1),
     next.fileFontFamily,
     next.terminalFontFamily,
   ].join("|");
@@ -40,10 +74,10 @@ export function applyRustTheme(next: PreferencesSnapshot) {
     dark[color.name] = color.dark;
   }
   const theme: Record<string, string> = {
-    "font-ui": next.uiFontFamily,
+    "font-ui": uiStack,
     "font-file": next.fileFontFamily,
     "font-terminal": next.terminalFontFamily,
-    "font-sans": next.uiFontFamily,
+    "font-sans": uiStack,
     "font-mono": next.terminalFontFamily || next.fileFontFamily,
   };
   setTheme({ cssVars: { theme, light, dark } });

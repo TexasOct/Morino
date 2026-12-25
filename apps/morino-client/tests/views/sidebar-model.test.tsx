@@ -1,13 +1,21 @@
 import { test } from "nsh/test";
+import { TYPO } from "@morino/kit";
 import type { WorkspaceBridgeSnapshot, WorkspaceSummary } from "morino-client/native";
 import {
   activityGroups,
   filterProjects,
   flattenSearchResults,
+  isHostConnected,
+  isLocalHost,
   reorderKeys,
   rollupWorkspaceStatus,
   searchSidebarResults,
 } from "@/shell/sidebar/model";
+import { applyPreferencesSnapshot, monoFontStack, setWorkspaceSnapshotForTest, uiFontScale, uiFontStack, uiTypeStyle } from "@/state";
+import { closeArchivesDialog, closeProjectActionDialog, openArchivesDialog, openProjectActionDialog } from "@/shell/dialogs";
+import { confirmDialog, dismissConfirmation, resetFeedbackForTest } from "@/surface/close/feedback";
+import { executeDefaultAction } from "@/host/defaults";
+import { isModalActionBlocked, isSurfaceBlocked } from "@/surface/guards/gates";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -116,4 +124,155 @@ test("sidebar reorder moves keys before/after target without mutating input", ()
   check(reorderKeys(keys, "a", "c", true).join(",") === "b,c,a,d", "after target order");
   check(keys.join(",") === "a,b,c,d", "input array mutated");
   check(reorderKeys(keys, "a", "a", false).join(",") === "a,b,c,d", "same-item reorder changed order");
+});
+
+test("multi-host helpers distinguish connected and local hosts", () => {
+  const snap = snapshot();
+  check(isHostConnected(snap, ":primary"), "no hosts falls back to snapshot.connected");
+  check(isLocalHost(snap, ":primary"), "no hosts defaults to local");
+
+  const multi: WorkspaceBridgeSnapshot = {
+    ...snap,
+    connected: true,
+    hosts: [
+      {
+        key: ":primary",
+        label: "This Mac",
+        primary: true,
+        connected: true,
+        connecting: false,
+        hostname: "mac",
+        error: null,
+        phase: "connected",
+        endpointKind: "local",
+        endpointAddress: "/tmp/local.sock",
+        canManageHost: true,
+        canManagePairing: false,
+        reconnectActive: false,
+        pairedDeviceCount: 0,
+        hostIndex: 0,
+        isLocal: true,
+        isAttached: false,
+        canEditHostName: true,
+      },
+      {
+        key: "remote-1",
+        label: "fedora-texas",
+        primary: false,
+        connected: false,
+        connecting: false,
+        hostname: "fedora-texas",
+        error: "offline",
+        phase: "disconnected",
+        endpointKind: "pairedTls",
+        endpointAddress: "10.0.0.2:7777",
+        canManageHost: true,
+        canManagePairing: true,
+        reconnectActive: false,
+        pairedDeviceCount: 1,
+        hostIndex: 1,
+        isLocal: false,
+        isAttached: false,
+        canEditHostName: false,
+      },
+    ],
+  };
+  check(isHostConnected(multi, ":primary"), "primary host is connected");
+  check(!isHostConnected(multi, "remote-1"), "offline remote host is disconnected");
+  check(!isHostConnected(multi, "missing"), "unknown host is disconnected");
+  check(isLocalHost(multi, ":primary"), "primary host is local");
+  check(!isLocalHost(multi, "remote-1"), "pairedTls host is remote");
+  check(!isLocalHost(multi, "missing"), "unknown host is not local");
+});
+
+test("ui font stack, mono stack, and uiTypeStyle scale reactively with preferences", () => {
+  applyPreferencesSnapshot({
+    appearance: "light",
+    settingsShortcut: "cmd+,",
+    sidebarShortcut: "cmd+b",
+    inspectorShortcut: "cmd+shift+i",
+    saveShortcut: "cmd+s",
+    preset: "original",
+    locale: "en-US",
+    materialEnabled: false,
+    materialIntensity: 72,
+    uiFontFamily: "Inter",
+    uiFontStack: "Inter, system-ui",
+    uiFontScale: 16 / 14,
+    uiFontSize: 16,
+    terminalFontFamily: "JetBrains Mono",
+    terminalFontSize: 13,
+    fileFontFamily: "Fira Code",
+    fileFontSize: 13,
+    lineHeightScale: 1.2,
+    syntaxLight: "",
+    syntaxDark: "",
+  });
+  check(uiFontStack() === "Inter, system-ui", "uiFontStack uses resolved stack");
+  check(monoFontStack() === "Fira Code, monospace", "monoFontStack appends generic monospace");
+  check(Math.abs(uiFontScale() - 16 / 14) < 1e-6, "uiFontScale reflects custom UI font size");
+  const wsStyle = uiTypeStyle("workspace", { fontWeight: 520 });
+  check(wsStyle.fontFamily === "Inter, system-ui", "uiTypeStyle carries uiFontStack");
+  check(Math.abs(Number(wsStyle.fontSize) - TYPO.workspace.size * (16 / 14)) < 1e-4, "uiTypeStyle scales fontSize");
+  check(Math.abs(Number(wsStyle.lineHeight) - TYPO.workspace.lineHeight * (16 / 14)) < 1e-4, "uiTypeStyle scales lineHeight");
+  check(wsStyle.fontWeight === 520, "uiTypeStyle preserves extra style");
+
+  applyPreferencesSnapshot({
+    appearance: "light",
+    settingsShortcut: "cmd+,",
+    sidebarShortcut: "cmd+b",
+    inspectorShortcut: "cmd+shift+i",
+    saveShortcut: "cmd+s",
+    preset: "original",
+    locale: "en-US",
+    materialEnabled: false,
+    materialIntensity: 72,
+    uiFontFamily: "system-ui",
+    uiFontStack: "system-ui",
+    uiFontScale: 1,
+    uiFontSize: 14,
+    terminalFontFamily: "Hack Nerd Font Mono",
+    terminalFontSize: 12,
+    fileFontFamily: "Hack Nerd Font Mono",
+    fileFontSize: 12,
+    lineHeightScale: 1.2,
+    syntaxLight: "",
+    syntaxDark: "",
+  });
+});
+
+test("modal-submitted shell actions pass when project/archive modal is open but remain blocked by confirmations", async () => {
+  const snap = snapshot();
+  setWorkspaceSnapshotForTest(snap);
+  resetFeedbackForTest();
+  try {
+    // Open project action dialog -> surface blocked, modal action allowed (dispatches through to MorinoRuntime)
+    openProjectActionDialog({ kind: "rename-workspace", workspaceKey: "\"done\"", title: "Done" });
+    check(isSurfaceBlocked(), "projectActionDialog blocks background surface");
+    check(!isModalActionBlocked(), "projectActionDialog does not block its own submit");
+    // Background host action must still be blocked
+    check(!(await executeDefaultAction({ type: "FocusPanel", resource: "p1" })), "background focus stays blocked");
+
+    // Blocking confirmation modal MUST block modal-confirm shell actions too
+    const pending = confirmDialog("Confirm", "body");
+    check(isModalActionBlocked(), "confirmation dialog blocks modal actions");
+    check(!(await executeDefaultAction({ type: "RenameWorkspace", workspaceKey: "\"done\"", title: "New" })), "rename blocked by confirmation");
+    check(!(await executeDefaultAction({ type: "RenameProject", projectId: ":primary::/repo/a", title: "New" })), "rename project blocked by confirmation");
+    check(!(await executeDefaultAction({ type: "RemoveProject", projectId: ":primary::/repo/a" })), "remove project blocked by confirmation");
+    check(!(await executeDefaultAction({ type: "CreateWorkspace", projectId: ":primary::/repo/a", title: "New" })), "create workspace blocked by confirmation");
+    check(!(await executeDefaultAction({ type: "RestoreWorkspace", workspaceKey: "\"done\"" })), "restore workspace blocked by confirmation");
+    dismissConfirmation();
+    await pending;
+
+    // Archive dialog open alone does not block RestoreWorkspace at the gate
+    closeProjectActionDialog();
+    openArchivesDialog();
+    check(isSurfaceBlocked() && !isModalActionBlocked(), "archive modal only blocks background surface");
+    closeArchivesDialog();
+  } finally {
+    closeProjectActionDialog();
+    closeArchivesDialog();
+    resetFeedbackForTest();
+    setWorkspaceSnapshotForTest(null);
+  }
 });

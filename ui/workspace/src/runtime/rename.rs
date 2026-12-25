@@ -42,13 +42,13 @@ impl RegistryCapture {
     pub fn command(&self, model: &Snapshot, name: &str) -> Result<Command, String> {
         match self {
             Self::Workspace(capture) => capture.command(
-                model.matches_registry(capture.request, &capture.service),
-                &model.workspaces,
+                model.can_manage_archive_for(capture.request, &capture.service),
+                model.workspaces_for_backend(&capture.service.backend),
                 name,
             ),
             Self::Project(capture) => capture.rename(
-                model.matches_registry(capture.request, &capture.service),
-                &model.projects,
+                model.can_manage_archive_for(capture.request, &capture.service),
+                model.projects_for_backend(&capture.service.backend),
                 name,
             ),
         }

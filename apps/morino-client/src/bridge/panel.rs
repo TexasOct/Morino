@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
+use morino_domain::settings::fonts::FontTarget;
 use morino_ui_kit::{
     scope::{UiScope, provide_scope},
-    style,
+    style::{self, ModernStyled, typography},
 };
 use morino_ui_surface::{
     frame::{WorkspaceFrame, dialog::ConnectHostTrigger},
@@ -129,11 +130,21 @@ pub fn CoreSurfaceMaterial(props: CoreSurfaceMaterialProps) -> impl IntoElement 
     install_surface_material();
     install_shell_contexts(&core);
     super::updates::attach_to_settings_if_ready();
+    let ui_family = core
+        .settings
+        .as_ref()
+        .map(|settings| settings.font_family(FontTarget::Ui));
     view()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .modern_type(typography::UI)
+        .font_family(move || {
+            ui_family
+                .map(|family| family.get())
+                .unwrap_or_else(|| "system-ui".to_owned())
+        })
         .child(props.children)
 }
 

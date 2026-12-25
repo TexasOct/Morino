@@ -18,7 +18,7 @@ import { dispatch } from "@/host/actions";
 import { getHostContext } from "@/host/context";
 import { executeShellAction } from "@/host/shellDefaults";
 import { dispatchFrontendAction } from "@/state/registry";
-import { canFocusContent, isSurfaceBlocked } from "@/surface/guards/gates";
+import { canFocusContent, isModalActionBlocked, isSurfaceBlocked } from "@/surface/guards/gates";
 
 const SHELL_ACTION_TYPES = new Set<string>([
   "ToggleSidebar", "SetSidebarOpen", "SetNavigatorMode", "SetSidebarSearch", "SetHostFilter",
@@ -27,6 +27,14 @@ const SHELL_ACTION_TYPES = new Set<string>([
   "RequestAddProject", "RequestArchives", "RequestManageHosts", "CreateWorkspace", "RenameProject", "RenameWorkspace",
   "ArchiveWorkspace", "RestoreWorkspace", "RemoveProject", "RequestWindowClose",
   "ConfirmWindowClose", "CancelWindowClose", "FinishWindowClose",
+]);
+
+const MODAL_CONFIRM_SHELL_ACTIONS = new Set<string>([
+  "RenameWorkspace",
+  "RenameProject",
+  "RemoveProject",
+  "CreateWorkspace",
+  "RestoreWorkspace",
 ]);
 
 export function executeDefaultAction(action: AppAction, source?: string): Promise<boolean> {
@@ -39,7 +47,9 @@ export function executeDefaultAction(action: AppAction, source?: string): Promis
       "FinishWindowClose",
     ]);
     if (SHELL_ACTION_TYPES.has(action.type)) {
-      if (!allowedShell.has(action.type)) return Promise.resolve(false);
+      const allowedModalConfirm =
+        MODAL_CONFIRM_SHELL_ACTIONS.has(action.type) && !isModalActionBlocked();
+      if (!allowedShell.has(action.type) && !allowedModalConfirm) return Promise.resolve(false);
     } else if (!allowedHost.has(action.type)) {
       return Promise.resolve(false);
     }

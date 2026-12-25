@@ -2,6 +2,7 @@ import { computed, signal } from "nsh";
 import {
   type Accessor,
   MorinoRuntime,
+  MorinoStorage,
   type RuntimeInfo,
   type WorkspaceBridgeSnapshot,
 } from "morino-client/native";
@@ -28,8 +29,42 @@ const DEFAULT_WORKSPACE: WorkspaceBridgeSnapshot = {
   archiveEntries: [],
 };
 
+const SIDEBAR_COLLAPSED_KEY = "morino.sidebar.collapsedProjects";
+
+interface StoredCollapsedProjects {
+  schema_version: number;
+  collapsed?: Record<string, boolean>;
+}
+
+function loadCollapsedProjects(): Record<string, boolean> {
+  try {
+    const raw = MorinoStorage.get(SIDEBAR_COLLAPSED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<StoredCollapsedProjects>;
+    if (parsed.schema_version !== 1 || !parsed.collapsed || typeof parsed.collapsed !== "object") {
+      return {};
+    }
+    const out: Record<string, boolean> = {};
+    for (const [id, value] of Object.entries(parsed.collapsed)) {
+      if (value === true) out[id] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveCollapsedProjects(next: Record<string, boolean>) {
+  try {
+    const payload: StoredCollapsedProjects = { schema_version: 1, collapsed: next };
+    MorinoStorage.set(SIDEBAR_COLLAPSED_KEY, JSON.stringify(payload));
+  } catch {
+    // Isolated previews without native storage still keep in-memory state.
+  }
+}
+
 export const selectedHostFilter = signal<string | null>(null);
-export const collapsedProjects = signal<Record<string, boolean>>({});
+export const collapsedProjects = signal<Record<string, boolean>>(loadCollapsedProjects());
 export const runtimeInfo = signal<RuntimeInfo>(MorinoRuntime.info());
 export const workspaceReady = signal(false);
 export const workspaceOverride = signal<WorkspaceBridgeSnapshot | null>(null);
@@ -81,10 +116,11 @@ export const isProjectCollapsed = (projectId: string) =>
 
 export function toggleProject(projectId: string) {
   animateDisclosure();
-  collapsedProjects.update((prev) => ({
-    ...prev,
-    [projectId]: !prev[projectId],
-  }));
+  collapsedProjects.update((prev) => {
+    const next = { ...prev, [projectId]: !prev[projectId] };
+    saveCollapsedProjects(next);
+    return next;
+  });
 }
 
 export function selectWorkspace(workspaceKey: string) {

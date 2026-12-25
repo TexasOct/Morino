@@ -5,7 +5,7 @@ import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/n
 import { dispatch } from "@/host/actions";
 import { getPanelContribution, getPanelSpec } from "@/plugins/registry";
 import { selectedWorkspaceKey, workspaceContentGroups, type WorkspaceContentItem } from "@/shell/workspaceContent";
-import { t } from "@/state";
+import { t, uiTypeStyle } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { collectLeaves, findLeaf } from "@/surface/model";
 import { createPanelRenderContext, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
@@ -99,7 +99,11 @@ function WorkspacePanelRow(props: {
         </View>
         <Text
           class={`min-w-0 flex-1 truncate ${TYPE.workspace} text-foreground`}
-          style={{ numberOfLines: 1, lineHeight: 17.6175, fontWeight: selected() ? 520 : undefined, textOverflow: "ellipsis" }}
+          style={uiTypeStyle("workspace", {
+            numberOfLines: 1,
+            fontWeight: selected() ? 520 : undefined,
+            textOverflow: "ellipsis",
+          })}
         >
           {panel().title}
         </Text>
@@ -125,7 +129,7 @@ function WorkspacePanelRow(props: {
           class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="close" size={13} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-close-tab")}</Text>
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-tab")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-close-others"
@@ -134,7 +138,7 @@ function WorkspacePanelRow(props: {
           class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="circle-x" size={13} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-close-other-tabs")}</Text>
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-other-tabs")}</Text>
         </MenuItem>
         <Each of={readRustTabMenuEntries(panel().id)} key={(entry) => entry.id}>
           {(entry) => (
@@ -150,7 +154,7 @@ function WorkspacePanelRow(props: {
               class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
-              <Text class={`${TYPE.menu} text-popover-foreground`}>{entry().label}</Text>
+              <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
         </Each>
@@ -163,7 +167,7 @@ function WorkspacePanelRow(props: {
               class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
-              <Text class={`${TYPE.menu} text-popover-foreground`}>{entry().label}</Text>
+              <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
         </Each>
@@ -175,7 +179,7 @@ function WorkspacePanelRow(props: {
           class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-split-horizontal")}</Text>
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-horizontal")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-split-vertical"
@@ -184,7 +188,7 @@ function WorkspacePanelRow(props: {
           class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="rows-2" size={13} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-split-vertical")}</Text>
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-vertical")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-detach"
@@ -193,7 +197,7 @@ function WorkspacePanelRow(props: {
           class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-detach-pane")}</Text>
+          <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-detach-pane")}</Text>
         </MenuItem>
       </ContextMenu>
     </View>

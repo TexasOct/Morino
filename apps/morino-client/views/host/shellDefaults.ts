@@ -10,6 +10,7 @@ import * as app from "@/state";
 import { dispatch } from "@/host/actions";
 import { isWindowOpen } from "@/host/window";
 import { closeArchivesDialog, closeAddProjectDialog, openAddProjectDialog, openArchivesDialog, openHostManagerDialog } from "@/shell/dialogs";
+import { projectAll } from "@/shell/sidebar/model";
 
 let windowCloseInFlight = false;
 
@@ -32,7 +33,7 @@ export async function executeShellAction(action: ShellAction, source?: string): 
       app.setHostFilter(action.hostKey);
       return true;
     case "ToggleProject":
-      if (!app.workspace().projects.some((project) => project.id === action.projectId)) return false;
+      if (!projectAll(app.workspace()).some((project) => project.id === action.projectId)) return false;
       app.toggleProject(action.projectId);
       return true;
     case "SetSettingsCategory":
@@ -87,7 +88,7 @@ export async function executeShellAction(action: ShellAction, source?: string): 
     case "CreateWorkspace": {
       const title = action.title.trim();
       if (!title) return false;
-      if (!app.workspace().projects.some((project) => project.id === action.projectId)) return false;
+      if (!projectAll(app.workspace()).some((project) => project.id === action.projectId)) return false;
       return MorinoRuntime.createWorkspace(action.projectId, title, action.worktreeBase ?? null);
     }
     case "RenameProject":

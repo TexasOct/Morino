@@ -63,6 +63,10 @@ pub struct PreferencesSnapshot {
     pub material_intensity: u32,
     /// Resolved UI font family.
     pub ui_font_family: String,
+    /// Resolved CSS UI font-family stack (`system-ui` or `<family>, system-ui`).
+    pub ui_font_stack: String,
+    /// UI typography scale multiplier relative to `typography::UI.size` (`1.0` when unset).
+    pub ui_font_scale: f64,
     /// Resolved UI font size in points.
     pub ui_font_size: f64,
     /// Resolved terminal font family.
@@ -452,6 +456,15 @@ fn locale_tag(override_tag: Option<&str>) -> String {
 
 fn to_snapshot(prefs: &SettingsPreferences) -> PreferencesSnapshot {
     let ui_font = prefs.fonts.resolve(FontTarget::Ui);
+    let ui_font_stack = ui_font.map_or_else(
+        || "system-ui".to_owned(),
+        |family| format!("{family}, system-ui"),
+    );
+    let ui_font_scale = prefs
+        .fonts
+        .resolve_size(FontTarget::Ui)
+        .map(|size| f64::from(size) / f64::from(style::typography::UI.size))
+        .unwrap_or(1.0);
     let terminal_font = prefs.fonts.resolve(FontTarget::Terminal);
     let file_font = prefs.fonts.resolve(FontTarget::File);
     let ui_size = prefs.fonts.resolve_size(FontTarget::Ui).unwrap_or(13);
@@ -475,6 +488,8 @@ fn to_snapshot(prefs: &SettingsPreferences) -> PreferencesSnapshot {
         material_enabled: prefs.materials.enabled,
         material_intensity: u32::from(prefs.materials.intensity.percent()),
         ui_font_family: ui_font.unwrap_or("system-ui").to_owned(),
+        ui_font_stack,
+        ui_font_scale,
         ui_font_size: f64::from(ui_size),
         terminal_font_family: terminal_font.unwrap_or("Hack Nerd Font Mono").to_owned(),
         terminal_font_size: f64::from(terminal_size),
@@ -505,12 +520,18 @@ mod tests {
         prefs.fonts.terminal_line_height_scale = TerminalLineHeight::new(1.35);
         let snapshot = to_snapshot(&prefs);
         assert_eq!(snapshot.ui_font_family, "Inter");
+        assert_eq!(snapshot.ui_font_stack, "Inter, system-ui");
+        assert!((snapshot.ui_font_scale - 15.0 / 14.0).abs() < 1e-9);
         assert_eq!(snapshot.ui_font_size, 15.0);
         assert_eq!(snapshot.terminal_font_family, "JetBrains Mono");
         assert_eq!(snapshot.terminal_font_size, 14.0);
         assert_eq!(snapshot.file_font_family, "Fira Code");
         assert_eq!(snapshot.file_font_size, 13.0);
         assert!((snapshot.line_height_scale - 1.35).abs() < 1e-9);
+
+        let default_snapshot = to_snapshot(&SettingsPreferences::default());
+        assert_eq!(default_snapshot.ui_font_stack, "system-ui");
+        assert!((default_snapshot.ui_font_scale - 1.0).abs() < 1e-9);
     }
 
     #[test]

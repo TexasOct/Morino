@@ -317,6 +317,42 @@ impl TilingNode {
         }
     }
 
+    fn axis_span_weight(&self, axis: SplitAxis) -> f32 {
+        match self {
+            Self::Leaf(_) => 1.0,
+            Self::Split {
+                axis: child_axis,
+                first,
+                second,
+                ..
+            } => {
+                if *child_axis == axis {
+                    first.axis_span_weight(axis) + second.axis_span_weight(axis)
+                } else {
+                    first.axis_span_weight(axis).max(second.axis_span_weight(axis))
+                }
+            }
+        }
+    }
+
+    /// Rebalance split ratios proportionally to each subtree's leaf span along
+    /// the split axis so tiled rows/columns divide space evenly.
+    pub fn rebalance_ratios(&mut self) {
+        if let Self::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self
+        {
+            let w1 = first.axis_span_weight(*axis);
+            let w2 = second.axis_span_weight(*axis);
+            *ratio = (w1 / (w1 + w2)).clamp(0.1, 0.9);
+            first.rebalance_ratios();
+            second.rebalance_ratios();
+        }
+    }
+
     /// The tree without `leaf`; the sibling takes the split's place.
     pub fn without_leaf(&self, leaf: LeafId) -> Option<TilingNode> {
         match self {
@@ -1998,7 +2034,7 @@ impl FrameState {
                 let target = if self.pane(active).is_some_and(|pane| pane.items.is_empty()) {
                     active
                 } else {
-                    self.split_active(SplitAxis::Horizontal)
+                    self.append_to_stage_leaf()
                 };
                 let _ = self.move_panel(key, target);
             }
@@ -2076,7 +2112,7 @@ impl FrameState {
                         {
                             self.active_leaf()
                         } else {
-                            self.split_active(SplitAxis::Horizontal)
+                            self.append_to_stage_leaf()
                         }
                     }
                 };
@@ -2271,6 +2307,84 @@ impl FrameState {
             }
             _ => active_leaf,
         }
+    }
+
+    fn append_to_stage_leaf(&mut self) -> LeafId {
+        let active = self.active_leaf();
+        if self.pane(active).is_some_and(|pane| pane.items.is_empty()) {
+            return active;
+        }
+        let geom = self.stage_geometry();
+        let leaves = self.current_stage().tiling.leaves();
+        let fallback_w = geom.tiling_viewport[2].max(0.0);
+        let fallback_h = geom.tiling_viewport[3].max(0.0);
+        struct Candidate {
+            leaf: LeafId,
+            w: f32,
+            h: f32,
+            area: f32,
+            can_h: bool,
+            can_v: bool,
+            splittable: bool,
+        }
+        let candidates: Vec<Candidate> = leaves
+            .into_iter()
+            .map(|leaf| {
+                let (w, h) = geom
+                    .leaf_rects
+                    .get(&leaf)
+                    .map(|rect| (rect[2].max(0.0), rect[3].max(0.0)))
+                    .filter(|(rw, rh)| *rw > 0.0 && *rh > 0.0)
+                    .unwrap_or((fallback_w, fallback_h));
+                let (min_w, min_h) = self.leaf_min_size(leaf);
+                let can_h = w >= 2.0 * min_w + DIVIDER_GAP - 0.5;
+                let can_v = h >= 2.0 * min_h + DIVIDER_GAP - 0.5;
+                Candidate {
+                    leaf,
+                    w,
+                    h,
+                    area: w * h,
+                    can_h,
+                    can_v,
+                    splittable: can_h || can_v,
+                }
+            })
+            .collect();
+        let has_splittable = candidates.iter().any(|c| c.splittable);
+        let pool: Vec<&Candidate> = candidates
+            .iter()
+            .filter(|c| !has_splittable || c.splittable)
+            .collect();
+        let max_area = pool.iter().map(|c| c.area).fold(0.0_f32, f32::max);
+        let tied: Vec<&Candidate> = pool
+            .into_iter()
+            .filter(|c| c.area >= max_area * 0.98)
+            .collect();
+        let chosen = tied
+            .iter()
+            .copied()
+            .find(|c| c.leaf == active)
+            .or_else(|| tied.last().copied())
+            .expect("stage always has at least one leaf");
+        let axis = if chosen.can_h && !chosen.can_v {
+            SplitAxis::Horizontal
+        } else if chosen.can_v && !chosen.can_h {
+            SplitAxis::Vertical
+        } else if chosen.w >= chosen.h * 1.15 {
+            SplitAxis::Horizontal
+        } else {
+            SplitAxis::Vertical
+        };
+        let fresh = self
+            .split_leaf(chosen.leaf, axis)
+            .expect("chosen leaf exists");
+        self.current_stage_mut().tiling.rebalance_ratios();
+        fresh
+    }
+
+    pub fn rebalance_splits(&mut self) {
+        self.current_stage_mut().tiling.rebalance_ratios();
+        self.sync_facts();
     }
 
     fn split_active(&mut self, axis: SplitAxis) -> LeafId {

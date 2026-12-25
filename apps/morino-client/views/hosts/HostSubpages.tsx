@@ -1,8 +1,9 @@
-import { Badge, Icon, TYPE } from "@morino/kit";
+import { Badge, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { HostSummary, ProjectSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
 import { t } from "@/state";
+import { animateDisclosure } from "@/surface/motion";
 import {
   findHostForTarget,
   type HostTarget,
@@ -60,12 +61,12 @@ export function ProjectsSubpage(props: {
       </View>
 
       {/* Segmented toggle */}
-      <View testID="host-projects-tabs" class="flex-row w-full rounded-[10px] bg-inset p-0.5 border border-border/40 gap-0.5">
+      <View testID="host-projects-tabs" class="flex-row w-full rounded-full bg-inset p-[2.5px] border border-border/45 gap-[2px]">
         <BaseButton
           testID="host-projects-tab-active"
           disabled={props.blocked()}
-          onPress={() => props.setShowArchived(false)}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-[8px] ${!props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          onPress={() => { animateDisclosure(); props.setShowArchived(false); }}
+          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${!props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
         >
           <Icon name="folder" size={12} tintColor={token(!props.showArchived() ? "foreground" : "muted-foreground")} />
           <Text class={`${TYPE.secondary} ${!props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -75,8 +76,8 @@ export function ProjectsSubpage(props: {
         <BaseButton
           testID="host-projects-tab-archived"
           disabled={props.blocked()}
-          onPress={() => props.setShowArchived(true)}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-[8px] ${props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          onPress={() => { animateDisclosure(); props.setShowArchived(true); }}
+          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
         >
           <Icon name="archive" size={12} tintColor={token(props.showArchived() ? "foreground" : "muted-foreground")} />
           <Text class={`${TYPE.secondary} ${props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -122,7 +123,7 @@ export function ProjectsSubpage(props: {
                       disabled={props.blocked()}
                       accessibilityLabel={t("navigator-rename-project")}
                       onPress={() => props.onRenameProject(props.target(), project())}
-                      class="h-6 w-6 items-center justify-center rounded-[6px] hover:bg-foreground/10"
+                      class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
                     >
                       <Icon name="pencil" size={12} tintColor={token("muted-foreground")} />
                     </BaseButton>
@@ -135,7 +136,7 @@ export function ProjectsSubpage(props: {
                           : t("navigator-host-archive-project")
                       }
                       onPress={() => props.onArchiveProject(props.target(), project(), !project().archived)}
-                      class="h-6 w-6 items-center justify-center rounded-[6px] hover:bg-foreground/10"
+                      class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
                     >
                       <Icon
                         name={project().archived ? "undo-2" : "archive"}

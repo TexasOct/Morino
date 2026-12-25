@@ -140,7 +140,7 @@ export function ProjectActionModal() {
                 void submitAction();
               }
             }}
-            class={`h-8 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+            class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
             style={uiTypeStyle("bodySmall")}
           />
         </If>

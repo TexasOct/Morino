@@ -12,7 +12,7 @@ import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar as titleBarArea } from "nsh/desktop";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
 import { asIconName } from "@morino/kit";
-import { AddMenuItemIcon } from "@/surface/views/AddMenuItemIcon";
+import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuContent";
 import { TopTabStrip } from "@/shell/TopTabStrip";
 import { collectLeaves } from "@/surface/model";
 import { tabGesture } from "@/surface/drag/tabGesture";
@@ -38,7 +38,8 @@ import {
   workspace,
 } from "@/state";
 import { titlebarHeight } from "@/host/window";
-import { hostDotClass, hostMenuPhaseLabelKey, selectedHostPhase } from "@/hosts/model";
+import { hostDotClass, hostDotToken, hostMenuPhaseLabelKey, selectedHostPhase } from "@/hosts/model";
+import { workspaceHostLabel } from "@/shell/sidebar/model";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 
 function phaseTone(phase: string): StatusTone {
@@ -73,35 +74,65 @@ export function HostPill() {
   const anyConnected = () => workspace().connected || hosts().some((h) => h.connected);
   const blocked = () => isSurfaceBlocked();
   const allSelected = () => getHostFilter() === null;
+  const selectedHost = computed(() => {
+    const filter = getHostFilter();
+    if (!filter) return null;
+    const list = hosts();
+    const index = list.findIndex((h) => h.key === filter);
+    if (index < 0) return null;
+    const host = list[index]!;
+    const extra = host as typeof host & { hostIndex?: number };
+    return {
+      host,
+      idx: typeof extra.hostIndex === "number" ? extra.hostIndex : index,
+    };
+  });
   return (
     <Menu
       open={blocked() ? false : null}
-      placement="bottom"
-      align="start"
-      offset={4}
+      placement="top"
+      align="end"
+      offset={6}
+      class="max-w-full min-w-0"
       trigger={
         <View
           testID="host-pill"
           desktop={{ windowDrag: false }}
           accessibilityLabel={t("navigator-host-menu-title")}
-          class={`h-[30px] max-w-[180px] flex-row items-center gap-[3px] rounded-[8px] px-[5px] hover:bg-hover/80 ${MOTION_CLASS.button}`}
+          class={`h-[30px] max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] rounded-full border border-border/55 bg-foreground/6 px-[9px] hover:bg-foreground/10 ${MOTION_CLASS.button}`}
           style={{ opacity: 1 }}
         >
-          <If when={isCompactLayout()}>
-            <StatusDot tone={anyConnected() ? "done" : "error"} size={6} />
+          <If
+            when={selectedHost() !== null}
+            else={<StatusDot tone={anyConnected() ? "done" : "error"} size={6} />}
+          >
+            <View
+              class="flex-none rounded-full"
+              style={{
+                width: 6,
+                height: 6,
+                backgroundColor: token(hostDotToken(selectedHost()?.idx ?? 0)),
+                opacity: selectedHost()?.host.connected ? 1 : 0.45,
+              }}
+            />
           </If>
+          <View class="flex-none">
+            <Icon name="server" size={13} tintColor={token("muted-foreground")} />
+          </View>
           <Text
-            class={`${TYPE.workspace} font-semibold text-primary`}
-            style={uiTypeStyle("workspace", { fontWeight: 600, numberOfLines: 1 })}
+            class={`min-w-0 shrink truncate ${TYPE.small} text-foreground`}
+            style={uiTypeStyle("small", { fontWeight: 500, numberOfLines: 1, textOverflow: "ellipsis" })}
           >
             {currentLabel()}
           </Text>
-          <Icon name="chevron-down" size={13} tintColor={token("primary")} />
+          <View class="flex-none" style={{ transform: [{ rotate: "180deg" }] }}>
+            <Icon name="chevron-down" size={12} tintColor={token("muted-foreground")} />
+          </View>
         </View>
       }
-      popupClass={`min-w-[228px] max-w-[300px] rounded-[12px] border border-border bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
-      popupStartingClass={MOTION_CLASS.menuStartingDown}
-      popupEndingClass={MOTION_CLASS.menuEndingDown}
+      popupClass={`min-w-[236px] max-w-[300px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+      popupStartingClass={MOTION_CLASS.menuStartingUp}
+      popupEndingClass={MOTION_CLASS.menuEndingUp}
     >
       <View class="px-[10px] pt-[5px] pb-[6px]">
         <Text
@@ -118,7 +149,7 @@ export function HostPill() {
           if (isSurfaceBlocked()) return;
           void dispatch({ type: "SetHostFilter", hostKey: null });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+        class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
           allSelected()
             ? "bg-selected-row shadow-sm"
             : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -179,7 +210,7 @@ export function HostPill() {
                 if (isSurfaceBlocked()) return;
                 void dispatch({ type: "SetHostFilter", hostKey: host().key });
               }}
-              class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+              class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
                 isSelected()
                   ? "bg-selected-row shadow-sm"
                   : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -212,14 +243,14 @@ export function HostPill() {
           );
         }}
       </Each>
-      <MenuSeparator class="my-[5px] h-px bg-border/60" />
+      <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         testID="host-manage-open"
         disabled={blocked()}
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/6 focus:bg-foreground/6`}
+        class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
       >
         <View class="w-[16px] h-[16px] items-center justify-center flex-none">
           <Icon name="settings-2" size={14} tintColor={token("muted-foreground")} />
@@ -242,20 +273,11 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null || getOpenPanels().length > 0;
 
   const addMenuItems = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
-  const primaryMenuItems = computed(() =>
-    addMenuItems().filter((entry) => entry.section === "primary"),
-  );
-  const profileMenuItems = computed(() =>
-    addMenuItems().filter((entry) => entry.section === "profile"),
-  );
-  const agentMenuItems = computed(() =>
-    addMenuItems().filter((entry) => entry.section === "agent"),
-  );
 
   return (
     <View
-      class="flex-1 flex-row items-center min-w-0 pr-4"
-      style={{ paddingLeft: props.leftClearance() }}
+      class="flex-1 flex-row items-center min-w-0"
+      style={{ paddingLeft: props.leftClearance(), paddingRight: LAYOUT.canvasInset }}
     >
       <View
         class="flex-row items-center gap-2 pr-2 flex-none"
@@ -267,8 +289,10 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
           selected={isSidebarOpen()}
           accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
           onPress={() => void runCommand("shell.sidebar")}
-          class={`items-center justify-center rounded-[8px] hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
-          style={{ width: LAYOUT.controlHeight, height: LAYOUT.controlHeight }}
+          class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+            isSidebarOpen() ? "bg-foreground/8 hover:bg-foreground/11" : "hover:bg-foreground/7"
+          }`}
+          style={{ width: LAYOUT.titlebarAction, height: LAYOUT.titlebarAction }}
         >
           <Icon
             name="panel-left"
@@ -284,7 +308,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
                 testID="titlebar-settings-back"
                 desktop={{ windowDrag: false }}
                 onPress={() => void runCommand("shell.close")}
-                class="flex-row items-center gap-1 h-6 rounded-[8px] px-2 hover:bg-foreground/6"
+                class="flex-row items-center gap-1 h-6 rounded-full px-2.5 hover:bg-foreground/6"
               >
                 <Icon name="chevron-left" size={12} tintColor={token("muted-foreground")} />
                 <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ lineHeight: 16 }}>
@@ -299,9 +323,6 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
               {t("settings-title")}
             </Text>
           </View>
-        </If>
-        <If when={!showingPage()}>
-          <HostPill />
         </If>
       </View>
 
@@ -318,74 +339,37 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             desktop={{ windowDrag: false }}
             accessibilityLabel={t("shell-back")}
             onPress={() => void runCommand("shell.close")}
-            class={`h-[28px] w-[28px] items-center justify-center rounded-[8px] hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
+            class={`h-[28px] w-[28px] items-center justify-center rounded-full hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
           >
             <Icon name="chevron-left" size={15} tintColor={token("muted-foreground")} />
           </BaseButton>
         </If>
         <If when={!showingPage() && hasWorkspace()}>
           <Menu
+            placement="bottom"
+            align="end"
+            offset={6}
             trigger={
               <View
                 testID="add-tab-trigger"
                 desktop={{ windowDrag: false }}
-                class={`h-[29px] flex-row items-center gap-1 rounded-[8px] bg-primary px-[10px] hover:opacity-90 active:opacity-80 ${MOTION_CLASS.button}`}
+                class={`h-[30px] flex-row items-center gap-1.5 rounded-full border border-border/60 bg-foreground/7 px-[12px] hover:bg-foreground/11 active:opacity-80 ${MOTION_CLASS.button}`}
               >
-                <Icon name="plus" size={14} tintColor={token("primary-foreground")} />
-                <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={{ lineHeight: 16 }}>
+                <Icon name="plus" size={13} tintColor={token("foreground")} />
+                <Text class={`${TYPE.secondary} font-medium text-foreground`} style={{ lineHeight: 16 }}>
                   {t("workspace-add-title")}
                 </Text>
               </View>
             }
-            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={ADD_MENU_POPUP_CLASS}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
-            <Each of={primaryMenuItems()} key={(item) => item.id}>
-              {(item) => (
-                <MenuItem
-                  testID={`add-tab-${item().id}`}
-                  disabled={item().disabled}
-                  onSelect={() => void dispatch({ type: "InvokeAddMenu", kind: item().panelKind, id: item().id, placement: "appendToStage" })}
-                  class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
-                >
-                  <AddMenuItemIcon entry={item()} size={14} />
-                  <Text class={`${TYPE.menu} text-popover-foreground`}>{item().label}</Text>
-                </MenuItem>
-              )}
-            </Each>
-            <If when={profileMenuItems().length > 0}>
-              <MenuSeparator class="my-1 h-px bg-border/60" />
-              <Each of={profileMenuItems()} key={(item) => item.id}>
-                {(item) => (
-                  <MenuItem
-                    testID={`add-tab-${item().id}`}
-                    disabled={item().disabled}
-                    onSelect={() => void dispatch({ type: "InvokeAddMenu", kind: item().panelKind, id: item().id, placement: "appendToStage" })}
-                    class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
-                  >
-                    <AddMenuItemIcon entry={item()} size={14} />
-                    <Text class={`${TYPE.menu} text-popover-foreground`}>{item().label}</Text>
-                  </MenuItem>
-                )}
-              </Each>
-            </If>
-            <If when={agentMenuItems().length > 0}>
-              <MenuSeparator class="my-1 h-px bg-border/60" />
-              <Each of={agentMenuItems()} key={(item) => item.id}>
-                {(item) => (
-                  <MenuItem
-                    testID={`add-tab-${item().id}`}
-                    disabled={item().disabled}
-                    onSelect={() => void dispatch({ type: "InvokeAddMenu", kind: item().panelKind, id: item().id, placement: "appendToStage" })}
-                    class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
-                  >
-                    <AddMenuItemIcon entry={item()} size={14} />
-                    <Text class={`${TYPE.menu} text-popover-foreground`}>{item().label}</Text>
-                  </MenuItem>
-                )}
-              </Each>
-            </If>
+            <AddMenuContent
+              entries={addMenuItems}
+              placement="appendToStage"
+              testIdPrefix="add-tab"
+            />
           </Menu>
         </If>
 
@@ -396,8 +380,8 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             selected={isDrawerOpen()}
             accessibilityLabel={t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector")}
             onPress={() => void runCommand("shell.inspector")}
-            class={`items-center justify-center rounded-[8px] ${MOTION_CLASS.iconButton} ${
-              isDrawerOpen() ? "bg-selected-row/80" : "hover:bg-hover/80"
+            class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+              isDrawerOpen() ? "bg-foreground/8 hover:bg-foreground/11" : "hover:bg-foreground/7"
             }`}
             style={{ width: LAYOUT.titlebarAction, height: LAYOUT.titlebarAction }}
           >
@@ -432,7 +416,7 @@ function MobileTitlebar() {
     }
     const key = snap.selectedWorkspaceKey;
     const row = (snap.workspaces ?? []).find((entry) => entry.key === key);
-    const parts = [row?.projectTitle, row?.hostLabel].filter((part): part is string => Boolean(part));
+    const parts = [row?.projectTitle, row ? workspaceHostLabel(snap, row) : ""].filter((part): part is string => Boolean(part));
     if (parts.length > 0) return parts.join(" · ");
     const host = (snap.hosts ?? []).find((h) => h.connected);
     return snap.serverHostname ?? host?.hostname ?? host?.label ?? "";

@@ -587,3 +587,65 @@ export function equalizeSplitRatios(root: TilingNode): TilingNode {
   if (root.ratio === 0.5 && first === root.first && second === root.second) return root;
   return { ...root, ratio: 0.5, first, second };
 }
+
+function axisSpanWeight(node: TilingNode, axis: SplitAxis): number {
+  if (node.type === "leaf") return 1;
+  if (node.axis === axis) {
+    return axisSpanWeight(node.first, axis) + axisSpanWeight(node.second, axis);
+  }
+  return Math.max(axisSpanWeight(node.first, axis), axisSpanWeight(node.second, axis));
+}
+
+/** Rebalances split ratios proportionally to subtree leaf span along each split axis. */
+export function rebalanceTilingRatios(root: TilingNode): TilingNode {
+  if (root.type === "leaf") return root;
+  const first = rebalanceTilingRatios(root.first);
+  const second = rebalanceTilingRatios(root.second);
+  const w1 = axisSpanWeight(first, root.axis);
+  const w2 = axisSpanWeight(second, root.axis);
+  const ratio = Math.max(0.1, Math.min(0.9, w1 / (w1 + w2)));
+  if (Math.abs(root.ratio - ratio) < 1e-6 && first === root.first && second === root.second) return root;
+  return { ...root, ratio, first, second };
+}
+
+/**
+ * Picks the best leaf and rotated axis for appending a pane into a split group:
+ * largest splittable leaf (preferring active leaf on ties, then last leaf),
+ * splitting horizontally when `width >= height * 1.15` and vertically otherwise.
+ */
+export function chooseAutoTileSplit(
+  root: TilingNode,
+  activeLeafId: string,
+  laneSize: { width: number; height: number },
+  minSizeForLeaf?: LeafMinSizeResolver,
+): { leafId: string; axis: SplitAxis } {
+  const leaves = collectLeaves(root);
+  const width = laneSize.width > 0 ? laneSize.width : 1200;
+  const height = laneSize.height > 0 ? laneSize.height : 800;
+  const rects = computeLeafRects(root, { width, height }, minSizeForLeaf);
+  const candidates = leaves.map((leaf) => {
+    const r = rects.get(leaf.id);
+    const w = Math.max(0, (r?.width ?? 1) * width);
+    const h = Math.max(0, (r?.height ?? 1) * height);
+    const min = minSizeForLeaf?.(leaf.id);
+    const minW = min?.width ?? MIN_PANE_WIDTH;
+    const minH = min?.height ?? MIN_PANE_HEIGHT;
+    const canH = w >= 2 * minW + DIVIDER_GAP - 0.5;
+    const canV = h >= 2 * minH + DIVIDER_GAP - 0.5;
+    return { leafId: leaf.id, w, h, area: w * h, canH, canV, splittable: canH || canV };
+  });
+  const hasSplittable = candidates.some((c) => c.splittable);
+  const pool = candidates.filter((c) => !hasSplittable || c.splittable);
+  const maxArea = pool.reduce((acc, c) => Math.max(acc, c.area), 0);
+  const tied = pool.filter((c) => c.area >= maxArea * 0.98);
+  const chosen = tied.find((c) => c.leafId === activeLeafId) ?? tied[tied.length - 1] ?? candidates[0]!;
+  const axis: SplitAxis =
+    chosen.canH && !chosen.canV
+      ? "horizontal"
+      : chosen.canV && !chosen.canH
+        ? "vertical"
+        : chosen.w >= chosen.h * 1.15
+          ? "horizontal"
+          : "vertical";
+  return { leafId: chosen.leafId, axis };
+}

@@ -64,9 +64,10 @@ export const TYPE = {
 
 /** Shared Tailwind transition and press-feedback class presets. */
 export const MOTION_CLASS = {
-  button: "transition duration-150 ease-out active:scale-[0.97]",
-  iconButton: "transition duration-150 ease-out active:scale-[0.95]",
-  row: "transition duration-150 ease-out active:scale-[0.985]",
+  button: "transition duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100",
+  iconButton: "transition duration-150 ease-out active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100",
+  row: "transition duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100",
+  hoverActions: "transition-opacity duration-[130ms] ease-out motion-reduce:transition-none",
   menuPopup: "transition duration-150 ease-out",
   menuStartingDown: "opacity-0 -translate-y-1 transition-none",
   menuEndingDown: "opacity-0 -translate-y-1 duration-100 ease-in",
@@ -75,5 +76,5 @@ export const MOTION_CLASS = {
   selectPopup: "transition-opacity duration-150 ease-out",
   selectStarting: "opacity-0 transition-none",
   selectEnding: "opacity-0 duration-100 ease-in",
-  chevron: "transition-transform duration-[130ms] ease-out",
+  chevron: "transition-transform duration-[130ms] ease-out motion-reduce:transition-none",
 } as const;

@@ -18,6 +18,9 @@ export function Dialog(props: {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  icon?: JSX.Element;
+  headerExtra?: JSX.Element;
+  class?: string;
   testID?: string;
   occlusionReason?: string;
   children: JSX.Element;
@@ -43,14 +46,24 @@ export function Dialog(props: {
       accessibilityDescription={props.description}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
-      class="m-auto w-[420px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg transition duration-200 ease-out"
+      class={`m-auto w-[420px] max-w-full gap-4 rounded-[16px] border border-border/70 bg-popover p-5 shadow-lg transition duration-200 ease-out ${props.class ?? ""}`}
     >
-      <View class="gap-1">
-        <Text role="header" class={`${TYPE.heading} font-semibold text-popover-foreground`}>
-          {props.title}
-        </Text>
-        <If when={props.description}>
-          <Text class={`${TYPE.bodySmall} text-muted-foreground`}>{props.description}</Text>
+      <View class="flex-row items-start justify-between gap-3">
+        <View class="flex-row items-start gap-3 flex-1 min-w-0">
+          <If when={Boolean(props.icon)}>
+            <View class="flex-none">{props.icon}</View>
+          </If>
+          <View class="gap-1 flex-1 min-w-0">
+            <Text role="header" class={`${TYPE.heading} font-semibold text-popover-foreground`}>
+              {props.title}
+            </Text>
+            <If when={props.description}>
+              <Text class={`${TYPE.bodySmall} text-muted-foreground`}>{props.description}</Text>
+            </If>
+          </View>
+        </View>
+        <If when={Boolean(props.headerExtra)}>
+          <View class="flex-none">{props.headerExtra}</View>
         </If>
       </View>
       <View class="gap-3">{props.children}</View>

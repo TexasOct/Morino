@@ -1,16 +1,18 @@
 import type { StatusTone } from "morino-ui-kit/native";
 import { TYPE } from "./tokens";
-import { Text, View } from "nsh";
+import { reduceMotion, Text, token, View } from "nsh";
 
 export type { StatusTone };
 
-const DOT_CLASS: Record<StatusTone, string> = {
-  idle: "bg-muted-foreground/45",
-  running: "bg-status-running",
-  done: "bg-status-done",
-  error: "bg-status-error",
-  warning: "bg-status-warning",
-  muted: "bg-muted-foreground/35",
+type DotColorToken = "status-done" | "status-running" | "status-error" | "status-warning" | "muted-foreground";
+
+const DOT_TOKEN: Record<StatusTone, { token: DotColorToken; opacity: number }> = {
+  idle: { token: "muted-foreground", opacity: 0.45 },
+  running: { token: "status-running", opacity: 1 },
+  done: { token: "status-done", opacity: 1 },
+  error: { token: "status-error", opacity: 1 },
+  warning: { token: "status-warning", opacity: 1 },
+  muted: { token: "muted-foreground", opacity: 0.35 },
 };
 
 const PILL_TEXT_CLASS: Record<StatusTone, string> = {
@@ -22,14 +24,39 @@ const PILL_TEXT_CLASS: Record<StatusTone, string> = {
   muted: "text-muted-foreground",
 };
 
-/** Small semantic status dot. */
+/** Small semantic status dot with subtle breathing pulse while running. */
 export function StatusDot(props: { tone: StatusTone; size?: number }) {
   const s = () => props.size ?? 7;
+  const spec = () => DOT_TOKEN[props.tone];
   return (
     <View
-      class={`rounded-full ${DOT_CLASS[props.tone]}`}
+      class="relative items-center justify-center flex-none"
       style={{ width: s(), height: s() }}
-    />
+    >
+      <If when={props.tone === "running"}>
+        <View
+          class="absolute rounded-full bg-status-running/25"
+          style={{
+            width: s() + 6,
+            height: s() + 6,
+            pointerEvents: "none",
+            animationName: reduceMotion() ? "none" : "pulse",
+            animationDuration: "1800ms",
+            animationTimingFunction: "ease-in-out",
+            animationIterationCount: "infinite",
+          }}
+        />
+      </If>
+      <View
+        class="rounded-full flex-none"
+        style={{
+          width: s(),
+          height: s(),
+          backgroundColor: token(spec().token),
+          opacity: spec().opacity,
+        }}
+      />
+    </View>
   );
 }
 

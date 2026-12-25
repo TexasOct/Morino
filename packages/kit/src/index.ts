@@ -11,6 +11,7 @@ export {
 } from "./Icon";
 export { EmptyState, SectionHeader } from "./SectionHeader";
 export { Select } from "./Select";
+export { Spinner, type SpinnerProps } from "./Spinner";
 export { Switch } from "./Switch";
 export {
   LAYOUT,

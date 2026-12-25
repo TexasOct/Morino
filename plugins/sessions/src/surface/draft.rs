@@ -3,6 +3,8 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    future::Future,
+    pin::Pin,
     rc::Rc,
     time::Instant,
 };
@@ -13,7 +15,7 @@ use morino_api::{
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftTarget},
 };
 use morino_i18n::message::MessageId;
-use morino_ui_core::runtime::scope::ScopeStamp;
+use morino_ui_core::runtime::{draft::DraftOrigin, scope::ScopeStamp};
 use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
 use morino_ui_surface::plugin::{
     FailureDisposition, GuardKind, HostBridge, HostCommand, RequestKind,
@@ -49,6 +51,16 @@ mod attachments;
 pub(super) mod catalog;
 #[cfg(test)]
 mod tests;
+
+pub struct DraftWorktreeRequest {
+    pub origin: DraftOrigin,
+    pub title: String,
+    pub worktree_base: String,
+}
+
+type DraftWorktreeFuture = Pin<Box<dyn Future<Output = Result<(WorkspaceKey, u64), String>>>>;
+
+pub struct DraftWorktreeProvisioner(pub Rc<dyn Fn(DraftWorktreeRequest) -> DraftWorktreeFuture>);
 
 #[derive(Default)]
 struct Document {
@@ -106,17 +118,12 @@ impl Drafts {
         self.editing.set(true);
     }
 
-    fn submit(
+    fn prepare_first_session(
         &self,
-        scope: ScopeStamp,
-        leaf: u64,
-        mailbox: &SessionMailbox,
+        key: &WorkspaceKey,
         text: String,
         mut initial: SessionInitialState,
-    ) -> Result<(), String> {
-        let Some(key) = scope.workspace.as_ref() else {
-            return Ok(());
-        };
+    ) -> Result<Option<(String, FirstSession)>, String> {
         let attachments = self
             .documents
             .borrow()
@@ -129,8 +136,35 @@ impl Drafts {
             })
             .unwrap_or_default();
         let payload = WorkspaceDraftPayload { text, attachments };
+        if payload.is_empty() {
+            return Ok(None);
+        }
+        let title = draft::initial_title(&payload.text);
+        initial.name = Some(title.clone());
+        let (text, images) = payload.into_first_prompt().map_err(|e| e.to_string())?;
+        Ok(Some((
+            title,
+            FirstSession {
+                initial,
+                text,
+                images,
+                receipt: FirstPromptReceipt::default(),
+            },
+        )))
+    }
+
+    fn submit(
+        &self,
+        scope: ScopeStamp,
+        leaf: u64,
+        mailbox: &SessionMailbox,
+        text: String,
+        initial: SessionInitialState,
+    ) -> Result<(), String> {
+        let Some(key) = scope.workspace.as_ref() else {
+            return Ok(());
+        };
         if self.busy.get_untracked()
-            || payload.is_empty()
             || !scope
                 .service
                 .as_ref()
@@ -138,19 +172,13 @@ impl Drafts {
         {
             return Ok(());
         }
-        let receipt = FirstPromptReceipt::default();
-        initial.name = Some(draft::initial_title(&payload.text));
-        let (text, images) = payload.into_first_prompt().map_err(|e| e.to_string())?;
-        let first = FirstSession {
-            initial,
-            text,
-            images,
-            receipt: receipt.clone(),
+        let Some((_, first)) = self.prepare_first_session(key, text, initial)? else {
+            return Ok(());
         };
         self.submit_first(scope, leaf, mailbox, first)
     }
 
-    fn submit_first(
+    pub(super) fn submit_first(
         &self,
         scope: ScopeStamp,
         leaf: u64,
@@ -360,15 +388,18 @@ fn editor(
         .map(|d| (d.text.clone(), d.entries.clone()))
         .unwrap_or_default();
     let settings = catalog::Controls::new(state.clone(), &host, &key);
+    let (checkout_ready, checkout_view) = settings.checkout(&host);
     let density_host = ComposerDensityHost::new();
     provide_context(density_host);
     let agent = settings.picker(ComposerPickerKind::Agent);
     let controls = view()
         .flex_row()
+        .flex_wrap()
         .flex_none()
         .items_center()
         .gap(px(XS))
-        .child(agent);
+        .child(agent)
+        .child(checkout_view);
     let editor = LocalDraftEditor::new(initial.clone(), &tr(MessageId::WorkspaceDraftEditorLabel));
     let body = signal(initial);
     let attachments = attachments::actions(state.clone(), &host, key.clone(), original, body);
@@ -403,6 +434,7 @@ fn editor(
             || occlusion.is_some_and(|cover| cover.blocked())
             || busy.get()
             || importing.get()
+            || !checkout_ready.get()
             || scope.with(|s| s.workspace.as_ref() != Some(&target))
             || !available
             || scope.with(|s| s.service.is_none())
@@ -416,29 +448,31 @@ fn editor(
                     && editor.ready_for_send(text)
             })
     });
+    let value = host.clone();
     let error = Rc::new(move |message: String| {
-        let phase = host.snapshot.link_phase.get_untracked();
+        let phase = value.snapshot.link_phase.get_untracked();
         match morino_ui_surface::plugin::evaluate_error_text(RequestKind::Mutation, &message, phase)
         {
             FailureDisposition::Silent => {}
             FailureDisposition::WakeSilently => {
-                host.dispatch(HostCommand::RequestReconnect);
+                value.dispatch(HostCommand::RequestReconnect);
             }
             FailureDisposition::WakeAndNotify(text) => {
-                host.dispatch(HostCommand::RequestReconnect);
-                host.dispatch(HostCommand::ShowToast {
+                value.dispatch(HostCommand::RequestReconnect);
+                value.dispatch(HostCommand::ShowToast {
                     message: text,
                     level: FeedbackLevel::Error,
                 });
             }
             FailureDisposition::Notify(text) => {
-                host.dispatch(HostCommand::ShowToast {
+                value.dispatch(HostCommand::ShowToast {
                     message: text,
                     level: FeedbackLevel::Error,
                 });
             }
         }
     });
+    let provisioner = host.service::<DraftWorktreeProvisioner>();
     let send = {
         let state = state.clone();
         let key = key.clone();
@@ -454,13 +488,55 @@ fn editor(
             let Some(initial) = settings.initial(images.get_untracked()) else {
                 return;
             };
-            let Some(handle) = &state.handle else { return };
             let current = scope.get_untracked();
-            if current.workspace.as_ref() == Some(&key)
-                && let Err(message) =
-                    state
-                        .drafts
-                        .submit(current, leaf, handle.mailbox(), text, initial)
+            if current.workspace.as_ref() != Some(&key) {
+                return;
+            }
+            if let Some(worktree_base) = settings.worktree_base() {
+                let Some(origin) = settings.origin_snapshot().filter(|o| !o.isolated) else {
+                    return;
+                };
+                let Some(provisioner) = provisioner.clone() else {
+                    error("Worktree provisioning is unavailable".into());
+                    return;
+                };
+                let (title, first) = match state.drafts.prepare_first_session(&key, text, initial) {
+                    Ok(Some(prepared)) => prepared,
+                    Ok(None) => return,
+                    Err(message) => {
+                        error(message);
+                        return;
+                    }
+                };
+                let state = state.clone();
+                let key = key.clone();
+                let error = error.clone();
+                state.drafts.busy.set(true);
+                spawn(async move {
+                    let result = (provisioner.0)(DraftWorktreeRequest {
+                        origin,
+                        title,
+                        worktree_base,
+                    })
+                    .await;
+                    match result {
+                        Ok((new_key, select_request)) => {
+                            state.drafts.documents.borrow_mut().remove(&key);
+                            state.queue_initial_first_prompt(new_key, select_request, leaf, first);
+                        }
+                        Err(message) => {
+                            let _ = state.drafts.busy.try_set(false);
+                            error(message);
+                        }
+                    }
+                });
+                return;
+            }
+            let Some(handle) = &state.handle else { return };
+            if let Err(message) =
+                state
+                    .drafts
+                    .submit(current, leaf, handle.mailbox(), text, initial)
             {
                 error(message)
             }

@@ -48,7 +48,7 @@ function ModalOcclusionHarness() {
         <Text>second body</Text>
       </Dialog>
       <View class="flex-col" style={{ zIndex: 20 }}>
-        <View testID="modal-open-add" onPress={openAddProjectDialog}><Text>open add</Text></View>
+        <View testID="modal-open-add" onPress={() => openAddProjectDialog()}><Text>open add</Text></View>
         <View testID="modal-open-archives" onPress={openArchivesDialog}><Text>open archives</Text></View>
       </View>
       <ShellModals />

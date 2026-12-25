@@ -1,4 +1,4 @@
-//! Workspace draft origin contract.
+//! Workspace draft origin and branch contracts.
 
 use morino_api::{ServiceId, WorkspaceKey};
 use morino_domain::workspace::ProjectId;
@@ -9,4 +9,12 @@ pub struct DraftOrigin {
     pub request: u64,
     pub registry: ServiceId,
     pub project: ProjectId,
+    pub isolated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftBranch {
+    pub name: String,
+    pub oid: String,
+    pub current: bool,
 }

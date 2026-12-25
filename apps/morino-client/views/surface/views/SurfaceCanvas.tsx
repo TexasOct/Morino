@@ -1,5 +1,4 @@
-import { TYPE } from "@morino/kit";
-import { Icon, LAYOUT, MOTION, MOTION_CLASS } from "@morino/kit";
+import { asIconName, Card, Icon, LAYOUT, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { cleanup, computed, effect, reduceMotion, signal, Text, token, type PressEvent, View } from "nsh";
 import {
   getDrawerGeometry,
@@ -22,7 +21,8 @@ import { RetainedLayer } from "@/surface/views/RetainedLayer";
 import { RightDrawer } from "@/surface/views/RightDrawer";
 import { getFocusedLeafId, getMainPageId, getOpenPanels, getTilingRoot, getVisibleRoot, leafMinSize, setFrameLaneSize } from "@/surface/store";
 import { bindLaneNode } from "@/surface/drag/geometry";
-import { DragLayer } from "@/surface/drag/DragLayer";
+import { getPanelSpec } from "@/plugins/registry";
+import { DragGhostLayer, DropPreviewLayer } from "@/surface/drag/DragLayer";
 import { MainPage } from "@/surface/views/MainPage";
 import { getTabDragState } from "@/surface/drag/coordinator";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
@@ -179,7 +179,7 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                   <Icon name="replace" size={13} tintColor={token("muted-foreground")} />
                   <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-swap-panes")}</Text>
                 </MenuItem>
-                <MenuSeparator class="my-1 h-px bg-border/60" />
+                <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
                 <MenuItem
                   testID="splitter-menu-equalize"
                   disabled={isSurfaceBlocked()}
@@ -213,18 +213,33 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
 }
 
 function PreviewTilingLayer() {
+  const statusTone = (status: string | undefined): StatusTone => {
+    switch (status) {
+      case "running": return "running";
+      case "done": return "done";
+      case "error": return "error";
+      default: return "idle";
+    }
+  };
   const entries = computed(() => {
     const preview = getTabDragState()?.preview;
     if (!preview?.laneSize || isSinglePaneLayout()) return [];
     return Object.entries(preview.leafRects)
       .filter(([leafId]) => findLeaf(getTilingRoot(), leafId) !== null)
-      .map(([leafId, rect]) => ({
-        leafId,
-        rect,
-        title: getOpenPanels().find(
-          (panel) => panel.id === findLeaf(getTilingRoot(), leafId)?.activeTabId,
-        )?.title ?? "",
-      }));
+      .map(([leafId, rect]) => {
+        const panel = getOpenPanels().find(
+          (item) => item.id === findLeaf(getTilingRoot(), leafId)?.activeTabId,
+        ) ?? null;
+        const spec = panel ? getPanelSpec(panel.kind) : null;
+        return {
+          leafId,
+          rect,
+          title: panel?.title ?? "",
+          icon: asIconName(panel?.icon || spec?.icon || "stack"),
+          status: panel?.status,
+          quietDivider: spec?.headerDivider === "none",
+        };
+      });
   });
   return (
     <View class="absolute inset-0" style={{ pointerEvents: "none", zIndex: 2 }}>
@@ -232,26 +247,46 @@ function PreviewTilingLayer() {
         {(entry) => (
           <View
             testID={`pane-leaf-${entry().leafId}`}
-            class="absolute flex-col overflow-hidden shadow-sm"
+            class="absolute flex-col overflow-hidden bg-pane border border-border/45 shadow-sm"
             style={{
               left: entry().rect.x,
               top: entry().rect.y,
               width: entry().rect.width,
               height: entry().rect.height,
-              borderWidth: 1,
-              borderColor: token("border"),
-              borderStyle: "solid",
               borderRadius: LAYOUT.paneRadius,
-              backgroundColor: token("pane"),
+              borderCurve: "continuous",
             }}
           >
             <View
-              class="flex-row items-center px-3 border-b border-border/40"
+              class="relative flex-row items-center justify-between gap-1 pl-2.5 pr-2"
               style={{ height: LAYOUT.paneHeaderHeight }}
             >
-              <Text class={`${TYPE.mobileMeta} font-medium text-foreground/90`}>
-                {entry().title}
-              </Text>
+              <If when={!entry().quietDivider}>
+                <View class="absolute left-0 right-0 bottom-0 h-px bg-border/50" />
+              </If>
+              <View class="flex-row items-center gap-1 min-w-0 flex-1 h-full">
+                <View class="flex-none" style={{ opacity: 0.45 }}>
+                  <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("muted-foreground")} />
+                </View>
+                <Icon name={entry().icon} size={14} tintColor={token("foreground")} />
+                <If when={entry().status !== undefined && entry().status !== "idle"}>
+                  <StatusDot tone={statusTone(entry().status)} size={6} />
+                </If>
+                <Text
+                  class={`${TYPE.secondary} min-w-0 flex-1 truncate font-medium text-foreground/90`}
+                  style={{ numberOfLines: 1, lineHeight: 16 }}
+                >
+                  {entry().title}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1 flex-none" style={{ opacity: 0.45 }}>
+                <View class="h-[28px] w-[28px] items-center justify-center">
+                  <Icon name="columns-2" size={14} tintColor={token("muted-foreground")} />
+                </View>
+                <View class="h-[28px] w-[28px] items-center justify-center">
+                  <Icon name="close" size={14} tintColor={token("muted-foreground")} />
+                </View>
+              </View>
             </View>
           </View>
         )}
@@ -375,7 +410,17 @@ export function SurfaceCanvas() {
             <>
               <If
                 when={getOpenPanels().length > 0}
-                else={<CorePrimaryEmpty />}
+                else={
+                  <Card
+                    testID="surface-primary-empty"
+                    surface="pane"
+                    class={`relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm border-border/45 ${
+                      isCompactLayout() ? "rounded-none border-0" : ""
+                    }`}
+                  >
+                    <CorePrimaryEmpty />
+                  </Card>
+                }
               >
                 <If
                   when={isSinglePaneLayout()}
@@ -386,7 +431,7 @@ export function SurfaceCanvas() {
                   </View>
                 </If>
               </If>
-              <DragLayer />
+              <DropPreviewLayer />
             </>
           }
         >
@@ -394,6 +439,9 @@ export function SurfaceCanvas() {
         </If>
         <PreviewTilingLayer />
         <RetainedLayer />
+        <If when={getMainPageId() === null}>
+          <DragGhostLayer />
+        </If>
       </View>
 
       <View

@@ -1,5 +1,5 @@
 import { TYPE } from "@morino/kit";
-import { Badge, Card, Icon, MOTION_CLASS, type IconName } from "@morino/kit";
+import { Badge, Card, Icon, LAYOUT, MOTION_CLASS, type IconName } from "@morino/kit";
 import { computed, Scroll, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { dispatch } from "@/host/actions";
@@ -70,7 +70,7 @@ function InspectorBody() {
                 <View class="flex-row flex-wrap gap-1">
                   <Each of={m().capabilities} key={(cap) => cap}>
                     {(cap) => (
-                      <Text class={`${TYPE.caption} text-muted-foreground bg-pane px-1.5 py-0.5 rounded-[4px] border border-border/30`}>
+                      <Text class={`${TYPE.caption} text-muted-foreground bg-pane px-2 py-0.5 rounded-full border border-border/30`}>
                         {cap()}
                       </Text>
                     )}
@@ -140,15 +140,15 @@ export function RightDrawer() {
       </If>
       <View
         class="flex-col flex-none"
-        style={{ height: 42 }}
+        style={{ height: LAYOUT.paneHeaderHeight }}
       >
         <View
           class="flex-row flex-1 min-h-0 items-center"
-          style={{ paddingLeft: 10.5, paddingRight: 10.5, gap: 4 }}
+          style={{ paddingLeft: 10, paddingRight: 10, gap: 6 }}
         >
           <View
-            class="flex-1 flex-row items-stretch min-w-0 bg-inset/75"
-            style={{ padding: 3, gap: 2.25, borderRadius: 11 }}
+            class="flex-1 flex-row items-stretch min-w-0 rounded-full border border-border/40 bg-inset/75"
+            style={{ padding: 2.5, gap: 2 }}
           >
             <Each of={drawerSpecs()} key={(spec) => spec.id}>
               {(spec) => (
@@ -159,14 +159,14 @@ export function RightDrawer() {
                     if (selectedId() !== spec().id) animateTabIndicator();
                     void dispatch({ type: "ShowDrawer", drawerId: spec().id });
                   }}
-                  class={`flex-1 min-w-0 flex-row items-center justify-center rounded-[8px] ${MOTION_CLASS.button} ${
+                  class={`flex-1 min-w-0 flex-row items-center justify-center rounded-full ${MOTION_CLASS.button} ${
                     selectedId() === spec().id ? "bg-selected-row shadow-sm" : "hover:bg-hover/60"
                   }`}
-                  style={{ height: 30, paddingLeft: 7.5, paddingRight: 7.5, gap: 6 }}
+                  style={{ height: 26, paddingLeft: 8, paddingRight: 8, gap: 6 }}
                 >
                   <Icon
                     name={(spec().icon ?? "stack") as IconName}
-                    size={15}
+                    size={14}
                     tintColor={token(
                       selectedId() === spec().id ? "foreground" : "muted-foreground",
                     )}
@@ -193,14 +193,14 @@ export function RightDrawer() {
               if (selectedId() !== "inspector") animateTabIndicator();
               void dispatch({ type: "ShowDrawer", drawerId: "inspector" });
             }}
-            class={`items-center justify-center rounded-[8px] ${MOTION_CLASS.iconButton} ${
-              selectedId() === "inspector" ? "bg-selected-row shadow-sm" : "opacity-60 hover:opacity-100 hover:bg-hover/60"
+            class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+              selectedId() === "inspector" ? "bg-selected-row shadow-sm" : "hover:bg-hover/60"
             }`}
-            style={{ width: 30, height: 30 }}
+            style={{ width: 28, height: 28 }}
           >
             <Icon
               name="info-circle"
-              size={15}
+              size={14}
               tintColor={token(selectedId() === "inspector" ? "foreground" : "muted-foreground")}
             />
           </BaseButton>
@@ -209,8 +209,8 @@ export function RightDrawer() {
               testID="drawer-sheet-close"
               accessibilityLabel={t("workspace-close-tab")}
               onPress={() => void dispatch({ type: "CloseDrawer" })}
-              class={`items-center justify-center rounded-[8px] hover:bg-hover/70 ${MOTION_CLASS.iconButton}`}
-              style={{ width: 30, height: 30, marginRight: -4 }}
+              class={`items-center justify-center rounded-full hover:bg-hover/70 ${MOTION_CLASS.iconButton}`}
+              style={{ width: 28, height: 28, marginRight: -2 }}
             >
               <Icon name="close" size={14} tintColor={token("muted-foreground")} />
             </BaseButton>

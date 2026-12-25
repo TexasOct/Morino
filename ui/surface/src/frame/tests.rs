@@ -3236,3 +3236,89 @@ fn retire_resources_relocates_focus_by_mru_and_coalesces_background_commands() {
         );
     });
 }
+
+#[test]
+fn new_stage_creates_independent_stage_and_focuses_it_from_split_group() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let _a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let _b = open(&mut frame, "mock.inline", "b", PlacementHint::AppendToStage);
+        let split_stage = frame.active_stage();
+        assert_eq!(frame.stages().len(), 1);
+        assert_eq!(frame.panes().len(), 2);
+
+        let c = open(&mut frame, "mock.inline", "c", PlacementHint::NewStage);
+        let new_stage = frame.active_stage();
+        assert_eq!(frame.stages().len(), 2);
+        assert_ne!(new_stage, split_stage);
+        let c_leaf = frame.instance(&c).unwrap().leaf;
+        assert_eq!(frame.active_leaf(), c_leaf);
+        assert_eq!(frame.panes().len(), 1);
+    });
+}
+
+#[test]
+fn append_to_stage_auto_tiles_with_spiral_rotation_and_balanced_ratios() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let b = open(&mut frame, "mock.inline", "b", PlacementHint::AppendToStage);
+        assert_eq!(frame.stages().len(), 1);
+        let geom2 = frame.stage_geometry();
+        let ra2 = geom2.leaf_rects[&frame.instance(&a).unwrap().leaf];
+        let rb2 = geom2.leaf_rects[&frame.instance(&b).unwrap().leaf];
+        assert!(rb2[0] > ra2[0], "1->2 splits horizontally side by side");
+        assert!((ra2[2] - rb2[2]).abs() < 2.0, "2 panes split 50/50");
+
+        let c = open(&mut frame, "mock.inline", "c", PlacementHint::AppendToStage);
+        let geom3 = frame.stage_geometry();
+        let rb3 = geom3.leaf_rects[&frame.instance(&b).unwrap().leaf];
+        let rc3 = geom3.leaf_rects[&frame.instance(&c).unwrap().leaf];
+        assert!((rb3[0] - rc3[0]).abs() < 2.0, "2->3 rotates vertically on right pane");
+        assert!(rc3[1] > rb3[1], "third pane stacks below second");
+
+        let d = open(&mut frame, "mock.inline", "d", PlacementHint::AppendToStage);
+        let geom4 = frame.stage_geometry();
+        assert_eq!(geom4.leaf_rects.len(), 4);
+        let ra4 = geom4.leaf_rects[&frame.instance(&a).unwrap().leaf];
+        let rd4 = geom4.leaf_rects[&frame.instance(&d).unwrap().leaf];
+        assert!((ra4[0] - rd4[0]).abs() < 2.0, "3->4 splits largest left pane vertically");
+        for rect in geom4.leaf_rects.values() {
+            assert!((rect[2] - ra4[2]).abs() < 2.0, "4 panes form equal 2x2 widths");
+            assert!((rect[3] - ra4[3]).abs() < 2.0, "4 panes form equal 2x2 heights");
+        }
+
+        // Ultrawide 2400x800: 1 -> 2 -> 3 produces 3 equal horizontal columns.
+        let wide_rec = Rc::new(Recorder::default());
+        let wide_out = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut wide = FrameState::new(
+            mock_registry(&wide_rec, &wide_out),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 2400.0, 800.0],
+        );
+        let wa = open(&mut wide, "mock.inline", "wa", PlacementHint::ActivePane);
+        let wb = open(&mut wide, "mock.inline", "wb", PlacementHint::AppendToStage);
+        let wc = open(&mut wide, "mock.inline", "wc", PlacementHint::AppendToStage);
+        let wide_geom = wide.stage_geometry();
+        let wra = wide_geom.leaf_rects[&wide.instance(&wa).unwrap().leaf];
+        let wrb = wide_geom.leaf_rects[&wide.instance(&wb).unwrap().leaf];
+        let wrc = wide_geom.leaf_rects[&wide.instance(&wc).unwrap().leaf];
+        assert!(wra[3] > 790.0 && wrb[3] > 790.0 && wrc[3] > 790.0, "3 ultrawide columns stay full height");
+        assert!((wra[2] - wrb[2]).abs() < 4.0 && (wrb[2] - wrc[2]).abs() < 4.0, "3 ultrawide columns rebalance to ~1/3 width each");
+    });
+}

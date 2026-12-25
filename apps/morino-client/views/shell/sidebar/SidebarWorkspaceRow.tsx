@@ -15,7 +15,7 @@ import {
   workspace,
 } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
-import { isHostConnected, isLocalHost, rollupWorkspaceStatus, workspaceMetadata } from "./model";
+import { isHostConnected, isLocalHost, rollupWorkspaceStatus, workspaceHostLabel, workspaceMetadata } from "./model";
 import { sidebarOrderDrag, sidebarOrderDragging, sidebarOrderTransformStyle } from "./orderDrag";
 import { sidebarTooltip } from "./SidebarControls";
 
@@ -50,6 +50,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
   const hostOnline = () => isHostConnected(workspace(), ws().hostKey);
   const localHost = () => isLocalHost(workspace(), ws().hostKey);
   const meta = () => workspaceMetadata(ws());
+  const hostDisplayName = () => workspaceHostLabel(workspace(), ws());
   const worktreeLabel = () =>
     meta().linkedWorktree && meta().worktree
       ? meta().worktree!.split(/[\\/]/).pop() ?? meta().worktree!
@@ -70,11 +71,11 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
             value={meta().branch!}
           />
         </If>
-        <If when={Boolean(ws().hostLabel)}>
+        <If when={Boolean(hostDisplayName())}>
           <WorkspaceContextMetaRow
             icon="server"
             label={t("navigator-context-host")}
-            value={ws().hostLabel!}
+            value={hostDisplayName()}
           />
         </If>
         <WorkspaceContextMetaRow
@@ -83,12 +84,12 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
           value={worktreeLabel()}
         />
       </View>
-      <MenuSeparator class="my-1 h-px bg-border" />
+      <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         testID="sidebar-workspace-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="pencil" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-workspace")}</Text>
@@ -101,17 +102,17 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
             if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
           });
         }}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="inbox" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-archive-workspace")}</Text>
       </MenuItem>
-      <MenuSeparator class="my-1 h-px bg-border" />
+      <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         testID="sidebar-workspace-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(ws().rootPath)}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("git-copy-path")}</Text>
@@ -121,7 +122,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
           testID="sidebar-workspace-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(ws().rootPath)}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
@@ -138,6 +139,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
   const selected = () => selectedWorkspaceKey() === ws().key;
   const status = () => rollupWorkspaceStatus(ws());
   const meta = () => workspaceMetadata(ws());
+  const hostDisplayName = () => workspaceHostLabel(workspace(), ws());
   const hostOnline = () => isHostConnected(workspace(), ws().hostKey);
   const compact = () => isCompactLayout();
   const canReorder = () =>
@@ -156,11 +158,11 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
     if (meta().linkedWorktree && meta().worktree) {
       facts.push({ icon: "worktree", text: meta().worktree!.split(/[\\/]/).pop() ?? meta().worktree! });
     }
-    if (ws().hostLabel) facts.push({ icon: "server", text: ws().hostLabel! });
+    if (hostDisplayName()) facts.push({ icon: "server", text: hostDisplayName() });
     return facts;
   };
   const accessibility = () =>
-    [ws().title, t(statusLabelKey(status().activity)), meta().branch ?? "", ws().hostLabel ?? ""]
+    [ws().title, t(statusLabelKey(status().activity)), meta().branch ?? "", hostDisplayName()]
       .filter((part) => part.length > 0)
       .join(" · ");
   const orderMeta = () => ({
@@ -202,12 +204,12 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                   if (isSurfaceBlocked() || !hostOnline()) return;
                   void dispatch({ type: "SwitchWorkspace", workspaceKey: ws().key });
                 }}
-                class={`w-full flex-col items-stretch gap-[3px] min-h-[39px] rounded-[8px] pl-[14.25px] py-[6.75px] ${MOTION_CLASS.row} ${
+                class={`w-full flex-col items-stretch gap-[3px] min-h-[39px] rounded-[10px] border pl-[12px] py-[6.75px] ${MOTION_CLASS.row} ${
                   dragging()
-                    ? "bg-secondary shadow-md"
+                    ? "border-border/50 bg-secondary shadow-md"
                     : selected()
-                      ? "bg-selected-row shadow-sm"
-                      : hovered() ? "bg-foreground/5" : ""
+                      ? "border-border/50 bg-selected-row shadow-sm"
+                      : hovered() ? "border-transparent bg-foreground/5" : "border-transparent"
                 }`}
                 style={{
                   paddingRight: showActions() ? (compact() ? 86 : 32) : 8.25,
@@ -260,7 +262,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                 </If>
               </BaseButton>
             }
-            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -268,7 +270,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           </ContextMenu>
         </View>
         <View
-          class={`absolute right-[2px] top-0 bottom-0 flex-row items-center justify-center gap-0.5 ${
+          class={`absolute right-[2px] top-0 bottom-0 flex-row items-center justify-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
             showActions() ? "opacity-100" : "opacity-0 focus-within:opacity-100"
           }`}
           style={{ pointerEvents: showActions() ? "auto" : "none" }}
@@ -284,13 +286,13 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                 testID={`sidebar-workspace-options-${ws().key}`}
                 accessibilityLabel={t("navigator-workspace-options")}
                 tooltip={sidebarTooltip(() => t("navigator-workspace-options"))}
-                class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
                 style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
               >
                 <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
               </View>
             }
-            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -301,7 +303,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               {...order.handlers}
               testID="sidebar-drag-handle"
               accessibilityLabel={t("navigator-reorder-workspace")}
-              class="h-[36px] w-[36px] items-center justify-center rounded-[8px] flex-none"
+              class="h-[36px] w-[36px] items-center justify-center rounded-full flex-none"
             >
               <Icon name="grip-vertical" size={16} tintColor={token(dragging() ? "foreground" : "muted-foreground")} />
             </View>

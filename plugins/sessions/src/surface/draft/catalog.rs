@@ -22,7 +22,10 @@ use crate::{
     window::draft::{self, agent_label, thinking_levels},
 };
 
+mod checkout;
 mod choices;
+
+pub use checkout::{BranchQuery, DraftBranch};
 
 /// A single request. Polling consumes only its original receipt.
 pub struct SettingsQuery {
@@ -31,10 +34,12 @@ pub struct SettingsQuery {
 
 pub use morino_ui_core::runtime::draft::DraftOrigin;
 pub type Discover = dyn Fn(DraftOrigin, Option<String>) -> Result<SettingsQuery, String>;
+pub type Branches = dyn Fn(DraftOrigin) -> Result<BranchQuery, String>;
 /// The workspace owner supplies project identity and the registry transport.
 pub struct DraftCatalog {
     pub origin: Memo<Option<DraftOrigin>>,
     pub discover: Rc<Discover>,
+    pub branches: Rc<Branches>,
 }
 type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 fn tr(copy: Locale, id: MessageId) -> String {
@@ -283,6 +288,18 @@ impl Controls {
             },
         )
     }
+    pub fn origin_snapshot(self) -> Option<DraftOrigin> {
+        self.origin.get_untracked()
+    }
+
+    pub fn worktree_base(self) -> Option<String> {
+        if self.origin.get_untracked().is_some_and(|o| o.isolated) {
+            return None;
+        }
+        self.target
+            .with_untracked(|t| t.as_ref().and_then(|t| t.worktree_base.clone()))
+    }
+
     pub fn has_options(self) -> bool {
         self.discovery.with(|d| match d {
             Discovery::Ready(s) => s

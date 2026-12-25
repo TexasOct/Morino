@@ -54,6 +54,17 @@ test("sidebar project and workspace menus guard Open in Finder to local hosts an
 test("host selector menu hides workspace counts, omits checkmark column, and switches selection", async () => {
   const app = await open("./fixtures/SidebarHarness.tsx", { width: 900, height: 700, platform: "macos" });
   await app.waitFor("id:host-pill");
+  check(app.count("id:host-pill") === 1, "sidebar owns the single host pill");
+  const checkHostPillInsideSidebar = () => {
+    const sidebarBox = app.layout("id:sidebar");
+    const pillBox = app.layout("id:host-pill");
+    check(Boolean(sidebarBox && pillBox), "sidebar and host-pill layouts must exist");
+    check(
+      pillBox!.x + pillBox!.width <= sidebarBox!.x + sidebarBox!.width + 0.5,
+      `host-pill right edge (${pillBox!.x + pillBox!.width}) overflows sidebar (${sidebarBox!.x + sidebarBox!.width})`,
+    );
+  };
+  checkHostPillInsideSidebar();
   await app.press("id:host-pill");
   await app.waitFor("id:host-menu-all");
   await app.waitFor("id:host-menu-item-:primary");
@@ -70,6 +81,7 @@ test("host selector menu hides workspace counts, omits checkmark column, and swi
   check(app.accessibility("id:host-menu-all")?.checked === "true", "all hosts starts selected");
   await app.press("id:host-menu-item-remote-1");
   await app.waitFor("id:host-menu-all", { state: "gone" });
+  checkHostPillInsideSidebar();
 
   await app.press("id:host-pill");
   await app.waitFor("id:host-menu-item-remote-1");
@@ -173,4 +185,95 @@ test("sidebar rename, create, remove, and archive actions execute end-to-end and
   await app.press("id:project-action-confirm");
   await app.waitFor("id:project-action-error");
   check(app.count("id:project-action-dialog") === 1, "failed rename must keep dialog open");
+});
+
+test("add-project modal host picker lists hosts, disables offline hosts, and forwards hostKey", async () => {
+  const addCalls: Array<{ path: string; hostKey: string | null | undefined }> = [];
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 900,
+    height: 700,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.addProject": (path: string, hostKey?: string | null) => {
+          addCalls.push({ path, hostKey });
+          return true;
+        },
+        "MorinoRuntime.browseHostDirectories": async () =>
+          JSON.stringify({ ok: false, error: "Not connected", entries: [] }),
+      },
+    },
+  });
+  await app.waitFor("id:sidebar-add-project");
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  await app.waitFor("id:add-project-host-picker");
+
+  await app.press("id:add-project-host-picker");
+  await app.waitFor("id:add-project-host-item-:primary");
+  await app.waitFor("id:add-project-host-item-remote-1");
+  check(app.accessibility("id:add-project-host-item-:primary")?.disabled !== true, "connected host is enabled");
+  check(app.accessibility("id:add-project-host-item-remote-1")?.disabled === true, "offline host is disabled");
+  await app.press("id:add-project-host-item-:primary");
+  await app.waitFor("id:add-project-host-item-:primary", { state: "gone" });
+
+  await app.type("id:add-project-path", "/repo/new");
+  await app.press("id:add-project-submit");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+  check(addCalls.length === 1, `expected 1 addProject call, got ${JSON.stringify(addCalls)}`);
+  check(addCalls[0]!.path === "/repo/new", `expected /repo/new, got ${addCalls[0]!.path}`);
+  check(addCalls[0]!.hostKey === ":primary", `expected hostKey :primary, got ${String(addCalls[0]!.hostKey)}`);
+});
+
+test("add-project modal browses host directories, seeds default parent, and opens clicked row", async () => {
+  const addCalls: Array<{ path: string; hostKey: string | null | undefined }> = [];
+  const browseCalls: Array<{ query: string; hostKey: string | null | undefined }> = [];
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 900,
+    height: 700,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.addProject": (path: string, hostKey?: string | null) => {
+          addCalls.push({ path, hostKey });
+          return true;
+        },
+        "MorinoRuntime.browseHostDirectories": async (query: string, _limit?: number | null, hostKey?: string | null) => {
+          browseCalls.push({ query, hostKey });
+          return JSON.stringify({
+            ok: true,
+            homeDir: "/Users/dev",
+            defaultParentDir: "/Users/dev/Workspace",
+            entries: [
+              {
+                path: "/Users/dev/Workspace/Octarium",
+                displayPath: "~/Workspace/Octarium",
+                name: "Octarium",
+                isGitRepo: true,
+              },
+              {
+                path: "/Users/dev/Workspace/Notes",
+                displayPath: "~/Workspace/Notes",
+                name: "Notes",
+                isGitRepo: false,
+              },
+            ],
+          });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:sidebar-add-project");
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  await app.waitFor("id:add-project-dir-0");
+  await app.waitFor("id:add-project-dir-1");
+  check(browseCalls.length >= 1, "expected browseHostDirectories call on open");
+  check(browseCalls[0]!.hostKey === ":primary", `expected browse hostKey :primary, got ${String(browseCalls[0]!.hostKey)}`);
+
+  await app.press("id:add-project-dir-0");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+  check(addCalls.length === 1, `expected 1 addProject call from row click, got ${JSON.stringify(addCalls)}`);
+  check(addCalls[0]!.path === "/Users/dev/Workspace/Octarium", `unexpected path: ${addCalls[0]!.path}`);
+  check(addCalls[0]!.hostKey === ":primary", `unexpected hostKey: ${String(addCalls[0]!.hostKey)}`);
 });

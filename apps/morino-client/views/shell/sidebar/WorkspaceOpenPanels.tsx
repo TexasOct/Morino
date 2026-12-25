@@ -60,7 +60,7 @@ function WorkspacePanelRow(props: {
         testID={`sidebar-panel-${panel().id}`}
         selected={selected()}
         onPress={() => void dispatch({ type: "FocusPanel", resource: panel().id })}
-        class={`w-full flex-row items-center gap-1 min-h-[39px] rounded-[8px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
+        class={`w-full flex-row items-center gap-1 min-h-[39px] rounded-[9px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
           highlighted()
             ? "bg-primary/10"
             : selected()
@@ -118,7 +118,7 @@ function WorkspacePanelRow(props: {
         </If>
       </BaseButton>
         }
-        popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+        popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
@@ -126,7 +126,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-close"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "ClosePanel", resource: panel().id })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="close" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-tab")}</Text>
@@ -135,7 +135,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-close-others"
           disabled={isSurfaceBlocked() || leafTabs().length <= 1}
           onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: panel().id })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="circle-x" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-other-tabs")}</Text>
@@ -151,7 +151,7 @@ function WorkspacePanelRow(props: {
                 }
                 invokeRustTabMenuEntry(panel().id, entry().id);
               }}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
@@ -164,19 +164,19 @@ function WorkspacePanelRow(props: {
               testID={`sidebar-panel-menu-${entry().id}`}
               disabled={isSurfaceBlocked() || (entry().disabled?.() ?? false)}
               onSelect={() => entry().onSelect(renderCtx())}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
         </Each>
-        <MenuSeparator class="my-1 h-px bg-border/60" />
+        <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
         <MenuItem
           testID="sidebar-panel-menu-split-horizontal"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "horizontal" })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-horizontal")}</Text>
@@ -185,7 +185,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-split-vertical"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "vertical" })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="rows-2" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-vertical")}</Text>
@@ -194,7 +194,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-detach"
           disabled={isSurfaceBlocked() || paneCount() <= 1}
           onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.item().leafId })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-detach-pane")}</Text>
@@ -224,10 +224,10 @@ export function WorkspaceOpenPanels() {
             }}
             testID={group().split ? "sidebar-split-group" : undefined}
             class={group().split
-              ? `flex-col gap-0.5 rounded-[10px] p-0.5 ${
-                  highlighted() ? "bg-primary/10" : "bg-foreground/7"
+              ? `flex-col gap-0.5 rounded-[11px] border border-border/40 p-[2.5px] ${
+                  highlighted() ? "bg-primary/10" : "bg-foreground/6"
                 }`
-              : `flex-col gap-0.5 ${highlighted() ? "rounded-[8px] bg-primary/10" : ""}`}
+              : `flex-col gap-0.5 ${highlighted() ? "rounded-[9px] bg-primary/10" : ""}`}
           >
             <Each of={group().items} key={(item) => item.panel.id}>
               {(item) => (

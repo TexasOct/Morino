@@ -14,6 +14,9 @@ export interface DragAnchor {
   handleWidth: number;
   anchorX: number;
   anchorY: number;
+  cardRect: DragRect;
+  fromCard: boolean;
+  liftScale: number;
 }
 
 export interface StageGeometry {
@@ -102,33 +105,64 @@ function relative(rect: DragRect, origin: { x: number; y: number }): DragRect {
   return { ...rect, x: rect.x - origin.x, y: rect.y - origin.y };
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(Math.max(min, max), value));
+}
+
 function buildAnchor(
   card: DragRect,
   tab: DragRect | null,
   pointer: { x: number; y: number },
-  sourceKind: "tab" | "header",
+  _sourceKind: "tab" | "header",
   laneOrigin: { x: number; y: number },
+  laneSize: { width: number; height: number },
+  fromCard: boolean,
 ): DragAnchor {
-  const width = Math.max(240, Math.min(380, card.width * 0.62));
-  const height = Math.max(140, Math.min(220, card.height * 0.44));
-  const handleTop = Math.max(2, (LAYOUT.paneHeaderHeight - 28) * 0.5);
-  const maxHandleW = Math.max(112, width - 16);
   const lanePointer = { x: pointer.x - laneOrigin.x, y: pointer.y - laneOrigin.y };
-  if (sourceKind === "tab" && tab) {
-    const handleWidth = Math.max(112, Math.min(maxHandleW, tab.width));
-    const grabX = Math.max(10, Math.min(Math.max(10, handleWidth - 10), lanePointer.x - tab.x));
-    const grabY = Math.max(6, Math.min(Math.max(6, Math.min(28, tab.height) - 6), lanePointer.y - tab.y));
-    return { width, height, handleWidth, anchorX: 8 + grabX, anchorY: handleTop + grabY };
+  const mapTabAnchorX = (width: number) => {
+    if (!tab) return Math.min(140, width * 0.35);
+    const u = clamp((lanePointer.x - tab.x) / Math.max(1, tab.width), 0, 1);
+    return clamp(20 + u * Math.min(220, Math.max(80, width - 40)), 32, Math.max(32, width - 32));
+  };
+
+  if (fromCard) {
+    const width = Math.max(280, card.width);
+    const height = Math.max(260, card.height);
+    const liftScale = Math.min(0.82, Math.max(0.62, (laneSize.width * 0.58) / Math.max(1, width)));
+    const handleWidth = Math.max(120, Math.min(240, width - 32));
+    const grabbedOnCard =
+      lanePointer.y >= card.y - 6 && lanePointer.y <= card.y + LAYOUT.paneHeaderHeight + 16;
+    const anchorX = grabbedOnCard
+      ? clamp(lanePointer.x - card.x, 24, Math.max(24, width - 24))
+      : mapTabAnchorX(width);
+    const anchorY = grabbedOnCard
+      ? clamp(lanePointer.y - card.y, 10, Math.max(10, LAYOUT.paneHeaderHeight - 8))
+      : Math.round(LAYOUT.paneHeaderHeight * 0.5);
+    return {
+      width,
+      height,
+      handleWidth,
+      anchorX,
+      anchorY,
+      cardRect: card,
+      fromCard: true,
+      liftScale,
+    };
   }
-  const stageX = lanePointer.x - card.x;
-  const stageY = lanePointer.y - card.y;
-  const handleWidth = Math.max(120, Math.min(220, width - 16));
+
+  const width = Math.max(320, Math.min(540, laneSize.width * 0.48));
+  const height = Math.max(340, Math.min(680, laneSize.height * 0.86));
+  const liftScale = 0.82;
+  const handleWidth = Math.max(120, Math.min(240, width - 32));
   return {
     width,
     height,
     handleWidth,
-    anchorX: Math.max(24, Math.min(Math.max(24, width - 24), stageX)),
-    anchorY: Math.max(8, Math.min(LAYOUT.paneHeaderHeight - 8, stageY)),
+    anchorX: mapTabAnchorX(width),
+    anchorY: Math.round(LAYOUT.paneHeaderHeight * 0.5),
+    cardRect: card,
+    fromCard: false,
+    liftScale,
   };
 }
 
@@ -181,14 +215,24 @@ export async function captureDragGeometry(args: {
       break;
     }
   }
-  const card = panes.get(args.sourceLeafId) ?? segment ?? stageRect ?? tab;
+  const laneSize = { width: lane.width, height: lane.height };
+  const mountedCard = panes.get(args.sourceLeafId) ?? null;
+  const card = mountedCard ?? segment ?? stageRect ?? tab;
   if (!card) return null;
   return {
     laneOrigin,
-    laneSize: { width: lane.width, height: lane.height },
+    laneSize,
     panes,
     stages,
     strip,
-    anchor: buildAnchor(card, tab, args.pointer, args.sourceKind, laneOrigin),
+    anchor: buildAnchor(
+      card,
+      tab,
+      args.pointer,
+      args.sourceKind,
+      laneOrigin,
+      laneSize,
+      Boolean(mountedCard),
+    ),
   };
 }

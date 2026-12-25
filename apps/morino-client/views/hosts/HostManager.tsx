@@ -1,4 +1,4 @@
-import { Icon, TYPE } from "@morino/kit";
+import { Icon, Spinner, TYPE } from "@morino/kit";
 import { effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog } from "nsh/base";
 import { MorinoHosts, MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -683,7 +683,11 @@ export function HostManager() {
                     showArchived={showArchived}
                     setShowArchived={(next) => showArchived.set(next)}
                     blocked={busy}
-                    onAddProject={() => { closeAll(); openAddProjectDialog(); }}
+                    onAddProject={() => {
+                      const hostKey = hostKeyFor(subpageTarget());
+                      closeAll();
+                      openAddProjectDialog(hostKey);
+                    }}
                     onRenameProject={(tgt, project) => {
                       error.set(null);
                       page.set({ kind: "name", target: tgt, projectId: project.id, currentName: project.title });
@@ -798,7 +802,7 @@ export function HostManager() {
               <Scroll class="flex-1 min-h-0" contentClass="flex-col px-5 py-4 gap-4">
                 <If when={busy()}>
                   <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 px-3 py-2">
-                    <Icon name="loader-circle" size={13} tintColor={token("muted-foreground")} />
+                    <Spinner size={13} tintColor={token("muted-foreground")} />
                     <Text class={`${TYPE.secondary} text-muted-foreground`}>
                       {t("navigator-host-profiles-pending")}
                     </Text>
@@ -827,7 +831,11 @@ export function HostManager() {
                     showArchived={showArchived}
                     setShowArchived={(next) => showArchived.set(next)}
                     blocked={busy}
-                    onAddProject={() => { closeAll(); openAddProjectDialog(); }}
+                    onAddProject={() => {
+                      const hostKey = hostKeyFor(subpageTarget());
+                      closeAll();
+                      openAddProjectDialog(hostKey);
+                    }}
                     onRenameProject={(tgt, project) => {
                       error.set(null);
                       page.set({ kind: "name", target: tgt, projectId: project.id, currentName: project.title });

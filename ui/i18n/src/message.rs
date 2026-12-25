@@ -858,6 +858,7 @@ messages! {
     ShellCreateSession,
     ShellAddTab,
     ShellTerminalProfiles,
+    ShellTerminalAgents,
     ShellNotConnected,
     ShellReconnecting,
     ShellSyncing,

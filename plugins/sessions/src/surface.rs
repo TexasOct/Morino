@@ -36,7 +36,10 @@ use std::{
     rc::Rc,
 };
 
-pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
+pub use draft::{
+    DraftWorktreeProvisioner, DraftWorktreeRequest,
+    catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery},
+};
 use morino_api::{SessionKey, WorkspaceKey};
 use morino_domain::workspace::SessionTabLabel;
 use morino_i18n::message::{MessageId, UiText};
@@ -227,7 +230,9 @@ impl PanelProvider for SessionProvider {
     }
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
-        Some(naming::guard_overlay(shared_state(&self.state), host))
+        let state = shared_state(&self.state);
+        launcher::install_create_follower(state.clone(), host.clone());
+        Some(naming::guard_overlay(state, host))
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {

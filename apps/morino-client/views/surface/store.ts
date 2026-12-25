@@ -302,6 +302,7 @@ export function splitLeaf(
   placement: "first" | "second" = "second",
   resourceKey?: string,
   ratio = 0.5,
+  rebalance = false,
 ): PanelInstance | null {
   const next = applyAction("split_leaf", {
     leafId,
@@ -311,6 +312,7 @@ export function splitLeaf(
     placement,
     resourceKey: resourceKey ?? null,
     ratio,
+    rebalance,
   });
   if (!next.ok) return null;
   animateLayout(MOTION.fastMs);

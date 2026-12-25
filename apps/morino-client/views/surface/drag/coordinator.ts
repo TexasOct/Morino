@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { LayoutAnimation, reduceMotion, signal } from "nsh";
 import { MOTION } from "@morino/kit";
 import type { DragGeometrySnapshot, DragRect } from "@/surface/drag/geometry";
 import {
@@ -55,6 +55,39 @@ export interface DragTilt {
 
 const ZERO_TILT: DragTilt = { rotateZ: 0, rotateX: 0, rotateY: 0 };
 
+function previewTargetKey(target: DragTarget | null): string {
+  if (!target) return "none";
+  switch (target.kind) {
+    case "tab":
+    case "swap":
+      return `${target.kind}:${target.leafId}`;
+    case "split":
+      return `split:${target.leafId}:${target.edge}`;
+    case "globalSplit":
+      return `globalSplit:${target.edge}`;
+    case "topStageReorder":
+      return `topStageReorder:${target.stageId}:${target.index}`;
+    case "topStageMerge":
+      return `topStageMerge:${target.targetResource}:${target.edge}`;
+    case "topSplitMerge":
+      return `topSplitMerge:${target.targetLeaf}:${target.edge}`;
+    case "topSplitSwap":
+      return `topSplitSwap:${target.stageId}:${target.targetLeaf}`;
+    case "topSplitReorder":
+      return `topSplitReorder:${target.stageId}:${target.targetLeaf}:${target.after ? 1 : 0}`;
+    case "topDetachToStage":
+      return `topDetachToStage:${target.index ?? "end"}`;
+  }
+}
+
+function animatePaneReflow() {
+  if (reduceMotion()) return;
+  LayoutAnimation.configureNext({
+    duration: 220,
+    update: { type: "spring", stiffness: 380, damping: 34 },
+  });
+}
+
 export interface TabDragState {
   id: number;
   panelId: string;
@@ -110,12 +143,12 @@ function clearTiltTimer() {
   }
 }
 
-function dragTilt(vx: number, vy: number): DragTilt {
-  if (!Number.isFinite(vx) || !Number.isFinite(vy)) return ZERO_TILT;
+function dragTilt(vx: number, _vy: number): DragTilt {
+  if (!Number.isFinite(vx)) return ZERO_TILT;
   return {
-    rotateZ: Math.max(-MOTION.dragRotateZLimit, Math.min(MOTION.dragRotateZLimit, vx * 0.0024)),
-    rotateX: Math.max(-MOTION.dragTiltXLimit, Math.min(MOTION.dragTiltXLimit, -vy * 0.003)),
-    rotateY: Math.max(-MOTION.dragTiltYLimit, Math.min(MOTION.dragTiltYLimit, vx * 0.004)),
+    rotateZ: Math.max(-2.2, Math.min(2.2, vx * 0.0016)),
+    rotateX: 0,
+    rotateY: 0,
   };
 }
 
@@ -526,7 +559,14 @@ export function updateTabDragPointer(point: { x: number; y: number }) {
     pointerLane: { x: laneX, y: laneY },
     target,
   };
-  dragState.set({ ...next, preview: previewForTarget(next, target), tilt });
+  const nextPreview = previewForTarget(next, target);
+  if (
+    previewTargetKey(current.target) !== previewTargetKey(target) &&
+    (current.preview?.leafRects || nextPreview?.leafRects)
+  ) {
+    animatePaneReflow();
+  }
+  dragState.set({ ...next, preview: nextPreview, tilt });
   return target !== null;
 }
 
@@ -542,6 +582,7 @@ function finishDrop(): boolean {
   if (!current) return false;
 
   if (current.target) {
+    animatePaneReflow();
     const target = current.target;
     switch (target.kind) {
       case "tab":

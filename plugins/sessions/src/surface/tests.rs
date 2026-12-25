@@ -283,7 +283,7 @@ thread_local! {
 
 #[component]
 fn CatalogHarness() -> impl IntoElement {
-    use super::{DraftCatalog, DraftOrigin, SettingsQuery};
+    use super::{BranchQuery, DraftCatalog, DraftOrigin, SettingsQuery};
     let host = host();
     host.services().register(Rc::new(DraftCatalog {
         origin: computed(|| {
@@ -295,8 +295,10 @@ fn CatalogHarness() -> impl IntoElement {
                     epoch: 37,
                 },
                 project: ProjectId::from_persisted_path(Path::new("/project")).unwrap(),
+                isolated: false,
             })
         }),
+        branches: Rc::new(|_| Ok(BranchQuery { poll: Box::new(|| Some(Ok(Vec::new()))) })),
         discover: Rc::new(|scope, agent| {
             assert_eq!(scope.workspace, Some(key().workspace));
             assert_eq!(scope.registry.epoch, 37);
@@ -362,7 +364,7 @@ fn image_send_requires_the_confirmed_project_agent_and_model() {
 fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
     use nsh_core::prelude::signal;
 
-    use super::{DraftCatalog, DraftOrigin, SettingsQuery};
+    use super::{BranchQuery, DraftCatalog, DraftOrigin, SettingsQuery};
 
     thread_local! {
         static CALLS: RefCell<Vec<Option<String>>> = RefCell::default();
@@ -382,8 +384,10 @@ fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
                         epoch: 37,
                     },
                     project: ProjectId::from_persisted_path(Path::new("/project")).unwrap(),
+                    isolated: false,
                 })
             }),
+            branches: Rc::new(|_| Ok(BranchQuery { poll: Box::new(|| Some(Ok(Vec::new()))) })),
             discover: Rc::new(|_, agent| {
                 CALLS.with_borrow_mut(|items| items.push(agent.clone()));
                 let active = agent.unwrap_or_else(|| "local".to_owned());
@@ -2146,4 +2150,56 @@ fn restored_stale_tab_retires_when_authoritative_snapshot_omits_it() {
         store.snapshot_ready = true;
     });
     assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
+}
+
+#[test]
+fn draft_checkout_reports_ready_when_isolated_and_ignores_worktree_base() {
+    use super::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
+    use nsh_core::prelude::signal;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let isolated_sig = signal(false);
+    let host = host();
+    host.services().register(Rc::new(DraftCatalog {
+        origin: computed(move || {
+            Some(DraftOrigin {
+                workspace: Some(key().workspace),
+                request: 1,
+                registry: ServiceId {
+                    backend: key().workspace.backend,
+                    epoch: 37,
+                },
+                project: ProjectId::from_persisted_path(Path::new("/project")).unwrap(),
+                isolated: isolated_sig.get(),
+            })
+        }),
+        branches: Rc::new(|_| {
+            Ok(BranchQuery {
+                poll: Box::new(|| {
+                    Some(Ok(vec![DraftBranch {
+                        name: "main".into(),
+                        oid: "0123456789abcdef0123456789abcdef01234567".into(),
+                        current: true,
+                    }]))
+                }),
+            })
+        }),
+        discover: Rc::new(|_, _| {
+            Ok(SettingsQuery {
+                poll: Box::new(|| Some(Err("skip".into()))),
+            })
+        }),
+    }));
+
+    let plugin = seeded();
+    let state = super::shared_state(&plugin.state);
+    let controls = Controls::new(state, &host, &key().workspace);
+    let (ready, _el) = controls.checkout(&host);
+    assert!(ready.get_untracked(), "project folder mode starts ready");
+    assert_eq!(controls.worktree_base(), None);
+
+    isolated_sig.set(true);
+    assert!(ready.get_untracked(), "already isolated workspace stays ready");
+    assert_eq!(controls.worktree_base(), None);
 }

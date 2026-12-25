@@ -2,10 +2,10 @@ import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
 import type { WorkspaceBridgeSnapshot } from "morino-client/native";
+import { AddProjectModal } from "@/projects/AddProjectModal";
 import { ArchiveModal } from "@/projects/ArchiveModal";
 import { ProjectActionModal } from "@/projects/ProjectActionModal";
 import { Sidebar } from "@/shell/sidebar/Sidebar";
-import { HostPill } from "@/shell/Titlebar";
 import {
   applyPreferencesSnapshot,
   setWorkspaceSnapshotForTest,
@@ -149,9 +149,6 @@ mount(() => (
     <View class="flex-1 flex-row bg-shell">
       <Sidebar />
       <View class="flex-1 flex-col gap-2 p-4">
-        <View class="flex-row items-center">
-          <HostPill />
-        </View>
         <BaseButton testID="apply-custom-font" onPress={applyCustomFont}>
           <Text>Apply Font</Text>
         </BaseButton>
@@ -159,6 +156,7 @@ mount(() => (
         <Text testID="ui-ws-size">{String(Math.round(Number(uiTypeStyle("workspace").fontSize) * 100) / 100)}</Text>
         <Text testID="custom-applied">{String(customApplied())}</Text>
       </View>
+      <AddProjectModal />
       <ProjectActionModal />
       <ArchiveModal />
     </View>

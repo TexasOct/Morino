@@ -787,6 +787,7 @@ shell-workspace-unavailable = 当前工作区暂不可用
 shell-create-session = 创建会话
 shell-add-tab = 新建标签页
 shell-terminal-profiles = 终端配置
+shell-terminal-agents = 终端代理
 shell-not-connected = 已断连
 shell-reconnecting = 正在重新连接…
 shell-syncing = 正在同步工作区…

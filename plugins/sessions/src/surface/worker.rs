@@ -45,6 +45,7 @@ type SessionLedger = Ledger<SessionKey, (ServiceId, Option<u64>)>;
 struct PendingInitialSession {
     workspace: WorkspaceKey,
     select_request: u64,
+    first: Option<(u64, crate::controller::creation::FirstSession)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -384,6 +385,22 @@ impl SessionBinding {
         *self.pending_initial.borrow_mut() = Some(PendingInitialSession {
             workspace,
             select_request,
+            first: None,
+        });
+        self.creating_initial.set(None);
+    }
+
+    pub(super) fn queue_initial_first_prompt(
+        &self,
+        workspace: WorkspaceKey,
+        select_request: u64,
+        leaf: u64,
+        first: crate::controller::creation::FirstSession,
+    ) {
+        *self.pending_initial.borrow_mut() = Some(PendingInitialSession {
+            workspace,
+            select_request,
+            first: Some((leaf, first)),
         });
         self.creating_initial.set(None);
     }
@@ -417,11 +434,21 @@ impl SessionBinding {
             && let Some(entry) = self.pending_initial.borrow_mut().take()
             && dispatch
         {
-            match mailbox.try_create(entry.workspace.clone(), None) {
-                Ok(submission) => self
-                    .creating_initial
-                    .set(Some((entry.workspace, submission))),
-                Err(error) => self.window.store.update(|s| s.error = Some(error)),
+            if let Some((leaf, first)) = entry.first {
+                self.drafts.busy.set(false);
+                if let Err(error) = self
+                    .drafts
+                    .submit_first(scope.clone(), leaf, mailbox, first)
+                {
+                    self.window.store.update(|s| s.error = Some(error));
+                }
+            } else {
+                match mailbox.try_create(entry.workspace.clone(), None) {
+                    Ok(submission) => self
+                        .creating_initial
+                        .set(Some((entry.workspace, submission))),
+                    Err(error) => self.window.store.update(|s| s.error = Some(error)),
+                }
             }
         }
 

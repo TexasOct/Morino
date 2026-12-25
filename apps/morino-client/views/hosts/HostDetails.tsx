@@ -1,4 +1,4 @@
-import { Badge, Icon, TYPE } from "@morino/kit";
+import { Badge, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -43,6 +43,7 @@ function ActionPill(props: {
   icon: "link" | "pencil" | "refresh-cw" | "close";
   label: string;
   tone?: "primary" | "neutral";
+  spinning?: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -53,17 +54,28 @@ function ActionPill(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`h-[30px] flex-row items-center gap-1.5 rounded-full px-3 ${
+      class={`h-[30px] flex-row items-center gap-1.5 rounded-full px-3 ${MOTION_CLASS.button} ${
         isPrimary()
           ? "bg-primary text-primary-foreground hover:opacity-90"
           : "border border-border/50 bg-secondary text-foreground hover:bg-hover"
       } ${props.disabled ? "opacity-45" : ""}`}
     >
-      <Icon
-        name={props.icon}
-        size={12}
-        tintColor={token(isPrimary() ? "primary-foreground" : "foreground")}
-      />
+      <If
+        when={Boolean(props.spinning)}
+        else={
+          <Icon
+            name={props.icon}
+            size={12}
+            tintColor={token(isPrimary() ? "primary-foreground" : "foreground")}
+          />
+        }
+      >
+        <Spinner
+          name={props.icon}
+          size={12}
+          tintColor={token(isPrimary() ? "primary-foreground" : "foreground")}
+        />
+      </If>
       <Text class={`${TYPE.secondary} font-medium ${isPrimary() ? "text-primary-foreground" : "text-foreground"}`}>
         {props.label}
       </Text>
@@ -167,6 +179,7 @@ export function HostDetails(props: {
               <ActionPill
                 icon="refresh-cw"
                 label={t("navigator-host-retry", { host: name() })}
+                spinning={connecting()}
                 disabled={props.blocked() || connecting()}
                 onPress={() => props.onConnect(host()?.key ?? ":primary")}
               />
@@ -198,6 +211,7 @@ export function HostDetails(props: {
                 testID="host-connect-button"
                 icon={connecting() ? "refresh-cw" : "link"}
                 tone="primary"
+                spinning={connecting()}
                 label={
                   connecting()
                     ? t("navigator-host-connecting")
@@ -256,7 +270,7 @@ export function HostDetails(props: {
                       {t("navigator-host-rename-advertised")}
                     </Text>
                   </MenuItem>
-                  <MenuSeparator class="my-1 h-px bg-border/60" />
+                  <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
                 </If>
                 <MenuItem
                   disabled={props.blocked()}

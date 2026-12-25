@@ -1,7 +1,8 @@
-import { Button, Icon, TYPE } from "@morino/kit";
+import { Button, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "@/state";
+import { animateDisclosure } from "@/surface/motion";
 import type {
   ClientPairingSnapshot,
   PairingSession,
@@ -91,7 +92,7 @@ export function PairHostDialogBody(props: {
         else={
           <If when={props.busy()}>
             <View class="flex-row items-center justify-center gap-2 py-4">
-              <Icon name="loader-circle" size={15} tintColor={token("muted-foreground")} />
+              <Spinner size={15} tintColor={token("muted-foreground")} />
               <Text class={`${TYPE.secondary} text-muted-foreground`}>
                 {t("navigator-pair-starting")}
               </Text>
@@ -197,18 +198,18 @@ export function PairClientDialogBody(props: {
 
       <If when={waiting()}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-primary/40 bg-primary/10 px-3 py-2">
-          <Icon name="loader-circle" size={14} tintColor={token("primary")} />
+          <Spinner size={14} tintColor={token("primary")} />
           <Text class={`${TYPE.workspaceMetadata} text-foreground flex-1`}>
             {t("navigator-pair-waiting-approval", { host: props.state().waitingHost ?? "" })}
           </Text>
         </View>
       </If>
 
-      <View class="flex-row w-full rounded-[10px] bg-inset p-0.5 border border-border/40 gap-0.5">
+      <View class="flex-row w-full rounded-full bg-inset p-[2.5px] border border-border/45 gap-[2px]">
         <BaseButton
           disabled={waiting()}
-          onPress={() => { tab.set(0); selectedPin.set(null); }}
-          class={`flex-1 h-7 items-center justify-center rounded-[8px] ${tab() === 0 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          onPress={() => { animateDisclosure(); tab.set(0); selectedPin.set(null); }}
+          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 0 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
         >
           <Text class={`${TYPE.secondary} ${tab() === 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-pair-nearby-hosts")}
@@ -216,8 +217,8 @@ export function PairClientDialogBody(props: {
         </BaseButton>
         <BaseButton
           disabled={waiting()}
-          onPress={() => tab.set(1)}
-          class={`flex-1 h-7 items-center justify-center rounded-[8px] ${tab() === 1 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          onPress={() => { animateDisclosure(); tab.set(1); }}
+          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 1 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
         >
           <Text class={`${TYPE.secondary} ${tab() === 1 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-pair-link-heading")}
@@ -239,9 +240,14 @@ export function PairClientDialogBody(props: {
                 <BaseButton
                   disabled={props.state().discovering || waiting()}
                   onPress={props.onDiscover}
-                  class="h-6 flex-row items-center gap-1 rounded-full border border-border/50 bg-secondary px-2.5 hover:bg-hover"
+                  class={`h-6 flex-row items-center gap-1 rounded-full border border-border/50 bg-secondary px-2.5 hover:bg-hover ${MOTION_CLASS.button}`}
                 >
-                  <Icon name="refresh-cw" size={11} tintColor={token("foreground")} />
+                  <If
+                    when={props.state().discovering}
+                    else={<Icon name="refresh-cw" size={11} tintColor={token("foreground")} />}
+                  >
+                    <Spinner name="refresh-cw" size={11} tintColor={token("foreground")} />
+                  </If>
                   <Text class={`${TYPE.caption} text-foreground`}>{t("navigator-pair-refresh")}</Text>
                 </BaseButton>
               </View>
@@ -298,7 +304,7 @@ export function PairClientDialogBody(props: {
                 disabled={waiting()}
                 placeholder={t("navigator-pair-code-placeholder")}
                 onChange={({ value }) => code.set(value.replace(/[^0-9]/g, "").slice(0, 6))}
-                class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+                class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
               />
             </View>
             <View class="flex-col gap-1">
@@ -307,7 +313,7 @@ export function PairClientDialogBody(props: {
                 value={props.deviceName()}
                 disabled={waiting()}
                 onChange={({ value }) => props.setDeviceName(value)}
-                class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+                class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
               />
             </View>
             <View class="flex-row justify-end gap-2 pt-1">
@@ -336,7 +342,7 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-link-placeholder")}
               onChange={({ value }) => link.set(value)}
-              class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-col gap-1">
@@ -346,7 +352,7 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-remote-address-placeholder")}
               onChange={({ value }) => remoteAddress.set(value)}
-              class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-col gap-1">
@@ -355,7 +361,7 @@ export function PairClientDialogBody(props: {
               value={props.deviceName()}
               disabled={waiting()}
               onChange={({ value }) => props.setDeviceName(value)}
-              class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-row justify-end gap-2 pt-1">
@@ -405,7 +411,7 @@ export function EditProfileDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <View class="flex-col gap-1">
@@ -415,7 +421,7 @@ export function EditProfileDialogBody(props: {
           value={address()}
           disabled={props.busy() || props.profile.addressLocked}
           onChange={({ value }) => address.set(value)}
-          class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <Text class={`${TYPE.caption} text-muted-foreground`}>
@@ -507,7 +513,7 @@ export function RenameDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`h-9 rounded-[8px] border border-input bg-composer px-2.5 ${TYPE.bodySmall} text-foreground`}
+          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <View class="flex-row justify-end gap-2 pt-1">

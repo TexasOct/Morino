@@ -167,6 +167,15 @@ fn project_snapshot_with_statuses_clears_stale_active_error_and_projects_archive
     assert_eq!(projected.archive_entries.len(), 1);
     assert_eq!(projected.archive_entries[0].name, "Old Work");
     assert_eq!(projected.archive_entries[0].project, "Alpha");
+    assert_eq!(
+        projected
+            .workspaces
+            .iter()
+            .find(|ws| ws.title == "Active")
+            .and_then(|ws| ws.host_label.as_deref()),
+        Some("mini-mac"),
+        "workspace host_label should prefer the real hostname over the generic label"
+    );
 }
 
 #[test]
@@ -182,4 +191,22 @@ fn project_host_and_id_parses_primary_remote_and_bare_ids() {
     let (host, project) = project_host_and_id("/bare/repo").unwrap();
     assert_eq!(host, None);
     assert_eq!(project.as_path(), std::path::Path::new("/bare/repo"));
+}
+
+#[test]
+fn add_project_returns_false_without_active_connection() {
+    assert!(!MorinoRuntime::add_project("/tmp/example".to_owned(), None));
+    assert!(!MorinoRuntime::add_project(
+        "/tmp/example".to_owned(),
+        Some("remote-1".to_owned()),
+    ));
+}
+
+#[test]
+fn browse_error_json_encodes_ok_false_and_empty_entries() {
+    let encoded = browse_error_json("Not connected");
+    let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"], "Not connected");
+    assert_eq!(value["entries"], serde_json::json!([]));
 }

@@ -322,6 +322,19 @@ pub(super) fn host_endpoint(daemon: &morino_ui_workspace::snapshot::DaemonRow) -
     }
 }
 
+fn display_host_label(daemon: &morino_ui_workspace::snapshot::DaemonRow) -> Option<String> {
+    daemon
+        .hostname
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            let label = daemon.label.trim();
+            (!label.is_empty()).then_some(label)
+        })
+        .map(str::to_owned)
+}
+
 pub(in crate::bridge) fn host_summary(
     daemon: &morino_ui_workspace::snapshot::DaemonRow,
     snapshot: &Snapshot,
@@ -489,7 +502,7 @@ pub(super) fn project_snapshot_with_statuses(
                 project_title: workspace.project.clone(),
                 root_path: workspace.root().display().to_string(),
                 activity: activity_name.to_owned(),
-                host_label: Some(daemon.label.clone()).filter(|l| !l.is_empty()),
+                host_label: display_host_label(daemon),
                 waiting: resolved_level == ActivityLevel::Running,
                 unread: matches!(resolved_level, ActivityLevel::Done | ActivityLevel::Error),
                 attention: activity_name == "attention" && resolved_level == ActivityLevel::Running,
@@ -554,7 +567,12 @@ pub(super) fn project_snapshot_with_statuses(
                 project_title: workspace.project.clone(),
                 root_path: workspace.root().display().to_string(),
                 activity: activity_name.to_owned(),
-                host_label: None,
+                host_label: snapshot
+                    .server_hostname
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
                 waiting: resolved_level == ActivityLevel::Running,
                 unread: matches!(resolved_level, ActivityLevel::Done | ActivityLevel::Error),
                 attention: activity_name == "attention" && resolved_level == ActivityLevel::Running,

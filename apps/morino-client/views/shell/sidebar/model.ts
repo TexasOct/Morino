@@ -110,14 +110,20 @@ export function projectPath(project: ProjectSummary): string {
   return index >= 0 ? project.id.slice(index + 2) : project.id;
 }
 
-export function workspaceMatches(ws: WorkspaceSummary, query: string): boolean {
+export function workspaceMatches(
+  ws: WorkspaceSummary,
+  query: string,
+  snapshot?: WorkspaceBridgeSnapshot,
+): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   const meta = workspaceMetadata(ws);
+  const hostName = snapshot ? workspaceHostLabel(snapshot, ws) : (ws.hostLabel ?? "");
   const haystack = [
     ws.title,
     ws.projectTitle,
     ws.rootPath,
+    hostName,
     ws.hostLabel ?? "",
     meta.branch ?? "",
     meta.worktree ? meta.worktree.split(/[\\/]/).pop() ?? meta.worktree : "",
@@ -130,7 +136,7 @@ export function projectMatches(snapshot: WorkspaceBridgeSnapshot, project: Proje
   if (!needle) return true;
   if (project.title.toLowerCase().includes(needle)) return true;
   return (snapshot.workspaces ?? []).some(
-    (ws) => ws.projectId === project.id && workspaceMatches(ws, query),
+    (ws) => ws.projectId === project.id && workspaceMatches(ws, query, snapshot),
   );
 }
 
@@ -159,7 +165,7 @@ export function workspacesForProject(
   const rows = (snapshot.workspaces ?? []).filter((ws) =>
     ws.projectId === projectId &&
     (!hostFilter || ws.hostKey === hostFilter) &&
-    workspaceMatches(ws, query),
+    workspaceMatches(ws, query, snapshot),
   );
   if (order.length === 0) return rows;
   const rank = new Map(order.map((key, index) => [key, index]));
@@ -182,7 +188,7 @@ export function activityRows(
     if (hostFilter && ws.hostKey !== hostFilter) return false;
     const meta = workspaceMetadata(ws);
     if (meta.archived) return false;
-    if (!workspaceMatches(ws, query)) return false;
+    if (!workspaceMatches(ws, query, snapshot)) return false;
     const project = projectAll(snapshot).find((entry) => entry.id === ws.projectId);
     return !project?.archived;
   });
@@ -229,7 +235,7 @@ export function searchSidebarResults(
   panels: readonly PanelInstance[],
 ): { workspaces: WorkspaceSummary[]; panels: SearchResult[] } {
   const needle = query.trim().toLowerCase();
-  const workspaces = (snapshot.workspaces ?? []).filter((ws) => workspaceMatches(ws, needle));
+  const workspaces = (snapshot.workspaces ?? []).filter((ws) => workspaceMatches(ws, needle, snapshot));
   const panelResults: SearchResult[] = [];
   if (needle) {
     for (const panel of panels) {
@@ -270,6 +276,11 @@ export function flattenSearchResults(
 
 export function hostForKey(snapshot: WorkspaceBridgeSnapshot, hostKey: string): HostSummary | null {
   return (snapshot.hosts ?? []).find((host) => host.key === hostKey) ?? null;
+}
+
+export function workspaceHostLabel(snapshot: WorkspaceBridgeSnapshot, ws: WorkspaceSummary): string {
+  const host = hostForKey(snapshot, ws.hostKey);
+  return host?.hostname?.trim() || ws.hostLabel?.trim() || host?.label?.trim() || "";
 }
 
 export function isHostConnected(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {

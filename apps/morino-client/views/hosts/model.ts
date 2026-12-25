@@ -260,9 +260,22 @@ const HOST_DOT_CLASSES = [
   "bg-status-error",
 ] as const;
 
+const HOST_DOT_TOKENS = [
+  "status-done",
+  "status-running",
+  "status-warning",
+  "primary",
+  "status-error",
+] as const;
+
 export function hostDotClass(index: number): string {
   const normalized = Number.isFinite(index) && index >= 0 ? Math.floor(index) : 0;
   return HOST_DOT_CLASSES[normalized % HOST_DOT_CLASSES.length]!;
+}
+
+export function hostDotToken(index: number): (typeof HOST_DOT_TOKENS)[number] {
+  const normalized = Number.isFinite(index) && index >= 0 ? Math.floor(index) : 0;
+  return HOST_DOT_TOKENS[normalized % HOST_DOT_TOKENS.length]!;
 }
 
 export type HostTarget =

@@ -9,7 +9,7 @@ export type { ButtonSize, ButtonVariant };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: "bg-primary hover:opacity-90 active:opacity-80",
-  secondary: "bg-secondary border border-border hover:bg-hover active:opacity-85",
+  secondary: "bg-secondary border border-border/60 hover:bg-hover active:opacity-85",
   ghost: "bg-transparent hover:bg-hover active:opacity-80",
   destructive: "bg-destructive hover:opacity-90 active:opacity-80",
   icon: "bg-transparent hover:bg-hover active:opacity-75",
@@ -24,13 +24,13 @@ const TEXT_CLASS: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-7 px-2.5 gap-1.5 rounded-[7px]",
-  md: "h-8 px-3 gap-2 rounded-(--radius)",
+  sm: "h-7 px-3 gap-1.5 rounded-full",
+  md: "h-8 px-3.5 gap-2 rounded-full",
 };
 
 const ICON_SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-7 w-7 rounded-[7px]",
-  md: "h-8 w-8 rounded-(--radius)",
+  sm: "h-7 w-7 rounded-full",
+  md: "h-8 w-8 rounded-full",
 };
 
 /** Styled button wrapping `nsh/base`'s `Button`. */

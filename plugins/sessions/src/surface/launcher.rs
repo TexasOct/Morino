@@ -17,21 +17,11 @@ use nsh_core::{overlay::Align, prelude::*};
 use super::{SessionBinding, SessionTab, identity};
 use crate::style::dimension::SESSION_CHOOSER_POPUP;
 
-pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
+/// Observes `awaiting_create` + `awaiting_placement` so newly created sessions
+/// open into the requested placement (`NewStage` or `AppendToStage`) exactly once.
+pub(super) fn install_create_follower(state: Rc<SessionBinding>, host: HostBridge) {
     let scope = state.scope;
     let store = state.window.store;
-    let copy = host.snapshot.locale;
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-    let feedback = host.clone();
-    let error = computed(move || store.with(|s| s.error.clone()));
-    effect(move || {
-        if let Some(message) = error.get() {
-            feedback.dispatch(HostCommand::ShowToast {
-                message: UiText::verbatim(message),
-                level: FeedbackLevel::Error,
-            });
-        }
-    });
     let awaiting = state.awaiting_create;
     let awaiting_placement = state.awaiting_placement;
     let guards = host.guards().clone();
@@ -57,7 +47,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
             });
         },
     );
-    let follow = open.clone();
+    let follow = open;
     effect(move || {
         let Some(sequence) = awaiting.get() else {
             return;
@@ -72,6 +62,9 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
             if !store.with(|s| s.row(&key).is_some()) {
                 return;
             }
+            if awaiting.get_untracked() != Some(sequence) {
+                return;
+            }
             let target_placement = awaiting_placement.get_untracked();
             untracked(|| {
                 awaiting.set(None);
@@ -79,6 +72,9 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
             });
             follow(&key, target_placement);
         } else if settled >= sequence {
+            if awaiting.get_untracked() != Some(sequence) {
+                return;
+            }
             untracked(|| {
                 awaiting.set(None);
                 awaiting_placement.set(None);
@@ -92,6 +88,47 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
             awaiting_placement.set(None);
         });
     });
+}
+
+pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
+    let scope = state.scope;
+    let store = state.window.store;
+    let copy = host.snapshot.locale;
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let feedback = host.clone();
+    let error = computed(move || store.with(|s| s.error.clone()));
+    effect(move || {
+        if let Some(message) = error.get() {
+            feedback.dispatch(HostCommand::ShowToast {
+                message: UiText::verbatim(message),
+                level: FeedbackLevel::Error,
+            });
+        }
+    });
+    install_create_follower(state.clone(), host.clone());
+    let guards = host.guards().clone();
+    let changes = guards.snapshot();
+    let blocked = computed(move || {
+        changes.get();
+        navigation_blocked(&guards)
+    });
+    let dispatch = host.clone();
+    let open = Rc::new(
+        move |key: &SessionKey, target_placement: Option<PlacementHint>| {
+            if blocked.get_untracked()
+                || scope.get_untracked().workspace.as_ref() != Some(&key.workspace)
+                || !store.with_untracked(|s| s.row(key).is_some())
+            {
+                return;
+            }
+            let placement = target_placement.unwrap_or(PlacementHint::NewStage);
+            dispatch.dispatch(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource: identity::resource(key),
+                placement,
+            });
+        },
+    );
     let choices = computed(move || {
         let workspace = scope.get().workspace;
         store.with(|s| {

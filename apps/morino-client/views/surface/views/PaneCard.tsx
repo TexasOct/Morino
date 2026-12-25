@@ -6,7 +6,7 @@ import {
 } from "@morino/kit";
 import type { PanelInstance } from "@morino/sdk";
 import { computed, Text, token, View } from "nsh";
-import { Menu, MenuItem } from "nsh/base";
+import { Menu } from "nsh/base";
 import {
   getAddMenuEntries,
   getPanelSpec,
@@ -14,7 +14,7 @@ import {
 } from "@/plugins/registry";
 import { isCompactLayout, isSinglePaneLayout, t } from "@/state";
 import { paneTarget } from "@/surface/drag/tabGesture";
-import { AddMenuItemIcon } from "@/surface/views/AddMenuItemIcon";
+import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuContent";
 import { asIconName } from "@morino/kit";
 import { FocusBoundary } from "@/surface/views/FocusBoundary";
 import { PaneHeader } from "@/surface/views/PaneHeader";
@@ -41,7 +41,7 @@ function PanePlaceholder(props: { leafId: string }) {
         trigger={
           <View
             testID="pane-placeholder-add-menu"
-            class={`h-[30px] flex-row items-center gap-1.5 rounded-[8px] bg-primary px-3 shadow-sm ${MOTION_CLASS.button}`}
+            class={`h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 shadow-sm ${MOTION_CLASS.button}`}
           >
             <Icon name="plus" size={14} tintColor={token("primary-foreground")} />
             <Text class={`${TYPE.mobileMeta} font-medium text-primary-foreground`}>
@@ -49,28 +49,15 @@ function PanePlaceholder(props: { leafId: string }) {
             </Text>
           </View>
         }
-        popupClass={`min-w-[176px] rounded-[10px] border border-border bg-popover p-1 shadow-md ${MOTION_CLASS.menuPopup}`}
+        popupClass={ADD_MENU_POPUP_CLASS}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
-        <Each of={entries()} key={(entry) => entry.id}>
-          {(entry) => (
-            <MenuItem
-              disabled={entry().disabled}
-              testID={`placeholder-add-${entry().id}`}
-              onSelect={() => void dispatch({
-                type: "InvokeAddMenu",
-                kind: entry().panelKind,
-                id: entry().id,
-                placement: { leaf: props.leafId },
-              })}
-              class="flex-row items-center gap-2 rounded-[6px] px-2.5 py-1.5 hover:bg-hover focus:bg-hover"
-            >
-              <AddMenuItemIcon entry={entry()} size={14} />
-              <Text class={`${TYPE.small} text-popover-foreground`}>{entry().label}</Text>
-            </MenuItem>
-          )}
-        </Each>
+        <AddMenuContent
+          entries={entries}
+          placement={{ leaf: props.leafId }}
+          testIdPrefix="placeholder-add"
+        />
       </Menu>
     </View>
   );
@@ -96,7 +83,11 @@ export function PaneCard(props: { leafId: string }) {
   });
   const draggedAway = () => {
     const drag = getTabDragState();
-    return Boolean(drag?.preview?.hideSourceLeaf && drag.sourceLeafId === props.leafId);
+    return Boolean(
+      drag?.pointer &&
+      drag.sourceLeafId === props.leafId &&
+      (drag.preview?.hideSourceLeaf || drag.panelId === activeTab()?.id),
+    );
   };
   const previewing = () => {
     if (isSinglePaneLayout()) return false;
@@ -115,7 +106,7 @@ export function PaneCard(props: { leafId: string }) {
       surface="pane"
       style={{ opacity: draggedAway() || previewing() ? 0 : 1, pointerEvents: draggedAway() ? "none" : "auto" }}
       class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm ${
-        isMultiLeaf() && isFocused() ? "border-ring/55" : "border-border/45"
+        isMultiLeaf() && isFocused() ? "border-foreground/22" : "border-border/45"
       }`}
     >
       {/* Header for active retained panel (body lives in RetainedLayer). */}

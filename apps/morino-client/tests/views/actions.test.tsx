@@ -194,6 +194,11 @@ test("held tab drag renders the spring ghost and live tiling preview, then swaps
   const targetBefore = app.layout("id:pane-leaf-leaf-2")!;
   await app.dragAndHold("id:top-tab-split-segment >> nth=0", "id:pane-leaf-leaf-2");
   await app.waitFor("id:dock-drag-ghost");
+  check(app.count("id:dock-drag-ghost") === 1, "exactly one lifted card ghost should render");
+  const ghost = app.layout("id:dock-drag-ghost")!;
+  check(ghost.height > before.height * 0.6 && ghost.width > before.width * 0.6, "lifted card should preserve Dia full-card proportions");
+  const ghostStyle = app.viewStyle("id:dock-drag-ghost")!;
+  check(ghostStyle.opacity === 1 && Boolean(ghostStyle.backgroundColor), "lifted card should stay opaque with solid pane fill");
   await app.waitFor("id:dock-drop-preview-layer");
   check(app.count("id:dock-drop-well") === 1, "live preview should draw the drop well");
   const targetDuring = app.layout("id:pane-leaf-leaf-2")!;

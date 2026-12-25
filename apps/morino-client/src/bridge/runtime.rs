@@ -47,6 +47,15 @@ pub(super) fn with_latest_snapshot<R>(f: impl FnOnce(Option<&Snapshot>) -> R) ->
     LATEST_SNAPSHOT.with(|slot| f(slot.borrow().as_ref()))
 }
 
+fn browse_error_json(message: &str) -> String {
+    serde_json::json!({
+        "ok": false,
+        "error": message,
+        "entries": [],
+    })
+    .to_string()
+}
+
 /// Runtime metadata, workspace connection lifecycle, and host actions for TSX.
 #[module]
 pub struct MorinoRuntime;
@@ -153,42 +162,48 @@ impl MorinoRuntime {
         handle_workspace_switch(&core.link, trimmed)
     }
 
-    /// Registers a local project directory on the currently connected host.
-    pub fn add_project(path: String) -> bool {
+    /// Registers a project directory on the selected (or currently active) connected host.
+    pub fn add_project(path: String, host_key: Option<String>) -> bool {
         let trimmed = path.trim();
         if trimmed.is_empty() {
             return false;
         }
-        let root = if trimmed == "~" {
+        let target_key = host_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        let Some((connection, _handle, snapshot, service, request, _version)) =
+            registry_scope_for_host(target_key)
+        else {
+            return false;
+        };
+        let is_local = snapshot
+            .daemons
+            .iter()
+            .find(|daemon| {
+                daemon.connected && daemon.service.as_ref() == Some(&service)
+            })
+            .is_some_and(|daemon| {
+                matches!(
+                    daemon.endpoint,
+                    morino_ui_workspace::snapshot::DaemonEndpointSummary::Unix { .. }
+                )
+            });
+        let root = if is_local && trimmed == "~" {
             std::env::var_os("HOME").map(std::path::PathBuf::from)
-        } else if let Some(rest) = trimmed.strip_prefix("~/") {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(rest))
+        } else if is_local {
+            if let Some(rest) = trimmed.strip_prefix("~/") {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(rest))
+            } else {
+                Some(std::path::PathBuf::from(trimmed))
+            }
         } else {
             Some(std::path::PathBuf::from(trimmed))
         };
         let Some(root) = root.filter(|path| path.is_absolute()) else {
             return false;
         };
-        let Some(connection) = ACTIVE_CONNECTION.with(|slot| slot.borrow().as_ref().cloned())
-        else {
-            return false;
-        };
-        let Some(snapshot) = LATEST_SNAPSHOT.with(|slot| slot.borrow().clone()) else {
-            return false;
-        };
-        let Some(service) = snapshot.registry_service.clone().or_else(|| {
-            snapshot
-                .daemons
-                .iter()
-                .find(|daemon| daemon.connected && daemon.primary)
-                .and_then(|daemon| daemon.service.clone())
-        }) else {
-            return false;
-        };
-        if !snapshot.matches_registry(snapshot.request, &service) {
-            return false;
-        }
-        let Ok(receiver) = connection.add_project(root, snapshot.request, service) else {
+        let Ok(receiver) = connection.add_project(root, request, service) else {
             return false;
         };
         connection.wake_worker();
@@ -199,14 +214,23 @@ impl MorinoRuntime {
             .is_some()
     }
 
-    /// Creates a new folder on the connected host and registers it as a project.
-    pub async fn create_project_folder(parent: String, name: String) -> Option<String> {
+    /// Creates a new folder on the selected (or currently active) connected host and registers it as a project.
+    pub async fn create_project_folder(
+        parent: String,
+        name: String,
+        host_key: Option<String>,
+    ) -> Option<String> {
         let parent = parent.trim().to_owned();
         let name = name.trim().to_owned();
         if parent.is_empty() || name.is_empty() {
             return None;
         }
-        let Some((connection, handle, _snapshot, service, request)) = active_registry_scope()
+        let target_key = host_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        let Some((connection, handle, _snapshot, service, request, _version)) =
+            registry_scope_for_host(target_key)
         else {
             return None;
         };
@@ -236,11 +260,12 @@ impl MorinoRuntime {
         ok.then_some(created.display_path)
     }
 
-    /// Clones a Git repository onto the connected host and registers it as a project.
+    /// Clones a Git repository onto the selected (or currently active) connected host and registers it as a project.
     pub async fn clone_project_repository(
         url: String,
         parent: String,
         folder_name: Option<String>,
+        host_key: Option<String>,
     ) -> Option<String> {
         let url = url.trim().to_owned();
         let parent = parent.trim().to_owned();
@@ -250,7 +275,12 @@ impl MorinoRuntime {
         if url.is_empty() || parent.is_empty() {
             return None;
         }
-        let Some((connection, handle, _snapshot, service, request)) = active_registry_scope()
+        let target_key = host_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        let Some((connection, handle, _snapshot, service, request, _version)) =
+            registry_scope_for_host(target_key)
         else {
             return None;
         };
@@ -279,6 +309,88 @@ impl MorinoRuntime {
         .await
         .unwrap_or(false);
         ok.then_some(cloned.display_path)
+    }
+
+    /// Lists candidate project directories on the selected (or currently active) connected host.
+    pub async fn browse_host_directories(
+        query: String,
+        limit: Option<u32>,
+        host_key: Option<String>,
+    ) -> String {
+        let target_key = host_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        let Some((connection, handle, _snapshot, service, _request, _version)) =
+            registry_scope_for_host(target_key)
+        else {
+            return browse_error_json("Not connected");
+        };
+        let Ok(receiver) =
+            handle.host_browse_directories(service, query, limit.unwrap_or(30).clamp(1, 40))
+        else {
+            return browse_error_json("Directory browse unavailable");
+        };
+        connection.wake_worker();
+        let reply = nsh_core::element::blocking(move || {
+            receiver.recv_timeout(Duration::from_secs(10)).ok()
+        })
+        .await
+        .ok()
+        .flatten();
+        match reply {
+            Some(Ok(result)) => {
+                let entries: Vec<serde_json::Value> = result
+                    .entries
+                    .into_iter()
+                    .map(|entry| {
+                        serde_json::json!({
+                            "path": entry.path.as_path().to_string_lossy(),
+                            "displayPath": entry.display_path,
+                            "name": entry.name,
+                            "isGitRepo": entry.is_git_repo,
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "ok": true,
+                    "homeDir": result.home_dir.as_path().to_string_lossy(),
+                    "defaultParentDir": result.default_parent_dir.as_path().to_string_lossy(),
+                    "entries": entries,
+                })
+                .to_string()
+            }
+            Some(Err(err)) => browse_error_json(&err),
+            None => browse_error_json("Directory browse timed out"),
+        }
+    }
+
+    /// Opens a native folder picker on desktop hosts and returns the chosen path.
+    pub async fn pick_local_folder(
+        title: Option<String>,
+        button_label: Option<String>,
+    ) -> Option<String> {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let mut dialog = nsh_core::element::file_dialog();
+            if let Some(title) = title.filter(|value| !value.trim().is_empty()) {
+                dialog = dialog.title(title);
+            }
+            if let Some(label) = button_label.filter(|value| !value.trim().is_empty()) {
+                dialog = dialog.button_label(label);
+            }
+            dialog
+                .open_folder()
+                .await
+                .ok()
+                .flatten()
+                .map(|path| path.to_string_lossy().into_owned())
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let _ = (title, button_label);
+            None
+        }
     }
 
     /// Reveals an absolute path in the system file manager.
@@ -451,8 +563,8 @@ impl MorinoRuntime {
         handle.workspace_archive(request, service, None).is_ok()
     }
 
-    /// Queues creation of a workspace in a registered project.
-    pub fn create_workspace(
+    /// Queues creation of a workspace in a registered project and awaits provisioning.
+    pub async fn create_workspace(
         project_id: String,
         title: String,
         worktree_base: Option<String>,
@@ -478,43 +590,53 @@ impl MorinoRuntime {
         ) else {
             return false;
         };
-        spawn(async move {
+        connection.wake_worker();
+        let resolved = nsh_core::element::blocking(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
             loop {
-                let resolved = match receipt.try_lock() {
-                    Ok(mut slot) => slot.take(),
-                    Err(TryLockError::WouldBlock) => None,
-                    Err(_) => return,
-                };
-                if let Some(result) = resolved {
-                    let Ok((key, parent)) = result else {
-                        return;
-                    };
-                    if parent != project || key.backend != service.backend {
-                        return;
-                    }
-                    let Ok(select_request) =
-                        connection.select_provisioned(key.clone(), request, service, parent)
-                    else {
-                        return;
-                    };
-                    if let Some(core) = crate::core::client::ClientCore::current() {
-                        let initial = {
-                            let frame = core.surface.frame.borrow();
-                            frame
-                                .state()
-                                .services()
-                                .services
-                                .service::<morino_ui_sessions::surface::WorkspaceInitialSession>()
-                        };
-                        if let Some(initial) = initial {
-                            initial.queue(key, select_request);
+                match receipt.try_lock() {
+                    Ok(mut slot) => {
+                        if let Some(result) = slot.take() {
+                            return Some(result);
                         }
                     }
-                    return;
+                    Err(TryLockError::WouldBlock) => {}
+                    Err(_) => return None,
                 }
-                nsh_core::element::timer(Duration::from_millis(30)).await;
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
-        });
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(Ok((key, parent))) = resolved else {
+            return false;
+        };
+        if parent != project || key.backend != service.backend {
+            return false;
+        }
+        let Ok(select_request) =
+            connection.select_provisioned(key.clone(), request, service, parent)
+        else {
+            return false;
+        };
+        connection.wake_worker();
+        if let Some(core) = crate::core::client::ClientCore::current() {
+            let initial = {
+                let frame = core.surface.frame.borrow();
+                frame
+                    .state()
+                    .services()
+                    .services
+                    .service::<morino_ui_sessions::surface::WorkspaceInitialSession>()
+            };
+            if let Some(initial) = initial {
+                initial.queue(key, select_request);
+            }
+        }
         true
     }
 

@@ -1,11 +1,14 @@
 //! Pure workspace draft origin projections and async settings receipt helpers.
 
-use std::path::Path;
+use std::{path::Path, sync::mpsc::TryRecvError};
 
 use morino_api::{ServiceId, snapshots::ProjectAgentSettings};
-use morino_ui_core::runtime::draft::DraftOrigin;
+use morino_ui_core::runtime::draft::{DraftBranch, DraftOrigin};
 
-use crate::{runtime::DraftSettingsResult, snapshot::Snapshot};
+use crate::{
+    runtime::{DraftSettingsResult, DraftWorktreeReceipt},
+    snapshot::Snapshot,
+};
 
 pub fn draft_origin(model: &Snapshot) -> Option<DraftOrigin> {
     let key = model.selected.as_ref()?;
@@ -38,7 +41,26 @@ pub fn draft_origin(model: &Snapshot) -> Option<DraftOrigin> {
         request: model.request,
         registry: registry.clone(),
         project: project.clone(),
+        isolated: workspace.checkout.is_some(),
     })
+}
+
+pub fn poll_branch_receipt(
+    receipt: &DraftWorktreeReceipt,
+) -> Option<Result<Vec<DraftBranch>, String>> {
+    match receipt.try_recv() {
+        Ok(result) => Some(result.map(|rows| {
+            rows.into_iter()
+                .map(|row| DraftBranch {
+                    name: row.name,
+                    oid: row.oid,
+                    current: row.current,
+                })
+                .collect()
+        })),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err("Branch lookup stopped".into())),
+    }
 }
 
 pub fn poll_settings_receipt(
@@ -103,11 +125,39 @@ mod tests {
             naming: None,
         });
         assert_eq!(draft_origin(&model).unwrap().registry.epoch, 42);
+        assert!(!draft_origin(&model).unwrap().isolated);
+        model.workspaces[0].checkout = Some(Path::new("/worktrees/ws-1").to_path_buf());
+        assert!(draft_origin(&model).unwrap().isolated);
+        model.workspaces[0].checkout = None;
         model.registry_request = Some(2);
         assert!(draft_origin(&model).is_none());
         model.registry_request = Some(1);
         model.projects[0].archived = true;
         assert!(draft_origin(&model).is_none());
+    }
+
+    #[test]
+    fn poll_branch_receipt_maps_worktree_branches_and_handles_disconnect() {
+        use crate::registry::WorktreeBranch;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(poll_branch_receipt(&rx).is_none());
+        tx.send(Ok(vec![WorktreeBranch {
+            name: "main".into(),
+            oid: "0123456789abcdef".into(),
+            current: true,
+        }]))
+        .unwrap();
+        let branches = poll_branch_receipt(&rx).unwrap().unwrap();
+        assert_eq!(
+            branches,
+            vec![DraftBranch {
+                name: "main".into(),
+                oid: "0123456789abcdef".into(),
+                current: true,
+            }]
+        );
+        drop(tx);
+        assert!(poll_branch_receipt(&rx).unwrap().is_err());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 
 export const addProjectDialogOpen = signal(false);
+export const addProjectHostKey = signal<string | null>(null);
 export const archivesDialogOpen = signal(false);
 export const archiveQuery = signal("");
 export const archiveHostFilter = signal<string | null>(null);
@@ -28,12 +29,14 @@ export function dismissHostManagerViaEscape(): boolean {
   return true;
 }
 
-export function openAddProjectDialog() {
+export function openAddProjectDialog(hostKey?: string | null) {
+  addProjectHostKey.set(hostKey ?? null);
   addProjectDialogOpen.set(true);
 }
 
 export function closeAddProjectDialog() {
   addProjectDialogOpen.set(false);
+  addProjectHostKey.set(null);
 }
 
 export function openArchivesDialog() {

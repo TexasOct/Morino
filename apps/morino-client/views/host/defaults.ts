@@ -2,7 +2,7 @@ import type { AppAction, HostAction, ShellAction } from "@morino/sdk";
 import { cancelRetiredClose, requestCloseLeaf, requestCloseOtherPanels, requestClosePanel } from "@/surface/close/custody";
 import { cancelTabDrag, commitTabDrop, startTabDrag, updateTabDragPointer } from "@/surface/drag/coordinator";
 import { executeFeedbackAction } from "@/surface/close/feedback";
-import { collectLeaves, findLeaf } from "@/surface/model";
+import { chooseAutoTileSplit, collectLeaves, findLeaf } from "@/surface/model";
 import * as frame from "@/surface/store";
 import { getMenuContribution, getPanelContribution, getPanelSpec, isPluginBlocked } from "@/plugins/registry";
 import {
@@ -87,12 +87,26 @@ function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
     frame.closeMainPage();
     return true;
   };
+  const appendAutoTile = () => {
+    if (!currentStage) return splitRight();
+    const pick = chooseAutoTileSplit(
+      currentStage.root,
+      activeLeaf,
+      frame.getFrameLaneSize(),
+      frame.leafMinSize,
+    );
+    if (!frame.splitLeaf(pick.leafId, pick.axis, kind, key, "second", resource, 0.5, true)) {
+      return false;
+    }
+    frame.closeMainPage();
+    return true;
+  };
+
   const splitDown = () => {
     if (!frame.splitLeaf(activeLeaf, "vertical", kind, key, "second", resource, 0.5)) return false;
     frame.closeMainPage();
     return true;
   };
-
   const existing = resource ? resolve(resource) : null;
   if (existing) {
     if (existing.kind !== kind) return false;
@@ -112,6 +126,16 @@ function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
       if (!inActiveStage) {
         if (activeEmpty) {
           frame.moveTab(existing.id, activeLeaf);
+        } else if (currentStage) {
+          const pick = chooseAutoTileSplit(
+            currentStage.root,
+            activeLeaf,
+            frame.getFrameLaneSize(),
+            frame.leafMinSize,
+          );
+          if (frame.splitLeaf(pick.leafId, pick.axis, undefined, key, "second", undefined, 0.5, true)) {
+            frame.moveTab(existing.id, frame.getFocusedLeafId());
+          }
         } else if (frame.splitEmptyLeaf(activeLeaf, "horizontal")) {
           frame.moveTab(existing.id, frame.getFocusedLeafId());
         }
@@ -148,7 +172,7 @@ function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
     case "appendToStage":
       if (singlePane) return !!frame.openStagePanel(kind, key, resource);
       if (activeEmpty) return openInto(activeLeaf);
-      return splitRight();
+      return appendAutoTile();
     case "companion": {
       if (singlePane) return openInto(activeLeaf);
       if (!currentStage) return openInto(activeLeaf);

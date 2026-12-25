@@ -89,7 +89,7 @@ export async function executeShellAction(action: ShellAction, source?: string): 
       const title = action.title.trim();
       if (!title) return false;
       if (!projectAll(app.workspace()).some((project) => project.id === action.projectId)) return false;
-      return MorinoRuntime.createWorkspace(action.projectId, title, action.worktreeBase ?? null);
+      return await MorinoRuntime.createWorkspace(action.projectId, title, action.worktreeBase ?? null);
     }
     case "RenameProject":
       if (!action.title.trim()) return false;

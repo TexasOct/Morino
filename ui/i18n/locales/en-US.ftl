@@ -844,6 +844,7 @@ shell-workspace-unavailable = Workspace unavailable
 shell-create-session = Create session
 shell-add-tab = New tab
 shell-terminal-profiles = Terminal profiles
+shell-terminal-agents = Terminal agents
 shell-not-connected = Disconnected
 shell-reconnecting = Reconnecting…
 shell-syncing = Syncing workspace…

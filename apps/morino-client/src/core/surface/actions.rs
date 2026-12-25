@@ -363,6 +363,9 @@ impl SurfaceCore {
                             view.last_panel_id = Some(id);
                         }
                     }
+                    if ok && payload.get("rebalance").and_then(|v| v.as_bool()) == Some(true) {
+                        state.rebalance_splits();
+                    }
                 } else {
                     ok = false;
                 }

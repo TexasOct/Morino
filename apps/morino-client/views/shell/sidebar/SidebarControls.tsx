@@ -1,5 +1,5 @@
-import { Icon, LAYOUT, MOTION_CLASS, TYPE } from "@morino/kit";
-import { computed, signal, Text, token, View } from "nsh";
+import { Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
+import { computed, reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { MorinoUpdates } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -10,7 +10,7 @@ import { getSidebarDragVisual } from "./drag";
 export function sidebarTooltip(label: () => string) {
   return (
     <Tooltip
-      class="rounded-[8px] border border-border bg-popover px-2 py-1 shadow-md"
+      class="rounded-[10px] border border-border/70 bg-popover px-2 py-1 shadow-md"
       startingClass="opacity-0 transition-none"
       endingClass="opacity-0 duration-100 ease-in"
     >
@@ -31,7 +31,10 @@ export function UpdateBanner() {
           <Text class={`flex-1 ${TYPE.workspaceMetadata} text-foreground`} style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}>
             {t(info().labelKey)}
           </Text>
-          <View class={`h-2 w-2 rounded-full ${info().tone === "error" ? "bg-destructive" : info().tone === "done" ? "bg-status-done" : "bg-status-running"}`} />
+          <StatusDot
+            tone={info().tone === "error" ? "error" : info().tone === "done" ? "done" : "running"}
+            size={7}
+          />
         </View>
         <If when={info().progress !== null}>
           <View class="h-1 w-full rounded-full bg-inset">
@@ -43,7 +46,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-check"
               onPress={() => { MorinoUpdates.checkNow(); }}
-              class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
+              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-check")}</Text>
             </BaseButton>
@@ -52,7 +55,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-download"
               onPress={() => { MorinoUpdates.download(); }}
-              class="h-6 px-2 items-center rounded-[6px] bg-primary"
+              class="h-6 px-2.5 items-center rounded-full bg-primary"
             >
               <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-download")}</Text>
             </BaseButton>
@@ -61,7 +64,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-cancel"
               onPress={() => { MorinoUpdates.cancel(); }}
-              class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
+              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-cancel-download")}</Text>
             </BaseButton>
@@ -70,7 +73,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-open"
               onPress={() => { MorinoUpdates.openPage(); }}
-              class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
+              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-open")}</Text>
             </BaseButton>
@@ -79,7 +82,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-install"
               onPress={() => { MorinoUpdates.installAndRestart(); }}
-              class="h-6 px-2 items-center rounded-[6px] bg-primary"
+              class="h-6 px-2.5 items-center rounded-full bg-primary"
             >
               <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-install-restart")}</Text>
             </BaseButton>
@@ -88,7 +91,7 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-later"
               onPress={() => { MorinoUpdates.remindLater(); }}
-              class="h-6 px-2 items-center rounded-[6px] border border-border/50 hover:bg-hover/70"
+              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-later")}</Text>
             </BaseButton>
@@ -105,29 +108,40 @@ export function ViewSwitcher() {
   return (
     <View
       testID="sidebar-view-switcher"
-      class="flex-row items-center gap-[2.25px] bg-foreground/7 p-[3px]"
+      class="relative flex-row items-center gap-[2px] rounded-full border border-border/45 bg-foreground/6 p-[2.5px]"
       style={{
         height: LAYOUT.titlebarAction,
-        borderRadius: LAYOUT.segmentedTrackRadius,
       }}
     >
+      <View
+        class="absolute rounded-full bg-selected-row shadow-sm"
+        style={{
+          left: 2.5,
+          top: 2.5,
+          bottom: 2.5,
+          width: 30,
+          pointerEvents: "none",
+          transform: [{ translateX: mode() === "activity" ? 32 : 0 }],
+          transitionProperty: reduceMotion() ? "none" : "transform",
+          transitionDuration: "180ms",
+          transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      />
       <BaseButton
         testID="sidebar-mode-projects"
         selected={mode() === "projects"}
         accessibilityLabel={t("navigator-view-projects")}
         tooltip={sidebarTooltip(() => t("navigator-view-projects"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "projects" })}
-        class={`h-6 w-[26px] items-center justify-center rounded-[8px] ${MOTION_CLASS.button} ${
-          mode() === "projects"
-            ? "bg-selected-row"
-            : hovered() === "projects" ? "bg-foreground/6" : ""
+        class={`h-full w-[30px] items-center justify-center rounded-full ${MOTION_CLASS.button} ${
+          mode() !== "projects" && hovered() === "projects" ? "bg-foreground/5" : ""
         }`}
         onMouseEnter={() => hovered.set("projects")}
         onMouseLeave={() => hovered.set(null)}
       >
         <Icon
           name="folder"
-          size={16}
+          size={15}
           tintColor={token(mode() === "projects" || hovered() === "projects" ? "foreground" : "muted-foreground")}
         />
       </BaseButton>
@@ -137,17 +151,15 @@ export function ViewSwitcher() {
         accessibilityLabel={t("navigator-view-activity")}
         tooltip={sidebarTooltip(() => t("navigator-view-activity"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "activity" })}
-        class={`h-6 w-[26px] items-center justify-center rounded-[8px] ${MOTION_CLASS.button} ${
-          mode() === "activity"
-            ? "bg-selected-row"
-            : hovered() === "activity" ? "bg-foreground/6" : ""
+        class={`h-full w-[30px] items-center justify-center rounded-full ${MOTION_CLASS.button} ${
+          mode() !== "activity" && hovered() === "activity" ? "bg-foreground/5" : ""
         }`}
         onMouseEnter={() => hovered.set("activity")}
         onMouseLeave={() => hovered.set(null)}
       >
         <Icon
           name="list"
-          size={16}
+          size={15}
           tintColor={token(mode() === "activity" || hovered() === "activity" ? "foreground" : "muted-foreground")}
         />
       </BaseButton>
@@ -181,7 +193,7 @@ export function SidebarDragLayer() {
         <If when={ghost() !== null}>
           <View
             testID="sidebar-drag-ghost"
-            class="absolute flex-row items-center rounded-[8px] border border-primary/45 bg-popover px-2 shadow-md"
+            class="absolute flex-row items-center rounded-[10px] border border-primary/45 bg-popover px-2 shadow-md"
             style={{
               left: ghost()!.x,
               top: ghost()!.y,

@@ -49,17 +49,17 @@ function RemoteRowMenu(props: {
         <View
           testID={`host-row-menu-${props.profile.id}`}
           accessibilityLabel={props.profile.label}
-          class="h-6 w-6 items-center justify-center rounded-[6px] hover:bg-foreground/10"
+          class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
         >
           <Icon name="ellipsis" size={13} tintColor={token("muted-foreground")} />
         </View>
       }
-      popupClass="min-w-[168px] rounded-[12px] bg-popover p-[5.25px] shadow-md"
+      popupClass="min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md"
     >
       <If when={canPair()}>
         <MenuItem
           onSelect={() => props.onPair(target(), "list")}
-          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="link" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-pair-new-device")}</Text>
@@ -71,7 +71,7 @@ function RemoteRowMenu(props: {
           <MenuItem
             disabled={props.blocked}
             onSelect={() => props.onConnect(props.profile.id)}
-            class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+            class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
           >
             <Icon name="link" size={13} tintColor={token("muted-foreground")} />
             <Text class={`${TYPE.menu} text-popover-foreground`}>
@@ -83,7 +83,7 @@ function RemoteRowMenu(props: {
         <MenuItem
           disabled={props.blocked}
           onSelect={() => props.onDisconnect(props.profile.id)}
-          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="close" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>
@@ -94,16 +94,16 @@ function RemoteRowMenu(props: {
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onEdit(props.profile)}
-        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="pencil" size={13} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-host-edit")}</Text>
       </MenuItem>
-      <MenuSeparator class="my-1 h-px bg-border/60" />
+      <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onRemove(props.profile)}
-        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="trash" size={13} tintColor={token("destructive")} />
         <Text class={`${TYPE.menu} text-destructive`}>{t("navigator-host-delete")}</Text>

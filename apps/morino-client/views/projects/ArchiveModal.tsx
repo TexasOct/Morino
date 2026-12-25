@@ -1,4 +1,4 @@
-import { Button, Icon, TYPE } from "@morino/kit";
+import { Button, Icon, Spinner, TYPE } from "@morino/kit";
 import { computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog, Input } from "nsh/base";
 import { MorinoRuntime } from "morino-client/native";
@@ -108,7 +108,7 @@ export function ArchiveModal() {
 
         {/* Controls: search input with leading search icon + scrollable host filter pills */}
         <View class="flex-col flex-none gap-2.5 px-5 py-3">
-          <View class="flex-row items-center gap-2 h-9 rounded-[10px] border border-input bg-composer px-3">
+          <View class="flex-row items-center gap-2 h-9 rounded-full border border-input bg-composer px-3.5">
             <Icon name="search" size={14} tintColor={token("muted-foreground")} />
             <Input
               testID="archive-dialog-search"
@@ -229,7 +229,7 @@ export function ArchiveModal() {
               }
             >
               <View testID="archive-dialog-loading" class="flex-col items-center justify-center gap-2 py-10">
-                <Icon name="loader-circle" size={18} tintColor={token("muted-foreground")} />
+                <Spinner size={18} tintColor={token("muted-foreground")} />
                 <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
                   {t("navigator-archive-loading")}
                 </Text>

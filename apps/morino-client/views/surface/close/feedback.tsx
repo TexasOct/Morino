@@ -1,7 +1,7 @@
 import { TYPE } from "@morino/kit";
 import type { HostAction } from "@morino/sdk";
 import { Button, Dialog, Icon, MOTION_CLASS, type IconName } from "@morino/kit";
-import { signal, Text, token, View } from "nsh";
+import { reduceMotion, signal, Text, token, View } from "nsh";
 import { defineFrontendSlice } from "@/state/registry";
 import {
   beginCloseDrawer,
@@ -235,6 +235,7 @@ const TOAST_ICON_TINT: Record<
 function ToastRow(props: { toast: () => PendingToast }) {
   const toast = () => props.toast();
   const offsetX = signal(0);
+  const swiping = signal(false);
   let startX = 0;
   return (
     <View
@@ -246,21 +247,25 @@ function ToastRow(props: { toast: () => PendingToast }) {
       onMouseLeave={() => resumeToast(toast().id)}
       onMoveShouldSetResponderCapture={(_: unknown, gesture: { dx: number; dy: number }) =>
         Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy)}
-      onResponderGrant={(e: { pageX: number }) => { startX = e.pageX; }}
+      onResponderGrant={(e: { pageX: number }) => { startX = e.pageX; swiping.set(true); }}
       onResponderMove={(e: { pageX: number }) => {
         offsetX.set(Math.max(-120, Math.min(120, e.pageX - startX)));
       }}
       onResponderRelease={() => {
+        swiping.set(false);
         if (Math.abs(offsetX()) > 60) dismissToast(toast().id);
         else offsetX.set(0);
       }}
-      onResponderTerminate={() => offsetX.set(0)}
+      onResponderTerminate={() => { swiping.set(false); offsetX.set(0); }}
       onPress={() => dismissToast(toast().id)}
       class={`flex-row items-start gap-2 rounded-[10px] border bg-popover px-3 py-2 shadow-lg hover:bg-hover/40 ${TOAST_BORDER_CLASS[toast().level]} ${MOTION_CLASS.menuPopup}`}
       style={{
         pointerEvents: "auto",
         maxWidth: toastStackExpanded() ? 460 : 360,
         transform: [{ translateX: offsetX() }],
+        transitionProperty: swiping() || reduceMotion() ? "none" : "transform",
+        transitionDuration: "200ms",
+        transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
       }}
     >
       <View class="pt-[1px] flex-none">
@@ -301,14 +306,19 @@ export function FrameworkFeedback() {
           <View
             testID="toast-stack-toggle"
             accessibilityLabel={t("workspace-tabs")}
-            class="h-6 w-6 items-center justify-center rounded-[6px] bg-popover border border-border/50 shadow-sm"
+            class={`h-6 w-6 items-center justify-center rounded-[6px] bg-popover border border-border/50 shadow-sm ${MOTION_CLASS.iconButton}`}
             onPress={() => toastStackExpanded.update((value) => !value)}
           >
-            <Icon
-              name={toastStackExpanded() ? "chevron-down" : "chevron-right"}
-              size={12}
-              tintColor={token("muted-foreground")}
-            />
+            <View
+              class={`items-center justify-center ${MOTION_CLASS.chevron}`}
+              style={{ transform: [{ rotate: toastStackExpanded() ? "90deg" : "0deg" }] }}
+            >
+              <Icon
+                name="chevron-right"
+                size={12}
+                tintColor={token("muted-foreground")}
+              />
+            </View>
           </View>
         </If>
         <Each of={activeToasts()} key={(toast) => String(toast.id)}>

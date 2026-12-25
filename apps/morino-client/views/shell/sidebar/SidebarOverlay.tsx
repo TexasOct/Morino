@@ -1,8 +1,7 @@
-import { LAYOUT, MOTION } from "@morino/kit";
-import { cleanup, effect, reduceMotion, signal, token, View } from "nsh";
+import { LAYOUT, MOTION, TYPE } from "@morino/kit";
+import { cleanup, effect, reduceMotion, signal, Text, token, View } from "nsh";
 import { Icon } from "@morino/kit";
 import { SettingsSidebar, Sidebar } from "@/shell/sidebar/Sidebar";
-import { HostPill } from "@/shell/Titlebar";
 import {
   dismissSidebarOverlay,
   t,
@@ -132,11 +131,11 @@ export function SidebarOverlay(props: { fullscreen?: boolean }) {
         {props.fullscreen ? (
           <>
             <View class="flex-row items-center justify-between px-2 pt-2 flex-none">
-              <HostPill />
+              <Text class={`${TYPE.workspace} font-semibold text-foreground px-2`}>Morino</Text>
               <View
                 testID="mobile-sidebar-close"
                 accessibilityLabel={t("shell-hide-sidebar")}
-                class="h-8 w-8 items-center justify-center rounded-[8px] hover:bg-hover/80"
+                class="h-8 w-8 items-center justify-center rounded-full hover:bg-hover/80"
                 onPress={() => dismissSidebarOverlay()}
               >
                 <Icon name="close" size={15} tintColor={token("muted-foreground")} />

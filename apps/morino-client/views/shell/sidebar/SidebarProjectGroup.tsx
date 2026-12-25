@@ -37,7 +37,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-new-workspace"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="plus" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-new-workspace")}</Text>
@@ -46,7 +46,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="pencil" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-project")}</Text>
@@ -55,17 +55,17 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-remove"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="trash" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-remove-project")}</Text>
       </MenuItem>
-      <MenuSeparator class="my-1 h-px bg-border" />
+      <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         testID="sidebar-project-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(projectPath(project()))}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("git-copy-path")}</Text>
@@ -75,7 +75,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
           testID="sidebar-project-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(projectPath(project()))}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
           <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
@@ -140,7 +140,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 accessibilityLabel={project().title}
                 accessibilityState={{ expanded: !isProjectCollapsed(project().id) }}
                 onPress={() => void dispatch({ type: "ToggleProject", projectId: project().id })}
-                class={`w-full min-h-[35px] flex-row items-center gap-[7px] rounded-[8px] pl-[8.25px] py-[6.75px] ${MOTION_CLASS.row} ${
+                class={`w-full min-h-[35px] flex-row items-center gap-[7px] rounded-[9px] pl-[8.25px] py-[6.75px] ${MOTION_CLASS.row} ${
                   dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
                 }`}
                 style={{
@@ -174,7 +174,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 </View>
               </BaseButton>
             }
-            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -182,7 +182,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           </ContextMenu>
         </View>
         <View
-          class={`absolute right-[8.25px] top-0 bottom-0 flex-row items-center gap-0.5 ${
+          class={`absolute right-[8.25px] top-0 bottom-0 flex-row items-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
             showActions() ? "opacity-100" : "opacity-0 focus-within:opacity-100"
           }`}
           style={{ pointerEvents: showActions() ? "auto" : "none" }}
@@ -194,7 +194,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             disabled={isSurfaceBlocked() || !hostOnline() || creating()}
             disabledStyle={{ opacity: hostOnline() ? 1 : 0.45 }}
             onPress={createDefaultWorkspace}
-            class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+            class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
           >
             <Icon name="plus" size={12} tintColor={token("muted-foreground")} />
           </BaseButton>
@@ -209,13 +209,13 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 testID={`sidebar-project-options-${project().id}`}
                 accessibilityLabel={t("navigator-project-options")}
                 tooltip={sidebarTooltip(() => t("navigator-project-options"))}
-                class={`h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
                 style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
               >
                 <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
               </View>
             }
-            popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -226,7 +226,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
               {...order.handlers}
               testID="sidebar-drag-handle"
               accessibilityLabel={t("navigator-reorder-project")}
-              class="h-[36px] w-[36px] items-center justify-center rounded-[8px] flex-none"
+              class="h-[36px] w-[36px] items-center justify-center rounded-full flex-none"
             >
               <Icon name="grip-vertical" size={16} tintColor={token(dragging() ? "foreground" : "muted-foreground")} />
             </View>

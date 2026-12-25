@@ -5,7 +5,7 @@
 //! and compositions.
 
 use morino_ui_kit::style::{
-    self, ColorRole, ModernStyled, TypeRole, raised_surface, shape, space,
+    self, ColorRole, ModernStyled, TypeRole, raised_surface, space,
     typography::SETTINGS_TITLE, weight,
 };
 use nsh_base::{ButtonElement, SelectElement};
@@ -69,7 +69,7 @@ pub(crate) fn settings_nav() -> ButtonElement {
         .h(auto())
         .modern_type(typography::SETTINGS_NAV)
         .gap(px(space::SM))
-        .rounded(px(shape::CONTROL))
+        .rounded(px(10.0))
         .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
         .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
         .hover(|s| {
@@ -85,6 +85,32 @@ pub(crate) fn settings_nav() -> ButtonElement {
                 .text_color(style::color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
+}
+
+/// Crisp hairline divider separating rows inside a grouped Settings card.
+pub(crate) fn settings_hairline() -> View {
+    view()
+        .w_full()
+        .flex_none()
+        .h(px(1.0))
+        .bg(style::line_border())
+}
+
+/// Pill-shaped dropdown trigger for Settings selectors.
+pub(crate) fn settings_select_trigger(
+    icon_name: &str,
+    label: impl Fn() -> String + 'static,
+    expanded: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    morino_ui_kit::input::select_trigger(icon_name, label, expanded)
+        .rounded_full()
+        .px(px(12.0))
+        .border(px(0.5))
+        .border_color(style::surface_border())
+        .bg(style::wash_surface())
+        .shadow(style::glass_pill_shadows())
+        .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
+        .disabled_style(|s| s.opacity(1.0))
 }
 
 /// Settings selectors use the shared menu with settings-specific field geometry.

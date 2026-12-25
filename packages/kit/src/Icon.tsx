@@ -1,4 +1,4 @@
-import { Image } from "nsh";
+import { colorScheme, Image } from "nsh";
 import { KitIcons, type IconName } from "morino-ui-kit/native";
 
 export type { IconName };
@@ -11,6 +11,32 @@ export interface IconProps {
 }
 
 const uriCache = new Map<string, string>();
+const brandMarkCache = new Map<boolean, string>();
+
+function brandLogoSource(dark: boolean): string {
+  const cached = brandMarkCache.get(dark);
+  if (cached !== undefined) return cached;
+  const markup = KitIcons.brandMark(dark);
+  const uri = markup ? `data:image/svg+xml;utf8,${encodeURIComponent(markup)}` : "";
+  brandMarkCache.set(dark, uri);
+  return uri;
+}
+
+/** Adaptive light/dark Morino equilateral triad brand mark exported from Rust `morino-ui-kit`. */
+export function BrandLogo(props: { size?: number; class?: string; testID?: string }) {
+  const s = () => props.size ?? 26;
+  return (
+    <Image
+      testID={props.testID}
+      src={brandLogoSource(colorScheme() === "dark")}
+      class={props.class}
+      style={{
+        width: s(),
+        height: s(),
+      }}
+    />
+  );
+}
 
 /** Normalizes an arbitrary string key to a valid Rust-registered `IconName`. */
 export function asIconName(name: string | undefined): IconName {

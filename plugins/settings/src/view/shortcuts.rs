@@ -7,7 +7,7 @@ use morino_domain::settings::shortcuts::{
 use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
-    style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
+    style::{self, ColorRole, ModernStyled, motion, shape, space, typography, weight},
 };
 use nsh_core::{
     keyboard::{KeyCapture, KeyEvent},
@@ -87,22 +87,25 @@ fn row(
         trigger.focus();
     };
 
-    view()
+    let mut row_view = view()
         .flex_col()
         .gap(px(space::XS))
-        .py(px(space::SM))
         .px(px(space::XS))
         .mx(px(-space::XS))
         .rounded(px(shape::CONTROL))
         .style_when(
             move || is_conflict_target.get(),
             |s| s.bg(style::color(ColorRole::DangerWash)),
-        )
-        .child(
+        );
+    if index > 0 {
+        row_view = row_view.child(crate::style::settings_hairline());
+    }
+    row_view.child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(space::SM))
+                .py(px(space::SM))
                 .child(
                     view()
                         .flex_row()
@@ -143,6 +146,7 @@ fn row(
                             .child(
                                 icon_button(ButtonTone::Ghost, ButtonSize::Dense, "undo-2")
                                     .flex_none()
+                                    .rounded_full()
                                     .style_when(move || !is_overridden.get(), |s| s.hidden())
                                     .accessibility_label(move || {
                                         Some(
@@ -172,7 +176,7 @@ fn row(
                                         }
                                     }),
                             )
-                            .child(
+                            .child(style::press_feedback(
                                 nsh_base::button()
                                     .element_ref(&trigger)
                                     .test_id(&format!("shortcut-pill-{index}"))
@@ -180,9 +184,16 @@ fn row(
                                     .items_center()
                                     .justify_center()
                                     .min_h(px(28.0))
-                                    .px(px(space::XS))
-                                    .rounded(px(shape::CONTROL))
-                                    .hover(|s| s.bg(style::wash_surface()))
+                                    .px(px(12.0))
+                                    .rounded_full()
+                                    .border(px(0.5))
+                                    .border_color(style::surface_border())
+                                    .bg(style::wash_surface())
+                                    .shadow(style::glass_pill_shadows())
+                                    .style_when(dark, |s| {
+                                        s.shadow(style::glass_pill_shadows_for(true))
+                                    })
+                                    .hover(|s| s.bg(style::tile_surface()))
                                     .focus_visible(|s| s.bg(style::focus_surface()))
                                     .disabled_style(|s| s.opacity(1.0))
                                     .disabled(move || blocked.get())
@@ -205,7 +216,8 @@ fn row(
                                         active_recording.set(Some(action));
                                     })
                                     .child(dynamic(move || key_hint(copy, hint_text()))),
-                            )
+                                motion::PRESS_SCALE,
+                            ))
                     },
                 ))
                 .child(when(
@@ -226,8 +238,16 @@ fn row(
                                     .items_center()
                                     .gap(px(6.0))
                                     .min_h(px(30.0))
-                                    .px(px(space::SM))
-                                    .rounded(px(shape::CONTROL))
+                                    .px(px(12.0))
+                                    .rounded_full()
+                                    .border(px(1.0))
+                                    .border_color(move || {
+                                        if row_conflict.get().is_some() || error.get().is_some() {
+                                            AdaptiveColor::from(style::color(ColorRole::Danger))
+                                        } else {
+                                            AdaptiveColor::from(style::tint(ColorRole::Accent, 0.55))
+                                        }
+                                    })
                                     .bg(move || {
                                         if row_conflict.get().is_some() || error.get().is_some() {
                                             style::color(ColorRole::DangerWash)
@@ -347,6 +367,7 @@ fn row(
                             )
                             .child(
                                 labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "close")
+                                    .rounded_full()
                                     .accessibility_label(move || {
                                         Some(copy.text(MessageId::SettingsShortcutClear).into())
                                     })
@@ -371,6 +392,7 @@ fn row(
                                     ButtonSize::Compact,
                                     "undo-2",
                                 )
+                                .rounded_full()
                                 .accessibility_label(move || {
                                     Some(copy.text(MessageId::SettingsShortcutCancel).into())
                                 })
@@ -448,6 +470,7 @@ fn row(
                             .gap(px(space::XS))
                             .child(
                                 labeled_button(ButtonTone::Primary, ButtonSize::Compact, "check")
+                                    .rounded_full()
                                     .test_id("settings-shortcut-replace")
                                     .accessibility_label(move || {
                                         Some(copy.text(MessageId::SettingsShortcutReplace).into())
@@ -485,6 +508,7 @@ fn row(
                                     ButtonSize::Compact,
                                     "refresh-cw",
                                 )
+                                .rounded_full()
                                 .accessibility_label(move || {
                                     Some(copy.text(MessageId::SettingsShortcutRecordAgain).into())
                                 })

@@ -60,11 +60,20 @@ export function StatusDot(props: { tone: StatusTone; size?: number }) {
   );
 }
 
+const PILL_SURFACE_CLASS: Record<StatusTone, string> = {
+  idle: "bg-inset border-border/55",
+  running: "bg-status-running/12 border-status-running/30",
+  done: "bg-status-done/12 border-status-done/30",
+  error: "bg-status-error/12 border-status-error/30",
+  warning: "bg-status-warning/12 border-status-warning/30",
+  muted: "bg-inset border-border/55",
+};
+
 /** Compact status pill used in titlebar, sidebar, and inspector headers. */
 export function Badge(props: { label: string; tone?: StatusTone; dot?: boolean }) {
   const tone = () => props.tone ?? "muted";
   return (
-    <View class="flex-row items-center gap-1.5 rounded-full bg-inset px-2 py-0.5 border border-border/60">
+    <View class={`flex-row items-center gap-1.5 rounded-full px-2.5 py-0.5 border ${PILL_SURFACE_CLASS[tone()]}`}>
       <If when={props.dot}>
         <StatusDot tone={tone()} size={6} />
       </If>

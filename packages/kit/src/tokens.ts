@@ -9,6 +9,7 @@ import {
   type ThemePresetId,
   type ThemePresetMeta,
 } from "morino-ui-kit/native";
+import { token, type BoxShadowLayer } from "nsh";
 
 export type { AppearanceMode, ThemePresetId, ThemePresetMeta };
 
@@ -78,3 +79,25 @@ export const MOTION_CLASS = {
   selectEnding: "opacity-0 duration-100 ease-in",
   chevron: "transition-transform duration-[130ms] ease-out motion-reduce:transition-none",
 } as const;
+
+/** Shared Dia/Apple translucent glass pill and track class presets. */
+export const GLASS_CLASS = {
+  pill: "rounded-full border-[0.5px] border-glass-edge bg-glass-fill hover:bg-glass-fill-hover",
+  track: "rounded-full border-[0.5px] border-border/65 bg-glass-fill",
+  liftedPill: "rounded-full border-[0.5px] border-glass-edge bg-selected-row",
+  iconQuiet: "rounded-full bg-transparent hover:bg-glass-fill-hover",
+  iconActive: "rounded-full border-[0.5px] border-glass-edge bg-glass-fill hover:bg-glass-fill-hover",
+} as const;
+
+/** Inner top-edge specular sheen for Dia/Apple glass pills. */
+export function glassShadow(): BoxShadowLayer[] {
+  return [{ x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true }];
+}
+
+/** Grounding drop shadow plus inner top-edge specular sheen for lifted active pills. */
+export function glassLiftedShadow(): BoxShadowLayer[] {
+  return [
+    { x: 0, y: 1, blur: 3, spread: 0, color: token("glass-shadow") },
+    { x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true },
+  ];
+}

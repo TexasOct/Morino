@@ -1,4 +1,4 @@
-import { Icon, MOTION_CLASS, StatusDot, TYPE, type IconName } from "@morino/kit";
+import { glassLiftedShadow, Icon, MOTION_CLASS, StatusDot, TYPE, type IconName } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -204,15 +204,16 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                   if (isSurfaceBlocked() || !hostOnline()) return;
                   void dispatch({ type: "SwitchWorkspace", workspaceKey: ws().key });
                 }}
-                class={`w-full flex-col items-stretch gap-[3px] min-h-[39px] rounded-[10px] border pl-[12px] py-[6.75px] ${MOTION_CLASS.row} ${
+                class={`w-full flex-col items-stretch gap-[3px] min-h-[39px] rounded-[10px] border-[0.5px] pl-[12px] py-[6.75px] ${MOTION_CLASS.row} ${
                   dragging()
-                    ? "border-border/50 bg-secondary shadow-md"
+                    ? "border-glass-edge bg-secondary shadow-md"
                     : selected()
-                      ? "border-border/50 bg-selected-row shadow-sm"
-                      : hovered() ? "border-transparent bg-foreground/5" : "border-transparent"
+                      ? "border-glass-edge bg-selected-row"
+                      : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
                 }`}
                 style={{
                   paddingRight: showActions() ? (compact() ? 86 : 32) : 8.25,
+                  boxShadow: selected() && !dragging() ? glassLiftedShadow() : undefined,
                 }}
               >
                 <View class="flex-row items-center gap-[7px] min-w-0">

@@ -1,4 +1,4 @@
-import { Button, Icon, Spinner, TYPE } from "@morino/kit";
+import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, Spinner, TYPE } from "@morino/kit";
 import { computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog, Input } from "nsh/base";
 import { MorinoRuntime } from "morino-client/native";
@@ -125,7 +125,8 @@ export function ArchiveModal() {
               testID="archive-host-chip-all"
               accessibilityLabel={t("navigator-host-all")}
               onPress={() => archiveHostFilter.set(null)}
-              class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border px-2.5 ${archiveHostFilter() === null ? "border-primary/40 bg-selected-row" : "border-border/45 bg-inset/60 hover:bg-hover"}`}
+              class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] px-2.5 ${archiveHostFilter() === null ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
+              style={{ boxShadow: archiveHostFilter() === null ? glassLiftedShadow() : glassShadow() }}
             >
               <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === null ? "text-foreground font-medium" : "text-muted-foreground"}`}>
                 {t("navigator-host-all")}
@@ -137,7 +138,8 @@ export function ArchiveModal() {
                   testID={`archive-host-chip-${chip().key}`}
                   accessibilityLabel={chip().label}
                   onPress={() => archiveHostFilter.set(chip().key)}
-                  class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border px-2.5 ${archiveHostFilter() === chip().key ? "border-primary/40 bg-selected-row" : "border-border/45 bg-inset/60 hover:bg-hover"}`}
+                  class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] px-2.5 ${archiveHostFilter() === chip().key ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
+                  style={{ boxShadow: archiveHostFilter() === chip().key ? glassLiftedShadow() : glassShadow() }}
                 >
                   <ArchiveHostDot idx={chip().idx} online={chip().connected} />
                   <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === chip().key ? "text-foreground font-medium" : "text-muted-foreground"}`}>
@@ -215,7 +217,8 @@ export function ArchiveModal() {
                           testID={`archive-restore-${entry().key}`}
                           disabled={!entry().online || archiveRestoringKey() !== null}
                           onPress={() => void restore(entry().key)}
-                          class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border border-border/50 bg-secondary px-3 ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : "hover:bg-hover"}`}
+                          class={`h-7 flex-none flex-row items-center gap-1.5 px-3 ${GLASS_CLASS.pill} ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : ""}`}
+                          style={{ boxShadow: glassShadow() }}
                         >
                           <Icon name="undo-2" size={12} tintColor={token("foreground")} />
                           <Text class={`${TYPE.secondary} font-medium text-foreground`}>

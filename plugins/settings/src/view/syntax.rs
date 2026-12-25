@@ -720,27 +720,24 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                 None => {}
             }
         })
-        .trigger(
-            ui_kit::input::select_trigger(
-                "code",
-                move || {
-                    let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
-                        return copy.text(MessageId::SyntaxDefault);
-                    };
-                    catalog
-                        .get()
-                        .and_then(|view| {
-                            view.themes
-                                .into_iter()
-                                .find(|theme| theme.id == id)
-                                .map(|theme| theme.name)
-                        })
-                        .unwrap_or(id)
-                },
-                move || expanded.get(),
-            )
-            .disabled_style(|s| s.opacity(1.0)),
-        )
+        .trigger(crate::style::settings_select_trigger(
+            "code",
+            move || {
+                let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
+                    return copy.text(MessageId::SyntaxDefault);
+                };
+                catalog
+                    .get()
+                    .and_then(|view| {
+                        view.themes
+                            .into_iter()
+                            .find(|theme| theme.id == id)
+                            .map(|theme| theme.name)
+                    })
+                    .unwrap_or(id)
+            },
+            move || expanded.get(),
+        ))
 }
 
 pub(super) fn resource_section(panel: SettingsPanel) -> impl IntoElement {
@@ -837,6 +834,12 @@ fn action_buttons(
         .gap(px(space::SM))
         .child(
             labeled_button(ButtonTone::Surface, ButtonSize::Medium, "refresh-cw")
+                .rounded_full()
+                .px(px(14.0))
+                .border(px(0.5))
+                .border_color(style::surface_border())
+                .shadow(style::glass_pill_shadows())
+                .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
                 .accessibility_label(move || {
                     Some(copy.text(MessageId::SettingsSyntaxReload).into())
                 })
@@ -866,6 +869,12 @@ fn action_buttons(
             move || {
                 let import_panel = import_panel.clone();
                 labeled_button(ButtonTone::AccentSoft, ButtonSize::Medium, "import")
+                    .rounded_full()
+                    .px(px(14.0))
+                    .border(px(0.5))
+                    .border_color(style::surface_border())
+                    .shadow(style::glass_pill_shadows())
+                    .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
                     .accessibility_label(move || {
                         Some(copy.text(MessageId::SettingsSyntaxImport).into())
                     })

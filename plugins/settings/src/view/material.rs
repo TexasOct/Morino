@@ -54,12 +54,16 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
             ),
         )
         .child(
+            crate::style::settings_hairline()
+                .mt(px(space::SM))
+                .style_when(move || !enabled.get(), |s| s.hidden()),
+        )
+        .child(
             view()
                 .flex_row()
                 .justify_between()
                 .items_center()
                 .w_full()
-                .mt(px(space::SM))
                 .pt(px(space::SM))
                 .gap(px(space::MD))
                 .style_when(move || !enabled.get(), |s| s.hidden())
@@ -110,6 +114,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .w(px(48.0))
                         .py(px(3.0))
                         .px(px(6.0))
+                        .rounded_full()
+                        .border(px(1.0))
+                        .border_color(style::line_border())
                         .justify_center()
                         .bg(style::color(ColorRole::Pane))
                         .child(

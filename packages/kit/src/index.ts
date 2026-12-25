@@ -5,6 +5,7 @@ export { Dialog, registerModalOcclusionHandler } from "./Dialog";
 export { Field } from "./Field";
 export {
   asIconName,
+  BrandLogo,
   Icon,
   type IconName,
   type IconProps,
@@ -14,6 +15,9 @@ export { Select } from "./Select";
 export { Spinner, type SpinnerProps } from "./Spinner";
 export { Switch } from "./Switch";
 export {
+  GLASS_CLASS,
+  glassLiftedShadow,
+  glassShadow,
   LAYOUT,
   MOTION,
   MOTION_CLASS,

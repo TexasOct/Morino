@@ -1,4 +1,4 @@
-import { Button, Dialog, Icon, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
+import { Button, Dialog, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
 import { cleanup, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
@@ -360,7 +360,8 @@ function AddProjectHostPicker() {
             <View
               testID="add-project-host-picker"
               accessibilityLabel={t("navigator-host-menu-title")}
-              class={`h-7 max-w-[176px] flex-row items-center gap-1.5 rounded-full border border-border/55 bg-inset/80 px-2.5 hover:bg-hover ${MOTION_CLASS.button}`}
+              class={`h-7 max-w-[176px] flex-row items-center gap-1.5 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <View
                 class="flex-none rounded-full"
@@ -466,8 +467,9 @@ function AddProjectModalBody() {
           addError.set("");
         }}
         class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 ${MOTION_CLASS.button} ${
-          active() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"
+          active() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"
         }`}
+        style={{ boxShadow: active() ? glassLiftedShadow() : undefined }}
       >
         <Icon
           name={icon}
@@ -505,7 +507,10 @@ function AddProjectModalBody() {
   };
   return (
     <View class="gap-3">
-      <View class="flex-row rounded-full border border-border/45 bg-inset/75 p-[3px] gap-[2px]">
+      <View
+        class={`flex-row p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
+        style={{ boxShadow: glassShadow() }}
+      >
         {tab("existing", "folder", "add-project-tab-existing", "add-project-tab-existing")}
         {tab("clone", "git-branch", "add-project-tab-clone", "add-project-tab-clone")}
         {tab("new-folder", "folder-plus", "add-project-tab-new-folder", "add-project-tab-new-folder")}

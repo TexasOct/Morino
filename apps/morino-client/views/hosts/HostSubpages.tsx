@@ -1,4 +1,4 @@
-import { Badge, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import { Badge, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { HostSummary, ProjectSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -50,10 +50,10 @@ export function ProjectsSubpage(props: {
             disabled={props.blocked()}
             accessibilityLabel={t("navigator-add-project-folder")}
             onPress={props.onAddProject}
-            class="h-7 flex-row items-center gap-1 rounded-full bg-primary/15 px-3 hover:bg-primary/25"
+            class={`h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
           >
-            <Icon name="plus" size={12} tintColor={token("primary")} />
-            <Text class={`${TYPE.secondary} font-medium text-primary`}>
+            <Icon name="plus" size={12} tintColor={token("primary-foreground")} />
+            <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
               {t("navigator-add-project-folder")}
             </Text>
           </BaseButton>
@@ -61,12 +61,17 @@ export function ProjectsSubpage(props: {
       </View>
 
       {/* Segmented toggle */}
-      <View testID="host-projects-tabs" class="flex-row w-full rounded-full bg-inset p-[2.5px] border border-border/45 gap-[2px]">
+      <View
+        testID="host-projects-tabs"
+        class={`flex-row w-full p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
+        style={{ boxShadow: glassShadow() }}
+      >
         <BaseButton
           testID="host-projects-tab-active"
           disabled={props.blocked()}
           onPress={() => { animateDisclosure(); props.setShowArchived(false); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${!props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${!props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          style={{ boxShadow: !props.showArchived() ? glassLiftedShadow() : undefined }}
         >
           <Icon name="folder" size={12} tintColor={token(!props.showArchived() ? "foreground" : "muted-foreground")} />
           <Text class={`${TYPE.secondary} ${!props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -77,7 +82,8 @@ export function ProjectsSubpage(props: {
           testID="host-projects-tab-archived"
           disabled={props.blocked()}
           onPress={() => { animateDisclosure(); props.setShowArchived(true); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${props.showArchived() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          style={{ boxShadow: props.showArchived() ? glassLiftedShadow() : undefined }}
         >
           <Icon name="archive" size={12} tintColor={token(props.showArchived() ? "foreground" : "muted-foreground")} />
           <Text class={`${TYPE.secondary} ${props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -90,7 +96,7 @@ export function ProjectsSubpage(props: {
       <If
         when={visible().length > 0}
         else={
-          <View class="rounded-[12px] bg-inset/60 border border-border/35 px-4 py-6 items-center">
+          <View class="rounded-[13px] bg-card border border-border/50 px-4 py-6 items-center">
             <Text class={`${TYPE.secondary} text-muted-foreground`}>
               {!host()?.connected
                 ? t("navigator-host-projects-unavailable")
@@ -101,51 +107,56 @@ export function ProjectsSubpage(props: {
           </View>
         }
       >
-        <View class="flex-col w-full rounded-[12px] bg-inset/60 border border-border/35 p-1 gap-0.5">
+        <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
           <Each of={visible()} key={(project) => project.id}>
-            {(project) => (
-              <View
-                testID={`host-project-row-${project().id}`}
-                class="flex-row w-full min-h-[38px] items-center gap-2 rounded-[8px] px-2.5 py-1.5"
-              >
-                <Icon
-                  name={project().archived ? "archive" : "folder"}
-                  size={14}
-                  tintColor={token("muted-foreground")}
-                />
-                <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                  {project().title}
-                </Text>
-                <If when={canEdit()}>
-                  <View class="flex-row items-center gap-1 flex-none">
-                    <BaseButton
-                      testID="host-project-rename"
-                      disabled={props.blocked()}
-                      accessibilityLabel={t("navigator-rename-project")}
-                      onPress={() => props.onRenameProject(props.target(), project())}
-                      class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
-                    >
-                      <Icon name="pencil" size={12} tintColor={token("muted-foreground")} />
-                    </BaseButton>
-                    <BaseButton
-                      testID="host-project-archive"
-                      disabled={props.blocked()}
-                      accessibilityLabel={
-                        project().archived
-                          ? t("navigator-host-restore-project")
-                          : t("navigator-host-archive-project")
-                      }
-                      onPress={() => props.onArchiveProject(props.target(), project(), !project().archived)}
-                      class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
-                    >
-                      <Icon
-                        name={project().archived ? "undo-2" : "archive"}
-                        size={12}
-                        tintColor={token("muted-foreground")}
-                      />
-                    </BaseButton>
-                  </View>
+            {(project, index) => (
+              <View class="flex-col w-full">
+                <If when={index() > 0}>
+                  <View class="h-px w-full bg-border/35" />
                 </If>
+                <View
+                  testID={`host-project-row-${project().id}`}
+                  class="flex-row w-full min-h-[44px] items-center gap-2.5 px-4 py-2.5"
+                >
+                  <Icon
+                    name={project().archived ? "archive" : "folder"}
+                    size={14}
+                    tintColor={token("muted-foreground")}
+                  />
+                  <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                    {project().title}
+                  </Text>
+                  <If when={canEdit()}>
+                    <View class="flex-row items-center gap-1 flex-none">
+                      <BaseButton
+                        testID="host-project-rename"
+                        disabled={props.blocked()}
+                        accessibilityLabel={t("navigator-rename-project")}
+                        onPress={() => props.onRenameProject(props.target(), project())}
+                        class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                      >
+                        <Icon name="pencil" size={12} tintColor={token("muted-foreground")} />
+                      </BaseButton>
+                      <BaseButton
+                        testID="host-project-archive"
+                        disabled={props.blocked()}
+                        accessibilityLabel={
+                          project().archived
+                            ? t("navigator-host-restore-project")
+                            : t("navigator-host-archive-project")
+                        }
+                        onPress={() => props.onArchiveProject(props.target(), project(), !project().archived)}
+                        class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                      >
+                        <Icon
+                          name={project().archived ? "undo-2" : "archive"}
+                          size={12}
+                          tintColor={token("muted-foreground")}
+                        />
+                      </BaseButton>
+                    </View>
+                  </If>
+                </View>
               </View>
             )}
           </Each>
@@ -186,7 +197,7 @@ export function DevicesSubpage(props: {
             disabled={props.blocked()}
             accessibilityLabel={t("navigator-pair-new-device")}
             onPress={() => props.onPair(props.target(), "devices")}
-            class="h-7 flex-row items-center gap-1.5 rounded-full bg-primary px-3 hover:opacity-90"
+            class={`h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
           >
             <Icon name="link" size={12} tintColor={token("primary-foreground")} />
             <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
@@ -199,73 +210,70 @@ export function DevicesSubpage(props: {
       <If
         when={props.devices().length > 0}
         else={
-          <View class="rounded-[12px] bg-inset/60 border border-border/35 px-4 py-6 items-center">
+          <View class="rounded-[13px] bg-card border border-border/50 px-4 py-6 items-center">
             <Text class={`${TYPE.secondary} text-muted-foreground`}>
               {t("navigator-pair-devices-empty")}
             </Text>
           </View>
         }
       >
-        <View class="flex-col w-full rounded-[12px] bg-inset/60 border border-border/35 p-1 gap-0.5">
+        <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
           <Each of={props.devices()} key={(device) => device.deviceId}>
-            {(device) => {
+            {(device, index) => {
               const isSelf = () =>
                 currentDeviceId() !== null && currentDeviceId() === device().deviceId;
               const confirming = () => isSelf() && confirmSelfRevoke();
               return (
-                <View class="flex-row w-full min-h-[42px] items-center justify-between gap-2 rounded-[8px] px-2.5 py-2">
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <View
-                      class="flex-none rounded-full"
-                      style={{
-                        width: 6,
-                        height: 6,
-                        backgroundColor: token(device().connected ? "status-done" : "muted-foreground"),
-                        opacity: device().connected ? 1 : 0.4,
-                      }}
-                    />
-                    <View class="flex-col flex-1 min-w-0 gap-0.5">
-                      <View class="flex-row items-center gap-1.5 min-w-0">
-                        <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                          {device().deviceName || device().deviceId}
+                <View class="flex-col w-full">
+                  <If when={index() > 0}>
+                    <View class="h-px w-full bg-border/35" />
+                  </If>
+                  <View class="flex-row w-full min-h-[48px] items-center justify-between gap-2.5 px-4 py-3">
+                    <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                      <Icon name="link" size={15} tintColor={token(device().connected ? "status-done" : "muted-foreground")} />
+                      <View class="flex-col flex-1 min-w-0 gap-0.5">
+                        <View class="flex-row items-center gap-1.5 min-w-0">
+                          <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                            {device().deviceName || device().deviceId}
+                          </Text>
+                          <If when={isSelf()}>
+                            <Badge label={t("navigator-pair-this-device")} tone="done" />
+                          </If>
+                        </View>
+                        <Text class={`${TYPE.caption} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                          {device().fingerprint.slice(0, 16)}
                         </Text>
-                        <If when={isSelf()}>
-                          <Badge label={t("navigator-pair-this-device")} tone="running" />
-                        </If>
                       </View>
-                      <Text class={`${TYPE.caption} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                        {device().fingerprint.slice(0, 16)}
-                      </Text>
                     </View>
+                    <BaseButton
+                      testID={`host-device-revoke-${device().deviceId}`}
+                      disabled={props.blocked()}
+                      onPress={() => {
+                        if (isSelf() && !confirmSelfRevoke()) {
+                          confirmSelfRevoke.set(true);
+                          return;
+                        }
+                        confirmSelfRevoke.set(false);
+                        props.onRevoke(device().deviceId);
+                      }}
+                      class={`h-7 flex-none flex-row items-center gap-1 rounded-full border px-3 ${MOTION_CLASS.button} ${
+                        confirming()
+                          ? "border-destructive bg-destructive"
+                          : "border-destructive/35 bg-destructive/10 hover:bg-destructive/18"
+                      }`}
+                    >
+                      <Icon
+                        name="unlink"
+                        size={11}
+                        tintColor={token(confirming() ? "destructive-foreground" : "destructive")}
+                      />
+                      <Text class={`${TYPE.secondary} font-medium ${confirming() ? "text-destructive-foreground" : "text-destructive"}`}>
+                        {confirming()
+                          ? t("navigator-pair-confirm-revoke-self")
+                          : t("navigator-pair-revoke")}
+                      </Text>
+                    </BaseButton>
                   </View>
-                  <BaseButton
-                    testID={`host-device-revoke-${device().deviceId}`}
-                    disabled={props.blocked()}
-                    onPress={() => {
-                      if (isSelf() && !confirmSelfRevoke()) {
-                        confirmSelfRevoke.set(true);
-                        return;
-                      }
-                      confirmSelfRevoke.set(false);
-                      props.onRevoke(device().deviceId);
-                    }}
-                    class={`h-7 flex-none flex-row items-center gap-1 rounded-full border px-2.5 ${
-                      confirming()
-                        ? "border-destructive bg-destructive/15"
-                        : "border-border/50 bg-secondary hover:bg-hover"
-                    }`}
-                  >
-                    <Icon
-                      name="unlink"
-                      size={11}
-                      tintColor={token(confirming() ? "destructive" : "foreground")}
-                    />
-                    <Text class={`${TYPE.secondary} font-medium ${confirming() ? "text-destructive" : "text-foreground"}`}>
-                      {confirming()
-                        ? t("navigator-pair-confirm-revoke-self")
-                        : t("navigator-pair-revoke")}
-                    </Text>
-                  </BaseButton>
                 </View>
               );
             }}

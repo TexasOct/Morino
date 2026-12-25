@@ -1,5 +1,8 @@
 import { TYPE } from "@morino/kit";
 import {
+  BrandLogo,
+  GLASS_CLASS,
+  glassShadow,
   Icon,
   LAYOUT,
   MOTION_CLASS,
@@ -99,8 +102,8 @@ export function HostPill() {
           testID="host-pill"
           desktop={{ windowDrag: false }}
           accessibilityLabel={t("navigator-host-menu-title")}
-          class={`h-[30px] max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] rounded-full border border-border/55 bg-foreground/6 px-[9px] hover:bg-foreground/10 ${MOTION_CLASS.button}`}
-          style={{ opacity: 1 }}
+          class={`h-[30px] max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] px-[9px] ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+          style={{ opacity: 1, boxShadow: glassShadow() }}
         >
           <If
             when={selectedHost() !== null}
@@ -283,16 +286,28 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
         class="flex-row items-center gap-2 pr-2 flex-none"
         style={{ minWidth: props.leftZoneMinWidth() }}
       >
+        <View
+          testID="titlebar-brand-logo"
+          desktop={{ windowDrag: true }}
+          class="flex-none items-center justify-center pr-0.5"
+        >
+          <BrandLogo size={36} />
+        </View>
+
         <BaseButton
           testID="toggle-sidebar"
           desktop={{ windowDrag: false }}
           selected={isSidebarOpen()}
           accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
           onPress={() => void runCommand("shell.sidebar")}
-          class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-            isSidebarOpen() ? "bg-foreground/8 hover:bg-foreground/11" : "hover:bg-foreground/7"
+          class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+            isSidebarOpen() ? GLASS_CLASS.iconActive : GLASS_CLASS.iconQuiet
           }`}
-          style={{ width: LAYOUT.titlebarAction, height: LAYOUT.titlebarAction }}
+          style={{
+            width: LAYOUT.titlebarAction,
+            height: LAYOUT.titlebarAction,
+            boxShadow: isSidebarOpen() ? glassShadow() : undefined,
+          }}
         >
           <Icon
             name="panel-left"
@@ -353,7 +368,8 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
               <View
                 testID="add-tab-trigger"
                 desktop={{ windowDrag: false }}
-                class={`h-[30px] flex-row items-center gap-1.5 rounded-full border border-border/60 bg-foreground/7 px-[12px] hover:bg-foreground/11 active:opacity-80 ${MOTION_CLASS.button}`}
+                class={`h-[30px] flex-row items-center gap-1.5 px-[12px] ${GLASS_CLASS.pill} active:opacity-80 ${MOTION_CLASS.button}`}
+                style={{ boxShadow: glassShadow() }}
               >
                 <Icon name="plus" size={13} tintColor={token("foreground")} />
                 <Text class={`${TYPE.secondary} font-medium text-foreground`} style={{ lineHeight: 16 }}>
@@ -380,10 +396,14 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             selected={isDrawerOpen()}
             accessibilityLabel={t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector")}
             onPress={() => void runCommand("shell.inspector")}
-            class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-              isDrawerOpen() ? "bg-foreground/8 hover:bg-foreground/11" : "hover:bg-foreground/7"
+            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+              isDrawerOpen() ? GLASS_CLASS.iconActive : GLASS_CLASS.iconQuiet
             }`}
-            style={{ width: LAYOUT.titlebarAction, height: LAYOUT.titlebarAction }}
+            style={{
+              width: LAYOUT.titlebarAction,
+              height: LAYOUT.titlebarAction,
+              boxShadow: isDrawerOpen() ? glassShadow() : undefined,
+            }}
           >
             <Icon
               name="panel-right"

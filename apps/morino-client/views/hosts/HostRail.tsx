@@ -1,4 +1,4 @@
-import { Icon, TYPE } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -65,29 +65,15 @@ function RemoteRowMenu(props: {
           <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-pair-new-device")}</Text>
         </MenuItem>
       </If>
-      <If
-        when={online()}
-        else={
-          <MenuItem
-            disabled={props.blocked}
-            onSelect={() => props.onConnect(props.profile.id)}
-            class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
-          >
-            <Icon name="link" size={13} tintColor={token("muted-foreground")} />
-            <Text class={`${TYPE.menu} text-popover-foreground`}>
-              {t("navigator-host-connect", { host: props.profile.label })}
-            </Text>
-          </MenuItem>
-        }
-      >
+      <If when={!online()}>
         <MenuItem
           disabled={props.blocked}
-          onSelect={() => props.onDisconnect(props.profile.id)}
+          onSelect={() => props.onConnect(props.profile.id)}
           class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="link" size={13} tintColor={token("muted-foreground")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>
-            {t("navigator-host-disconnect", { host: props.profile.label })}
+            {t("navigator-host-connect", { host: props.profile.label })}
           </Text>
         </MenuItem>
       </If>
@@ -133,8 +119,7 @@ export function HostRail(props: {
   const localSub = () => {
     const row = localRow();
     const localLabel = t("navigator-host-local");
-    if (!row || row.phase === "connected") return localLabel;
-    return `${localLabel} · ${t(hostMenuPhaseLabelKey(row.phase))}`;
+    return `${localLabel} · ${t(hostMenuPhaseLabelKey(row?.phase ?? "disconnected"))}`;
   };
   const remoteProfiles = () => props.profiles();
 
@@ -146,7 +131,8 @@ export function HostRail(props: {
           disabled={props.blocked()}
           accessibilityLabel={localName()}
           onPress={() => props.onSelect({ kind: "local" })}
-          class={`flex-row flex-1 items-center gap-2 rounded-[8px] px-2.5 py-2 ${targetsEqual(props.selected(), { kind: "local" }) ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+          style={{ boxShadow: targetsEqual(props.selected(), { kind: "local" }) ? glassLiftedShadow() : undefined }}
         >
           <HostDot idx={0} online={localOnline()} />
           <View class="flex-col flex-1 min-w-0 gap-0.5">
@@ -165,7 +151,8 @@ export function HostRail(props: {
           disabled={props.blocked()}
           accessibilityLabel={t("navigator-host-attached")}
           onPress={() => props.onSelect({ kind: "attached" })}
-          class={`flex-row w-full items-center gap-2 rounded-[8px] px-2.5 py-2 ${targetsEqual(props.selected(), { kind: "attached" }) ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-row w-full items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "attached" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+          style={{ boxShadow: targetsEqual(props.selected(), { kind: "attached" }) ? glassLiftedShadow() : undefined }}
         >
           <HostDot idx={1} online={attachedRow()?.connected === true} />
           <View class="flex-col flex-1 min-w-0 gap-0.5">
@@ -197,9 +184,19 @@ export function HostRail(props: {
         <If
           when={(remoteProfiles() ?? []).length > 0}
           else={
-            <Text class={`${TYPE.secondary} text-muted-foreground px-2.5 py-2`}>
-              {t("navigator-host-profiles-empty")}
-            </Text>
+            <View class="px-2 pt-2 pb-1">
+              <BaseButton
+                disabled={props.blocked()}
+                onPress={props.onAddHost}
+                class={`h-8 w-full flex-row items-center justify-center gap-1.5 px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                style={{ boxShadow: glassShadow() }}
+              >
+                <Icon name="plus" size={12} tintColor={token("foreground")} />
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                  {t("navigator-pair-with-host")}
+                </Text>
+              </BaseButton>
+            </View>
           }
         >
           <Each of={remoteProfiles() ?? []} key={(entry) => entry.id}>
@@ -226,7 +223,8 @@ export function HostRail(props: {
                     disabled={props.blocked()}
                     accessibilityLabel={entry().label}
                     onPress={() => props.onSelect(target())}
-                    class={`flex-row flex-1 items-center gap-2 rounded-[8px] pl-2.5 pr-8 py-2 ${selected() ? "bg-selected-row shadow-sm" : hovered() ? "bg-foreground/5" : ""}`}
+                    class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] pl-3 pr-8 py-2.5 ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+                    style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                   >
                     <HostDot idx={idx()} online={host()?.connected === true} />
                     <View class="flex-col flex-1 min-w-0 gap-0.5">
@@ -241,7 +239,10 @@ export function HostRail(props: {
                       </Text>
                     </View>
                   </BaseButton>
-                  <View class="absolute right-1.5 top-0 bottom-0 items-center justify-center">
+                  <View
+                    class={`absolute right-1.5 top-0 bottom-0 items-center justify-center ${MOTION_CLASS.hoverActions}`}
+                    style={{ opacity: hovered() || selected() ? 1 : 0 }}
+                  >
                     <RemoteRowMenu
                       profile={entry()}
                       host={host()}

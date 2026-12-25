@@ -1,4 +1,4 @@
-import { Icon, Spinner, TYPE } from "@morino/kit";
+import { Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog } from "nsh/base";
 import { MorinoHosts, MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -581,16 +581,23 @@ export function HostManager() {
         }
       }}
       animation="fade"
-      backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
-      class="m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[16px] border border-border/70 bg-popover shadow-lg"
+      backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
+      class={
+        isCompactLayout()
+          ? "mt-auto mx-0 flex-col w-full max-w-full max-h-[90%] overflow-hidden rounded-t-[24px] rounded-b-none border-t border-border/60 bg-popover shadow-xl"
+          : "m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[18px] border border-border/60 bg-popover shadow-xl"
+      }
     >
       <View class="relative flex-1 w-full h-full min-h-0">
         <If
           when={!isCompactLayout()}
           else={
-            /* Compact / mobile push-pop NavStack sheet */
-            <View class="flex-col w-[480px] max-w-full max-h-full">
-              <View class="flex-row flex-none items-center gap-2 px-4 py-3 border-b border-border/40">
+            /* Compact / mobile push-pop NavStack bottom sheet */
+            <View class="flex-col w-full flex-1 min-h-0">
+              <View class="items-center justify-center pt-2.5 pb-1 flex-none">
+                <View class="w-9 h-1 rounded-full bg-border/80" />
+              </View>
+              <View class="flex-row flex-none items-center gap-2 px-4 pb-3 pt-1 border-b border-border/35">
                 <If when={page().kind !== "list"}>
                   <BaseButton
                     testID="host-subpage-back"
@@ -606,9 +613,9 @@ export function HostManager() {
                         page.set({ kind: "list" });
                       }
                     }}
-                    class="h-8 w-8 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                    class={`h-9 w-9 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
-                    <Icon name="arrow-left" size={14} tintColor={token("foreground")} />
+                    <Icon name="chevron-left" size={16} tintColor={token("foreground")} />
                   </BaseButton>
                 </If>
                 <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
@@ -624,9 +631,9 @@ export function HostManager() {
                     disabled={busy()}
                     accessibilityLabel={t("navigator-host-add")}
                     onPress={startClientPairing}
-                    class="h-8 w-8 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                    class={`h-9 w-9 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
-                    <Icon name="plus" size={14} tintColor={token("foreground")} />
+                    <Icon name="plus" size={16} tintColor={token("foreground")} />
                   </BaseButton>
                 </If>
                 <BaseButton
@@ -634,9 +641,9 @@ export function HostManager() {
                   disabled={busy()}
                   accessibilityLabel={t("navigator-host-manager-close")}
                   onPress={closeAll}
-                  class="h-8 w-8 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                  class={`h-9 w-9 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                 >
-                  <Icon name="close" size={14} tintColor={token("muted-foreground")} />
+                  <Icon name="close" size={16} tintColor={token("muted-foreground")} />
                 </BaseButton>
               </View>
               <Scroll class="flex-1 min-h-0" contentClass="flex-col p-4 gap-3">
@@ -722,9 +729,9 @@ export function HostManager() {
           {/* Desktop Master–Detail Workbench (760 × 560) + layered sub-dialog overlay */}
           <View class="flex-row w-[760px] max-w-full h-[560px] max-h-full">
             {/* Left host rail (224px) */}
-            <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/40">
-              <View class="flex-row flex-none items-center gap-2 px-4 pt-4 pb-2.5">
-                <Icon name="server" size={14} tintColor={token("muted-foreground")} />
+            <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/35">
+              <View class="flex-row flex-none items-center gap-2 px-4 pt-3.5 pb-2.5">
+                <Icon name="server" size={13.5} tintColor={token("muted-foreground")} />
                 <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
                   {t("navigator-host-manage")}
                 </Text>
@@ -733,7 +740,7 @@ export function HostManager() {
                   disabled={busy()}
                   accessibilityLabel={t("navigator-host-add")}
                   onPress={startClientPairing}
-                  class="h-7 w-7 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                  class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                 >
                   <Icon name="plus" size={13} tintColor={token("foreground")} />
                 </BaseButton>
@@ -758,42 +765,34 @@ export function HostManager() {
 
             {/* Right detail pane */}
             <View class="flex-col flex-1 min-w-0 min-h-0 h-full">
-              <View class="flex-row flex-none items-center justify-between gap-2 h-[44px] pl-5 pr-4 border-b border-border/35">
+              <View class="flex-row flex-none items-center justify-between gap-2 h-[46px] pl-[18px] pr-[14px] border-b border-border/35">
                 <If
                   when={isDetailSubpage()}
                   else={
-                    <Text class={`${TYPE.secondary} font-medium text-muted-foreground flex-1`}>
-                      {roleHeaderLabel()}
+                    <Text class={`${TYPE.secondary} font-medium text-muted-foreground flex-1`} style={{ numberOfLines: 1 }}>
+                      {`${roleHeaderLabel()} · ${hostDisplayName(subpageTarget())}`}
                     </Text>
                   }
                 >
-                  <View class="flex-row flex-1 min-w-0 items-center gap-1.5">
-                    <BaseButton
-                      testID="host-subpage-back"
-                      disabled={busy()}
-                      accessibilityLabel={t("navigator-host-back")}
-                      onPress={() => page.set({ kind: "details", target: subpageTarget() })}
-                      class="h-7 w-7 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
-                    >
-                      <Icon name="arrow-left" size={13} tintColor={token("foreground")} />
-                    </BaseButton>
-                    <BaseButton
-                      disabled={busy()}
-                      onPress={() => page.set({ kind: "details", target: subpageTarget() })}
-                      class="px-2 py-0.5 rounded-full hover:bg-foreground/6"
-                    >
-                      <Text class={`${TYPE.workspace} font-medium text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                        {hostDisplayName(subpageTarget())}
-                      </Text>
-                    </BaseButton>
-                  </View>
+                  <BaseButton
+                    testID="host-subpage-back"
+                    disabled={busy()}
+                    accessibilityLabel={t("navigator-host-back")}
+                    onPress={() => page.set({ kind: "details", target: subpageTarget() })}
+                    class={`h-7 -ml-1.5 px-2.5 flex-row items-center gap-1 rounded-full hover:bg-foreground/6 ${MOTION_CLASS.button}`}
+                  >
+                    <Icon name="chevron-left" size={13} tintColor={token("muted-foreground")} />
+                    <Text class={`${TYPE.secondary} font-medium text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                      {hostDisplayName(subpageTarget())}
+                    </Text>
+                  </BaseButton>
                 </If>
                 <BaseButton
                   testID="host-manager-close"
                   disabled={busy()}
                   accessibilityLabel={t("navigator-host-manager-close")}
                   onPress={closeAll}
-                  class="h-7 w-7 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                  class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                 >
                   <Icon name="close" size={13} tintColor={token("muted-foreground")} />
                 </BaseButton>
@@ -869,17 +868,23 @@ export function HostManager() {
 
           {/* Layered sub-dialog overlay over the desktop workbench */}
           <If when={isSubdialogPage(page())}>
-            <View class={`absolute inset-0 items-center justify-center rounded-[16px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}>
-              <View class="w-[420px] max-w-[92%] rounded-[14px] border border-border/70 bg-popover p-5 shadow-lg gap-3">
+            <View class="absolute inset-0 items-center justify-center rounded-[18px]">
+              <BaseButton
+                accessibilityLabel={t("navigator-cancel")}
+                onPress={() => { if (!busy()) dismissSubdialog(); }}
+                class={`absolute inset-0 rounded-[18px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}
+              />
+              <View class="relative w-[420px] max-w-[92%] rounded-[16px] border border-border/60 bg-popover p-[18px] shadow-xl gap-3">
                 <View class="flex-row items-center justify-between gap-2">
                   <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
                     {subdialogTitle(page())}
                   </Text>
                   <BaseButton
+                    testID={page().kind === "pairHost" ? "host-pairing-cancel" : "host-subdialog-close"}
                     disabled={busy()}
                     accessibilityLabel={t("navigator-cancel")}
                     onPress={dismissSubdialog}
-                    class="h-7 w-7 items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+                    class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                   >
                     <Icon name="close" size={13} tintColor={token("muted-foreground")} />
                   </BaseButton>

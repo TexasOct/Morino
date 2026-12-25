@@ -43,7 +43,12 @@
       "status-done": "#1a7f49ff",
       "status-error": "#a6433bff",
       "status-warning": "#935e00ff",
-      "control-thumb": "#ffffffff"
+      "control-thumb": "#ffffffff",
+      "glass-fill": "#18181c0c",
+      "glass-fill-hover": "#18181c16",
+      "glass-edge": "#18181c24",
+      "glass-specular": "#ffffffe0",
+      "glass-shadow": "#181e2c17"
     },
     "dark": {
       "radius": "8px",
@@ -88,7 +93,12 @@
       "status-done": "#45c985ff",
       "status-error": "#ffaaa1ff",
       "status-warning": "#e5b55cff",
-      "control-thumb": "#f4f8fcff"
+      "control-thumb": "#f4f8fcff",
+      "glass-fill": "#ffffff0e",
+      "glass-fill-hover": "#ffffff1a",
+      "glass-edge": "#ffffff22",
+      "glass-specular": "#ffffff18",
+      "glass-shadow": "#0000004d"
     }
   }
 }

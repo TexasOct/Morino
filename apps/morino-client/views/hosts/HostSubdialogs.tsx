@@ -1,4 +1,4 @@
-import { Button, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "@/state";
@@ -12,7 +12,7 @@ import type {
 
 function CodeDigitTile(props: { digit: string }) {
   return (
-    <View class="w-[30px] h-[40px] items-center justify-center rounded-[8px] bg-selected-row shadow-sm border border-border/35">
+    <View class="w-[34px] h-[44px] items-center justify-center rounded-[10px] bg-selected-row shadow-sm border border-border/45">
       <Text class="text-[20px] leading-[26px] font-semibold text-foreground">
         {props.digit}
       </Text>
@@ -101,18 +101,26 @@ export function PairHostDialogBody(props: {
         }
       >
         <View class="flex-col items-center gap-2.5">
-          <View testID="pair-host-code" class="flex-row w-full items-center justify-center gap-2.5 rounded-[10px] bg-inset/70 py-3 px-4">
-            <View class="flex-row gap-1">
+          <View testID="pair-host-code" class="flex-row w-full items-center justify-center gap-2.5 rounded-[13px] bg-inset/70 border border-border/55 py-4 px-4">
+            <View class="flex-row gap-1.5">
               <CodeDigitTile digit={digitAt(0)} />
               <CodeDigitTile digit={digitAt(1)} />
               <CodeDigitTile digit={digitAt(2)} />
             </View>
             <View class="w-2 h-0.5 rounded-full bg-muted-foreground/50" />
-            <View class="flex-row gap-1">
+            <View class="flex-row gap-1.5">
               <CodeDigitTile digit={digitAt(3)} />
               <CodeDigitTile digit={digitAt(4)} />
               <CodeDigitTile digit={digitAt(5)} />
             </View>
+          </View>
+          <View class="flex-row w-full items-center justify-between gap-2">
+            <Text class={`${TYPE.caption} text-muted-foreground`}>
+              {t("navigator-pair-code-hint")}
+            </Text>
+            <Text class={`${TYPE.caption} ${expiringSoon() ? "text-status-warning" : "text-muted-foreground"} flex-none`}>
+              {t("navigator-pair-expires-in", { seconds: String(props.remainingSecs()) })}
+            </Text>
           </View>
           <View class="w-full h-1 rounded-full bg-inset overflow-hidden">
             <View
@@ -123,15 +131,13 @@ export function PairHostDialogBody(props: {
               }}
             />
           </View>
-          <Text class={`${TYPE.secondary} text-muted-foreground text-center`}>
-            {t("navigator-pair-code-hint")}
-          </Text>
           <View class="flex-row items-center justify-center gap-2 pt-1">
             <BaseButton
               testID="pair-host-regenerate"
               disabled={props.busy()}
               onPress={props.onRegenerate}
-              class="h-7 flex-row items-center gap-1.5 rounded-full border border-border/50 bg-secondary px-3 hover:bg-hover"
+              class={`h-8 flex-row items-center gap-1.5 px-3.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Icon name="refresh-cw" size={12} tintColor={token("foreground")} />
               <Text class={`${TYPE.secondary} font-medium text-foreground`}>
@@ -142,7 +148,7 @@ export function PairHostDialogBody(props: {
               testID="pair-host-copy-link"
               disabled={props.busy()}
               onPress={props.onCopyLink}
-              class="h-7 flex-row items-center gap-1.5 rounded-full bg-primary px-3 hover:opacity-90"
+              class={`h-8 flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
             >
               <Icon name="copy" size={12} tintColor={token("primary-foreground")} />
               <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
@@ -152,16 +158,6 @@ export function PairHostDialogBody(props: {
           </View>
         </View>
       </If>
-
-      <View class="flex-row justify-end pt-1">
-        <Button
-          testID="host-pairing-cancel"
-          variant="secondary"
-          size="sm"
-          label={t("navigator-cancel")}
-          onPress={props.onCancel}
-        />
-      </View>
     </View>
   );
 }
@@ -205,11 +201,15 @@ export function PairClientDialogBody(props: {
         </View>
       </If>
 
-      <View class="flex-row w-full rounded-full bg-inset p-[2.5px] border border-border/45 gap-[2px]">
+      <View
+        class={`flex-row w-full p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
+        style={{ boxShadow: glassShadow() }}
+      >
         <BaseButton
           disabled={waiting()}
           onPress={() => { animateDisclosure(); tab.set(0); selectedPin.set(null); }}
-          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 0 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 0 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          style={{ boxShadow: tab() === 0 ? glassLiftedShadow() : undefined }}
         >
           <Text class={`${TYPE.secondary} ${tab() === 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-pair-nearby-hosts")}
@@ -218,7 +218,8 @@ export function PairClientDialogBody(props: {
         <BaseButton
           disabled={waiting()}
           onPress={() => { animateDisclosure(); tab.set(1); }}
-          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 1 ? "bg-selected-row shadow-sm" : "hover:bg-foreground/5"}`}
+          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 1 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          style={{ boxShadow: tab() === 1 ? glassLiftedShadow() : undefined }}
         >
           <Text class={`${TYPE.secondary} ${tab() === 1 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-pair-link-heading")}
@@ -240,7 +241,8 @@ export function PairClientDialogBody(props: {
                 <BaseButton
                   disabled={props.state().discovering || waiting()}
                   onPress={props.onDiscover}
-                  class={`h-6 flex-row items-center gap-1 rounded-full border border-border/50 bg-secondary px-2.5 hover:bg-hover ${MOTION_CLASS.button}`}
+                  class={`h-7 flex-row items-center gap-1 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
                   <If
                     when={props.state().discovering}
@@ -254,32 +256,40 @@ export function PairClientDialogBody(props: {
               <If
                 when={props.state().hosts.length > 0}
                 else={
-                  <View class="rounded-[10px] bg-inset/60 border border-border/35 px-3 py-4 items-center">
+                  <View class="rounded-[13px] bg-card border border-border/50 px-3 py-4 items-center">
                     <Text class={`${TYPE.secondary} text-muted-foreground text-center`}>
                       {t("navigator-pair-no-nearby-hosts")}
                     </Text>
                   </View>
                 }
               >
-                <View class="flex-col rounded-[10px] bg-inset/60 border border-border/35 p-1 gap-0.5">
+                <View class="flex-col rounded-[13px] bg-card border border-border/50 overflow-hidden">
                   <Each of={props.state().hosts} key={(host) => host.pin}>
-                    {(host) => (
-                      <BaseButton
-                        disabled={waiting()}
-                        onPress={() => { selectedPin.set(host().pin); code.set(""); }}
-                        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6"
-                      >
-                        <Icon name="server" size={14} tintColor={token("primary")} />
-                        <View class="flex-col flex-1 min-w-0">
-                          <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                            {host().hostName}
-                          </Text>
-                          <Text class={`${TYPE.caption} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                            {`${host().endpoints[0] ?? ""}:${host().port}`}
-                          </Text>
-                        </View>
-                        <Icon name="chevron-right" size={12} tintColor={token("muted-foreground")} />
-                      </BaseButton>
+                    {(host, index) => (
+                      <View class="flex-col w-full">
+                        <If when={index() > 0}>
+                          <View class="h-px w-full bg-border/35" />
+                        </If>
+                        <BaseButton
+                          disabled={waiting()}
+                          onPress={() => { selectedPin.set(host().pin); code.set(""); }}
+                          class={`flex-row items-center gap-2.5 px-3.5 py-2.5 hover:bg-foreground/5 ${MOTION_CLASS.row}`}
+                        >
+                          <View
+                            class="flex-none rounded-full bg-status-done"
+                            style={{ width: 7, height: 7 }}
+                          />
+                          <View class="flex-col flex-1 min-w-0">
+                            <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                              {host().hostName}
+                            </Text>
+                            <Text class={`${TYPE.caption} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                              {`${host().endpoints[0] ?? ""}:${host().port}`}
+                            </Text>
+                          </View>
+                          <Icon name="chevron-right" size={12} tintColor={token("muted-foreground")} />
+                        </BaseButton>
+                      </View>
                     )}
                   </Each>
                 </View>
@@ -376,12 +386,6 @@ export function PairClientDialogBody(props: {
           </View>
         </View>
       </If>
-
-      <If when={tab() === 0 && activeHost() === null}>
-        <View class="flex-row justify-end pt-1">
-          <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
-        </View>
-      </If>
     </View>
   );
 }
@@ -457,7 +461,7 @@ export function RemoveProfileDialogBody(props: {
           <Text class={`${TYPE.workspaceMetadata} text-destructive flex-1`}>{props.error() ?? ""}</Text>
         </View>
       </If>
-      <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 border border-border/35 px-3 py-2.5">
+      <View class="flex-row items-center gap-2 rounded-[12px] bg-card border border-border/50 px-3 py-2.5">
         <Icon name="server" size={14} tintColor={token("muted-foreground")} />
         <Text class={`${TYPE.workspace} font-medium text-foreground flex-1`} style={{ numberOfLines: 1 }}>
           {props.profile.label}

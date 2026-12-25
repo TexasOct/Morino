@@ -8,7 +8,7 @@ use morino_ui_kit::{
     row::section_heading,
     style::{
         self, ColorRole, ModernStyled, dimension,
-        shape::{self, CARD, MOBILE_CARD},
+        shape::MOBILE_CARD,
         space, typography,
     },
 };
@@ -214,6 +214,12 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                     }),
             )
             .gap(px(SETTINGS_SEARCH_GAP))
+            .rounded_full()
+            .px(px(12.0))
+            .border(px(0.5))
+            .border_color(style::line_border())
+            .shadow(style::glass_pill_shadows())
+            .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
             .mx(px(SETTINGS_SEARCH_MARGIN_X))
             .mt(px(SETTINGS_SEARCH_MARGIN_TOP))
             .mb(px(SETTINGS_SEARCH_MARGIN_BOTTOM))
@@ -236,10 +242,14 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         .test_id("settings-back")
                         .w_full()
                         .justify_start()
-                        .rounded(px(shape::INPUT))
+                        .rounded_full()
                         .modern_type(typography::SIDEBAR_FOOTER)
                         .text_color(style::color(ColorRole::Muted))
-                        .px(px(space::SM))
+                        .hover(|s| {
+                            s.bg(style::wash_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .px(px(12.0))
                         .accessibility_label(move || {
                             Some(copy.text(MessageId::SettingsReturn).into())
                         })
@@ -317,10 +327,10 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .right(px(0.0))
                 .top(move || px(indicator.get().map_or(0.0, |(y, _)| y)))
                 .h(move || px(indicator.get().map_or(0.0, |(_, h)| h)))
-                .rounded(px(shape::CONTROL))
+                .rounded(px(10.0))
                 .bg(style::color(ColorRole::SelectedRow))
-                .shadow(style::selected_row_shadows())
-                .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                .shadow(style::glass_lifted_shadows())
+                .style_when(dark, |s| s.shadow(style::glass_lifted_shadows_for(true)))
                 .style_when(move || indicator.get().is_none(), |s| s.opacity(0.0))
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true)
@@ -439,7 +449,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     }
     list = list
         .child(
-            style::divider()
+            crate::style::settings_hairline()
                 .my(px(space::SM))
                 .mx(px(SETTINGS_NAV_ROW_INSET_X))
                 .style_when(move || !show_divider(), |s| s.hidden()),
@@ -479,7 +489,7 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
         .filter(|s| s.page() == page)
         .last()
         == Some(section);
-    let radius = if compact() { MOBILE_CARD } else { CARD };
+    let radius = if compact() { MOBILE_CARD } else { 13.0 };
     let mut card = view()
         .flex_col()
         .min_w(px(0.0))
@@ -488,12 +498,18 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
             s.px(px(16.0)).border_curve(style::mobile_border_curve())
         })
         .bg(style::surface_fill(style::SurfaceRole::Card))
-        .child(content);
+        .border_l(px(0.5))
+        .border_r(px(0.5))
+        .border_color(style::surface_border());
+    if !is_first {
+        card = card.child(crate::style::settings_hairline());
+    }
+    card = card.child(content);
     if is_first {
-        card = card.rounded_t(px(radius));
+        card = card.rounded_t(px(radius)).border_t(px(0.5));
     }
     if is_last {
-        card = card.rounded_b(px(radius));
+        card = card.rounded_b(px(radius)).border_b(px(0.5));
     }
     view()
         .flex_col()
@@ -545,7 +561,9 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .child((page != Page::About).then(|| {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
-                .style_when(compact, |s| s.min_h(px(36.0)).px(px(space::SM)))
+                .rounded_full()
+                .px(px(10.0))
+                .style_when(compact, |s| s.min_h(px(36.0)).px(px(12.0)))
                 .hit_slop(nsh_core::EdgeInsets {
                     top: px(4.0),
                     right: px(2.0),
@@ -654,6 +672,8 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .w_full()
             .px(px(SETTINGS_INSET_COMPACT_X))
             .py(px(space::XS))
+            .border_b(px(1.0))
+            .border_color(style::line_border())
             .bg(style::surface_fill(style::SurfaceRole::Canvas))
             .child(style::quiet_scroll_x().w_full().child(row))
     });

@@ -1,18 +1,18 @@
 import type { ButtonSize, ButtonVariant } from "morino-ui-kit/native";
-import { TYPE } from "./tokens";
+import { glassShadow, MOTION_CLASS, TYPE } from "./tokens";
+
 import type { JSX, StyleProp, ViewStyle } from "nsh";
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { MOTION_CLASS } from "./tokens";
 
 export type { ButtonSize, ButtonVariant };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: "bg-primary hover:opacity-90 active:opacity-80",
-  secondary: "bg-secondary border border-border/60 hover:bg-hover active:opacity-85",
-  ghost: "bg-transparent hover:bg-hover active:opacity-80",
+  secondary: "bg-glass-fill border-[0.5px] border-glass-edge hover:bg-glass-fill-hover active:opacity-85",
+  ghost: "bg-transparent hover:bg-glass-fill-hover active:opacity-80",
   destructive: "bg-destructive hover:opacity-90 active:opacity-80",
-  icon: "bg-transparent hover:bg-hover active:opacity-75",
+  icon: "bg-transparent hover:bg-glass-fill-hover active:opacity-75",
 };
 
 const TEXT_CLASS: Record<ButtonVariant, string> = {
@@ -53,13 +53,20 @@ export function Button(props: {
   const layoutClass = () =>
     variant() === "icon" ? ICON_SIZE_CLASS[size()] : SIZE_CLASS[size()];
 
+  const mergedStyle = (): StyleProp<ViewStyle> => {
+    if (variant() !== "secondary") return props.style;
+    const base: ViewStyle = { boxShadow: glassShadow() };
+    if (!props.style) return base;
+    return [base, props.style];
+  };
+
   return (
     <BaseButton
       testID={props.testID}
       disabled={props.disabled || props.loading}
       busy={props.loading}
       selected={props.selected}
-      style={props.style}
+      style={mergedStyle()}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={props.onPress}
       class={`flex-row items-center justify-center focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-45 ${MOTION_CLASS.button} ${layoutClass()} ${VARIANT_CLASS[variant()]} ${props.class ?? ""}`}

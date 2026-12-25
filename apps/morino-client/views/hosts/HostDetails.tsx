@@ -1,4 +1,4 @@
-import { Badge, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Badge, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -26,7 +26,7 @@ function NavRow(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class="flex-row w-full min-h-[38px] items-center gap-2 rounded-[8px] px-2.5 py-1.5 hover:bg-foreground/5 active:bg-foreground/8"
+      class={`flex-row w-full min-h-[44px] items-center gap-2.5 px-4 py-3 hover:bg-foreground/5 active:bg-foreground/8 ${MOTION_CLASS.row}`}
     >
       <Icon name={props.icon} size={14} tintColor={token("muted-foreground")} />
       <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
@@ -54,11 +54,12 @@ function ActionPill(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`h-[30px] flex-row items-center gap-1.5 rounded-full px-3 ${MOTION_CLASS.button} ${
+      class={`h-8 flex-row items-center gap-1.5 px-3.5 ${MOTION_CLASS.button} ${
         isPrimary()
-          ? "bg-primary text-primary-foreground hover:opacity-90"
-          : "border border-border/50 bg-secondary text-foreground hover:bg-hover"
+          ? "rounded-full bg-primary text-primary-foreground hover:opacity-90"
+          : `${GLASS_CLASS.pill} text-foreground`
       } ${props.disabled ? "opacity-45" : ""}`}
+      style={{ boxShadow: isPrimary() ? undefined : glassShadow() }}
     >
       <If
         when={Boolean(props.spinning)}
@@ -113,10 +114,11 @@ export function HostDetails(props: {
     if (props.target().kind === "attached") return t("navigator-host-attached");
     return t("navigator-host-remote");
   };
-  const subtitle = () => {
-    if (props.target().kind !== "remote") return t("navigator-host-private-connection");
-    return host()?.endpointAddress || profile()?.endpointText || t("navigator-host-remote");
+  const remoteAddress = () => {
+    if (props.target().kind !== "remote") return "";
+    return host()?.endpointAddress || profile()?.endpointText || "";
   };
+  const showAddressRow = () => props.target().kind === "remote" && remoteAddress().length > 0;
   const connected = () => host()?.connected === true;
   const connecting = () => host()?.connecting === true;
   const canPair = () => connected() && host()?.canManagePairing === true;
@@ -146,20 +148,15 @@ export function HostDetails(props: {
     <View class="flex-col w-full gap-4">
       {/* Flat Hero */}
       <View class="flex-col gap-3">
-        <View class="flex-col gap-1">
-          <View class="flex-row items-center gap-2 min-w-0">
-            <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
-              {name()}
-            </Text>
-            <Badge
-              label={t(hostMenuPhaseLabelKey(host()?.phase ?? "disconnected"))}
-              tone={hostPhaseTone(host()?.phase ?? "disconnected")}
-              dot
-            />
-          </View>
-          <Text class={`${TYPE.workspaceMetadata} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-            {subtitle()}
+        <View class="flex-row items-center gap-2 min-w-0">
+          <Text class="text-[16px] leading-[22px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+            {name()}
           </Text>
+          <Badge
+            label={t(hostMenuPhaseLabelKey(host()?.phase ?? "disconnected"))}
+            tone={hostPhaseTone(host()?.phase ?? "disconnected")}
+            dot
+          />
         </View>
 
         {/* Action pills */}
@@ -224,18 +221,6 @@ export function HostDetails(props: {
                 }}
               />
             </If>
-            <If when={connected() && !canPair()}>
-              <ActionPill
-                testID="host-disconnect-button"
-                icon="close"
-                label={t("navigator-host-disconnect", { host: name() })}
-                disabled={props.blocked()}
-                onPress={() => {
-                  const tgt = props.target();
-                  if (tgt.kind === "remote") props.onDisconnect(tgt.profileId);
-                }}
-              />
-            </If>
             <If when={profile() !== null}>
               <ActionPill
                 testID="host-edit-button"
@@ -252,7 +237,8 @@ export function HostDetails(props: {
                   <View
                     testID="host-detail-more"
                     accessibilityLabel={name()}
-                    class="h-[30px] w-[30px] items-center justify-center rounded-full border border-border/50 bg-secondary hover:bg-hover"
+                    class={`h-8 w-8 items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="ellipsis" size={14} tintColor={token("foreground")} />
                   </View>
@@ -299,9 +285,22 @@ export function HostDetails(props: {
         </View>
       </If>
 
-      {/* Grouped Navigation Card */}
-      <View class="flex-col w-full rounded-[12px] bg-inset/60 border border-border/35 p-1 gap-0.5">
+      {/* Grouped Settings-Style Card */}
+      <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+        <If when={showAddressRow()}>
+          <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+            <Text class={`${TYPE.workspace} font-medium text-foreground`}>
+              {t("navigator-host-address")}
+            </Text>
+            <Text class={`${TYPE.secondary} text-muted-foreground text-right flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+              {remoteAddress()}
+            </Text>
+          </View>
+        </If>
         <If when={host()?.canManagePairing === true}>
+          <If when={showAddressRow()}>
+            <View class="h-px w-full bg-border/35" />
+          </If>
           <NavRow
             icon="link"
             testID="host-detail-devices"
@@ -310,6 +309,9 @@ export function HostDetails(props: {
             disabled={props.blocked()}
             onPress={() => props.onOpenDevices(props.target())}
           />
+        </If>
+        <If when={showAddressRow() || host()?.canManagePairing === true}>
+          <View class="h-px w-full bg-border/35" />
         </If>
         <NavRow
           icon="folder"
@@ -320,6 +322,24 @@ export function HostDetails(props: {
           onPress={() => props.onOpenProjects(props.target())}
         />
       </View>
+
+      {/* Remote Destructive Action */}
+      <If when={props.target().kind === "remote" && profile() !== null}>
+        <BaseButton
+          disabled={props.blocked()}
+          accessibilityLabel={t("navigator-host-delete")}
+          onPress={() => {
+            const prof = profile();
+            if (prof) props.onRemoveProfile(prof);
+          }}
+          class={`h-9 w-full flex-row items-center justify-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 hover:bg-destructive/15 ${MOTION_CLASS.button} ${props.blocked() ? "opacity-45" : ""}`}
+        >
+          <Icon name="trash" size={13} tintColor={token("destructive")} />
+          <Text class={`${TYPE.secondary} font-medium text-destructive`}>
+            {t("navigator-host-delete")}
+          </Text>
+        </BaseButton>
+      </If>
     </View>
   );
 }

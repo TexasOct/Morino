@@ -146,8 +146,12 @@ pub fn segmented_toggle(
         .items_stretch()
         .gap(px(dimension::SEGMENTED_GROUP_GAP))
         .p(px(dimension::SEGMENTED_TRACK_INSET))
-        .adaptive_rounded(shape::SEGMENTED_TRACK, shape::MOBILE_SEGMENTED_TRACK)
-        .bg(style::tile_surface())
+        .rounded_full()
+        .border(px(0.5))
+        .border_color(style::line_border())
+        .bg(style::wash_surface())
+        .shadow(style::glass_pill_shadows())
+        .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
         .test_id(track_test_id)
         .child(
             view()
@@ -156,10 +160,10 @@ pub fn segmented_toggle(
                 .bottom(px(dimension::SEGMENTED_TRACK_INSET))
                 .left(move || px(indicator_frame.get().map_or(0.0, |(left, _)| left)))
                 .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
-                .adaptive_rounded(shape::SEGMENTED, shape::MOBILE_SEGMENTED)
+                .rounded_full()
                 .bg(style::color(ColorRole::SelectedRow))
-                .shadow(style::selected_row_shadows())
-                .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                .shadow(style::glass_lifted_shadows())
+                .style_when(dark, |s| s.shadow(style::glass_lifted_shadows_for(true)))
                 .style_when(move || indicator_frame.get().is_none(), |s| s.opacity(0.0))
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true),
@@ -172,6 +176,7 @@ pub fn segmented_toggle(
                 // Reset `sliding_segment`'s `flex_1()` zero basis before locking intrinsic width.
                 .flex_auto()
                 .flex_none()
+                .rounded_full()
                 .test_id(option.test_id)
                 .selected(move || active_index() == index)
                 .disabled_style(move |s| {

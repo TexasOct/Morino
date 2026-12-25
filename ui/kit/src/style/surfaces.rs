@@ -136,6 +136,65 @@ pub fn selected_row_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1]
     }]
 }
 
+/// Inner top-edge specular sheen for Dia/Apple translucent glass pill controls.
+pub fn glass_pill_shadows() -> [nsh_core::element::BoxShadow; 1] {
+    glass_pill_shadows_for(false)
+}
+
+/// Appearance-aware inner top-edge specular sheen for glass pill controls.
+pub fn glass_pill_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
+    let alpha = if dark { 0.095 } else { 0.88 };
+    [nsh_core::element::BoxShadow {
+        offset_y: px(1.0),
+        blur: px(0.0),
+        inset: true,
+        color: hsla(Paint {
+            rgb: 0xffffff,
+            alpha,
+        })
+        .into(),
+        ..Default::default()
+    }]
+}
+
+/// Grounding drop shadow plus inner top specular sheen for lifted active pills.
+pub fn glass_lifted_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    glass_lifted_shadows_for(false)
+}
+
+/// Appearance-aware grounding drop shadow plus inner top specular sheen.
+pub fn glass_lifted_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+    use nsh_core::element::BoxShadow;
+    let (drop_rgb, drop_alpha, spec_alpha) = if dark {
+        (SCRIM_DARK, 0.30, 0.10)
+    } else {
+        (SHADE_SHADOW, 0.09, 0.90)
+    };
+    [
+        BoxShadow {
+            offset_y: px(1.0),
+            blur: px(3.0),
+            color: hsla(Paint {
+                rgb: drop_rgb,
+                alpha: drop_alpha,
+            })
+            .into(),
+            ..Default::default()
+        },
+        BoxShadow {
+            offset_y: px(1.0),
+            blur: px(0.0),
+            inset: true,
+            color: hsla(Paint {
+                rgb: 0xffffff,
+                alpha: spec_alpha,
+            })
+            .into(),
+            ..Default::default()
+        },
+    ]
+}
+
 pub fn drag_ghost_shadows() -> [nsh_core::element::BoxShadow; 1] {
     drag_ghost_shadows_for(false)
 }

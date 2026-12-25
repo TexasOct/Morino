@@ -1031,12 +1031,26 @@ fn canonical_icon_key(name: &str) -> &str {
     }
 }
 
+const MORINO_MARK: &str = include_str!("../../../assets/icons/morino/morino-mark.svg");
+
 /// Product SVG icon registry exported from `morino-ui-kit`.
 #[module]
 pub struct KitIcons;
 
 #[module]
 impl KitIcons {
+    /// Returns the Morino brand mark SVG adapted for light or dark appearance.
+    pub fn brand_mark(dark: bool) -> String {
+        if dark {
+            MORINO_MARK
+                .replace("#666666", "#7D7D7D")
+                .replace("#3D3D3D", "#B5B5B5")
+                .replace("#161616", "#F2F2F2")
+        } else {
+            MORINO_MARK.to_owned()
+        }
+    }
+
     /// Returns the SVG markup for a semantic icon name or alias.
     pub fn markup(name: String) -> Option<String> {
         let key = canonical_icon_key(&name);
@@ -1236,6 +1250,14 @@ mod tests {
                 "missing SVG markup for icon `{name}`"
             );
         }
+
+        let light_mark = KitIcons::brand_mark(false);
+        let dark_mark = KitIcons::brand_mark(true);
+        assert!(light_mark.starts_with("<svg"), "light mark must start with <svg");
+        assert!(dark_mark.starts_with("<svg"), "dark mark must start with <svg");
+        assert_ne!(light_mark, dark_mark, "light and dark brand marks must differ");
+        assert!(light_mark.contains("#161616"), "light mark keeps base triad ink");
+        assert!(dark_mark.contains("#F2F2F2"), "dark mark derives light triad ink");
 
         assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
         assert!(KitMaterial::enabled(

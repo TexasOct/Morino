@@ -37,62 +37,68 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
     let blocked = panel.interaction_blocked();
     let label = caption(value);
     let palette = morino_ui_kit::design::preset_palette(value);
-    style::selectable_card()
-        // NSH flex_none preserves the previous zero basis; reset it first.
-        .flex_auto()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .min_w(px(SETTINGS_SWATCH_OPTION))
-        .px(px(2.0))
-        .py(px(space::XS))
-        .style_when(super::navigation::mobile_pruned, |s| {
-            s.w(percentage(0.25))
-                .min_w(px(64.0))
-                .min_h(px(style::mobile_touch_target()))
-                .px(px(4.0))
-                .py(px(space::SM))
-                .rounded(px(MOBILE_ROW))
-                .border_curve(style::mobile_border_curve())
-        })
-        // A swatch is a circular choice, not a rectangular selectable card.
-        .border(px(0.0))
-        .bg(AdaptiveColor::TRANSPARENT)
-        .hover(|s| s.bg(style::color(ColorRole::Hover)))
-        .disabled_style(|s| s.opacity(1.0))
-        .disabled(move || blocked.get())
-        .selected(move || feedback.get().preferences.theme_preset == value)
-        .selected_style(|s| {
-            s.bg(AdaptiveColor::TRANSPARENT)
-                .text_color(style::color(ColorRole::Text))
-        })
-        .accessibility_label(move || Some(copy.text(label).into()))
-        .on_press(move || {
-            if !blocked.get() {
-                panel.choose_preset(value);
-            }
-        })
-        .child(
-            view()
-                .w(px(SETTINGS_SWATCH))
-                .h(px(SETTINGS_SWATCH))
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(SETTINGS_SWATCH))
-                .style_when(super::navigation::mobile_pruned, |s| {
-                    s.w(px(34.0)).h(px(34.0)).rounded_full()
-                })
-                .bg(pair(palette.swatch[0], palette.swatch[1]))
-                .child(
-                    style::icon("check")
-                        .text_color(pair(palette.swatch_ink[0], palette.swatch_ink[1]))
-                        .style_when(
-                            move || feedback.get().preferences.theme_preset != value,
-                            |s| s.opacity(0.0),
-                        ),
-                ),
-        )
+    style::press_feedback(
+        style::selectable_card()
+            // NSH flex_none preserves the previous zero basis; reset it first.
+            .flex_auto()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(px(SETTINGS_SWATCH_OPTION))
+            .px(px(2.0))
+            .py(px(space::XS))
+            .rounded_full()
+            .style_when(super::navigation::mobile_pruned, |s| {
+                s.w(percentage(0.25))
+                    .min_w(px(64.0))
+                    .min_h(px(style::mobile_touch_target()))
+                    .px(px(4.0))
+                    .py(px(space::SM))
+                    .rounded(px(MOBILE_ROW))
+                    .border_curve(style::mobile_border_curve())
+            })
+            // A swatch is a circular choice, not a rectangular selectable card.
+            .border(px(0.0))
+            .bg(AdaptiveColor::TRANSPARENT)
+            .hover(|s| s.bg(style::wash_surface()))
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .selected(move || feedback.get().preferences.theme_preset == value)
+            .selected_style(|s| {
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .accessibility_label(move || Some(copy.text(label).into()))
+            .on_press(move || {
+                if !blocked.get() {
+                    panel.choose_preset(value);
+                }
+            })
+            .child(
+                view()
+                    .w(px(SETTINGS_SWATCH))
+                    .h(px(SETTINGS_SWATCH))
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(SETTINGS_SWATCH))
+                    .border(px(1.0))
+                    .border_color(style::line_border())
+                    .style_when(super::navigation::mobile_pruned, |s| {
+                        s.w(px(34.0)).h(px(34.0)).rounded_full()
+                    })
+                    .bg(pair(palette.swatch[0], palette.swatch[1]))
+                    .child(
+                        style::icon("check")
+                            .text_color(pair(palette.swatch_ink[0], palette.swatch_ink[1]))
+                            .style_when(
+                                move || feedback.get().preferences.theme_preset != value,
+                                |s| s.opacity(0.0),
+                            ),
+                    ),
+            ),
+        0.94,
+    )
 }
 
 fn caption(value: ThemePreset) -> MessageId {

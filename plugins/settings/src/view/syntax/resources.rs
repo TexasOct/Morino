@@ -10,7 +10,7 @@ use morino_domain::settings::fonts::FontTarget;
 use morino_i18n::message::MessageId;
 use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
-    shape::{CARD, INLINE, MOBILE_ROW},
+    shape::{CARD, MOBILE_ROW},
     space, typography,
 };
 use morino_ui_syntax::{
@@ -90,9 +90,11 @@ pub(in crate::view) fn attach(
             .style_when(style::is_mobile_layout, |s| {
                 s.max_w(percentage(1.0)).self_start()
             })
-            .px(px(7.0))
+            .px(px(9.0))
             .py(px(2.0))
-            .rounded(px(INLINE))
+            .rounded_full()
+            .border(px(1.0))
+            .border_color(style::line_border())
             .bg(if dark {
                 style::surface_tint().dark
             } else {
@@ -181,6 +183,8 @@ pub(in crate::view) fn attach(
             .min_w(px(0.0))
             .adaptive_rounded(CARD, MOBILE_ROW)
             .border_curve(style::mobile_border_curve())
+            .border(px(1.0))
+            .border_color(style::line_border())
             .overflow_hidden()
             .bg(move || {
                 selected.get().background.map_or_else(

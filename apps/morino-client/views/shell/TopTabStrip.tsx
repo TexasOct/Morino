@@ -1,6 +1,6 @@
 import { TYPE } from "@morino/kit";
 import type { PanelInstance } from "@morino/sdk";
-import { LAYOUT, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassShadow, LAYOUT, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
 import type { JSX } from "nsh";
 import { computed, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
@@ -233,8 +233,12 @@ function StandaloneStageTab(props: { spec: () => TopStageSpec }) {
       {...gesture}
       testID="top-tab-standalone"
       desktop={{ windowDrag: false }}
-      class={`relative flex-row items-center flex-none rounded-full border ${isActive() ? "border-border/55 bg-selected-row shadow-sm" : hovered() ? "border-transparent bg-foreground/5" : "border-transparent"}`}
-      style={{ height: LAYOUT.titlebarTabHeight, opacity: getTabDragState()?.panelId === panel().id ? 0.42 : 1 }}
+      class={`relative flex-row items-center flex-none rounded-full border-[0.5px] ${isActive() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+      style={{
+        height: LAYOUT.titlebarTabHeight,
+        opacity: getTabDragState()?.panelId === panel().id ? 0.42 : 1,
+        boxShadow: isActive() ? glassLiftedShadow() : undefined,
+      }}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
     >
@@ -313,10 +317,8 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
       ref={groupRef}
       testID="top-tab-split-group"
       desktop={{ windowDrag: false }}
-      class={`flex-row items-center flex-none gap-[2px] rounded-full border border-border/50 p-[2.5px] overflow-hidden ${
-        isActiveStage() ? "bg-foreground/7" : "bg-foreground/5"
-      }`}
-      style={{ height: LAYOUT.topSplitGroupHeight }}
+      class={`flex-row items-center flex-none gap-[2px] p-[2.5px] overflow-hidden ${GLASS_CLASS.track}`}
+      style={{ height: LAYOUT.topSplitGroupHeight, boxShadow: glassShadow() }}
     >
       <Each of={leaves()} key={(leaf) => leaf.leafId}>
         {(leaf) => {
@@ -350,8 +352,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
                   }
                 }}
                 class={`flex-row items-center gap-1 h-full min-w-[120px] max-w-[156px] rounded-full px-2.5 ${
-                  isFocused() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
+                  isFocused() ? "bg-selected-row" : "hover:bg-glass-fill"
                 } ${MOTION_CLASS.row}`}
+                style={{ boxShadow: isFocused() ? glassLiftedShadow() : undefined }}
               >
                 <If
                   when={leaf().panel.nativeChrome}
@@ -568,7 +571,7 @@ export function TopTabStrip() {
           testID="top-tab-new-button"
           desktop={{ windowDrag: false }}
           accessibilityLabel={t("workspace-new-tab")}
-          class={`h-[30px] w-[30px] items-center justify-center rounded-full hover:bg-foreground/8 ${MOTION_CLASS.iconButton}`}
+          class={`h-[30px] w-[30px] items-center justify-center ${GLASS_CLASS.iconQuiet} ${MOTION_CLASS.iconButton}`}
           style={{
             pointerEvents: isSurfaceBlocked() || addEntries().length === 0 ? "none" : "auto",
             opacity: isSurfaceBlocked() || addEntries().length === 0 ? 0.45 : 1,

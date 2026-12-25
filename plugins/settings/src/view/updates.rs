@@ -6,7 +6,7 @@ use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
     control::{SegmentedOption, segmented_toggle, switch},
     style::{
-        self, ColorRole, ModernStyled, shape, space,
+        self, ColorRole, ModernStyled, space,
         typography::{self, KEYBOARD_FAMILY},
         weight,
     },
@@ -262,7 +262,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .max_w(percentage(1.0))
             .min_w(px(0.0))
             .overflow_hidden()
-            .px(px(7.0))
+            .px(px(9.0))
             .py(px(2.0))
             .style_when(style::is_touch_layout, |s| {
                 s.min_h(px(32.0)).px(px(10.0)).py(px(4.0))
@@ -273,7 +273,11 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 bottom: px(6.0),
                 left: px(4.0),
             })
-            .rounded(px(shape::CONTROL))
+            .rounded_full()
+            .border(px(0.5))
+            .border_color(style::surface_border())
+            .shadow(style::glass_pill_shadows())
+            .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
             .bg(style::color(ColorRole::Raised))
             .hover(|s| s.bg(style::wash_surface()))
             .focus_visible(|s| s.bg(style::focus_surface()))
@@ -535,6 +539,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             let label = move || copy.text(action.label);
             let run = action.run;
             button(tone, ButtonSize::Default)
+                .rounded_full()
+                .px(px(14.0))
                 .test_id("settings-update-action")
                 .flex_none()
                 .accessibility_label(move || Some(label().into()))
@@ -571,6 +577,12 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             };
             let label = move || copy.text(label_id);
             button(ButtonTone::Secondary, ButtonSize::Default)
+                .rounded_full()
+                .px(px(14.0))
+                .border(px(0.5))
+                .border_color(style::surface_border())
+                .shadow(style::glass_pill_shadows())
+                .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
                 .test_id("settings-update-action")
                 .flex_none()
                 .accessibility_label(move || Some(label().into()))
@@ -681,6 +693,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             };
             view()
                 .test_id("settings-update-channel-row")
+                .flex_col()
+                .child(crate::style::settings_hairline())
                 .child(crate::style::setting_row(
                     move || copy.text(MessageId::SettingsUpdatesChannel),
                     None::<fn() -> String>,
@@ -750,5 +764,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .flex_col()
         .child(hero)
         .children((!pruned).then_some(channel_row))
+        .children((!pruned).then(|| crate::style::settings_hairline()))
         .children((!pruned).then_some(automatic_row))
 }

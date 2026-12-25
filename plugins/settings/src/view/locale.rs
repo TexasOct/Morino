@@ -2,7 +2,6 @@
 //! intent; persistence and unsupported-tag handling remain with the store.
 use morino_domain::settings::locale::{LocalePreference, SupportedLocale};
 use morino_i18n::message::MessageId;
-use morino_ui_kit::input::select_trigger;
 use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::prelude::*;
 
@@ -58,18 +57,15 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 };
                 choose.choose_locale(locale);
             })
-            .trigger(
-                select_trigger(
-                    "globe",
-                    move || {
-                        copy.text(label(LocalePreference::from_persisted(
-                            feedback.get().preferences.locale_override.as_deref(),
-                        )))
-                    },
-                    move || expanded.get(),
-                )
-                .disabled_style(|s| s.opacity(1.0)),
-            ),
+            .trigger(crate::style::settings_select_trigger(
+                "globe",
+                move || {
+                    copy.text(label(LocalePreference::from_persisted(
+                        feedback.get().preferences.locale_override.as_deref(),
+                    )))
+                },
+                move || expanded.get(),
+            )),
     ))
 }
 

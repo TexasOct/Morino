@@ -1,4 +1,4 @@
-import { Icon, LAYOUT, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { colorScheme, computed, Scroll, signal, Text, token, View, windowSize } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { CoreMainPageNavigation, CoreSidebarSections, MorinoCore, type ProjectSummary } from "morino-client/native";
@@ -185,7 +185,8 @@ export function Sidebar() {
       <View class="pl-[10px] pr-[8px] pt-1 pb-1.5">
         <View
           testID="sidebar-search-bar"
-          class="w-full h-8 flex-row items-center gap-2 rounded-full border border-border/40 bg-foreground/5 px-3 transition-colors duration-[130ms] ease-out focus-within:border-border/70 focus-within:bg-foreground/9"
+          class={`w-full h-8 flex-row items-center gap-2 ${GLASS_CLASS.track} px-3 transition-colors duration-[130ms] ease-out focus-within:border-glass-edge focus-within:bg-glass-fill-hover`}
+          style={{ boxShadow: glassShadow() }}
         >
           <Icon name="search" size={13} tintColor={token("muted-foreground")} />
           <Input
@@ -231,7 +232,7 @@ export function Sidebar() {
           accessibilityLabel={t("navigator-add-project")}
           tooltip={sidebarTooltip(() => t("navigator-add-project"))}
           onPress={() => void dispatch({ type: "RequestAddProject" })}
-          class={`h-[30px] flex-row items-center gap-1.5 rounded-full px-2.5 ${MOTION_CLASS.button} ${addHovered() ? "bg-foreground/6" : ""}`}
+          class={`h-[30px] flex-row items-center gap-1.5 rounded-full px-2.5 ${MOTION_CLASS.button} ${addHovered() ? "bg-glass-fill-hover" : "bg-transparent"}`}
           onMouseEnter={() => addHovered.set(true)}
           onMouseLeave={() => addHovered.set(false)}
         >
@@ -461,7 +462,8 @@ export function Sidebar() {
               testID="sidebar-reconnect"
               accessibilityLabel={t("shell-reconnect")}
               onPress={() => void dispatch({ type: "RequestReconnect" })}
-              class={`w-full h-[30px] flex-row items-center justify-center rounded-full border border-border/50 bg-foreground/5 hover:bg-foreground/9 ${MOTION_CLASS.button}`}
+              class={`w-full h-[30px] flex-row items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.sidebarFooter} text-muted-foreground`} style={uiTypeStyle("sidebarFooter")}>
                 {t("shell-reconnect")}
@@ -477,10 +479,16 @@ export function Sidebar() {
               onPress={() => void runCommand("shell.settings")}
               onMouseEnter={() => footerHover.set("settings")}
               onMouseLeave={() => footerHover.set(null)}
-              class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-                isSettingsOpen() ? "bg-selected-row" : footerHover() === "settings" ? "bg-foreground/6" : ""
+              class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+                isSettingsOpen()
+                  ? GLASS_CLASS.liftedPill
+                  : footerHover() === "settings" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
-              style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
+              style={{
+                width: LAYOUT.sidebarFooterButton,
+                height: LAYOUT.sidebarFooterButton,
+                boxShadow: isSettingsOpen() ? glassLiftedShadow() : undefined,
+              }}
             >
               <Icon
                 name="settings"
@@ -497,10 +505,16 @@ export function Sidebar() {
               onPress={() => void dispatch({ type: "RequestArchives" })}
               onMouseEnter={() => footerHover.set("archive")}
               onMouseLeave={() => footerHover.set(null)}
-              class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-                archivesDialogOpen() ? "bg-selected-row" : footerHover() === "archive" ? "bg-foreground/6" : ""
+              class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+                archivesDialogOpen()
+                  ? GLASS_CLASS.liftedPill
+                  : footerHover() === "archive" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
-              style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
+              style={{
+                width: LAYOUT.sidebarFooterButton,
+                height: LAYOUT.sidebarFooterButton,
+                boxShadow: archivesDialogOpen() ? glassLiftedShadow() : undefined,
+              }}
             >
               <Icon name="inbox" size={16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "foreground" : "muted-foreground")} />
             </BaseButton>
@@ -512,8 +526,8 @@ export function Sidebar() {
               onPress={toggleQuickAppearance}
               onMouseEnter={() => footerHover.set("theme")}
               onMouseLeave={() => footerHover.set(null)}
-              class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-                footerHover() === "theme" ? "bg-foreground/6" : ""
+              class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+                footerHover() === "theme" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
               style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
             >

@@ -1,4 +1,4 @@
-import { Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
 import { computed, reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { MorinoUpdates } from "morino-client/native";
@@ -46,7 +46,8 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-check"
               onPress={() => { MorinoUpdates.checkNow(); }}
-              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
+              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-check")}</Text>
             </BaseButton>
@@ -64,7 +65,8 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-cancel"
               onPress={() => { MorinoUpdates.cancel(); }}
-              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
+              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-cancel-download")}</Text>
             </BaseButton>
@@ -73,7 +75,8 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-open"
               onPress={() => { MorinoUpdates.openPage(); }}
-              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
+              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-open")}</Text>
             </BaseButton>
@@ -91,7 +94,8 @@ export function UpdateBanner() {
             <BaseButton
               testID="update-banner-later"
               onPress={() => { MorinoUpdates.remindLater(); }}
-              class="h-6 px-2.5 items-center rounded-full border border-border/50 hover:bg-hover/70"
+              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-later")}</Text>
             </BaseButton>
@@ -108,19 +112,21 @@ export function ViewSwitcher() {
   return (
     <View
       testID="sidebar-view-switcher"
-      class="relative flex-row items-center gap-[2px] rounded-full border border-border/45 bg-foreground/6 p-[2.5px]"
+      class={`relative flex-row items-center gap-[2px] p-[2.5px] ${GLASS_CLASS.track}`}
       style={{
         height: LAYOUT.titlebarAction,
+        boxShadow: glassShadow(),
       }}
     >
       <View
-        class="absolute rounded-full bg-selected-row shadow-sm"
+        class={`absolute ${GLASS_CLASS.liftedPill}`}
         style={{
           left: 2.5,
           top: 2.5,
           bottom: 2.5,
           width: 30,
           pointerEvents: "none",
+          boxShadow: glassLiftedShadow(),
           transform: [{ translateX: mode() === "activity" ? 32 : 0 }],
           transitionProperty: reduceMotion() ? "none" : "transform",
           transitionDuration: "180ms",

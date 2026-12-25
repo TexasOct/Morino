@@ -109,6 +109,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .child(
                     icon_button(ButtonTone::Ghost, ButtonSize::Dense, "undo-2")
                         .flex_none()
+                        .rounded_full()
                         .style_when(move || !is_modified.get(), |s| s.hidden())
                         .accessibility_label(move || {
                             Some(
@@ -216,6 +217,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .disabled(move || blocked.get())
                                         .search_style(|s| {
                                             s.modern_search_field()
+                                                .rounded_full()
                                                 .bg(style::color(ColorRole::Inset))
                                         })
                                         .search_class("border-0 focus:!bg-[var(--secondary)]")
@@ -258,24 +260,21 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 None => {}
                                             }
                                         })
-                                        .trigger(
-                                            morino_ui_kit::input::select_trigger(
-                                                "case-sensitive",
-                                                move || {
-                                                    feedback
-                                                        .get()
-                                                        .preferences
-                                                        .fonts
-                                                        .get(target)
-                                                        .map_or_else(
-                                                            || copy.text(inherit),
-                                                            str::to_owned,
-                                                        )
-                                                },
-                                                move || expanded.get(),
-                                            )
-                                            .disabled_style(|s| s.opacity(1.0)),
-                                        ),
+                                        .trigger(crate::style::settings_select_trigger(
+                                            "case-sensitive",
+                                            move || {
+                                                feedback
+                                                    .get()
+                                                    .preferences
+                                                    .fonts
+                                                    .get(target)
+                                                    .map_or_else(
+                                                        || copy.text(inherit),
+                                                        str::to_owned,
+                                                    )
+                                            },
+                                            move || expanded.get(),
+                                        )),
                                 )
                                 .child(
                                     input()
@@ -319,7 +318,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .mt(px(space::SM))
                 .style_when(move || !custom.get(), |s| s.hidden())
                 .child(
-                    labeled_button(ButtonTone::Secondary, ButtonSize::Default, "check")
+                    labeled_button(ButtonTone::Primary, ButtonSize::Default, "check")
+                        .rounded_full()
+                        .px(px(12.0))
                         .accessibility_label(move || {
                             Some(copy.text(MessageId::SessionSettingsApply).into())
                         })
@@ -342,6 +343,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 )
                 .child(
                     labeled_button(ButtonTone::Secondary, ButtonSize::Default, "close")
+                        .rounded_full()
+                        .px(px(12.0))
                         .accessibility_label(move || {
                             Some(copy.text(MessageId::SessionCancel).into())
                         })
@@ -421,6 +424,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
         let update = update.clone();
         morino_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
             .test_id(&format!("{prefix}-font-size-{suffix}"))
+            .rounded_full()
             .accessibility_label(move || Some(label(generic, terminal).into()))
             .disabled_style(move |s| {
                 s.opacity(move || style::availability_opacity(size() == limit, 1.0))
@@ -440,9 +444,14 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
         .flex_row()
         .items_center()
         .modern_value_field()
+        .rounded_full()
+        .border(px(0.5))
+        .border_color(style::surface_border())
         .px(px(space::XS))
         .py(px(0.0))
-        .bg(style::color(ColorRole::Pane))
+        .bg(style::wash_surface())
+        .shadow(style::glass_pill_shadows())
+        .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
         .child(button(
             false,
             "minus",

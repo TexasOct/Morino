@@ -17,7 +17,7 @@ use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
-    design::{FeedbackLevel, typography::CODE},
+    design::{FeedbackLevel, motion, typography::CODE},
     style::{self, ColorRole, ModernStyled, shape, space},
 };
 use morino_ui_surface::plugin::ClientPreferencesService;
@@ -803,62 +803,70 @@ impl SettingsPanel {
         let copy = self.copy;
         let choose = self.clone();
         let composing = self.interaction_blocked();
-        style::selectable_card()
-            .min_w(px(0.0))
-            .bg(style::surface_fill(style::SurfaceRole::Card))
-            .px(px(6.0))
-            .py(px(6.0))
-            .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
-            .border_curve(style::mobile_border_curve())
-            .modern_type(SETTINGS_ROW)
-            .hover(|s| s.bg(style::wash_surface()))
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || composing.get())
-            .selected(move || feedback.get().preferences.appearance == value)
-            .selected_style(|s| {
-                s.bg(style::selection_surface())
-                    .text_color(style::color(ColorRole::Text))
-            })
-            .accessibility_label(move || Some(copy.text(label).into()))
-            .on_press(move || {
-                if !composing.get() {
-                    choose.choose(value);
-                }
-            })
-            .child(
-                view().flex_col().w_full().child(miniature(value)).child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(space::XS))
-                        .child(
-                            text(move || copy.text(label))
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .number_of_lines(1u32)
-                                .truncate(),
-                        )
-                        .child(
-                            view()
-                                .size(px(16.0))
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(style::color(ColorRole::Accent))
-                                .style_when(
-                                    move || feedback.get().preferences.appearance != value,
-                                    |s| s.opacity(0.0),
-                                )
-                                .child(
-                                    style::icon("check")
-                                        .size(px(12.0))
-                                        .text_color(style::color(ColorRole::OnAccent)),
-                                ),
-                        ),
+        style::press_feedback(
+            style::selectable_card()
+                .min_w(px(0.0))
+                .bg(style::surface_fill(style::SurfaceRole::Card))
+                .px(px(6.0))
+                .py(px(6.0))
+                .adaptive_rounded(10.0, shape::MOBILE_ROW)
+                .border_curve(style::mobile_border_curve())
+                .border(px(1.0))
+                .border_color(style::line_border())
+                .modern_type(SETTINGS_ROW)
+                .hover(|s| s.bg(style::wash_surface()))
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || composing.get())
+                .selected(move || feedback.get().preferences.appearance == value)
+                .selected_style(|s| {
+                    s.bg(style::color(ColorRole::SelectedRow))
+                        .border_color(style::tint(ColorRole::Accent, 0.50))
+                        .shadow(style::glass_lifted_shadows())
+                        .style_when(dark, |s| s.shadow(style::glass_lifted_shadows_for(true)))
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .accessibility_label(move || Some(copy.text(label).into()))
+                .on_press(move || {
+                    if !composing.get() {
+                        choose.choose(value);
+                    }
+                })
+                .child(
+                    view().flex_col().w_full().child(miniature(value)).child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::XS))
+                            .child(
+                                text(move || copy.text(label))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .number_of_lines(1u32)
+                                    .truncate(),
+                            )
+                            .child(
+                                view()
+                                    .size(px(16.0))
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(style::color(ColorRole::Accent))
+                                    .style_when(
+                                        move || feedback.get().preferences.appearance != value,
+                                        |s| s.opacity(0.0),
+                                    )
+                                    .child(
+                                        style::icon("check")
+                                            .size(px(12.0))
+                                            .text_color(style::color(ColorRole::OnAccent)),
+                                    ),
+                            ),
+                    ),
                 ),
-            )
+            motion::PRESS_SCALE,
+        )
     }
 }
 fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
@@ -890,13 +898,31 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
                         view()
                             .h(px(4.0))
                             .rounded(px(shape::INLINE))
-                            .bg(move || fixed(ColorRole::Raised, dark)),
+                            .bg(move || {
+                                fixed(
+                                    if dark {
+                                        ColorRole::Raised
+                                    } else {
+                                        ColorRole::Border
+                                    },
+                                    dark,
+                                )
+                            }),
                     )
                     .child(
                         view()
                             .flex_1()
                             .rounded(px(shape::INLINE))
-                            .bg(move || fixed(ColorRole::Chrome, dark)),
+                            .bg(move || {
+                                fixed(
+                                    if dark {
+                                        ColorRole::Chrome
+                                    } else {
+                                        ColorRole::Inset
+                                    },
+                                    dark,
+                                )
+                            }),
                     ),
             )
     };
@@ -905,7 +931,9 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
         .w_full()
         .h(px(SETTINGS_MODE_PREVIEW))
         .mb(px(space::SM))
-        .rounded(px(shape::CONTROL))
+        .rounded(px(7.0))
+        .border(px(1.0))
+        .border_color(style::line_border())
         .overflow_hidden()
         .child(pane(value == AppearancePreference::Dark))
         .children((value == AppearancePreference::System).then(|| pane(true)))

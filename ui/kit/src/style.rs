@@ -41,6 +41,7 @@ pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
     appkit_shell_fill, canvas_opacity, canvas_shadows, canvas_shadows_for, composer_shadows,
     composer_shadows_for, current_canvas_opacity, drag_ghost_shadows, drag_ghost_shadows_for,
+    glass_lifted_shadows, glass_lifted_shadows_for, glass_pill_shadows, glass_pill_shadows_for,
     install_canvas_opacity, install_surface_mode, popover_shadows, popover_shadows_for,
     selected_row_shadows, selected_row_shadows_for, shell_sky_bottom, shell_sky_top, surface_edge,
     surface_fill, vibrancy_active,
@@ -397,10 +398,28 @@ const THEME_COLOR_TOKENS: [(&str, ColorRole); 42] = [
     ("control-thumb", ColorRole::ControlThumb),
 ];
 
+/// Semantic translucent glass pill tokens exported to TSX alongside `THEME_COLOR_TOKENS`.
+const GLASS_THEME_TOKENS: [(&str, u32, f32, u32, f32); 5] = [
+    ("glass-fill", 0x18181c, 0x0c as f32 / 255.0, 0xffffff, 0x0e as f32 / 255.0),
+    ("glass-fill-hover", 0x18181c, 0x16 as f32 / 255.0, 0xffffff, 0x1a as f32 / 255.0),
+    ("glass-edge", 0x18181c, 0x24 as f32 / 255.0, 0xffffff, 0x22 as f32 / 255.0),
+    ("glass-specular", 0xffffff, 0xe0 as f32 / 255.0, 0xffffff, 0x18 as f32 / 255.0),
+    ("glass-shadow", 0x181e2c, 0x17 as f32 / 255.0, 0x000000, 0x4d as f32 / 255.0),
+];
+
 pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
     let mut theme = Theme::default();
     for (name, role) in THEME_COLOR_TOKENS {
         theme.set_color(name, preset::adaptive(role, preset, 1.0));
+    }
+    for (name, l_rgb, l_alpha, d_rgb, d_alpha) in GLASS_THEME_TOKENS {
+        theme.set_color(
+            name,
+            AdaptiveColor::new(
+                nsh_core::color::rgb(l_rgb).to_hsla().alpha(l_alpha),
+                nsh_core::color::rgb(d_rgb).to_hsla().alpha(d_alpha),
+            ),
+        );
     }
     theme.set_number("radius", shape::CONTROL);
     theme.into_tokens()
@@ -412,10 +431,12 @@ pub fn theme_css_vars(preset: Option<ThemePreset>) -> Vec<(&'static str, String,
     let tokens = tokens_for_preset(preset);
     THEME_COLOR_TOKENS
         .iter()
-        .filter_map(|(name, _)| {
+        .map(|(name, _)| *name)
+        .chain(GLASS_THEME_TOKENS.iter().map(|(name, _, _, _, _)| *name))
+        .filter_map(|name| {
             tokens
                 .color(name)
-                .map(|color| (*name, css_hex(color.light), css_hex(color.dark)))
+                .map(|color| (name, css_hex(color.light), css_hex(color.dark)))
         })
         .collect()
 }

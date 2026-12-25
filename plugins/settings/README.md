@@ -1,4 +1,4 @@
-# octarium-ui-settings
+# morino-ui-settings
 
 The Settings feature: preference selection, its persistence worker and the Settings NSH
 pages.
@@ -28,5 +28,5 @@ daemon itself.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-settings --lib
+cargo nextest run -p morino-ui-settings --lib
 ```

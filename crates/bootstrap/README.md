@@ -1,4 +1,4 @@
-# octarium-bootstrap
+# morino-bootstrap
 
 Daemon bootstrap profiles shared by the client and its daemons.
 
@@ -17,15 +17,15 @@ Daemon bootstrap profiles shared by the client and its daemons.
 - Token publication is atomic and owner-only; an explicit data root isolates its
   runtime socket too.
 - The launch `PATH` unions the ambient `PATH`, the home-relative install directories from
-  `octarium-paths`, and the login shell's `PATH`, in that order. A launcher that inherits a
+  `morino-paths`, and the login shell's `PATH`, in that order. A launcher that inherits a
   minimal `PATH` still reaches a user-installed Node and Pi; discovery is re-run on every
   launch and never persisted.
-- TLS/QUIC identity, enrollment and transport stay in `octarium-quic`; process
-  lifecycle stays in `octarium-daemon-manager`.
+- TLS/QUIC identity, enrollment and transport stay in `morino-quic`; process
+  lifecycle stays in `morino-daemon-manager`.
 - No business operations, no daemon startup.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-bootstrap --lib
+cargo nextest run -p morino-bootstrap --lib
 ```

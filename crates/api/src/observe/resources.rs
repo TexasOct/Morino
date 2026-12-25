@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::WorkspaceFileId;
 
 use super::{GitScope, ObservationError, validate_relative_file};
 use crate::{

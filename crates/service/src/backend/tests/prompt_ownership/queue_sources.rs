@@ -1,9 +1,9 @@
 //! Queued input owns a history-replacement fence, not the active turn's tail.
-use octarium_api::{RequestHandle, commands::PromptMode, identity::SessionKey};
-use octarium_domain::session::{
+use morino_api::{RequestHandle, commands::PromptMode, identity::SessionKey};
+use morino_domain::session::{
     conversation::HistoryApplyMode, event::SessionEvent, history::HistoryBatch,
 };
-use octarium_pi::protocol::DecodedRecord;
+use morino_pi::protocol::DecodedRecord;
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn admit(
 }
 
 fn appended() -> SessionEvent {
-    let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(serde_json::json!({
+    let DecodedRecord::Event(event) = morino_pi::protocol::decode_record(serde_json::json!({
         "type":"entry_appended", "entry":{"type":"message", "id":"active-tail", "parentId":null,
             "message":{"role":"user", "content":"previous accepted prompt"}}
     })) else {

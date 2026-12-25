@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{ChannelId, FrameKind, Limits, encode_payload};
-use octarium_sync::PoisonExt;
-use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
+use morino_protocol::{ChannelId, FrameKind, Limits, encode_payload};
+use morino_sync::PoisonExt;
+use morino_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 
 use crate::runtime::clock::{self, ClockSample};
 

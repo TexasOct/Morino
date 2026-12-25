@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity)]
 //! The session intents the composer submits to the session worker.
 //!
 //! The client implements this over its worker mailbox; the composer never sees
@@ -7,9 +8,9 @@
 //! edits, `take_applied_edits`.
 use std::sync::{Arc, Mutex};
 
-use octarium_api::{SessionKey, WorkspaceKey, files::WorkspaceFileMatch};
-use octarium_domain::session::DraftMode;
-use octarium_sync::PoisonExt;
+use morino_api::{SessionKey, WorkspaceKey, files::WorkspaceFileMatch};
+use morino_domain::session::DraftMode;
+use morino_sync::PoisonExt;
 
 use super::edits::EditAck;
 use crate::controller::{

@@ -2,7 +2,7 @@
 //! paths use the negotiated host-path vocabulary, never shell arguments.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use octarium_api::{self as api, git};
+use morino_api::{self as api, git};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -1051,8 +1051,8 @@ impl<W: Decode<T>, T> TryFrom<WireGitObservation<W>> for git::GitObservation<T> 
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey, observe::resources::GitOverview};
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::{BackendId, WorkspaceKey, observe::resources::GitOverview};
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::{WIRE_SCHEMA_VERSION, observe::WireGitOverview};
@@ -1102,8 +1102,8 @@ mod tests {
                 root: "/tmp/project".into(),
             }),
             identity: Some(git::GitIdentity {
-                name: "Octarium".into(),
-                email: "octarium@example.invalid".into(),
+                name: "Morino".into(),
+                email: "morino@example.invalid".into(),
             }),
             default_branch: "main".into(),
         }

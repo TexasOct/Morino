@@ -2,7 +2,7 @@
 //! until expanded, and plain/settled rows avoid mounting unused header/wave branches.
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_domain::ActivityState;
+use morino_domain::ActivityState;
 
 use super::*;
 

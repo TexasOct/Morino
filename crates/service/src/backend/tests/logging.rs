@@ -1,13 +1,13 @@
 use std::time::Instant;
 
-use octarium_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
-use octarium_api::{
+use morino_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use morino_api::{
     CommandResult,
     commands::{PromptMode, SettingsIntent},
 };
-use octarium_domain::RuntimeState;
-use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions, start};
-use octarium_pi::{
+use morino_domain::RuntimeState;
+use morino_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions, start};
+use morino_pi::{
     process::RuntimeEventKind,
     protocol::{DecodedRecord, RpcResponse},
 };
@@ -23,7 +23,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -73,7 +73,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
         .clone();
     h.worker.finish_prompt_observer(
         completion,
-        Err(octarium_api::BackendError::new(
+        Err(morino_api::BackendError::new(
             ErrorCode::WorkerFailed,
             "PRIVATE_ERROR_SENTINEL",
         )),
@@ -114,7 +114,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
         (second.id(), "runtime.prompt.delivered"),
     ] {
         let context =
-            serde_json::to_value(octarium_telemetry::request_context(&logger, request)).unwrap();
+            serde_json::to_value(morino_telemetry::request_context(&logger, request)).unwrap();
         let terminal: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -138,7 +138,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
             };
             assert_eq!(
                 terminal[0]["context"],
-                serde_json::to_value(octarium_telemetry::delivered_context(&logger, &receipt))
+                serde_json::to_value(morino_telemetry::delivered_context(&logger, &receipt))
                     .unwrap()
             );
         } else {
@@ -155,7 +155,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
             .any(|r| r["event"] == "runtime.prompt.delivery_failed")
     );
     let context =
-        serde_json::to_value(octarium_telemetry::request_context(&logger, cancelled.id())).unwrap();
+        serde_json::to_value(morino_telemetry::request_context(&logger, cancelled.id())).unwrap();
     assert_eq!(
         records
             .iter()
@@ -173,7 +173,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -239,7 +239,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
     h.worker.advance_runtime_intents();
     assert!(
         !completion
-            .complete(Err(octarium_api::BackendError::new(
+            .complete(Err(morino_api::BackendError::new(
                 ErrorCode::WorkerFailed,
                 "PRIVATE_LATE_SENTINEL"
             )))
@@ -265,7 +265,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
         }
     }
     let ids = [&first, &duplicate, &missing, &cancelled].map(|request| {
-        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
+        serde_json::to_value(morino_telemetry::request_context(&logger, request.id()))
                 .unwrap()["request_ref"]
                 .clone()
     });
@@ -277,8 +277,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
     }));
     for request in [&first, &duplicate] {
         let context =
-            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
-                .unwrap();
+            serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
         let terminal: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -289,7 +288,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
         assert_eq!(terminal.len(), 1);
         assert_eq!(
             terminal[0]["context"],
-            serde_json::to_value(octarium_telemetry::attached_context(
+            serde_json::to_value(morino_telemetry::attached_context(
                 &logger,
                 request.id(),
                 &lease
@@ -439,7 +438,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
     assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
     let context =
-        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
+        serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "jsonl") {
@@ -495,7 +494,7 @@ fn ensure_runtime_actual_start_failure_has_original_operation_not_prompt_failure
     ));
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
     let context =
-        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
+        serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
     let mut records = Vec::new();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         let path = entry.path();
@@ -555,7 +554,7 @@ fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -629,8 +628,7 @@ fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
         (&refusal, "runtime.operation.failed", "none"),
     ] {
         let context =
-            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
-                .unwrap();
+            serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
         let own: Vec<_> = records
             .iter()
             .filter(|r| {
@@ -731,7 +729,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -822,7 +820,7 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -886,8 +884,7 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
         assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
         let context =
-            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
-                .unwrap();
+            serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
         let mut records = Vec::new();
         for entry in fs::read_dir(directory).unwrap().flatten() {
             if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -937,7 +934,7 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -966,7 +963,7 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
     }
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
     let context =
-        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
+        serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
     let mut own = Vec::new();
     for entry in fs::read_dir(directory).unwrap().flatten() {
         if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -999,7 +996,7 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<Value>> {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -1050,7 +1047,7 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<Value>> {
         }
     }
     let context =
-        serde_json::to_value(octarium_telemetry::request_context(&logger, request.id())).unwrap();
+        serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
     let own: Vec<_> = records
         .into_iter()
         .filter(|r| r["context"]["request_ref"] == context["request_ref"])

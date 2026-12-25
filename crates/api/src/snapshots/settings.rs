@@ -1,5 +1,5 @@
 //! Settings catalogs, selections and confirmation projections.
-use octarium_domain::{
+use morino_domain::{
     session::{
         prompt::PromptInputPolicy,
         settings::{SessionOption, SessionOptionChoice},

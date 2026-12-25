@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use octarium_domain::SessionId;
-use octarium_store::persistence::DurableHistoryStore;
+use morino_domain::SessionId;
+use morino_store::persistence::DurableHistoryStore;
 
 use crate::backend::{
     history::{

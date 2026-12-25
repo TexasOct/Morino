@@ -1,12 +1,12 @@
 //! Everything an implementation may report upward.
 //!
-//! The payload of a normal event is a [`octarium_domain::session::event::SessionEvent`]
+//! The payload of a normal event is a [`morino_domain::session::event::SessionEvent`]
 //! plus correlated typed results. Decoding stays below this type; malformed
 //! source text is retained only for the existing transcript diagnostic surface.
 
 use std::fmt::{Display, Formatter};
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent, history::SessionEntry, permission::PermissionRequest,

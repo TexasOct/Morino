@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use octarium_domain::session::{
+use morino_domain::session::{
     permission::PermissionConsumerGuard,
     subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget,

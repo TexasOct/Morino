@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use octarium_ui_text::native::ReadingKind;
+use morino_ui_text::native::ReadingKind;
 use serde_json::json;
 
 use super::{Content, ContentKind, MAX_ENCODED_IMAGE};
@@ -11,7 +11,7 @@ use crate::{
 
 mod coverage;
 
-use octarium_domain::{MarkerKind, session::message::ContentBlock};
+use morino_domain::{MarkerKind, session::message::ContentBlock};
 
 #[test]
 fn marker_values_are_complete_plain_text_and_other_markers_keep_raw() {

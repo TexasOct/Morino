@@ -5,7 +5,7 @@
 //! against its exact delivered cursor; it is never an alternate bootstrap.
 use std::{collections::BTreeSet, time::Instant};
 
-use octarium_domain::{
+use morino_domain::{
     HistoryView, LiveRevision,
     session::{history::HistoryRaw, projection::ConversationSnapshot},
 };
@@ -512,8 +512,8 @@ impl WireConversationPatch {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
-    use octarium_domain::{
+    use morino_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+    use morino_domain::{
         RuntimeState, SessionId, SessionSummary,
         session::{
             activity::{

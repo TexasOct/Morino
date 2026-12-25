@@ -5,10 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use morino_api::ErrorCode;
+use morino_ui_kit::style::space;
+use morino_ui_message::rows::{RowId, TranscriptRow};
 use nsh_core::prelude::{Points, Size};
-use octarium_api::ErrorCode;
-use octarium_ui_kit::style::space;
-use octarium_ui_message::rows::{RowId, TranscriptRow};
 
 use super::HistoryLoad;
 
@@ -323,8 +323,8 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::ErrorCode;
-    use octarium_domain::TimelineItem;
+    use morino_api::ErrorCode;
+    use morino_domain::TimelineItem;
 
     use super::*;
 
@@ -710,11 +710,11 @@ mod tests {
 
     #[test]
     fn resolve_anchor_index_falls_back_through_sources_and_next_row() {
-        use octarium_domain::{
+        use morino_domain::{
             ConversationState,
             session::message::{ContentBlock, MessageRole, NormalizedMessage},
         };
-        use octarium_ui_message::{
+        use morino_ui_message::{
             groups::ActivityGroups,
             input::{TranscriptRead, TranscriptRevision},
             locale::SessionLocale,

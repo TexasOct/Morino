@@ -9,9 +9,9 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
 
 use crate::runtime::FileViewStateStore;
 
@@ -115,8 +115,8 @@ impl ViewState {
 mod tests {
     use std::sync::Mutex;
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

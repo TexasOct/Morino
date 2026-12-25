@@ -17,7 +17,7 @@ pub(crate) fn runtime() -> &'static Handle {
                 Builder::new_multi_thread()
                     .worker_threads(1)
                     .enable_time()
-                    .thread_name("octarium-terminal-tasks")
+                    .thread_name("morino-terminal-tasks")
                     .build()
                     .expect("terminal background runtime")
             })

@@ -1,11 +1,11 @@
 //! File vocabulary: read, preview and the conflict-checked save contract.
 
-use octarium_api::{
+use morino_api::{
     FileKey,
     error::FileConflict,
     files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch},
 };
-use octarium_domain::{
+use morino_domain::{
     files::{FileFingerprint, LineEnding},
     workspace::WorkspaceFileId,
 };

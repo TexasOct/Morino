@@ -6,8 +6,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::{AgentProfile, Capability};
-use octarium_api::{
+use morino_agent_protocol::{AgentProfile, Capability};
+use morino_api::{
     self as api, Backend, BackendError, BackendHandle, BackendSnapshot, Cancellation, Capabilities,
     Command, CommandResult, ErrorCode, PermissionDecisionOwner, Query, QueryResult,
     QueueRecoveryConsumer, QueueRecoveryOwner, SessionCloseOwner, SnapshotSubscription,
@@ -18,14 +18,14 @@ use octarium_api::{
     requests::RequestQueue,
     snapshots::{SessionDetailSubscription, ViewportSource},
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     permission::{PermissionConsumer, PermissionConsumerGuard},
     subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget,
         observation::{ObservationSteerRequest, ObservationTarget},
     },
 };
-use octarium_sessions::{agents::SessionAgentDirectory, resource::ViewportCustody};
+use morino_sessions::{agents::SessionAgentDirectory, resource::ViewportCustody};
 
 use super::{
     CommandRequest, OwnedQuery, QueryCompletion, QueryRequest, lifecycle, provisioning, queue,
@@ -71,7 +71,7 @@ pub(super) struct QueryCompletions {
 
 impl QueryCompletions {
     pub(super) fn reclaim(&mut self) {
-        use octarium_api::requests::RequestPhase;
+        use morino_api::requests::RequestPhase;
         self.active.retain(|id, completion| {
             if !matches!(completion.phase(), Ok(RequestPhase::Completed)) {
                 return true;
@@ -504,7 +504,7 @@ impl Backend for LocalBackend {
 }
 
 /// Allocates a fresh service identity for one backend lifetime; see
-/// [`octarium_api::identity::allocate_service_id`].
+/// [`morino_api::identity::allocate_service_id`].
 pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
     api::identity::allocate_service_id_or_panic(backend_id)
 }

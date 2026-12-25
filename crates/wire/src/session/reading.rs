@@ -4,8 +4,8 @@
 //! immutable native session identity and canonical entry ID. Unread `unknown`
 //! is not zero, and a read-through key survives incomplete branch evidence.
 
-use octarium_api::{MessageKey, SessionReadState, UnreadCount};
-use octarium_domain::SessionId;
+use morino_api::{MessageKey, SessionReadState, UnreadCount};
+use morino_domain::SessionId;
 use serde::{Deserialize, Serialize};
 
 use crate::{error::WireBackendError, ids::WireSessionKey};
@@ -29,10 +29,10 @@ impl WireMessageKey {
         if self.entry_id.is_empty() {
             return Err(WireBackendError::invalid("message entry id is empty"));
         }
-        if self.entry_id.encode_utf16().count() > octarium_api::MAX_ENTRY_ID_UTF16 {
+        if self.entry_id.encode_utf16().count() > morino_api::MAX_ENTRY_ID_UTF16 {
             return Err(WireBackendError::invalid(format!(
                 "message entry id exceeds {} UTF-16 units",
-                octarium_api::MAX_ENTRY_ID_UTF16
+                morino_api::MAX_ENTRY_ID_UTF16
             )));
         }
         Ok(MessageKey {

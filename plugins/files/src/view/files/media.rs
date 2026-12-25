@@ -5,11 +5,11 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-use octarium_ui_core::ipc::{async_runtime, request::Requests};
-use octarium_ui_kit::file_links::parse_file_link;
-use octarium_ui_text::{image::ImageRequest, markdown::ImageLoadSink};
+use morino_api::WorkspaceKey;
+use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use morino_ui_core::ipc::{async_runtime, request::Requests};
+use morino_ui_kit::file_links::parse_file_link;
+use morino_ui_text::{image::ImageRequest, markdown::ImageLoadSink};
 
 use crate::editor::source::CapturedSource;
 
@@ -68,11 +68,11 @@ pub fn resolve_image_file_id(
         .to_str()
         .ok_or_else(|| "Invalid image path".to_owned())?;
     let root_text = workspace_root.and_then(|root| root.to_str());
-    if octarium_paths::remote::is_remote_absolute(path_text) {
-        let normalized = octarium_paths::remote::remote_normalize(path_text)
+    if morino_paths::remote::is_remote_absolute(path_text) {
+        let normalized = morino_paths::remote::remote_normalize(path_text)
             .ok_or_else(|| "Invalid image path".to_owned())?;
         if let Some(root) = root_text
-            && let Some(relative) = octarium_paths::remote::remote_strip_prefix(&normalized, root)
+            && let Some(relative) = morino_paths::remote::remote_strip_prefix(&normalized, root)
             && !relative.is_empty()
             && let Ok(file) = WorkspaceFileId::new(relative)
         {
@@ -81,16 +81,16 @@ pub fn resolve_image_file_id(
         return WorkspaceFileId::from_absolute_path(normalized).map_err(|error| error.to_string());
     }
     if !path_text.contains('\\')
-        && !root_text.is_some_and(octarium_paths::remote::is_windows_style)
+        && !root_text.is_some_and(morino_paths::remote::is_windows_style)
         && let Ok(relative) = WorkspaceFileId::new(path)
     {
         return Ok(relative);
     }
     let root = root_text.ok_or_else(|| "Workspace root is unavailable".to_owned())?;
-    let joined = octarium_paths::remote::remote_join(root, path_text);
-    let normalized = octarium_paths::remote::remote_normalize(&joined)
+    let joined = morino_paths::remote::remote_join(root, path_text);
+    let normalized = morino_paths::remote::remote_normalize(&joined)
         .ok_or_else(|| "Invalid image path".to_owned())?;
-    if let Some(relative) = octarium_paths::remote::remote_strip_prefix(&normalized, root)
+    if let Some(relative) = morino_paths::remote::remote_strip_prefix(&normalized, root)
         && !relative.is_empty()
         && let Ok(file) = WorkspaceFileId::new(relative)
     {

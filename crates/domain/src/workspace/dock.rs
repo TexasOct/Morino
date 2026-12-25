@@ -19,14 +19,14 @@ pub const MAX_LAYOUT_NODES: usize = 2048;
 pub const MAX_OPEN_TABS: usize = 256;
 pub const MAX_EXPANDED_PATHS: usize = 4096;
 pub const MAX_PANEL_PAYLOAD_BYTES: usize = 16 * 1024;
-pub const SESSION_PANEL_NAME: &str = "OctariumSessionPanel";
-pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "OctariumSubagentsBrowserPanel";
-pub const SUBAGENTS_PANEL_NAME: &str = "OctariumSubagentsPanel";
-pub const AGENT_PANEL_NAME: &str = "OctariumAgentPanel";
-pub const FILE_PANEL_NAME: &str = "OctariumFilePanel";
-pub const GIT_PANEL_NAME: &str = "OctariumGitPanel";
-pub const BROWSER_PANEL_NAME: &str = "OctariumBrowserPanel";
-pub const TERMINAL_PANEL_NAME: &str = "OctariumTerminalPanel";
+pub const SESSION_PANEL_NAME: &str = "MorinoSessionPanel";
+pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "MorinoSubagentsBrowserPanel";
+pub const SUBAGENTS_PANEL_NAME: &str = "MorinoSubagentsPanel";
+pub const AGENT_PANEL_NAME: &str = "MorinoAgentPanel";
+pub const FILE_PANEL_NAME: &str = "MorinoFilePanel";
+pub const GIT_PANEL_NAME: &str = "MorinoGitPanel";
+pub const BROWSER_PANEL_NAME: &str = "MorinoBrowserPanel";
+pub const TERMINAL_PANEL_NAME: &str = "MorinoTerminalPanel";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspacePanelPayload {

@@ -1,7 +1,7 @@
 //! Two independent fake implementations through the real durable registry.
-use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
-use octarium_api::WorkspaceKey;
-use octarium_domain::{
+use morino_agent_protocol::{HistoryOpenLimits, HistoryPageError};
+use morino_api::WorkspaceKey;
+use morino_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
@@ -25,12 +25,12 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, AgentKey, AgentLaunchRequest, NativeSessionIdentity, NativeSessionRef,
     SessionIntent, SubagentAction,
 };
-use octarium_agents::AgentDirectory;
-use octarium_store::workspaces::WorkspaceRegistryAdapter;
+use morino_agents::AgentDirectory;
+use morino_store::workspaces::WorkspaceRegistryAdapter;
 
 use crate::test_support::{Trace, fixture, registry};
 

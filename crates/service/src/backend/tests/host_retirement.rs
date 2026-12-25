@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use octarium_api::{CommandResult, SubscriptionPoll, requests::RetainedOutcome};
-use octarium_sessions::service::STOP_TIMEOUT;
+use morino_api::{CommandResult, SubscriptionPoll, requests::RetainedOutcome};
+use morino_sessions::service::STOP_TIMEOUT;
 
 use super::*;
 

@@ -1,19 +1,19 @@
 //! Composition tests: durable agent bindings survive owner admission and
 //! shutdown without constructing a runtime. The fakes they compose live with
-//! `octarium-agents` behind its `test-support` feature.
+//! `morino-agents` behind its `test-support` feature.
 #[path = "owner_composition/discovery_retention.rs"]
 mod discovery_retention;
 
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
-use octarium_agent_protocol::AgentKey;
-use octarium_agents::test_support::{Trace, fixture, registry};
-use octarium_api::{
+use morino_agent_protocol::AgentKey;
+use morino_agents::test_support::{Trace, fixture, registry};
+use morino_api::{
     Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, SessionKey,
     commands::{SessionInitialState, SessionOpenSource},
 };
-use octarium_domain::SessionId;
-use octarium_host::{
+use morino_domain::SessionId;
+use morino_host::{
     LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };
 
@@ -127,12 +127,10 @@ fn owner_creates_durable_agent_bound_sessions_without_constructing_runtime() {
         owner.project_settings_reader()(&f.root).unwrap().models[0].provider,
         "second"
     );
-    let persisted = octarium_store::persistence::read_generation_backend_state(
-        owner.paths(),
-        owner.generation(),
-    )
-    .unwrap()
-    .unwrap();
+    let persisted =
+        morino_store::persistence::read_generation_backend_state(owner.paths(), owner.generation())
+            .unwrap()
+            .unwrap();
     assert_eq!(
         persisted
             .session_agents

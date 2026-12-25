@@ -7,13 +7,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
     SessionDraftPersistence, SessionKey,
     identity::allocate_service_id,
     requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver},
 };
-use octarium_domain::ConversationDrafts;
+use morino_domain::ConversationDrafts;
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     sync::{OwnedSemaphorePermit, Semaphore},
@@ -32,7 +32,7 @@ pub(super) fn standalone_runtime() -> Result<&'static Handle, BackendError> {
             Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
-                .thread_name("octarium-session-draft-tasks")
+                .thread_name("morino-session-draft-tasks")
                 .build()
                 .map_err(|error| error.to_string())
         })

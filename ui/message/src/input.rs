@@ -1,10 +1,10 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
-use octarium_api::{
+use morino_api::{
     RequestId, SessionHistoryPreview, SessionHistoryPreviewSource, snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::{
         activity::ObservedToolTiming,

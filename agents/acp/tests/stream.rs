@@ -4,8 +4,8 @@ use agent_client_protocol::{
     AcpAgentConfig,
     v1::schema::{self, PromptResponse, SessionId, StopReason},
 };
-use octarium_acp::{AcpStream, Event, SessionOptions, StreamError, StreamEvent, StreamProjection};
-use octarium_domain::{
+use morino_acp::{AcpStream, Event, SessionOptions, StreamError, StreamEvent, StreamProjection};
+use morino_domain::{
     ConversationState, TimelineItem,
     session::{
         activity::ActivityState,

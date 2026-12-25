@@ -1,6 +1,6 @@
 //! Shared composer layout, independent of draft or session state.
+use morino_ui_kit::style::{self, dimension, space};
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_kit::style::{self, dimension, space};
 
 use crate::{
     composer::protocol::EditorMeasure,
@@ -172,7 +172,7 @@ pub(super) fn toolbar_extra(bounds: &Bounds<Points>) -> f32 {
 ///
 /// `available_height` is the room the reported window leaves, or `None` when
 /// that report cannot bound the composer (see
-/// [`octarium_ui_kit::viewport::room`]); a composer measured against its own
+/// [`morino_ui_kit::viewport::room`]); a composer measured against its own
 /// host passes its own room instead.
 pub fn composer_textarea_height(
     native_content: Option<EditorMeasure>,

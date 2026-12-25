@@ -1,7 +1,7 @@
 //! Close admission and retirement for a retained terminal binding.
 use std::{cell::RefCell, sync::atomic::Ordering};
 
-use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
+use morino_ui_surface::frame::close::{CloseJob, CloseProgress};
 
 use super::Binding;
 use crate::controller::TerminalState;
@@ -106,9 +106,9 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-    use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
-    use octarium_ui_surface::frame::close::CloseProgress;
+    use morino_api::{BackendId, ServiceId, WorkspaceKey};
+    use morino_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+    use morino_ui_surface::frame::close::CloseProgress;
 
     use super::*;
     use crate::{

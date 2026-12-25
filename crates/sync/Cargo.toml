@@ -1,4 +1,4 @@
 [package]
 edition.workspace = true
-name              = "octarium-sync"
+name              = "morino-sync"
 version.workspace = true

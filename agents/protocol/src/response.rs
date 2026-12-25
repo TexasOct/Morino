@@ -1,7 +1,7 @@
 //! Correlated results, decoded by implementations before orchestration.
 use std::{ops::Deref, path::PathBuf};
 
-use octarium_domain::session::{
+use morino_domain::session::{
     history::HistoryBatch,
     message::{ContentBlock, NormalizedMessage},
     model::ThinkingLevel,

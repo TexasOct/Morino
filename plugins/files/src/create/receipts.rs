@@ -1,5 +1,5 @@
 //! Correlate the original Execute result before treating creation as successful.
-use octarium_api::{
+use morino_api::{
     BackendError,
     files::operations::{FileCreateObservation, FileOperationIntent, FileOperationStatus},
 };
@@ -44,14 +44,14 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     //! Only evidence for the exact original counts as success.
-    use octarium_api::{
+    use morino_api::{
         BackendId,
         files::operations::{
             FileCreateKind, FileObjectIdentity, FileOperationAuthority, FileOperationId,
             FileOperationKey, FileOperationRecord,
         },
     };
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

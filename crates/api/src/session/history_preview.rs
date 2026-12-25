@@ -1,7 +1,7 @@
 //! Saved-history read results for clients that retain presentation state.
 use std::path::PathBuf;
 
-use octarium_domain::{
+use morino_domain::{
     files::FileFingerprint,
     session::{
         history::HistoryBatch, projection::ConversationSnapshot,

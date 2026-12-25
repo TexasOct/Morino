@@ -9,7 +9,7 @@ import math
 import sys
 import time
 
-SCHEMA = "octarium-process-sampler-v1"
+SCHEMA = "morino-process-sampler-v1"
 MAX_PROCESS_SAMPLES = 100000
 
 

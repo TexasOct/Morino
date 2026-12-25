@@ -1,10 +1,10 @@
 [package]
 edition.workspace = true
-name              = "octarium-store"
+name              = "morino-store"
 version.workspace = true
 
 [features]
-test-support = ["octarium-client-store/test-support"]
+test-support = ["morino-client-store/test-support"]
 
 [dependencies]
 anyhow.workspace                  = true
@@ -12,13 +12,13 @@ arc-swap                          = "=1.9.5"
 errno.workspace                   = true
 libc.workspace                    = true
 notify.workspace                  = true
-octarium-agent-protocol.workspace = true
-octarium-api.workspace            = true
-octarium-client-store.workspace   = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
-octarium-paths.workspace          = true
-octarium-sync.workspace           = true
+morino-agent-protocol.workspace = true
+morino-api.workspace            = true
+morino-client-store.workspace   = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
+morino-paths.workspace          = true
+morino-sync.workspace           = true
 redb.workspace                    = true
 serde.workspace                   = true
 serde_json.workspace              = true
@@ -27,5 +27,5 @@ tokio.workspace                   = true
 unicode-segmentation              = "=1.13.3"
 
 [dev-dependencies]
-octarium-client-store = { workspace = true, features = ["test-support"] }
+morino-client-store = { workspace = true, features = ["test-support"] }
 tempfile.workspace    = true

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use octarium_api::{
+use morino_api::{
     ErrorCode,
     identity::{RuntimeLease, SessionKey},
 };

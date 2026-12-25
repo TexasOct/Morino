@@ -26,8 +26,8 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{BackendId, DraftScope, WorkspaceKey, commands::CapturedRegistryAuthority};
-use octarium_domain::{
+use morino_api::{BackendId, DraftScope, WorkspaceKey, commands::CapturedRegistryAuthority};
+use morino_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},

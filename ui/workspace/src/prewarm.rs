@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-use octarium_ui_core::runtime::{
+use morino_api::{BackendId, ServiceId, WorkspaceKey};
+use morino_ui_core::runtime::{
     scope::PrewarmTarget,
     worker::{WorkerEvent, WorkerHost},
 };
@@ -295,7 +295,7 @@ impl<O> Prewarm<O> {
 mod tests {
     use std::path::Path;
 
-    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use morino_domain::workspace::{ProjectId, WorkspaceId};
 
     use super::*;
 
@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn source(epoch: u128) -> (WorkspaceKey, ServiceId) {
-        let backend = octarium_api::BackendId::parse("prewarm-test").unwrap();
+        let backend = morino_api::BackendId::parse("prewarm-test").unwrap();
         let key = WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse("target").unwrap(),
@@ -469,7 +469,7 @@ mod tests {
     fn prewarm_resources_settles_and_cancels_at_deadline() {
         use std::sync::Arc;
 
-        use octarium_ui_core::runtime::{
+        use morino_ui_core::runtime::{
             tasks::{FeatureTasks, TaskRunner},
             worker::WorkerPlugin,
         };
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn poll_ready_returns_invalidated_and_closed_entries_in_evicted_and_caps_settled() {
-        let backend = octarium_api::BackendId::parse("prewarm-evict").unwrap();
+        let backend = morino_api::BackendId::parse("prewarm-evict").unwrap();
         let ws = |name: &str| WorkspaceKey {
             backend: backend.clone(),
             workspace: WorkspaceId::parse(name).unwrap(),

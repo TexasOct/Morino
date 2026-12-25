@@ -4,8 +4,8 @@
 //! The merge rules live here so the window persists exactly what this tab
 //! shows: an observed row wins once it is not loading history, a saved label
 //! carries a cold or still-loading session.
-use octarium_api::{Command, ServiceId, SessionKey, WorkspaceKey};
-use octarium_i18n::{
+use morino_api::{Command, ServiceId, SessionKey, WorkspaceKey};
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -16,13 +16,13 @@ use std::{cell::RefCell, rc::Rc};
 
 pub use activity::{SessionActivityTracker, SessionTabSnapshot};
 pub use drag::source_selection_after_drag;
-use nsh_core::prelude::*;
-use octarium_domain::{RuntimeState, workspace::TerminalAgentKind};
-use octarium_ui_kit::{
+use morino_domain::{RuntimeState, workspace::TerminalAgentKind};
+use morino_ui_kit::{
     brand::{self, AgentMark},
     style,
 };
-use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use morino_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use nsh_core::prelude::*;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenameError {
@@ -156,7 +156,7 @@ impl SessionTab {
                 self.copy.map(|copy| {
                     copy.with(|i18n| {
                         i18n.borrow_mut()
-                            .tr(octarium_ui_message::locale::runtime(state), &[])
+                            .tr(morino_ui_message::locale::runtime(state), &[])
                     })
                 })
             })

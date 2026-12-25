@@ -8,9 +8,9 @@ use std::{
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::settings::file_tree::FileTreePreferences;
-use octarium_ui_core::store::ClientStore;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::settings::file_tree::FileTreePreferences;
+use morino_ui_core::store::ClientStore;
 
 use super::{
     DirectoryLane, Disclosure, FileBrowser, FilesAction, FilesIntent, FilesScope, FilesTreePath,
@@ -399,8 +399,8 @@ fn project_view(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::TreeProjectionKind;

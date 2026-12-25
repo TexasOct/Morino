@@ -4,6 +4,6 @@
 
 pub mod host;
 
-pub(crate) use octarium_agent_protocol::{
+pub(crate) use morino_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentStatus, AgentStopOutcome, AgentWake,
 };

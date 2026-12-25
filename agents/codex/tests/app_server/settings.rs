@@ -1,7 +1,7 @@
 //! Correlated mutation acknowledgement is not effective-selection evidence.
 use std::{fs::Permissions, panic::AssertUnwindSafe, path::Path};
 
-use octarium_domain::session::settings::SessionOptionChange;
+use morino_domain::session::settings::SessionOptionChange;
 
 use super::*;
 

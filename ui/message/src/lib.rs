@@ -2,7 +2,7 @@
 //! and its one NSH message-row renderer, shared by parent sessions and child
 //! conversations. Source correspondence, tool pairing and completion handoff
 //! have one owner; session transcript scrolling and paging live in
-//! `octarium-ui-sessions`.
+//! `morino-ui-sessions`.
 use std::sync::Arc;
 type SharedString = Arc<str>;
 

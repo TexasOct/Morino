@@ -6,9 +6,9 @@
 
 use std::collections::HashMap;
 
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_ui_surface::plugin::{ResourceKey, WorkspaceVcsProvider, WorkspaceVcsSummary};
 use nsh_core::prelude::{Owner, Signal, signal};
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_surface::plugin::{ResourceKey, WorkspaceVcsProvider, WorkspaceVcsSummary};
 
 use crate::{
     pane::GitPaneStore,

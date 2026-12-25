@@ -1,14 +1,14 @@
 [package]
 edition.workspace = true
-name              = "octarium-telemetry"
+name              = "morino-telemetry"
 version.workspace = true
 
 [dependencies]
-octarium-api.workspace     = true
-octarium-domain.workspace  = true
-octarium-logging.workspace = true
+morino-api.workspace     = true
+morino-domain.workspace  = true
+morino-logging.workspace = true
 
 [dev-dependencies]
-octarium-agent-protocol.workspace = true
+morino-agent-protocol.workspace = true
 serde_json.workspace              = true
 tempfile.workspace                = true

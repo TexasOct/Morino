@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use octarium_domain::session::subagents::{
+use morino_domain::session::subagents::{
     self,
     observation::{
         InspectProducer, ObservationContentLoss, ObservationControlReceipt, ObservationControls,

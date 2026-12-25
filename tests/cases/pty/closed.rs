@@ -8,11 +8,11 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{OutputErrorCode, OutputGrant, OutputMessage};
-use octarium_transport::{
+use morino_protocol::{OutputErrorCode, OutputGrant, OutputMessage};
+use morino_transport::{
     DuplexTransport, FrameLane, OutputConnector, Transport, TransportError, UnixTransport,
 };
-use octarium_wire::{WIRE_SCHEMA_VERSION, pty::WirePtyOutputMetadata};
+use morino_wire::{WIRE_SCHEMA_VERSION, pty::WirePtyOutputMetadata};
 
 use super::*;
 
@@ -57,7 +57,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
     let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
-    let hello = octarium_client::hello_for_socket(&socket, "output-ready-test", "test").unwrap();
+    let hello = morino_client::hello_for_socket(&socket, "output-ready-test", "test").unwrap();
     let ready = |generation, window| {
         OutputMessage::Ready {
             stream: target.terminal,
@@ -89,7 +89,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
             writer: Box::new(ReadyFailure(None)),
             cancel: Box::new(Cancel(cancellations.clone())),
         }))));
-        let transport = octarium_transport::connect_unix(&socket).unwrap();
+        let transport = morino_transport::connect_unix(&socket).unwrap();
         let (client, _) =
             RemoteClient::connect_with_output(transport, &hello, Some(connector)).unwrap();
         let service = client.acquire_workspace(&target.workspace).unwrap();
@@ -119,8 +119,8 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
-    let hello = octarium_client::hello_for_socket(&socket, "output-eof-test", "test").unwrap();
-    let transport = octarium_transport::connect_unix(&socket).unwrap();
+    let hello = morino_client::hello_for_socket(&socket, "output-eof-test", "test").unwrap();
+    let transport = morino_transport::connect_unix(&socket).unwrap();
     let (receiver, sender) = UnixStream::pair().unwrap();
     let lane = UnixTransport::from_stream(receiver)
         .into_lane(Duration::from_secs(2))

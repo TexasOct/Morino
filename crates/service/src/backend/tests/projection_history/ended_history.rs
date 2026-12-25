@@ -1,7 +1,7 @@
 //! Event-driven ended-message history observation, without polling or identity guesses.
-use octarium_api::SessionKey;
-use octarium_domain::TimelineItem;
-use octarium_pi::{self as pi, protocol::DecodedRecord};
+use morino_api::SessionKey;
+use morino_domain::TimelineItem;
+use morino_pi::{self as pi, protocol::DecodedRecord};
 use serde_json::Value;
 
 use super::*;
@@ -577,7 +577,7 @@ fn message_end_observation_is_fenced_by_preparation_release_and_generation() {
     deliver(
         &mut h,
         vec![RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: morino_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
             kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -890,7 +890,7 @@ fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
 
 #[test]
 fn ended_message_paired_with_appended_entry_confirms_history_before_retained_paging() {
-    use octarium_domain::session::history::CanonicalEntryKind;
+    use morino_domain::session::history::CanonicalEntryKind;
 
     let (mut h, key, generation) = started_for_projection();
     h.settle_attached_settings(&key);

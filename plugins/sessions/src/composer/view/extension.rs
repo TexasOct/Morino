@@ -1,10 +1,9 @@
 //! Agent extension questions in the composer shelf. One request is shown at a
 //! time; consecutive requests arrive as new versions and replace the card.
-use nsh_core::prelude::*;
-use octarium_api::commands::ExtensionAnswer;
-use octarium_domain::session::message::ExtensionMethod;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_api::commands::ExtensionAnswer;
+use morino_domain::session::message::ExtensionMethod;
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     button::ButtonTone,
     style::{
         self, ColorRole, ModernStyled, dimension,
@@ -13,6 +12,7 @@ use octarium_ui_kit::{
         weight::MEDIUM,
     },
 };
+use nsh_core::prelude::*;
 
 use super::{Translations, tr};
 use crate::{
@@ -80,7 +80,7 @@ fn card(
     effect(move || {
         let current = signal_view.get();
         if !current.enabled || !current.status.is_empty() {
-            submitting.set(false);
+            untracked(|| submitting.set(false));
         }
     });
     let editable = move || signal_view.get().enabled && !submitting.get();
@@ -202,17 +202,14 @@ fn card(
                                 selected.set(Some(index));
                             }
                         })
-                        .child(when(
-                            move || checked(),
-                            || {
-                                style::adaptive_icon(
-                                    "check",
-                                    dimension::COMPACT_ICON,
-                                    dimension::MOBILE_ICON_SM,
-                                )
-                                .text_color(style::color(ColorRole::Accent))
-                            },
-                        ))
+                        .child(when(checked, || {
+                            style::adaptive_icon(
+                                "check",
+                                dimension::COMPACT_ICON,
+                                dimension::MOBILE_ICON_SM,
+                            )
+                            .text_color(style::color(ColorRole::Accent))
+                        }))
                         .child(
                             text(move || option.get_untracked().1)
                                 .modern_type(typography::UI)
@@ -289,7 +286,7 @@ fn card(
         move || {
             let state = entry_source.clone();
             let multiline = method() == ExtensionMethod::Editor;
-            let field = octarium_ui_kit::input::text_field()
+            let field = morino_ui_kit::input::text_field()
                 .value(move || draft_text.get())
                 .placeholder(move || tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[]))
                 .readonly(move || !editable())
@@ -447,7 +444,7 @@ fn action_button(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let accessible = label.clone();
-    octarium_ui_kit::button::compact_action_button(tone, icon, label)
+    morino_ui_kit::button::compact_action_button(tone, icon, label)
         .accessibility_label(move || Some(accessible().into()))
         .disabled_style(move |s| {
             s.bg(AdaptiveColor::TRANSPARENT)

@@ -1,11 +1,9 @@
 //! Native acquisition and source-fenced pending attachment previews.
 use std::{cell::RefCell, collections::HashSet, hash::Hash, path::PathBuf};
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_domain::session::DraftMode;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::{
+use morino_domain::session::DraftMode;
+use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     design::FeedbackLevel,
@@ -15,7 +13,9 @@ use octarium_ui_kit::{
         space, typography,
     },
 };
-use octarium_ui_text::image::{ImageLabels, ImageRequest};
+use morino_ui_text::image::{ImageLabels, ImageRequest};
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 use super::{ComposerFeedback, Translations, tr};
 use crate::{
@@ -318,7 +318,7 @@ fn preview(
     if matches!(attachment.content, AttachmentContent::Image(_))
         && let Some(bytes) = attachment.preview
     {
-        return octarium_ui_text::image::mount_viewer(
+        return morino_ui_text::image::mount_viewer(
             format!("draft-image-{}", attachment.occurrence),
             ImageRequest::new(bytes, attachment.mime_type, attachment.name),
             move || ImageLabels {
@@ -429,20 +429,26 @@ pub(super) fn add(state: Composer, copy: Translations) -> impl IntoElement {
             let notify = notify.clone();
             busy.set(true);
             spawn(async move {
-                let result = pick_paths(
-                    nsh_core::file_dialog::OpenDialog::files()
-                        .multiple(true)
-                        .button_label(tr(copy, MessageId::ComposerAttachmentAdd, &[])),
-                )
-                .await;
+                let result = file_dialog()
+                    .button_label(tr(copy, MessageId::ComposerAttachmentAdd, &[]))
+                    .open_files()
+                    .await;
                 let result = match result {
-                    Ok(Some(paths)) if state.model().with(|model| model.request()) == request => {
+                    Ok(paths)
+                        if !paths.is_empty()
+                            && state.model().with(|model| model.request()) == request =>
+                    {
                         state.import_attachments(
                             &source,
                             paths.into_iter().map(AttachmentSource::Path).collect(),
                         )
                     }
-                    Ok(None) => Ok(()),
+                    Ok(paths)
+                        if paths.is_empty()
+                            && state.model().with(|model| model.request()) == request =>
+                    {
+                        Ok(())
+                    }
                     Ok(_) => Err(tr(
                         copy,
                         MessageId::ComposerAttachmentSourceUnavailable,
@@ -475,9 +481,8 @@ fn feedback(
     } else {
         // A standalone feature host without the App notification context still
         // reports the failure through its original error owner, never drops it.
-        state
-            .model()
-            .update(|model| model.set_error(copy.with(|i18n| i18n.borrow_mut().render(&error))));
+        let message = copy.with(|i18n| i18n.borrow_mut().render(&error));
+        untracked(|| state.model().update(|model| model.set_error(message)));
     }
 }
 

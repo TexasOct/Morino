@@ -6,13 +6,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_domain::{
+use morino_domain::{
     files::{EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest},
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_i18n::I18n;
+use morino_i18n::I18n;
+use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use tokio::runtime::Builder;
 
 use super::*;
@@ -482,7 +482,7 @@ fn localized_status_prioritizes_in_flight_and_decision_states() {
 fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
     use std::sync::{Arc, atomic::AtomicU64};
 
-    use octarium_store::files::WorkspaceService;
+    use morino_store::files::WorkspaceService;
 
     struct PngSource {
         dir: PathBuf,
@@ -516,7 +516,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
 
     let scope = crate::editor::tests::scope();
     let dir = std::env::temp_dir().join(format!(
-        "octarium-ui-files-view-img-{}",
+        "morino-ui-files-view-img-{}",
         scope.workspace.workspace
     ));
     let _ = std::fs::remove_dir_all(&dir);

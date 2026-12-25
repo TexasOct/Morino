@@ -1,13 +1,13 @@
 [package]
 edition.workspace = true
-name              = "octarium-terminal-agents"
+name              = "morino-terminal-agents"
 version.workspace = true
 
 [dependencies]
 getrandom.workspace       = true
 libc.workspace            = true
-octarium-api.workspace    = true
-octarium-domain.workspace = true
+morino-api.workspace    = true
+morino-domain.workspace = true
 rusqlite.workspace        = true
 serde.workspace           = true
 serde_json.workspace      = true

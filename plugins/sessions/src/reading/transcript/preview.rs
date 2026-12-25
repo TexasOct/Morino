@@ -1,9 +1,8 @@
 //! Passive first paint of a previously visible, verified excerpt.
 use std::{cell::Cell, sync::Arc};
 
-use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
-use octarium_ui_message::{
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use morino_ui_message::{
     style::{
         dimension::{
             MOBILE_REPLY_GAP, REPLY_GAP, USER_MESSAGE_FRACTION, USER_MESSAGE_INSET_X,
@@ -13,6 +12,7 @@ use octarium_ui_message::{
     },
     transcripts::{CapturedViewport, ProseSpeaker},
 };
+use nsh_core::prelude::*;
 
 pub fn captured_reading(
     excerpt: Arc<CapturedViewport>,
@@ -63,7 +63,7 @@ pub fn captured_reading(
                                     column.child(
                                         text(block.text.to_string())
                                             .modern_type(if user {
-                                                octarium_ui_message::style::typography::USER_MESSAGE
+                                                morino_ui_message::style::typography::USER_MESSAGE
                                             } else {
                                                 typography::BODY
                                             })
@@ -71,8 +71,8 @@ pub fn captured_reading(
                                                 move || user,
                                                 |s| {
                                                     s.font_weight(
-                                                        octarium_ui_message::style::weight::USER_MESSAGE,
-                                                    )
+                                                    morino_ui_message::style::weight::USER_MESSAGE,
+                                                )
                                                 },
                                             )
                                             .text_color(style::color(if user {
@@ -109,8 +109,7 @@ pub fn captured_reading(
                                         .child(body),
                                 )
                                 .child(view().h(px(if user {
-                                    USER_MESSAGE_METADATA_HEIGHT
-                                        + USER_MESSAGE_METADATA_GAP
+                                    USER_MESSAGE_METADATA_HEIGHT + USER_MESSAGE_METADATA_GAP
                                 } else {
                                     0.0
                                 })))

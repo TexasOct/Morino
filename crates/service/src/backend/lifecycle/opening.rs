@@ -8,16 +8,16 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, ModelCatalog, NativeSessionRef, RecordedSelection, SavedHistoryWindow,
     SavedOpening, SavedSession,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, QueryResult,
     identity::{ResourceKey, SessionKey, WorkspaceKey},
     snapshots::{OpeningSnapshot, ReadingWindow},
 };
-use octarium_domain::{SessionId, session::history::HistoryBatch};
+use morino_domain::{SessionId, session::history::HistoryBatch};
 
 use crate::backend::{
     QueryCompletion,

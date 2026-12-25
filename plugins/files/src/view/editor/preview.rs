@@ -1,6 +1,11 @@
 //! Read-only projections of the retained input's local text, never a draft owner.
 use std::{path::PathBuf, rc::Rc};
 
+use morino_ui_kit::{
+    file_links::FileOpenHost,
+    style::{self, typography},
+};
+use morino_ui_text::{TextDocument, ansi, markdown, native};
 use nsh_base::{
     TextViewLinkPressEvent, TextViewLinks, text_view,
     text_view::{Block, CodeBlock, Document, TextViewStyles},
@@ -9,11 +14,6 @@ use nsh_core::{
     element::{Style, StyleRefinement},
     prelude::*,
 };
-use octarium_ui_kit::{
-    file_links::FileOpenHost,
-    style::{self, typography},
-};
-use octarium_ui_text::{TextDocument, ansi, markdown, native};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreviewKind {

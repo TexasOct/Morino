@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use octarium_domain::{
+use morino_domain::{
     session::identity::SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
 };

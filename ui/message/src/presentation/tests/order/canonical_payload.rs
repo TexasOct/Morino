@@ -1,7 +1,7 @@
 //! Canonical payload containment for a producer preview with newer local text.
 use std::collections::HashSet;
 
-use octarium_domain::session::{
+use morino_domain::session::{
     conversation::HistoryApplyMode,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     projection::{StreamingBlock, StreamingMessage},

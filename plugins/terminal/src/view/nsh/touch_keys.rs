@@ -1,12 +1,12 @@
 //! Compact shortcuts use the retained grid's existing PTY input lane.
 use std::{cell::Cell, f32::consts::PI};
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     style::{self, SurfaceRole, dimension, space},
 };
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 use super::{Command, Grid, Rc, protocol::MAX_PASTE};
 use crate::view::page::{TerminalPageCopy, TerminalPageText};
@@ -55,7 +55,7 @@ impl Grid {
         let control = signal(false);
         effect(move || {
             if !allowed.get() {
-                control.set(false);
+                untracked(|| control.set(false));
             }
         });
         let mut row = view()

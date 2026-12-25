@@ -37,19 +37,19 @@ const uiContext = { setWidget: (key, lines) => widgets.push({ key, lines }), not
   setWorkingMessage: () => {}, setWorkingVisible: () => {}, setWorkingIndicator: () => {}, setHiddenThinkingLabel: () => {},
   setFooter: () => {}, setHeader: () => {}, setTitle: () => {}, getEditorText: () => "" };
 const latest = (key, prefix) => widgets.filter(w => w.key === key && w.lines).map(w => JSON.parse(w.lines[0].slice(prefix.length))).at(-1);
-const snapshot = () => latest("octarium-subagents", "MORINO_SUBAGENTS_JSON:");
+const snapshot = () => latest("morino-subagents", "MORINO_SUBAGENTS_JSON:");
 const captures = () => {
   const collect = nodes => nodes.flatMap(node => [node, ...collect(node.children ?? [])]);
   return collect(snapshot()?.roots ?? []).filter(node => node.identity?.providerId === "pi-session-observer");
 };
 const liveness = () => globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")]
-  [Symbol.for("octarium.session-liveness.host/v1")].sample(session.sessionManager.getSessionId());
+  [Symbol.for("morino.session-liveness.host/v1")].sample(session.sessionManager.getSessionId());
 let requestSequence = 0;
 async function inspect(node) {
   const target = { ...node.identity, epoch: snapshot().epoch };
   const requestId = `actual-sdk-${++requestSequence}`;
-  await session.prompt("/octarium-subagents-inspect " + Buffer.from(JSON.stringify({ requestId, target })).toString("base64url"));
-  const detail = latest("octarium-subagents-inspect", "MORINO_SUBAGENTS_INSPECT_JSON:");
+  await session.prompt("/morino-subagents-inspect " + Buffer.from(JSON.stringify({ requestId, target })).toString("base64url"));
+  const detail = latest("morino-subagents-inspect", "MORINO_SUBAGENTS_INSPECT_JSON:");
   assert.equal(detail?.requestId, requestId, "inspection belongs to this original request");
   assert.deepEqual(detail.target, target);
   assert.equal(detail.history.sessionId, node.identity.runId);
@@ -89,7 +89,7 @@ try {
   const require = createRequire(join(installed, "bundle/index.js"));
   const { registerRequiredChildExtensions } = await import(pathToFileURL(require.resolve("pi-subagents/required-child-extensions")).href);
   assert.throws(() => registerRequiredChildExtensions({ sessionId: session.sessionManager.getSessionId(), extensions: [{ id: "duplicate", path: provider }] }), /already|registered|one /i);
-  assert.equal(globalThis[Symbol.for("octarium.subagents.preload.v1")], undefined);
+  assert.equal(globalThis[Symbol.for("morino.subagents.preload.v1")], undefined);
   const model = runtime.getModel("observer-fixture", "parent"); assert.ok(model);
   await session.setModel(model, { persist: false });
   prompt = session.prompt("Delegate once", { expandPromptTemplates: false });
@@ -140,7 +140,7 @@ try {
   }
   await until(() => !liveness().active, "registered native liveness quiescent");
   await until(() => captures().every(node => node.freshness === "disconnected"), "retained captures disconnected after child shutdown");
-  assert.ok(statuses.some(status => status.key === "octarium-session-liveness"));
+  assert.ok(statuses.some(status => status.key === "morino-session-liveness"));
   assert.deepEqual(errors, []);
   fs.writeFileSync(config.report, JSON.stringify({ scenario, sdkVersion: JSON.parse(fs.readFileSync(join(sdk, "package.json"))).version,
     producerVersion: JSON.parse(fs.readFileSync(join(installed, "package.json"))).version,

@@ -1,5 +1,5 @@
 use message::{ContentBlock, MessageRole, NormalizedMessage};
-use octarium_domain::session::message;
+use morino_domain::session::message;
 use serde_json::json;
 
 fn roundtrip(message: &NormalizedMessage) -> NormalizedMessage {

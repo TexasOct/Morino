@@ -5,10 +5,10 @@ use std::{
 };
 
 use cef::*;
+use morino_domain::workspace::BrowserUrl;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::NSRect;
-use octarium_domain::workspace::BrowserUrl;
 use serde_json::{Value, json};
 
 use crate::component;

@@ -26,7 +26,7 @@ pub use extension::{
     ExtensionUiResponsePayload, KnownExtensionMethodWire,
 };
 pub use message::{KnownMessageRoleWire, MessageContentWire, MessageRoleWire, MessageWire};
-use octarium_domain::session::event::SessionEvent;
+use morino_domain::session::event::SessionEvent;
 pub use response::{ClearedQueue, RpcResponseWire, decode_cleared_queue};
 pub(crate) use rpc::MAX_IMAGE_RPC_RECORD_BYTES;
 pub use rpc::{DecodedRecord, FrameResult, JsonlDecoder, MAX_RPC_RECORD_BYTES, RpcResponse};

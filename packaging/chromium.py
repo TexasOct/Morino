@@ -55,7 +55,7 @@ def verified_payload(archive):
         if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA256:
             raise RuntimeError(f"CEF archive does not match the pinned SHA-256: {archive}")
         stream.seek(0)
-        with tempfile.TemporaryDirectory(prefix="octarium-cef-") as directory:
+        with tempfile.TemporaryDirectory(prefix="morino-cef-") as directory:
             root = Path(directory) / ARCHIVE_STEM
             with tarfile.open(fileobj=stream, mode="r:bz2") as tar:
                 tar.extractall(directory, filter="data")
@@ -136,7 +136,7 @@ def sign(framework, helpers, identity, run, *, keychain=None, hardened=True):
     # Renderer and GPU use JIT memory on Apple Silicon. Hardened Runtime
     # helpers cannot load CEF libraries under a self-signed identity without
     # a Team ID, so the self-signed Nightly path leaves it off.
-    with tempfile.TemporaryDirectory(prefix="octarium-cef-sign-") as directory:
+    with tempfile.TemporaryDirectory(prefix="morino-cef-sign-") as directory:
         jit = Path(directory) / "jit.plist"
         with jit.open("wb") as stream:
             plistlib.dump({"com.apple.security.cs.allow-jit": True}, stream)

@@ -1,11 +1,9 @@
 use std::time::Duration;
 
-use octarium_api::ServiceId;
-use octarium_protocol::{ClientIdentity, Hello, Limits, PROTOCOL_VERSION};
-use octarium_transport::{
-    FrameLane, HandshakeError, Session, Transport, connect_with_reply_timeout,
-};
-use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
+use morino_api::ServiceId;
+use morino_protocol::{ClientIdentity, Hello, Limits, PROTOCOL_VERSION};
+use morino_transport::{FrameLane, HandshakeError, Session, Transport, connect_with_reply_timeout};
+use morino_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
 
 #[derive(Debug)]
 pub enum LaneHandshakeError {

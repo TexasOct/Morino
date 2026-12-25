@@ -2,7 +2,7 @@
 //!
 //! The local deployment binds a socket in a per-user directory with mode `0600`;
 //! a client on the same machine connects to that path. Framing and limits stay in
-//! [`super::stream::StreamTransport`] and `octarium-protocol`.
+//! [`super::stream::StreamTransport`] and `morino-protocol`.
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
@@ -200,7 +200,7 @@ mod tests {
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
-    use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
+    use morino_protocol::{ChannelId, FrameKind, Limits, encode};
 
     use super::{UnixAcceptor, UnixTransport, connect_unix};
     use crate::{
@@ -217,7 +217,7 @@ mod tests {
             .as_nanos();
         let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "octarium-unix-{}-{stamp}-{unique}.sock",
+            "morino-unix-{}-{stamp}-{unique}.sock",
             std::process::id()
         ))
     }

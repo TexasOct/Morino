@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
-    use octarium_domain::session::message::{ContentBlock, MessageRole};
+    use morino_domain::session::message::{ContentBlock, MessageRole};
     let (root, mut host, session, wake) = host("file-output");
     let started = host
         .start(AgentLaunchRequest::new(session.clone(), root.path()))
@@ -65,7 +65,7 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
         assert!(results[0].raw.value()["item"].get("output").is_none());
         assert!(
             results[0].raw.value()["item"]
-                .get("octariumObservedFileOutput")
+                .get("morinoObservedFileOutput")
                 .is_none()
         );
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());

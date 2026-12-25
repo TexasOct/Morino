@@ -1,8 +1,8 @@
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, ModelIdentity,
     NativeSessionRef, RecordedSelection, SavedHistory, SavedOpening, SavedSession, ThinkingLevel,
 };
-use octarium_domain::session::history::HistoryBatch;
+use morino_domain::session::history::HistoryBatch;
 
 use super::*;
 
@@ -25,7 +25,7 @@ impl AgentCatalog for MemoryCatalog {
             .unwrap()
             .push(format!("discover:{}", storage.display()));
         Ok(vec![SavedSession {
-            summary: octarium_domain::SessionSummary {
+            summary: morino_domain::SessionSummary {
                 id: SessionId::new("opaque-saved"),
                 session_file: None,
                 workspace_root: workspace.to_path_buf(),
@@ -33,7 +33,7 @@ impl AgentCatalog for MemoryCatalog {
                 name_display: None,
                 first_message: None,
                 last_activity: 1,
-                runtime_state: octarium_domain::RuntimeState::Dormant,
+                runtime_state: morino_domain::RuntimeState::Dormant,
                 unread_activity: false,
             },
             native: NativeSessionRef::opaque("memory", "exact/雪/handle"),

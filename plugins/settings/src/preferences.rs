@@ -15,12 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_client_store::{
+use morino_api::{BackendId, WorkspaceKey};
+use morino_client_store::{
     ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
     ClientPreferenceStore, ClientPreferences, PersistenceEvent,
 };
-use octarium_domain::settings::{
+use morino_domain::settings::{
     file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
     shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
 };
@@ -351,7 +351,7 @@ fn standalone_runtime() -> Result<&'static Handle, String> {
             Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
-                .thread_name("octarium-settings-tasks")
+                .thread_name("morino-settings-tasks")
                 .build()
                 .map_err(|error| error.to_string())
         })
@@ -1034,11 +1034,11 @@ impl Drop for Preferences {
 mod tests {
     use std::{collections::HashMap, path::Path, thread};
 
-    use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
-    use octarium_client_store::{
+    use morino_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
+    use morino_client_store::{
         ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
     };
-    use octarium_domain::{
+    use morino_domain::{
         settings::appearance::{AppearancePreference, ThemePreset},
         workspace::WorkspaceNaming,
     };
@@ -1315,7 +1315,7 @@ mod tests {
         let mut finalization = writer.begin_finalization(deadline);
         assert_eq!(
             finalization.poll(),
-            Some(octarium_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
+            Some(morino_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
         );
         while !finalization.retirement_complete() {
             finalization.poll();
@@ -1323,18 +1323,18 @@ mod tests {
         }
         assert_eq!(
             finalization.poll(),
-            Some(octarium_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
+            Some(morino_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
         );
     }
 
     #[test]
     fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation_and_snapshot()
     {
-        use octarium_client_store::{
+        use morino_client_store::{
             dock::{NavigatorMode, WorkspaceSnapshot},
             state::ClientStateV4,
         };
-        use octarium_domain::{
+        use morino_domain::{
             settings::{
                 fonts::FontPreferences,
                 syntax::{FileLanguageOverrides, SyntaxThemePreferences},
@@ -1408,7 +1408,7 @@ mod tests {
             .file_languages
             .insert(workspace.id.clone(), languages);
         let path = dir.path().join("client-state-v4.json");
-        octarium_client_store::write_client_state_atomic(&path, &seed).unwrap();
+        morino_client_store::write_client_state_atomic(&path, &seed).unwrap();
         let store = ClientPreferenceStore::remote(path, backend, move || Ok(rows.clone())).unwrap();
         let mut expected = store.load_document().unwrap();
         let original = store.clone();
@@ -1675,8 +1675,8 @@ mod tests {
     }
 
     mod categories {
-        use octarium_client_store::ClientPreferences;
-        use octarium_domain::settings::{
+        use morino_client_store::ClientPreferences;
+        use morino_domain::settings::{
             fonts::FontTarget, locale::LocalePreference, syntax::SyntaxThemePatch,
         };
 
@@ -1684,7 +1684,7 @@ mod tests {
 
         #[test]
         fn material_choices_use_category_receipts_and_reload_the_saved_toggle_and_intensity() {
-            use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
+            use morino_domain::settings::material::{MaterialIntensity, MaterialPreferences};
             let dir = tempfile::tempdir().unwrap();
             let store = store(&dir.path().join("preferences.json"));
             store
@@ -1817,8 +1817,8 @@ mod tests {
     mod file_tree {
         use std::sync::atomic::AtomicUsize;
 
-        use octarium_client_store::ClientPreferenceStore;
-        use octarium_domain::settings::file_tree::{
+        use morino_client_store::ClientPreferenceStore;
+        use morino_domain::settings::file_tree::{
             FileTreePreferences, FileTreeSortDirection, FileTreeSortField,
         };
         use tokio::runtime::Builder;
@@ -2087,7 +2087,7 @@ mod tests {
 
         #[test]
         fn flush_blocking_persists_debounced_locale_and_keeps_worker_alive() {
-            use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+            use morino_domain::settings::locale::{LocalePreference, SupportedLocale};
 
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("client-state-v4.json");

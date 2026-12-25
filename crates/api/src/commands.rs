@@ -1,7 +1,7 @@
 //! Typed command catalog and domain payloads.
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use octarium_domain::{
+use morino_domain::{
     files::{FileFingerprint, LineEnding},
     session::{
         permission::PermissionDecision,

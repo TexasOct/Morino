@@ -1,8 +1,8 @@
 //! Translate native approvals to the session permission channel used by Composer.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentEvent, ResponsePayload};
-use octarium_domain::session::{
+use morino_agent_protocol::{AgentEvent, ResponsePayload};
+use morino_domain::session::{
     event::SessionEvent,
     permission::{PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest},
 };

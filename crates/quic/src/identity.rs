@@ -1,7 +1,7 @@
 //! Server identity, SPKI pinning and client certificate issuance.
 use std::{fmt::Write as _, sync::Arc, time::Duration};
 
-use octarium_protocol::ALPN;
+use morino_protocol::ALPN;
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
     ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
@@ -32,11 +32,11 @@ pub struct ServerIdentity {
 }
 
 impl ServerIdentity {
-    /// Generate a self-signed P-256 server identity with SAN `octarium`.
+    /// Generate a self-signed P-256 server identity with SAN `morino`.
     pub fn generate(common_name: &str) -> Result<Self, QuicError> {
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
             .map_err(|error| QuicError::Identity(error.to_string()))?;
-        let mut params = CertificateParams::new(vec!["octarium".to_owned()])
+        let mut params = CertificateParams::new(vec!["morino".to_owned()])
             .map_err(|error| QuicError::Identity(error.to_string()))?;
         params
             .distinguished_name
@@ -386,7 +386,7 @@ mod tests {
         let first = ServerIdentity::generate("first").expect("first identity");
         let second = ServerIdentity::generate("second").expect("second identity");
         let verifier = PinnedServerVerifier::new(first.spki, provider());
-        let name = ServerName::try_from("octarium").expect("server name");
+        let name = ServerName::try_from("morino").expect("server name");
 
         assert!(
             verifier

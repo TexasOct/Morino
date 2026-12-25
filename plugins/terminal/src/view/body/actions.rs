@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity)]
 //! Shell-facing decisions over one retained terminal observation.
 //!
 //! These functions only read observation facts: they never start, close or
@@ -5,8 +6,8 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use morino_api::terminal_agents::TerminalAgentSnapshot;
 use nsh_core::prelude::*;
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
 
 use super::observation;
 use crate::{
@@ -147,7 +148,7 @@ pub fn terminal_clean_exit(leaf: TerminalLeaf, attach: Option<u64>) -> Memo<bool
             .get()
             .is_some_and(|status| matches!(status.state, TerminalState::Running))
         {
-            ran.set(true);
+            untracked(|| ran.set(true));
         }
     });
     computed(move || ran.get() && status.get().is_some_and(|status| status.exit == Some(0)))

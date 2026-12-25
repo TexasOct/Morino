@@ -1,7 +1,7 @@
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentRuntimeHost, AvailableModel, ModelIdentity, SessionSelection, SettingsDiscovery,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, SessionReadState,
     commands::{ModelChoice, ThinkingChoice},
     identity::{ExtensionRequestVersion, ResourceKey, RuntimeLease, ServiceId, SessionKey},
@@ -12,8 +12,8 @@ use octarium_api::{
         SettingsSnapshot,
     },
 };
-use octarium_domain::{RuntimeState, SessionId};
-use octarium_sessions::{self as sessions, resource::SessionResource};
+use morino_domain::{RuntimeState, SessionId};
+use morino_sessions::{self as sessions, resource::SessionResource};
 use serde_json::Value;
 
 use super::{session::settings::project_settings_controls, worker::LocalBackendWorker};
@@ -44,7 +44,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         snapshot.read_state = self.session_read_state(&key.session, &snapshot.conversation);
         if matches!(
             snapshot.read_state.unread,
-            octarium_api::UnreadCount::Count(0)
+            morino_api::UnreadCount::Count(0)
         ) {
             snapshot.summary.unread_activity = false;
         }
@@ -53,7 +53,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     }
 
     pub(crate) fn input_capabilities(&self, id: &SessionId) -> Option<InputCapabilities> {
-        use octarium_agent_protocol::Capability;
+        use morino_agent_protocol::Capability;
         self.state
             .services
             .runtime()
@@ -121,7 +121,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         if settings.controls.options.is_none()
             && let Some(resource) = resource
         {
-            settings.controls.options = octarium_api::snapshots::offline_options_control(
+            settings.controls.options = morino_api::snapshots::offline_options_control(
                 &resource.settings.catalog_options,
                 &resource.settings.local_options,
             );
@@ -177,7 +177,7 @@ pub fn session_snapshot(
         revision: resource.transcript_revision().sources,
         transcript: resource.transcript_revision().snapshot(),
         conversation: {
-            use octarium_domain::session::projection::{ConversationSnapshot, WorkCompletion};
+            use morino_domain::session::projection::{ConversationSnapshot, WorkCompletion};
             let state = resource.conversation();
             let mut snapshot = ConversationSnapshot::from(state);
             snapshot.work_completion = WorkCompletion::observe(state, resource.runtime_state());
@@ -275,7 +275,7 @@ pub(crate) fn settings_snapshot(
             .collect(),
         pending: settings.operation.is_some(),
         operation: settings.operation.as_ref().map(|operation| {
-            use octarium_api::snapshots::{SettingsProgress, SettingsStage};
+            use morino_api::snapshots::{SettingsProgress, SettingsStage};
             SettingsProgress {
                 stage: match operation.stage {
                     sessions::SettingsStage::Loading => SettingsStage::Loading,
@@ -292,7 +292,7 @@ pub(crate) fn settings_snapshot(
         catalog_loaded: settings.catalog_loaded,
         catalog_error: settings.catalog_error.clone(),
         failure: settings.failure.as_ref().map(|failure| {
-            use octarium_sessions::SettingsFailureKind;
+            use morino_sessions::SettingsFailureKind;
             let code = match failure.kind {
                 SettingsFailureKind::Read => ErrorCode::ReadFailed,
                 SettingsFailureKind::Rejected => ErrorCode::Rejected,

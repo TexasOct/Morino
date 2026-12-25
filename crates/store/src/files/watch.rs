@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use morino_sync::PoisonExt;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
-use octarium_sync::PoisonExt;
 
 use super::{WorkspaceError, WorkspaceService};
 

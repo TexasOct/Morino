@@ -1,7 +1,7 @@
 use std::{collections::HashSet, num::NonZeroU64};
 
-use octarium_api::BackendError;
-use octarium_domain::{
+use morino_api::BackendError;
+use morino_domain::{
     SessionId,
     workspace::{
         BrowserTabId, BrowserUrl, FocusTarget, MAX_OPEN_TABS, SessionTabLabels,

@@ -1,11 +1,11 @@
 //! Identity and path vocabulary that crosses the socket.
 //!
-//! Every type here is plain owned data. Conversion into `octarium-api` validates
+//! Every type here is plain owned data. Conversion into `morino-api` validates
 //! the bytes a peer sent; conversion out of it cannot fail.
 
 use std::path::{Path, PathBuf};
 
-use octarium_api::{
+use morino_api::{
     BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
     identity::{PreparationToken, ResourceKey},
     terminal_agents::{
@@ -13,7 +13,7 @@ use octarium_api::{
         TerminalAgentWork,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{TerminalAgentKind, WorkspaceFileId, WorkspaceId, WorkspaceTerminalId},
 };
@@ -445,7 +445,7 @@ impl WireTerminalAgentSnapshot {
     }
 
     pub fn to_api(&self) -> Result<TerminalAgentSnapshot, WireBackendError> {
-        use octarium_api::terminal_agents::TerminalAgentRunId;
+        use morino_api::terminal_agents::TerminalAgentRunId;
         let mut snapshot = TerminalAgentSnapshot::starting(
             TerminalAgentRunId::new(
                 self.service.to_api()?,

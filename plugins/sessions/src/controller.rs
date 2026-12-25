@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{SessionKey, snapshots::SessionSnapshot};
+use morino_api::{SessionKey, snapshots::SessionSnapshot};
 
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
 const EVENT_QUOTA: usize = 64;
@@ -40,7 +40,7 @@ pub use actions::{
 mod custody;
 pub use custody::SessionHandle;
 mod drafts;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use drafts::composer::test_snapshot;
 mod history;
 // Client-owned IM window; projection reads it together with the stream.

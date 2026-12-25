@@ -13,18 +13,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentAvailability, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
     AgentRegistration, AgentRegistry, AgentStartError, ModelCatalog, NativeSessionIdentity,
     PreparedStart, RegistryError, SettingsDiscovery, StartPreparation,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, WorkspaceKey,
     snapshots::{AgentOption, ProjectAgentSettings, SettingsSnapshot},
 };
-use octarium_domain::{SessionId, workspace::ProjectId};
-use octarium_store::workspaces::WorkspaceRegistryAdapter;
-use octarium_sync::PoisonExt;
+use morino_domain::{SessionId, workspace::ProjectId};
+use morino_store::workspaces::WorkspaceRegistryAdapter;
+use morino_sync::PoisonExt;
 
 mod binding;
 mod catalog;

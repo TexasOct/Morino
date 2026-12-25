@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static test inventory for the Octarium workspace.
+"""Static test inventory for the Morino workspace.
 
 Counts test attributes and test-only files without compiling. Use it as a
 baseline for test simplification; `cargo nextest list` remains the authority
@@ -21,7 +21,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATE_ROOTS = [ROOT / "crates", ROOT / "apps", ROOT / "ui"]
+CRATE_ROOTS = [
+    ROOT / "crates",
+    ROOT / "apps",
+    ROOT / "ui",
+    ROOT / "plugins",
+    ROOT / "agents",
+    ROOT / "tests",
+]
 
 TEST_ATTR = re.compile(
     r"#\[(?P<kind>(?:gpui_kit::|gpui::|tokio::)?test)(?:\([^]]*\))?\]"
@@ -44,12 +51,14 @@ def rust_files() -> list[Path]:
 
 def crate_of(path: Path) -> str:
     parts = path.relative_to(ROOT).parts
+    if parts[0] == "tests":
+        return "morino-service-tests"
     return parts[1]
 
 
 def is_test_only(path: Path, text: str) -> bool:
     relative = path.relative_to(ROOT).as_posix()
-    if "/tests/" in relative or relative.endswith("/tests.rs"):
+    if "/tests/" in relative or relative.endswith("/tests.rs") or relative.startswith("tests/cases/"):
         return True
     # Inline test modules keep the file production-owned; only the module body
     # is test code. Treat such files as production for this coarse inventory.

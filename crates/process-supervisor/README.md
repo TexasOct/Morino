@@ -29,7 +29,9 @@ UI, or application-specific logic.
 
 ## Verify
 
+Targets (`daemon-backend`): `L1/process-supervisor/lib`, `L1/process-supervisor/lib-all-features`.
+
 ```sh
-cargo test -p process-supervisor
-cargo test -p process-supervisor --all-features
+cargo nextest run -p process-supervisor --lib --locked --offline
+cargo nextest run -p process-supervisor --lib --all-features --locked --offline
 ```

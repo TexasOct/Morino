@@ -1,0 +1,8 @@
+{
+  "name": "@morino/plugin-pure-tsx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./tsx/index.tsx",
+  "types": "./tsx/index.tsx"
+}

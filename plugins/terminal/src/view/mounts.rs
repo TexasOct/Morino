@@ -1,23 +1,22 @@
 //! Retains terminal view state shared by the mounted leaves of one window.
 use std::collections::HashMap;
 
+use morino_ui_surface::frame::close::ClosePrompt;
 use nsh_core::prelude::*;
-use octarium_ui_surface::frame::close::ClosePrompt;
 
 use super::{TabProjection, terminal_close_prompt};
 
 #[derive(Clone, Copy)]
 pub struct WindowMounts {
-    composing: Signal<bool>,
+    composing: Memo<bool>,
     pins: Signal<Vec<(u64, Signal<bool>)>>,
     projections: Signal<HashMap<u64, TabProjection>>,
 }
 
 impl Default for WindowMounts {
     fn default() -> Self {
-        let composing = signal(false);
         let pins = signal(Vec::<(u64, Signal<bool>)>::new());
-        effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));
+        let composing = computed(move || pins.with(|pins| pins.iter().any(|(_, pin)| pin.get())));
         Self {
             composing,
             pins,
@@ -27,8 +26,8 @@ impl Default for WindowMounts {
 }
 
 impl WindowMounts {
-    pub fn composing(&self) -> ReadSignal<bool> {
-        self.composing.read_only()
+    pub fn composing(&self) -> Memo<bool> {
+        self.composing
     }
 
     pub fn projections(&self) -> ReadSignal<HashMap<u64, TabProjection>> {
@@ -61,7 +60,7 @@ impl WindowMounts {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn composing_for_test(&self) -> Signal<bool> {
+    pub fn composing_for_test(&self) -> Memo<bool> {
         self.composing
     }
 

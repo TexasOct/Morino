@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();

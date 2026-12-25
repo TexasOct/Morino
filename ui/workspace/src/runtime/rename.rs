@@ -2,7 +2,7 @@
 
 use std::{future::Future, pin::Pin};
 
-use octarium_api::{Command, ServiceId};
+use morino_api::{Command, ServiceId};
 
 pub use crate::registry::rename::{
     AppliedRename, NameError, OriginalObservation, Phase, PreparedRename, ProjectCapture,

@@ -1,8 +1,8 @@
 //! Effective policy controls for both default write and explicit read-only.
 use std::fs::Permissions;
 
-use octarium_agent_protocol::intent::ExtensionAnswer;
-use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
+use morino_agent_protocol::intent::ExtensionAnswer;
+use morino_domain::session::permission::{PermissionConsumer, PermissionDecision};
 use serde_json::Value;
 
 use super::*;
@@ -541,7 +541,7 @@ fn revoked_composer_cannot_authorize_an_old_codex_command() {
 
 #[test]
 fn explicit_permission_option_is_applied_before_the_first_prompt() {
-    use octarium_domain::session::settings::SessionOptionChange;
+    use morino_domain::session::settings::SessionOptionChange;
     let (root, mut host, session, wake) = host("permission-option");
     let selection = RecordedSelection {
         options: vec![SessionOptionChange::new("permissionMode", "readOnly")],
@@ -804,7 +804,7 @@ fn discover_commands_degrades_gracefully_when_skills_list_is_unsupported() {
 
 #[test]
 fn prepare_start_and_install_start_transfer_session_from_temporary_host() {
-    use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
+    use morino_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
 
     let (root, mut host, session, wake) = host("rich");
     let launcher = root.path().join("codex fixture");

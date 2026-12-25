@@ -1,5 +1,5 @@
 //! View-boundary clones must retain immutable records, not copy row trees.
-use octarium_i18n::format::SentAt;
+use morino_i18n::format::SentAt;
 
 use super::*;
 

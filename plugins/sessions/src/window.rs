@@ -6,11 +6,11 @@ use std::{
     rc::Rc,
 };
 
+use morino_api::{ServiceId, SessionKey, WorkspaceKey};
 use nsh_core::{
     element::reactive::Owner,
     prelude::{Signal, cleanup, signal},
 };
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
 use crate::{
     composer::{
@@ -38,8 +38,8 @@ pub use actions::{
 };
 pub use dock::retained_composers;
 pub use hosts::ComposerHostContext;
-use octarium_domain::workspace::SessionTabLabels;
-use octarium_ui_message::view::SendFlightHost;
+use morino_domain::workspace::SessionTabLabels;
+use morino_ui_message::view::SendFlightHost;
 pub use reclaim::ComposerReclaim;
 
 pub const HOST_SOFT_LIMIT: usize = 8;
@@ -147,8 +147,11 @@ impl SessionsWindowState {
 
     /// Whether an active session composer IME composition blocks window navigation.
     pub fn blocks_navigation(&self) -> bool {
-        self.hosts
-            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+        self.hosts.with(|hosts| {
+            hosts
+                .iter()
+                .any(|host| host.live() && host.composer.composing().get())
+        })
     }
 
     /// Retain the latest label map across row-less publications before the checkpoint writes to disk.

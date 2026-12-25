@@ -1,18 +1,18 @@
 //! Message-stream layout metrics, typography, shapes, motions, and view recipes.
 //!
 //! Shared semantic colors, base scales, and generic controls live in
-//! [`octarium_ui_kit`]; this module owns only message/tool-row tokens and
-//! compositions shared by [`crate::view`] and `octarium-ui-sessions`.
+//! [`morino_ui_kit`]; this module owns only message/tool-row tokens and
+//! compositions shared by [`crate::view`] and `morino-ui-sessions`.
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
     dimension::{BORDER, COMPACT_ICON, MOBILE_ICON_SM},
     shape::{CODE, MOBILE_CARD},
     space,
     typography::MOBILE_META,
 };
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 pub mod surface {
     pub const TOOL_HOVER: [f32; 2] = [0.055, 0.06];
@@ -35,7 +35,7 @@ pub mod weight {
 }
 
 pub mod typography {
-    use octarium_ui_kit::style::TypeRole;
+    use morino_ui_kit::style::TypeRole;
 
     pub const USER_MESSAGE: TypeRole = TypeRole::new(13.5, 21.6);
     pub const MOBILE_USER_MESSAGE: TypeRole = TypeRole::new(15.0, 23.0);
@@ -47,7 +47,7 @@ pub mod typography {
 
 pub mod dimension {
 
-    use octarium_ui_kit::style::dimension::COMPACT_CONTROL_HEIGHT;
+    use morino_ui_kit::style::dimension::COMPACT_CONTROL_HEIGHT;
     pub const USER_MESSAGE_FRACTION: f32 = 0.70;
     /// User message bubble max width ratio on mobile phones.
     pub const MOBILE_USER_MESSAGE_FRACTION: f32 = 0.84;

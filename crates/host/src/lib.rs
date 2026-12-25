@@ -2,16 +2,16 @@
 //!
 //! The host owns what the process owns: [`LocalBackendOwner`], workspace
 //! acquisition and admission, execution reservations, rebind and shutdown. It
-//! composes the state machine in `octarium-service` and the session cluster in
-//! `octarium-sessions` without owning either.
+//! composes the state machine in `morino-service` and the session cluster in
+//! `morino-sessions` without owning either.
 
-pub(crate) use octarium_store::{files, persistence, workspaces};
+pub(crate) use morino_store::{files, persistence, workspaces};
 
 /// Agent-neutral contracts shared by host modules.
 mod runtime {
     #[cfg(test)]
-    pub(crate) use octarium_agent_protocol::AgentEvent;
-    pub(crate) use octarium_agent_protocol::{
+    pub(crate) use morino_agent_protocol::AgentEvent;
+    pub(crate) use morino_agent_protocol::{
         AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome, AgentWake,
     };
 }
@@ -29,6 +29,6 @@ pub use backend_host::{
     WorkspaceAcquireToken, activate, install_runtime_poll_spawner,
 };
 pub use config::StartupConfig;
-pub use octarium_service::{
+pub use morino_service::{
     SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter, capabilities::desktop,
 };

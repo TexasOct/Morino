@@ -10,7 +10,8 @@
 - 移动代码就是移动文件。不要为了保留旧路径写 shim；改完后同步 owner README 的入口说明。
 - 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
 - 同一作用域内，每个定义只用一种写法。名称唯一时优先直接导入。多个函数重复使用的导入放到共同模块。路径反复出现、类型名重复领域前缀或发生重名时可用 `as`，避免单字母缩写。匿名引入 trait 可用 `as _`。
-- 工作区 crate 的别名去掉 `octarium_`，保留完整模块名，如 `octarium_agent_protocol as agent_protocol`。同时导入成员时合写为 `use octarium_api::{self as api, Command};`。类型别名沿用大驼峰，例如终端代理模块内用 `TerminalAgentObservation as Observation`。
+- 工作区 crate 的别名去掉 `morino_`，保留完整模块名，如 `morino_agent_protocol as agent_protocol`。同时导入成员时合写为 `use morino_api::{self as api, Command};`。类型别名沿用大驼峰，例如终端代理模块内用 `TerminalAgentObservation as Observation`。
+- TSX 路径映射只在根 `tsconfig.base.json` 定义。`apps/morino-client/nsh.json` 的 `resolve.alias` 由 `python3 scripts/sync_tsx_aliases.py` 生成（`--check` 只校验），不要手改；架构测试 `tsx_alias_map_matches_shared_tsconfig_paths` 会拦截不同步。
 - 同源、同可见性、同编译条件的导入用 `{…}` 聚合。需要同时引用模块和成员时用 `{self, …}`。若还需要同名函数，保留 `{text_view, text_view::{Block, Document}}` 这类写法，因为 `self` 只引入类型命名空间中的名称。允许显式聚合转发。第三方和工作区依赖都可以在 crate 内经模块传递，跨 crate 直接依赖提供定义的 crate。
 - 禁止通配转发。跨模块通配导入同样禁止；同一测试模块直接 `use super::*` 取被测父模块的私有项可保留。
 - `patches/` 只放两类东西：上游缺陷的最小修复，和为了让宿主实现上游已声明的能力而必须暴露的通用接缝。
@@ -18,27 +19,47 @@
 
 ## 增量内环
 
-只检查你改过的包。不要在这里用 `--all-targets`：它会编译全部集成测试二进制。
+只检查和运行改动命中的低层级目标，优先通过统一的测试 harness 生成最小验证计划（配置单一来源：[tests/harness.toml](../tests/harness.toml)）。不要在内环使用 `--all-targets`、整包 nextest 或无 `--test` 的 `morino-service-tests` 全集。
 
 ```sh
-cargo ck -p <crate>     # cargo check --message-format=short
-cargo ckt -p <crate>    # 额外检查该包的测试目标
+python3 scripts/test_harness.py plan --explain        # 解释当前改动命中的面与命令
+python3 scripts/test_harness.py run                   # 按 L0→L4 执行命中目标
+python3 scripts/test_harness.py explain <path>        # 查看单个路径的归属与目标
+python3 scripts/test_harness.py lint                  # 校验 harness.toml 与仓库元数据一致性
+cargo ck -p <crate>                                   # cargo check --message-format=short
+cargo ckt -p <crate>                                  # 额外检查该包的测试目标
 ```
 
-测试用 nextest（`.config/nextest.toml`，默认 4 个测试进程）：
+单包定向运行使用 nextest（`.config/nextest.toml`，默认 4 个测试进程）：
 
 ```sh
-cargo nextest run -p <crate> --lib
-cargo nextest run -p <crate> --lib -j num-cpus   # 本地快速一轮
-cargo nextest run -p <crate> --lib -j 1          # 共享端口/临时路径时
-cargo test -p <crate> --doc                      # doctest 不走 nextest
+cargo nextest run -p <crate> --lib --locked --offline
+cargo nextest run -p <crate> --bin <bin> --locked --offline       # 二进制 crate（如 morino-daemon）
+cargo nextest run -p <crate> --test <target> --locked --offline
+cargo nextest run -p <crate> --lib -j num-cpus                    # 本地快速一轮
+cargo nextest run -p <crate> --lib -j 1                           # 共享端口/临时路径时
+cargo test -p <crate> --doc                                       # doctest 不走 nextest
 ```
 
 `Cargo.toml` 改动会让依赖指纹失效，所以批量改，不要一条一条加。
 
-## 全量门禁
+## 显式全量门禁（full）
 
-提交或交棒前跑这一组：
+全量门禁不再作为每次小改动的默认收尾，仅在发布、合并前、夜间巡检、用户显式要求，或涉及根配置/共享依赖/工具链/跨进程契约升级时按命名 profile 显式执行：
+
+```sh
+python3 scripts/test_harness.py full --list           # 查看全部显式 profile
+python3 scripts/test_harness.py full workspace        # fmt、check、clippy、全工作区测试、rustqual
+python3 scripts/test_harness.py full contracts        # 静态审计、alias、harness lint、各包架构守卫
+python3 scripts/test_harness.py full service          # morino-service-tests 全部服务级套件
+python3 scripts/test_harness.py full macos            # macOS 宿主隔离与 GPUI probes
+python3 scripts/test_harness.py full tsx              # TSX alias、tsc 与复合 nsh test
+python3 scripts/test_harness.py full python           # harness/scripts/packaging/workflows Python 单测
+python3 scripts/test_harness.py full node             # 非 installed Node 回归
+python3 scripts/test_harness.py full ios              # iOS 模拟器沙盒真路径验证
+```
+
+对应的底层全量命令（`full workspace` / `full macos`）为：
 
 ```sh
 cargo fmt --all -- --check
@@ -47,18 +68,19 @@ cargo clippy --workspace --all-targets --all-features --locked --offline -- -D w
 python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 # macOS
 python3 scripts/check_macos_client_hosts.py
-cargo test -p octarium-client --no-default-features --features gpui-probes --locked --offline --test gpui_native_edit --test gpui_composition_input
+cargo test -p morino-client --no-default-features --features gpui-probes --locked --offline --test gpui_native_edit --test gpui_composition_input --test gpui_native_navigation
 ```
 
 这些命令**不带 `-j`**：并发度由主机配置（`[build] jobs` 或核数）决定。测试串行由
 `--test-threads=1` 保证。wrapper 的 `-- <command>` 模式会先构建 daemon 与 supervisor
 产物，并把绝对路径通过 `MORINO_TEST_DAEMON` / `MORINO_TEST_SUPERVISOR` 传给该命令。
 
-wrapper 默认运行 `octarium-service-tests`；`-- <command>` 模式运行任意给定命令。
-不要用裸调用、`--features ui-tests` 或旧的 target 过滤当作当前验证。
+服务级默认只允许单 suite 运行：`python3 scripts/test_client_daemon.py -- cargo nextest run -p morino-service-tests --test <suite>`；无 `--test` 的全集仅 `full service` 使用。不要用裸调用、`--features ui-tests` 或旧的 target 过滤当作当前验证。
 
 离线命令要求 Cargo 缓存里已有锁定版本。SDK 发现类测试需要 Node（`PATH` 上或
-`MORINO_NODE_PATH`）。无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
+`MORINO_NODE_PATH`）。TSX 复合运行器限制：`apps/morino-client/nsh.json` 设置了 `"rust": [".", "../../ui/kit", "../../plugins/plugin-sdk"]`（直接将 `morino-ui-kit/native` 与 `morino-plugin-sdk/native` 导出给 TS 包 `@morino/kit`、`@morino/sdk`），上游 `nsh test` / `nsh check` 目前无 `--no-rust` 参数，会附带执行这些 crate 的 Cargo 检查/测试；因此单面 TSX 类型检查（`L0/client-tsx/tsc`）直接调用独立 `tsc`（`NSH_TSC`、`PATH` 或 NSH 缓存的 TypeScript 7），不回退到复合 `nsh check`。需要验证 TSX 运行时或 `morino-client/native` 绑定时，显式运行 `L1/client-tsx/nsh-test-compound` 或 `full tsx`。
+
+无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
 
 ### 守护进程残留
 
@@ -126,7 +148,7 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
   `Swatinem/rust-cache` 仅保存三方依赖层。
 - **缓存域与轮换**：按平台分为 `dist-macos-arm64-nsh`、`dist-linux-x64`、
   `dist-linux-arm64-daemon`（外加 `contracts-dev`）。需要全量作废并重建时，递增
-  `.github/actions/rust-dist-cache/action.yml` 中的默认 `prefix`（如 `octarium-v2`）并
+  `.github/actions/rust-dist-cache/action.yml` 中的默认 `prefix`（如 `morino-v2`）并
   在 `main` 触发 `cache-warmup.yml`。
 
 ## 打包
@@ -136,12 +158,12 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
 ```sh
 python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg（AppKit 宿主）
 python3 packaging/distribute.py --client-host gpui \
-    --output-dir target/distribution/octarium-gpui              # 同一打包流程的 GPUI 宿主
+    --output-dir target/distribution/morino-gpui              # 同一打包流程的 GPUI 宿主
 ```
 
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
 - AppKit 与 GPUI 的打包依赖图各自只包含所选的 NSH 后端。两种宿主仍复用 Composer、终端和内嵌 Chromium 的原生 AppKit 控件。GPUI 原生测试使用上面的显式 feature，AppKit 的导航探针随默认测试运行。
-- macOS 产物从当前工作区一起构建 `octarium`、`octarium-daemon`、`octarium-supervisor`，并包含固定版本的 Chromium Embedded Framework 与五个 helper。打包在签名前校验 `.app` 只包含 `Contents/MacOS` 下的三个可执行文件，以及 `Contents/Frameworks` 下精确的 CEF framework/helper 布局；不接受其他原生库、framework 或移动端安装包。CEF 归档按锁定版本自动下载并校验 SHA-256，也可用 `--cef-archive <archive>` 指定本地归档。重复构建可用 `--output-dir target/distribution/<新目录>`。
+- macOS 产物从当前工作区一起构建 `morino`、`morino-daemon`、`morino-supervisor`，并包含固定版本的 Chromium Embedded Framework 与五个 helper。打包在签名前校验 `.app` 只包含 `Contents/MacOS` 下的三个可执行文件，以及 `Contents/Frameworks` 下精确的 CEF framework/helper 布局；不接受其他原生库、framework 或移动端安装包。CEF 归档按锁定版本自动下载并校验 SHA-256，也可用 `--cef-archive <archive>` 指定本地归档。重复构建可用 `--output-dir target/distribution/<新目录>`。
 - macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Morino 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 AppKit 宿主，`--client-host gpui` 用同一条流水线打包 GPUI 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
 - 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Morino 代码。
 - 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
@@ -149,8 +171,8 @@ python3 packaging/distribute.py --client-host gpui \
 - 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。
 - 前置条件与验收见 [packaging/macos-release.md](../packaging/macos-release.md)。
 - iOS 模拟器外壳单独打包，不进 macOS 产物：`python3 packaging/ios_sim_package.py` 构建客户端的
-  `octarium` 可执行文件并组装 `Morino.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
-  crate 与 NSH 的 UIKit 运行时，不链接 daemon、supervisor 或 `octarium-daemon-manager`：
+  `morino` 可执行文件并组装 `Morino.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
+  crate 与 NSH 的 UIKit 运行时，不链接 daemon、supervisor 或 `morino-daemon-manager`：
   iOS 上的客户端是 attach-only，不启动也不托管任何 daemon。模拟器沙盒真路径验证（只读 `0555`
   `$HOME` 下校验 `Library/Application Support/Morino` 并禁止创建 `.morino`）使用
   `python3 scripts/test_ios_sim.py`（支持 `--paths-only` 与 `--readonly-home`）。命令与验收见
@@ -160,43 +182,68 @@ python3 packaging/distribute.py --client-host gpui \
 
 改动业务能力时，下面这些必须一起想清楚，缺一项就会出现"客户端能发、daemon 拒绝"或反之：
 
-1. `octarium-api`：`Query` / `Command` / snapshot / error 变体。
-2. `octarium-wire`：operation 名、payload、schema 版本与 `MIN..=MAX` 窗口。
-3. daemon 派发（`apps/octarium-daemon/src/ipc` 与 `backend`）：新分支要显式接受，未知
+1. `morino-api`：`Query` / `Command` / snapshot / error 变体。
+2. `morino-wire`：operation 名、payload、schema 版本与 `MIN..=MAX` 窗口。
+3. daemon 派发（`apps/morino-daemon/src/ipc` 与 `backend`）：新分支要显式接受，未知
    operation 一律拒绝。
-4. 客户端适配（`apps/octarium-client/src/ipc`）：wire → api 的映射与错误翻译。
+4. 客户端适配（`apps/morino-client/src/ipc`）：wire → api 的映射与错误翻译。
 5. 视图 owner：能力位要能表达"不支持"，而不是静默失败。
 
-`octarium-protocol` 的版本与限值只在不兼容帧或握手变化时改动；业务变体不会自动进入
+`morino-protocol` 的版本与限值只在不兼容帧或握手变化时改动；业务变体不会自动进入
 协议层。
 
 ## 测试策略
 
-测试按「跑它需要什么」分三层，路径就是边界：
+测试按「跑它需要什么」分五层，唯一机器可读目录与改动面映射见 [tests/harness.toml](../tests/harness.toml)，执行入口为 `scripts/test_harness.py`：
 
-| 层 | 位置 | 跑法 |
-| --- | --- | --- |
-| 服务级 | 根 `tests/`（workspace 成员 `octarium-service-tests`） | `python3 scripts/test_client_daemon.py` |
-| crate 级 | `<package>/tests/` | `cargo nextest run -p <package>` |
-| module 级 | 单文件 module 写实现文件内；复合 module 放 `<module>/tests.rs` 与可选 `<module>/tests/` | `cargo nextest run -p <package> --lib` |
+| 层 | 含义 | 位置 | 默认跑法 |
+| --- | --- | --- | --- |
+| L0 | 静态与契约守卫（文档/文本审计、alias 同步、harness lint、架构/依赖边界） | `scripts/agent_text_audit.py`、`scripts/sync_tsx_aliases.py`、`tests/cases/architecture.rs` | `python3 scripts/test_harness.py run` |
+| L1 | 模块/单元（Rust lib/bin、Node、Python unit；纯 TSX 检查） | 单文件内联或 `<module>/tests.rs` + `<module>/tests/`、`tests/node/`、`scripts/test_*.py` | `cargo nextest run -p <pkg> --lib`（纯 bin crate 用 `--bin <bin>`） |
+| L2 | crate/package 公开 API 契约 | `<package>/tests/*.rs` | `cargo nextest run -p <pkg> --test <target>` |
+| L3 | 跨进程/服务级（真实 daemon/supervisor） | 根 `tests/cases/<suite>.rs`（`morino-service-tests`） | `python3 scripts/test_client_daemon.py -- cargo nextest run -p morino-service-tests --test <suite>` |
+| L4 | 原生/实装/性能/人工（GPUI probes、AppKit、iOS、`#[ignore]`、性能、视觉验收） | `apps/morino-client/tests/gpui_*`、`composer_metrics`、`window_reentry`、`installed.rs`、`chunk_overhead_perf.rs`、`scripts/test_ios_sim.py` | 仅显式命令运行 |
+
+### 归属与放置
 
 - 单文件 module 的测试直接写在实现文件内的 `#[cfg(test)] mod tests { ... }`，不再保留旁路 `foo/tests.rs`。
 - 多文件复合 module 的测试收敛在 module 同级的 `foo/tests.rs` 与 `foo/tests/`，根文件只声明 `#[cfg(test)] mod tests;`；不要在 module 根文件内联测试或保留散落的 `*_tests.rs`。`foo/tests.rs` 可以继续用 `mod <group>;` 组织 `foo/tests/` 下的分组文件，不写 `foo/tests/mod.rs`。
 - 单个 crate 的跨模块测试放 `<package>/tests/`；不要在 `src/` 保留 `src/tests.rs` 或 `src/tests/` 聚合器。需要私有访问的测试放回所属 module 的测试位置，禁止为迁移测试而放宽 `pub` / `pub(crate)` / `pub(super)`。
-- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`apps/octarium-client/src/` 下的单测禁止出现 `MORINO_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
-- 各 `ui/*` 插件 crate 自持自己的插件运行期与 surface 测试，可通过 `cargo test -p octarium-ui-<name> --lib` 独立运行，不依赖客户端装配或 daemon 二进制。
-- `apps/octarium-client` 的单测仅覆盖插件装配（`composition/plugins.rs`）、daemon 管理与多连接池、IPC/持久化/更新/壳层单测，以及耦合宿主源码的 GPUI 探针；不再承载具体 feature 插件内部行为测试或真实 daemon 进程测试。
-- 根 `tests/`（`octarium-service-tests`）承接真实 daemon / 多进程服务级套件（如 `multi_daemon`、`daemon_profiles`、`files`、`pty` 等）以及跨 crate 的复杂应用与原生窗口测试（`composer_metrics`、`window_reentry`）。
-- 服务级用例经 `octarium_service_tests::{daemon_binary, supervisor_binary}` 取产物路径。
-  `CARGO_BIN_EXE_*` 只在产物所在包内有效，跨包读不到。
-- crate 级只走该包公开 API。需要放宽可见性时，优先加带文档的方法；纯测试接缝用
-  `service-tests` feature 收口。
+- 只有根 `tests/` 可以拉起 `morino-daemon` 或 `morino-supervisor` 进程。`apps/morino-client/src/` 下的单测禁止出现 `MORINO_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
+- 各 `ui/*` 与 `plugins/*` crate 自持自己的插件运行期与 surface 测试，可独立运行，不依赖客户端装配或 daemon 二进制。
+- `apps/morino-client` 的单测仅覆盖插件装配、daemon 管理与多连接池、IPC/持久化/更新/壳层单测，以及耦合宿主源码的 GPUI 探针；不再承载具体 feature 插件内部行为测试或真实 daemon 进程测试。
+- 根 `tests/`（`morino-service-tests`）承接真实 daemon / 多进程服务级套件以及跨 crate 的原生窗口回归（`composer_metrics`、`window_reentry`）。
+- 服务级用例经 `morino_service_tests::{daemon_binary, supervisor_binary}` 取产物路径。`CARGO_BIN_EXE_*` 只在产物所在包内有效，跨包读不到。
+- crate 级只走该包公开 API。需要放宽可见性时，优先加带文档的方法；纯测试接缝用 `service-tests` feature 收口。
 - 测试专用的门面、fixture 与无头 harness（如 `service_tests.rs`、`test_support.rs`、`fixtures.rs`、`harness.rs`）统一放在各包的 `<package>/tests/support/` 目录，不留在生产 `src/` 目录中。
-- 用 fixture 而不是真实产品做单测；真实 provider 的对照是单独记录的证据，不是 crate 契约。
-- 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
 - 项目自有 JavaScript 一律 ESM `.mjs`。Node 控件放在各自 crate 的 `tests/node/`。
-- 安装态对照可用 `MORINO_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
+
+### 写法规则
+
+- 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
+- L1/L2 保持 hermetic：用 fixture 而不是真实 daemon/provider/CLI；真实安装态和性能测试保持 `#[ignore = "原因"]` 或独立手动入口。
+- 进程型测试必须使用 guard 关闭并在前后通过 `scripts/daemon_gc.py` 回收孤儿进程。
 - 断言窗口/分页/游标时用真实边界样本，不用"差不多"的计数。
+- 安装态对照可用 `MORINO_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
+- 文档不写测试数量、PASS 记录、耗时或完成日期。
+
+### 运行规则与 gate 分级
+
+- 内环（`inner`）：默认只跑改动命中的 L0/L1；公开接口变化才跑对应 L2；跨进程行为才跑命中 L3 suite；L4 一律显式运行。
+- 交棒（`handoff`）：完整执行 `python3 scripts/test_harness.py plan` 命中的目标及必需 L0 守卫，**默认不等于 full**。
+- PR（`pr`）：后续接入 CI 时复用 `python3 scripts/test_harness.py plan --base ... --json` 选择逻辑，按 surface 分 job，不触发无关重任务；当前阶段仅在本地与代理工作流中强制使用，CI 暂未接入。
+- 全量（`full`）：仅限显式 `python3 scripts/test_harness.py full <profile>`，不作为每次修改的默认收尾。
+- 人工/原生（`manual/native`）：依据 [DESIGN.md](../DESIGN.md) 与 [适配结果维度报表](agent-adapters.md#适配结果维度报表) 单独记录证据。
+- 禁止在内环使用 `--all-targets`、整包 nextest 或无 `--test` 的 `morino-service-tests` 全集；复合运行器不得冒充单面目标；平台/工具/feature 前置不满足时报告“未验证（skipped）”，不得静默改写范围。
+
+### 升级触发
+
+仅以下情形允许显式升级到额外 L3 或 `full <profile>`；不确定项只输出 `escalations`，**不自动升级**：
+
+1. 跨进程契约链路（`api`、`wire`、`protocol`、握手、schema、dispatch）。
+2. workspace 根配置、共享依赖、feature、构建配置或工具链变化。
+3. 共享 `test-support`、架构守卫或 TSX↔Rust 桥接契约变化。
+4. 发布、合并前、夜间巡检或用户显式要求。
 
 ## 文档维护
 
@@ -204,6 +251,7 @@ python3 packaging/distribute.py --client-host gpui \
 | --- | --- |
 | 责任、边界、状态机、入口 | 对应的 `docs/` 页面 |
 | crate 的入口或测试目标 | 该 crate 的 `README.md` |
+| 测试目标、suite、feature、surface、规则映射 | [tests/harness.toml](../tests/harness.toml)（运行 `python3 scripts/test_harness.py lint`） |
 | 命令、门禁、profile | 本页 |
 
 不要写测试数量、PASS 记录或完成日期；这些会立刻过期。

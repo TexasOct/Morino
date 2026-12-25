@@ -1,18 +1,18 @@
 use std::{collections::VecDeque, num::NonZeroUsize, sync::mpsc};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentEnvelope, AgentEvent, AgentKey, AgentObservation,
     AgentRegistry, AgentResponse, CapturedHistory, HistoryAnchor, HistoryOpenLimits,
     HistoryPageError, HistoryPageSource, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
     ResponsePayload, SavedOpening, SavedSession, SessionIntent, SessionOperation,
     SessionRecoverySupport,
 };
-use octarium_agents::test_support::{Fake, Trace};
-use octarium_api::{
+use morino_agents::test_support::{Fake, Trace};
+use morino_api::{
     self as api, Capabilities, LocalLifetimePolicy, MessageKey, identity::SessionKey,
     snapshots::ViewportSource,
 };
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::{
         conversation::HistoryApplyMode,
@@ -23,12 +23,110 @@ use octarium_domain::{
     },
     workspace::ProjectId,
 };
-use octarium_logging::LoggingOptions;
-use octarium_pi::agent::catalog::PiCatalog;
-use octarium_store::workspaces::SessionReadSource;
+use morino_logging::LoggingOptions;
+use morino_pi::agent::catalog::PiCatalog;
+use morino_store::workspaces::SessionReadSource;
 use serde_json::Value;
 
 use super::*;
+
+/// Delegates catalog/profile answers to the real Pi directory while keeping
+/// runtime startup on the deterministic `FakeRuntime` supplied by the harness.
+struct NoPrepareDirectory(morino_agents::AgentDirectory);
+
+impl morino_sessions::agents::SessionAgentDirectory for NoPrepareDirectory {
+    fn profile(&self, id: &SessionId) -> Option<Arc<dyn morino_agent_protocol::AgentProfile>> {
+        self.0.profile(id)
+    }
+    fn session_root(
+        &self,
+        id: &SessionId,
+        workspace: &std::path::Path,
+    ) -> Result<std::path::PathBuf, morino_agent_protocol::AgentCatalogError> {
+        self.0.session_root(id, workspace)
+    }
+    fn bound_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<Arc<dyn AgentCatalog>, morino_agent_protocol::AgentCatalogError> {
+        self.0.bound_catalog(id)
+    }
+    fn history_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        (Arc<dyn AgentCatalog>, NativeSessionIdentity),
+        morino_agent_protocol::AgentCatalogError,
+    > {
+        self.0.history_catalog(id)
+    }
+    fn candidate_key(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, api::BackendError> {
+        self.0.candidate_key(id, requested)
+    }
+    fn candidate_catalog(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<Arc<dyn AgentCatalog>, api::BackendError> {
+        self.0.candidate_catalog(id, requested)
+    }
+    fn preselected_registration(
+        &self,
+        agent: &str,
+    ) -> Result<morino_agent_protocol::AgentRegistration, api::BackendError> {
+        self.0.preselected_registration(agent)
+    }
+    fn bind_selected(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, api::BackendError> {
+        self.0.bind_selected(id, requested)
+    }
+    fn bind_new_with_project_agent(
+        &self,
+        id: &SessionId,
+        agent: &str,
+    ) -> Result<AgentKey, api::BackendError> {
+        self.0.bind_new_with_project_agent(id, agent)
+    }
+    fn key(&self, id: &SessionId) -> Result<AgentKey, api::BackendError> {
+        self.0.key(id)
+    }
+    fn descriptors(&self) -> Vec<api::snapshots::AgentOption> {
+        self.0.descriptors()
+    }
+    fn default_key(&self) -> AgentKey {
+        self.0.default_key()
+    }
+    fn project_catalog(
+        &self,
+        registry: &morino_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+    ) -> Result<ModelCatalog, String> {
+        self.0.project_catalog(registry, project)
+    }
+    fn project_settings(
+        &self,
+        registry: &morino_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        agent: Option<&str>,
+    ) -> Result<api::snapshots::ProjectAgentSettings, String> {
+        self.0.project_settings(registry, project, agent)
+    }
+    fn choose_project(
+        &self,
+        registry: &morino_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        key: &str,
+    ) -> Result<(), api::BackendError> {
+        self.0.choose_project(registry, project, key)
+    }
+}
 use crate::{persistence::SplitStorePaths, workspaces::registry::ProjectIdExt};
 
 struct Catalog(Fake);
@@ -109,12 +207,12 @@ fn opened() -> Harness {
 /// Replaces the harness composition with the real Pi file backend bound to
 /// `path`, keeping the deterministic queued jobs and trace.
 pub(super) fn bind_pi_file_backend(h: &mut Harness, key: &SessionKey, path: &Path) {
-    use octarium_agents::AgentDirectory;
-    use octarium_store::persistence::SessionBinding;
+    use morino_agents::AgentDirectory;
+    use morino_store::persistence::SessionBinding;
 
     let registry = h.worker.state.services.registry.clone();
     let mut agents = AgentRegistry::new();
-    let mut pi = octarium_pi::test_support::registration();
+    let mut pi = morino_pi::test_support::registration();
     pi.catalog = Some(Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
         Ok(local_catalog("a"))
     }))));
@@ -142,7 +240,7 @@ pub(super) fn bind_pi_file_backend(h: &mut Harness, key: &SessionKey, path: &Pat
         h._dir.path().join("sessions"),
         catalog,
     )
-    .with_agent_directory(Some(Arc::new(directory)))
+    .with_agent_directory(Some(Arc::new(NoPrepareDirectory(directory))))
     .with_opening_executor(WorkerSpawner::queued(h.jobs.clone()));
     let files = FileServiceAdapter::new(
         WorkspaceService::for_workspace(&h.project_root, h.workspace.workspace.clone()).unwrap(),
@@ -267,12 +365,12 @@ fn history_pages_ignore_registry_contention_but_reject_changed_ownership() {
         RequestPoll::Ready(Ok(_))
     ));
 
-    let guard = octarium_logging::start(
+    let guard = morino_logging::start(
         LoggingOptions::new()
             .with_directory(h._dir.path().join("logs"))
             .unwrap()
             .with_stderr(false)
-            .with_filter("warn,octarium=info")
+            .with_filter("warn,morino=info")
             .unwrap(),
     )
     .unwrap();
@@ -674,7 +772,7 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
 fn fresh_pi_native_page_does_not_release_matching_live_preview() {
     use std::io::Write;
 
-    use octarium_pi::{process::RuntimeEventKind, protocol::DecodedRecord};
+    use morino_pi::{process::RuntimeEventKind, protocol::DecodedRecord};
 
     let mut h = harness();
     let key = h.session_key("pi-custody");
@@ -737,7 +835,7 @@ fn fresh_pi_native_page_does_not_release_matching_live_preview() {
             {"type": "text", "text": answer}
         ]
     });
-    let DecodedRecord::Event(decoded) = octarium_pi::protocol::decode_record(serde_json::json!({
+    let DecodedRecord::Event(decoded) = morino_pi::protocol::decode_record(serde_json::json!({
         "type": "message_start",
         "message": assistant.clone()
     })) else {
@@ -2569,6 +2667,6 @@ fn durable_history_incremental_append_preserves_epoch_and_omitted_prefix() {
             .durable_history
             .locate_entry(&key.session, &locator, "e-0")
             .unwrap(),
-        Some(octarium_domain::HistoryCursor::new(1, 1))
+        Some(morino_domain::HistoryCursor::new(1, 1))
     );
 }

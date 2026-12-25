@@ -8,9 +8,9 @@
 
 ## 交接入口
 
-- [桌面交互稿](previews/dia-style-redesign-prototype.html)是本次改造的目标。对照[浅色无抽屉](previews/dia-style-redesign-prototype.html?theme=light&drawer=off)、[浅色带抽屉](previews/dia-style-redesign-prototype.html?theme=light&drawer=on)和[深色带抽屉](previews/dia-style-redesign-prototype.html?theme=dark&drawer=on)。在浏览器直接打开，或按[预览说明](previews/README.md#运行)启动本地服务。
-- [移动端对照稿](previews/mobile-workspace-prototype.html)在宽屏并列展示项目、会话、工具三个独立示例，修改一屏不会同步到另两屏。检查窄屏连续操作时直接缩窄主稿。
-- 开工前读仓库 `AGENTS.md`、[设计规范](../DESIGN.md)、[NSH 宿主边界](../apps/octarium-client/src/nsh/README.md)和所接任务对应的包 README，使用仓库的 `nsh` 和 `nsh-design-guides`。A0 负责处理当前规范仍指向 Modern 的差异。旧稿不参与本轮视觉验收。
+- 桌面端目标状态以 `DESIGN.md`、`ui/kit` 与已落地 TSX/Rust 实现为准；历史 HTML 预览稿已按要求删除，不再作为仓库入口。
+- 移动端目标状态以 `DESIGN.md` 的移动端规范与实际 `ui/kit`/NSH 组件实现为准；不再维护独立 HTML 预览稿。
+- 开工前读仓库 `AGENTS.md`、[设计规范](../DESIGN.md)、[NSH 宿主边界](../apps/morino-client/src/platform/README.md)和所接任务对应的包 README，使用仓库的 `nsh` 和 `nsh-design-guides`。A0 负责处理当前规范仍指向 Modern 的差异。旧稿不参与本轮视觉验收。
 - 在真实 NSH 客户端实现。HTML 的假数据、定时器、浏览器窗口按钮、主题演示开关和「移动端预览」链接只用于演示。保留产品既有能力与平台语义，不引入 WebView 外壳、第二套会话状态或新的 daemon 布局协议。
 
 ### 先走一遍设计稿
@@ -40,13 +40,13 @@
 | B5 回归与交棒 | B3、B4 | 集成负责人核对兼容性、真实窗口、工程门禁和更新后的契约 |
 | C 移动端专项 | 后续单独排期 | 基于同一布局投影调整触控、键盘和窄屏信息密度 |
 
-路径中的 `nsh/` 指 `apps/octarium-client/src/nsh/`。A2、A3、A4 可以并行。共用样式缺口统一交给 A1，抽屉外框归 A2，子代理内容归 A3。B3、B4 可以按包分工，由布局负责人统一修改 Frame 公共接口。每项独立提交，记录依赖版本、改动文件、验证证据和剩余差异。不要把 A 与 B 混入同一次提交。
+路径中的 `nsh/` 指 `apps/morino-client/src/platform/`。A2、A3、A4 可以并行。共用样式缺口统一交给 A1，抽屉外框归 A2，子代理内容归 A3。B3、B4 可以按包分工，由布局负责人统一修改 Frame 公共接口。每项独立提交，记录依赖版本、改动文件、验证证据和剩余差异。不要把 A 与 B 混入同一次提交。
 
 ## A · 在原有交互上完成美术
 
 ### A0　确定视觉基准和验收场景
 
-- 在 `DESIGN.md` 与 [预览索引](previews/README.md)标明 Dia 稿作为本次目标，分清已落地和待迁移范围。既有无障碍、宿主、主题、本地化与业务规则继续有效。旧稿从当前入口撤下，清理前检查引用与共享资源。
+- 在 `DESIGN.md` 标明已落地和待迁移范围；既有无障碍、宿主、主题、本地化与业务规则继续有效。已删除的 `docs/previews/` 不再恢复，并清理文档中的残留引用。
 - 记录现有单栏、双栏、右抽屉、长消息、权限与队列截图。每组固定窗口内容尺寸、宿主、主题、字号、材质偏好与测试数据。按同一场景保存原版、目标参考和改后截图，注明缩放倍率。
 - 写屏幕代码前将动效清单落到 `DESIGN.md`。逐项写触发条件、变化属性、NSH 实现、时长和缓动 token、中断与减少动态效果行为。覆盖悬停和按压、图标与状态文案切换、选中项、消息和通知进出、菜单与抽屉、侧栏折叠、拖放释放、加载进度和持续流式输出。拖动时分隔条跟手，正文不追赶动画。降低动态效果时保留焦点和状态反馈。
 
@@ -69,7 +69,7 @@
 
 **A2 外壳。** 沿用现有标题栏、侧栏、标签和分栏命令，整理主机、工作区、添加、工具入口的视觉主次。项目树和当前会话通过间距与选中态区分。保留已有分支、工作树、归档、设置和活动入口。面板头、分隔条、抽屉分段控件与弹层共用一套边距和交互状态。此时不改变打开第三个会话的行为、保存格式或宽度策略。
 
-**A3 阅读与 Composer。** 从 [Message](../ui/message/README.md) 和 [Sessions](../ui/sessions/README.md) 入手。共用消息行覆盖主会话和子代理。保留历史分页、选区、阅读锚点、跟随末尾与「回到最新」。以 `surface/conversation.rs`、`surface/draft.rs` 和 `composer/view/` 的真实能力组成以下层次。
+**A3 阅读与 Composer。** 从 [Message](../ui/message/README.md) 和 [Sessions](../plugins/sessions/README.md) 入手。共用消息行覆盖主会话和子代理。保留历史分页、选区、阅读锚点、跟随末尾与「回到最新」。以 `surface/conversation.rs`、`surface/draft.rs` 和 `composer/view/` 的真实能力组成以下层次。
 
 | 从上到下 | 内容与边界 |
 | --- | --- |
@@ -83,7 +83,7 @@
 
 队列的顺序交替（每条排队消息独立成轮，与 Agent 回合交替）与即时插队发送（`SendNow` 精确前置、暂停队列显式恢复、不中断当前工作）及 Phase B 新预览样式，业务契约见 [会话](business/sessions.md#输入与队列)。
 
-**A4 工具。** [文件](../ui/files/README.md)与 [Git](../ui/git/README.md)统一树形缩进、图标、增删色、工具栏和空态。子代理沿用 A3 的排版。检查加载、空、失败、离线、长路径、冲突和无可用会话。保留工具自己的操作、危险确认和完整面板入口。编辑器、[终端](../ui/terminal/README.md)与浏览器对齐外框，不替换内容渲染器。
+**A4 工具。** [文件](../plugins/files/README.md)与 [Git](../plugins/git/README.md)统一树形缩进、图标、增删色、工具栏和空态。子代理沿用 A3 的排版。检查加载、空、失败、离线、长路径、冲突和无可用会话。保留工具自己的操作、危险确认和完整面板入口。编辑器、[终端](../plugins/terminal/README.md)与浏览器对齐外框，不替换内容渲染器。
 
 ### A 验收条件
 
@@ -130,14 +130,14 @@
 
 用 `retained_layer.rs` 验证在同一工作区移动、调宽、最大化和切换标签只改变可见性及位置。检查编辑器选区、IME、附件、阅读偏移和终端实例。隐藏层不得抢输入、接收点击或盖住菜单。
 
-**恢复策略。** 沿用 `frame/persistence.rs` 的 V2 `FrameLayoutDocument` 与 `apps/octarium-client/src/persistence/layout.rs`。工作区间在内存分别保存，冷启动沿用最后工作区的磁盘恢复范围。保留分栏树、各栈与选中项、活动叶、最大化及抽屉偏好。原型按工具分别记宽，首版沿用 V2 的单一宽度，实际显示按工具约束调整。收起列表不另建磁盘字段。
+**恢复策略。** 沿用 `frame/persistence.rs` 的 V2 `FrameLayoutDocument` 与 `apps/morino-client/src/persistence/layout.rs`。工作区间在内存分别保存，冷启动沿用最后工作区的磁盘恢复范围。保留分栏树、各栈与选中项、活动叶、最大化及抽屉偏好。原型按工具分别记宽，首版沿用 V2 的单一宽度，实际显示按工具约束调整。收起列表不另建磁盘字段。
 
 只恢复提供方认可的资源键。测试旧 V2、未知版本、跨工作区键、缺失工具、暂不可用与被拒绝的资源、空叶及无效活动项。按现有契约降级，修复选择和焦点。布局文档不保存输入原文或授权结果，恢复过程不重发消息、不重新执行命令。进程内实例驻留与冷启动资源重建分别验收。
 
 ### B3　让项目、工作区与会话可以连续切换
 
 - [Workspace](../ui/workspace/README.md) 的 `navigator.rs` 继续提供主机、项目和工作区关系。`nsh/sidebar/` 处理展开、选择、活动状态、菜单、排序、调宽和底部已有入口。按完整身份定位，验证同名项目、不同主机和多个工作树。
-- 左上主机选择，侧栏依次为搜索、项目与工作区、当前工作区会话。结合 `ui/sessions/src/surface/launcher.rs` 与 Frame 的打开状态展示当前、已打开、已收起和有草稿。会话历史独立于已打开面板，运行和等待授权状态取真实事件。
+- 左上主机选择，侧栏依次为搜索、项目与工作区、当前工作区会话。结合 `plugins/sessions/src/surface/launcher.rs` 与 Frame 的打开状态展示当前、已打开、已收起和有草稿。会话历史独立于已打开面板，运行和等待授权状态取真实事件。
 - 顶栏显示工作区、收起项、添加和右侧工具。收起项过多时合并到菜单。搜索可定位项目、工作区或会话，跨工作区时先完成切换再定位资源。新会话、终端、文件和其他工具经已有命令和提供方打开。
 - 验证快速切换 A → B → A、远端断开重连、删除或归档选中资源、空工作区及设置页返回。旧请求迟到不得改写新工作区的选中项和抽屉。
 
@@ -163,11 +163,11 @@
 | Frame | `ui/surface/src/frame/tests.rs` 中的 `retained_layer_mounts_once_across_split_move_maximize_and_tab_switch`、`tab_drag_commands_move_split_cancel_and_reject_fixed`、`layout_document_round_trips_and_refuses_other_versions` |
 | 抽屉和键盘 | 同文件的 `drawer_segments_width_policy_and_compact_presentation`、`drawer_close_lifecycle_supports_slide_out_interrupt_and_last_active_recall`、`escape_priority_puts_dialogs_before_guards_and_overlays` |
 | 外壳与跨工作区恢复 | `nsh/app.rs`、`nsh/sidebar/model.rs`、`nsh/shell/layout.rs`，覆盖紧凑态入口、状态聚合、恢复隔离和无效资源 |
-| 原生输入 | `ui/sessions/src/surface/tests.rs` 的 `the_frame_retains_each_native_composer_across_tab_switches_and_resizes`，以及 `tests/cases/composer_metrics/keyboard.rs`、`composer/view/queue.rs` 和对应编辑器桥接测试 |
+| 原生输入 | `plugins/sessions/src/surface/tests.rs` 的 `the_frame_retains_each_native_composer_across_tab_switches_and_resizes`，以及 `tests/cases/composer_metrics/keyboard.rs`、`composer/view/queue.rs` 和对应编辑器桥接测试 |
 
 #### 原生验收矩阵
 
-按 [NSH 验证说明](../apps/octarium-client/src/nsh/README.md#验证)在 AppKit 与 GPUI Fast 实窗复核，特别检查原生文本编辑和中文合成。截图用于比较视觉，输入、拖动、焦点和遮挡需实际操作。以下为内容区逻辑尺寸参考。
+按 [NSH 验证说明](../apps/morino-client/src/platform/README.md#验证)在 AppKit 与 GPUI Fast 实窗复核，特别检查原生文本编辑和中文合成。截图用于比较视觉，输入、拖动、焦点和遮挡需实际操作。以下为内容区逻辑尺寸参考。
 
 | 窗口或场景 | 必须观察到 |
 | --- | --- |

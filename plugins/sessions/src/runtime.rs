@@ -3,8 +3,8 @@
 //! The plugin entry point, handle, publication slot and `WorkerPlugin`
 //! implementation live in [`crate::plugin`].
 
-use octarium_api::{BackendHandle, WorkspaceKey};
-use octarium_ui_core::runtime::scope::WorkspaceAccess;
+use morino_api::{BackendHandle, WorkspaceKey};
+use morino_ui_core::runtime::scope::WorkspaceAccess;
 
 use crate::controller::details::DetailWorkspace;
 pub use crate::plugin::{SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot};

@@ -1,10 +1,10 @@
-use octarium_domain::session::subagents::SessionLiveness;
+use morino_domain::session::subagents::SessionLiveness;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::PiEvent;
 
-pub(super) const STATUS_KEY: &str = "octarium-session-liveness";
+pub(super) const STATUS_KEY: &str = "morino-session-liveness";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,7 +21,7 @@ pub(super) fn decode_status(text: Option<&str>, raw: Value) -> PiEvent {
         serde_json::from_str::<LivenessWire>(text)
             .ok()
             .filter(|wire| {
-                wire.kind == "octarium.session-liveness"
+                wire.kind == "morino.session-liveness"
                     && wire.version == 1
                     && !wire.session_id.is_empty()
                     && wire.session_id.len() <= 512
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn liveness_is_a_typed_rpc_observation_with_exact_original_payload() {
         for active in [false, true] {
-            let raw = wire(json!({"kind":"octarium.session-liveness","version":1,
+            let raw = wire(json!({"kind":"morino.session-liveness","version":1,
                 "sessionId":"parent","active":active,"subagentsRegistered":true,
                 "compatibleFutureField":[1]}));
             let DecodedRecord::Event(event) = decode_record(raw.clone()) else {
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn invalid_liveness_cannot_establish_an_idle_boundary() {
-        let valid = json!({"kind":"octarium.session-liveness","version":1,
+        let valid = json!({"kind":"morino.session-liveness","version":1,
             "sessionId":"parent","active":false,"subagentsRegistered":true});
         for (field, invalid) in [
             ("version", json!(2)),

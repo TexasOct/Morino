@@ -1,7 +1,7 @@
 //! Controls for the real history receipt owner, not a guessed user/reply pairing.
-use octarium_agent_protocol::{HistoryAnchor, SessionIntent};
-use octarium_api::SessionKey;
-use octarium_domain::{ConversationState, TimelineItem};
+use morino_agent_protocol::{HistoryAnchor, SessionIntent};
+use morino_api::SessionKey;
+use morino_domain::{ConversationState, TimelineItem};
 
 use super::*;
 
@@ -21,7 +21,7 @@ fn texts(h: &Harness, key: &SessionKey) -> Vec<String> {
 
 fn message_event(key: &SessionKey, generation: u64, kind: &str, message: &Value) -> RuntimeEvent {
     let DecodedRecord::Event(decoded) =
-        octarium_pi::protocol::decode_record(json!({"type":kind,"message":message}))
+        morino_pi::protocol::decode_record(json!({"type":kind,"message":message}))
     else {
         panic!("message event")
     };

@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, identity::RuntimeLease, queries::SessionCommand, snapshots::SessionSnapshot,
 };
@@ -437,13 +437,13 @@ fn definitive_refusal(code: ErrorCode) -> bool {
 mod tests {
     use std::{num::NonZeroUsize, sync::Arc};
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, CommandResult, SessionKey, WorkspaceKey,
         identity::RuntimeLease,
         requests::RequestQueue,
         snapshots::{OpeningSnapshot, SettingsSnapshot},
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
         session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
     };

@@ -2,8 +2,8 @@
 //! may start the operation, and only after confirmation for a running session.
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_api::SessionKey;
-use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
+use morino_api::SessionKey;
+use morino_ui_surface::frame::close::{CloseJob, CloseProgress};
 
 use super::worker::SessionBinding;
 use crate::{controller::closing::CloseIntent, window::identity::SessionIdentity};

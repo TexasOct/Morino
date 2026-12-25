@@ -9,8 +9,8 @@ use std::{
     path::Path,
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::TerminalAgentKind;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_domain::workspace::TerminalAgentKind;
 use serde_json::{Value, json};
 
 use crate::{
@@ -103,7 +103,7 @@ impl<'a> LaunchContext<'a> {
     /// The helper is invoked by the native CLI through its shell hook command.
     pub(crate) fn hook_command(&self) -> String {
         format!(
-            "{} --octarium-terminal-hook {} {}",
+            "{} --morino-terminal-hook {} {}",
             quote(self.helper.as_os_str()),
             quote(self.socket.as_os_str()),
             quote(self.token.as_ref())
@@ -142,7 +142,7 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn activity_from_program(&self, _version: &str) -> bool {
         false
     }
-    /// Whether this CLI version requires Octarium to inject hook/extension
+    /// Whether this CLI version requires Morino to inject hook/extension
     /// flags on argv/env. Modern Codex (>= 0.174.0) reports native activity via
     /// OSC 7501; injecting deprecated `-c hooks.*` flags produces startup
     /// warnings and per-launch hook-trust prompts.

@@ -24,7 +24,7 @@ impl SessionId {
         let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         // ASLR gives each process a distinct address even when started in the same nanosecond.
         let salt = &SEQUENCE as *const AtomicU64 as usize;
-        Self(format!("octarium-{salt:x}-{timestamp:x}-{sequence:x}"))
+        Self(format!("morino-{salt:x}-{timestamp:x}-{sequence:x}"))
     }
 }
 

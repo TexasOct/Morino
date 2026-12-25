@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use octarium_protocol::{
+use morino_protocol::{
     CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkTarget,
     Epoch, Limits, MAX_CHUNKED_BYTES, RequestId, decode_chunk, decode_payload, encode_chunk,
     negotiate, split_borrowed,

@@ -9,11 +9,10 @@
 //! - Native retained bodies report through their shared `focused` event; the
 //!   kit forwards it to the same boundary while the body mounts.
 
-use octarium_ui_kit::occlusion::Occlusion;
+use morino_ui_kit::occlusion::Occlusion;
 mod manager;
 use std::{cell::RefCell, rc::Rc};
 
-pub(super) use manager::FocusWindow;
 pub use manager::PanelFocus;
 use nsh_core::prelude::*;
 
@@ -63,8 +62,8 @@ pub(crate) fn boundary(
     let body = when(
         || true,
         move || {
-            octarium_ui_kit::scope::provide_in_scope(target.clone());
-            octarium_ui_kit::native::provide_focus_listener(activate.clone());
+            morino_ui_kit::scope::provide_in_scope(target.clone());
+            morino_ui_kit::native::provide_focus_listener(activate.clone());
             let mount = mount
                 .borrow_mut()
                 .take()

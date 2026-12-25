@@ -1,6 +1,6 @@
 //! Resolution is fenced by resource generation and exact dialog identity.
-use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-use octarium_domain::{
+use morino_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use morino_domain::{
     RuntimeState, SessionId,
     session::{
         event::SessionEvent,

@@ -6,8 +6,8 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{BackendId, commands::CapturedRegistryAuthority, snapshots::RegistrySnapshot};
-use octarium_domain::{
+use morino_api::{BackendId, commands::CapturedRegistryAuthority, snapshots::RegistrySnapshot};
+use morino_domain::{
     settings::file_tree::FileTreePreferences,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
@@ -294,8 +294,8 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
-    use octarium_domain::{
+    use morino_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
+    use morino_domain::{
         SessionId,
         settings::appearance::{AppearancePreference, ThemePreset},
         workspace::{
@@ -312,7 +312,7 @@ mod tests {
     mod file_tree {
         use std::time::Duration;
 
-        use octarium_domain::settings::{
+        use morino_domain::settings::{
             file_tree::{FileTreePreferences, FileTreeSortDirection, FileTreeSortField},
             material::{MaterialIntensity, MaterialPreferences},
         };
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn detached_language_preferences_resolve_and_revalidate_only_at_the_daemon() {
-        use octarium_domain::workspace::WorkspaceFileId;
+        use morino_domain::workspace::WorkspaceFileId;
         let directory = tempfile::tempdir().unwrap();
         let rows = registry(&directory.path().join("not-mounted-in-client"));
         let workspace = rows.workspaces[0].id.clone();
@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn device_local_persists_all_global_preferences_across_cold_reopen() {
-        use octarium_domain::settings::{
+        use morino_domain::settings::{
             file_tree::{FileTreePreferences, FileTreeSortDirection, FileTreeSortField},
             fonts::FontPreferences,
             material::{MaterialIntensity, MaterialPreferences},

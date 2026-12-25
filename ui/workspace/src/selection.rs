@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use octarium_api::{BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
+use morino_api::{BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
 
 use crate::{ObservationError, SourceError, WorkspaceLease, WorkspaceOwner};
 
@@ -196,8 +196,8 @@ pub fn retain_readings(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

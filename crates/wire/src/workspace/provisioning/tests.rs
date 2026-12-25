@@ -1,4 +1,4 @@
-use octarium_api::{
+use morino_api::{
     BackendId, SessionKey, WorkspaceKey,
     workspace::{
         drafts,
@@ -8,7 +8,7 @@ use octarium_api::{
         },
     },
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };
@@ -96,8 +96,8 @@ pub(super) fn record() -> WireWorkspaceReservationRecord {
         panic!("reserve")
     };
     let original = WorkspaceReservationRequest {
-        client: octarium_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
-            "octarium-daemon",
+        client: morino_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
+            "morino-daemon",
         )
         .unwrap(),
         intent: intent.to_api().unwrap(),
@@ -412,7 +412,7 @@ fn reply_correlates_operation_destination_and_settings() {
 #[test]
 fn invalid_original_is_rejected_before_a_malformed_destination() {
     let mut wire = record();
-    let client = provisioning::WorkspaceProvisioningClient::parse("octarium-daemon").unwrap();
+    let client = provisioning::WorkspaceProvisioningClient::parse("morino-daemon").unwrap();
     wire.original.intent.source_revision = 0;
     let expected = wire.original.to_api(client.clone()).unwrap_err();
     assert_eq!(wire.to_api(client.clone()).unwrap_err(), expected);
@@ -423,7 +423,7 @@ fn invalid_original_is_rejected_before_a_malformed_destination() {
 #[test]
 fn record_conversion_uses_the_daemon_client_and_preserves_correlation() {
     let wire = record();
-    let daemon = provisioning::WorkspaceProvisioningClient::parse("octarium-daemon").unwrap();
+    let daemon = provisioning::WorkspaceProvisioningClient::parse("morino-daemon").unwrap();
     let record = wire.to_api(daemon).unwrap();
     assert_eq!(record.original.intent.operation.as_str(), identity('a'));
     assert_eq!(record.destination.session.0, "session");

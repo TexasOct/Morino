@@ -330,7 +330,7 @@ fn refused_command_registers_no_receipt() {
     assert_eq!(
         harness.service.send_command(
             &id,
-            octarium_pi::agent::commands::intent_from_command(command).unwrap()
+            morino_pi::agent::commands::intent_from_command(command).unwrap()
         ),
         Err(ExecutionFeedback::Backpressure)
     );
@@ -354,7 +354,7 @@ fn accepted_command_registers_exactly_one_receipt() {
         .service
         .send_command(
             &id,
-            octarium_pi::agent::commands::intent_from_command(command).unwrap(),
+            morino_pi::agent::commands::intent_from_command(command).unwrap(),
         )
         .expect("command accepted");
     let pending = harness

@@ -1,8 +1,8 @@
-use octarium_api::{
+use morino_api::{
     error::ErrorCode,
     git::{GitMutation, GitWorktreeCheckout},
 };
-use octarium_git::GitCancellation;
+use morino_git::GitCancellation;
 
 use super::support::{Repository, controller, git};
 

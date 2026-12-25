@@ -1,21 +1,21 @@
 //! Actual Backend admission/projection with no Pi wire record in the event path.
 use std::time::Instant;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
     AgentProfile, AgentResponse, AvailableModel, Capability, ResponsePayload, SessionIntent,
     SessionOperation, SessionSelection, SessionSettingsFacts, SettingsDiscovery, ThinkingLevel,
     response::SelectionMetadata,
 };
-use octarium_api::{
+use morino_api::{
     SessionKey,
     commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState,
     session::{event::SessionEvent, history::HistoryBatch, prompt::PromptInputPolicy},
 };
-use octarium_sessions::SettingsStage;
+use morino_sessions::SettingsStage;
 
 use super::*;
 
@@ -206,7 +206,7 @@ fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() 
     );
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(morino_api::CommandResult::Delivered(_)))
     ));
     assert_eq!(h.command_count("prompt"), 1);
     h.drain_runtime();

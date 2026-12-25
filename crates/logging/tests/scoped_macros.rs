@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_logging::{
+use morino_logging::{
     self as logging, EmitOutcome, IdentityKind, LogContext, LogScope, Logger, LoggingGuard,
     LoggingOptions, start,
 };
@@ -15,17 +15,17 @@ use serde_json::Value;
 
 mod consumer {
     // Deliberately no EventSpec/FieldSpec/FieldKind/Level imports.
-    use octarium_logging::{self as logging, EmitOutcome};
+    use morino_logging::{self as logging, EmitOutcome};
     logging::events! {
         pub static INVENTORY = {
-            pub COMPLETE: Info, "octarium::app", "macro.complete", "Operation completed", {
+            pub COMPLETE: Info, "morino::app", "macro.complete", "Operation completed", {
                 "count" => Unsigned, "known" => Boolean,
                 "outcome" => Label(&["completed", "cancelled"]), "object_ref" => Reference
             };
-            pub DETAIL: Trace, "octarium::runtime::wire", "macro.detail", "Observation detail", {};
-            pub NOTICE: Warn, "octarium::app", "macro.notice", "Bounded notice", {} advisory true;
-            pub FAILURE: Error, "octarium::app", "macro.failure", "Safe failure", {};
-            pub DECISION: Debug, "octarium::app", "macro.decision", "Safe decision", {};
+            pub DETAIL: Trace, "morino::runtime::wire", "macro.detail", "Observation detail", {};
+            pub NOTICE: Warn, "morino::app", "macro.notice", "Bounded notice", {} advisory true;
+            pub FAILURE: Error, "morino::app", "macro.failure", "Safe failure", {};
+            pub DECISION: Debug, "morino::app", "macro.decision", "Safe decision", {};
         }
     }
     pub fn shadowed_prelude() -> EmitOutcome {

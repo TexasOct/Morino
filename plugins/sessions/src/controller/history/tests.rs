@@ -3,11 +3,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, SessionHistoryPage, WorkspaceKey,
     snapshots::{OpeningSnapshot, ReadingWindow},
 };
-use octarium_domain::{
+use morino_domain::{
     self as domain, ConversationSnapshot, ConversationState, SessionId,
     session::{
         conversation::HistoryApplyMode,
@@ -617,10 +617,10 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
         pager
             .navigate(
                 &key,
-                octarium_ui_message::navigation::NavigationIntent {
+                morino_ui_message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence,
-                    action: octarium_ui_message::navigation::Navigation::Follow(true),
+                    action: morino_ui_message::navigation::Navigation::Follow(true),
                 },
             )
             .unwrap()
@@ -647,10 +647,10 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
         pager
             .navigate(
                 &key,
-                octarium_ui_message::navigation::NavigationIntent {
+                morino_ui_message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence: 3,
-                    action: octarium_ui_message::navigation::Navigation::JumpLatest,
+                    action: morino_ui_message::navigation::Navigation::JumpLatest,
                 }
             )
             .unwrap()
@@ -677,10 +677,10 @@ fn jump_latest_preserves_committed_entries_when_pages_are_unsupported_and_unpage
         pager
             .navigate(
                 &key,
-                octarium_ui_message::navigation::NavigationIntent {
+                morino_ui_message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence: 9,
-                    action: octarium_ui_message::navigation::Navigation::JumpLatest,
+                    action: morino_ui_message::navigation::Navigation::JumpLatest,
                 }
             )
             .unwrap()

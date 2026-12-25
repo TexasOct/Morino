@@ -11,8 +11,8 @@ use std::{
     sync::OnceLock,
 };
 
-use octarium_domain::settings::fonts::TerminalLineHeight;
-use octarium_ui_kit::{
+use morino_domain::settings::fonts::TerminalLineHeight;
+use morino_ui_kit::{
     design::{FeedbackLevel, typography::CODE},
     file_links::FileOpenSink,
 };
@@ -67,7 +67,7 @@ pub struct TerminalBackgroundOpacity(pub nsh_core::prelude::Memo<f32>);
 pub const FILE_OPEN_EVENT: &str = "terminal-file-open";
 /// A component-owned composition update forwarded by the retained native grid.
 pub const COMPOSITION_EVENT: &str = "terminal-composition";
-pub const COMPONENT: &str = "octarium/terminal-grid";
+pub const COMPONENT: &str = "morino/terminal-grid";
 pub const FRAME_PROP: &str = "frame";
 /// OSC 52 clipboard write from a program, applied once per serial.
 pub const CLIPBOARD_PROP: &str = "clipboard";
@@ -107,10 +107,10 @@ pub struct TerminalFont {
 impl TerminalFont {
     fn effective_size(&self) -> f64 {
         let default = f64::from(CODE.size);
-        octarium_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
+        morino_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
     }
 }
-pub use octarium_ui_surface::frame::PanelFocus;
+pub use morino_ui_surface::frame::PanelFocus;
 
 /// Exact acquired workspace/controller custody, shared by all projections.
 #[derive(Clone)]

@@ -3,15 +3,15 @@
 //! Events carry only structural counts, reviewed labels and opaque identity
 //! references. Bodies, cursors, views and error text never enter a field.
 
-use octarium_api::{ErrorCode, ServiceId, SessionKey};
-use octarium_logging::{
+use morino_api::{ErrorCode, ServiceId, SessionKey};
+use morino_logging::{
     EventFields, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger,
 };
-use octarium_ui_message::transcripts::HistoryJoin;
+use morino_ui_message::transcripts::HistoryJoin;
 
 use super::ProjectionSummary;
 
-const TARGET: &str = "octarium::ui::history";
+const TARGET: &str = "morino::ui::history";
 
 const ERROR_CODES: &[&str] = &[
     "none",
@@ -500,7 +500,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
         CommandResult, ErrorCode, LocalLifetimePolicy, MessageKey, Query, QueryResult,
         RequestHandle, RequestId, ServiceId, SessionHistoryPage, SessionKey, SnapshotSubscription,
@@ -509,7 +509,7 @@ mod tests {
         requests::{AdmittedRequest, RequestQueue, RequestReceiver},
         snapshots::{ReadingWindow, SessionSnapshot},
     };
-    use octarium_domain::{
+    use morino_domain::{
         SessionId, TimelineItem,
         session::{
             history::{
@@ -520,8 +520,8 @@ mod tests {
         },
         workspace::WorkspaceId,
     };
-    use octarium_logging::{Level, Logger, LoggingGuard, LoggingOptions};
-    use octarium_ui_message::{
+    use morino_logging::{Level, Logger, LoggingGuard, LoggingOptions};
+    use morino_ui_message::{
         navigation::{Navigation, NavigationIntent, NavigationView},
         rows::TranscriptRow,
     };
@@ -533,12 +533,12 @@ mod tests {
     };
 
     fn test_logger() -> (tempfile::TempDir, LoggingGuard, Logger) {
-        test_logger_with_filter("octarium=debug")
+        test_logger_with_filter("morino=debug")
     }
 
     fn test_logger_with_filter(filter: &str) -> (tempfile::TempDir, LoggingGuard, Logger) {
         let root = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
@@ -857,7 +857,7 @@ mod tests {
 
     #[test]
     fn inventory_is_valid_and_uses_the_reviewed_levels() {
-        assert!(octarium_logging::validate_inventory(inventory()).is_ok());
+        assert!(morino_logging::validate_inventory(inventory()).is_ok());
         let actual = inventory()
             .iter()
             .map(|spec| (spec.target(), spec.name(), spec.level()))
@@ -865,48 +865,40 @@ mod tests {
         assert_eq!(
             actual,
             vec![
+                ("morino::ui::history", "ui.history.lane.opened", Level::Info),
                 (
-                    "octarium::ui::history",
-                    "ui.history.lane.opened",
-                    Level::Info
-                ),
-                (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.history.lane.replaced",
                     Level::Info
                 ),
                 (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.history.page.requested",
                     Level::Debug
                 ),
                 (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.history.page.installed",
                     Level::Debug
                 ),
+                ("morino::ui::history", "ui.history.page.failed", Level::Warn),
                 (
-                    "octarium::ui::history",
-                    "ui.history.page.failed",
-                    Level::Warn
-                ),
-                (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.message_window.projected",
                     Level::Debug
                 ),
                 (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.message_window.join_degraded",
                     Level::Warn
                 ),
                 (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.message_window.jump_latest",
                     Level::Info
                 ),
                 (
-                    "octarium::ui::history",
+                    "morino::ui::history",
                     "ui.message_window.follow_changed",
                     Level::Debug
                 ),
@@ -2368,7 +2360,7 @@ mod tests {
     #[test]
     fn absent_and_filtered_off_loggers_leave_rows_and_navigation_identical() {
         let (_root, guard, logger) =
-            test_logger_with_filter("octarium=debug,octarium::ui::history=off");
+            test_logger_with_filter("morino=debug,morino::ui::history=off");
         let (service, key) = identity();
         let backend = TestBackend::start(&service);
         let handle: BackendHandle = backend.clone();

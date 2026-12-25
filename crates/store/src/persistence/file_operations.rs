@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, ErrorCode,
     files::operations::{
         FileObjectIdentity, FileOperationIntent, FileOperationKey, FileOperationRecord,
@@ -352,10 +352,8 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::files::operations::{
-        FileCreateKind, FileOperationAuthority, FileOperationId,
-    };
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::files::operations::{FileCreateKind, FileOperationAuthority, FileOperationId};
+    use morino_domain::workspace::WorkspaceId;
     use serde_json::Value;
     use tempfile::tempdir;
 

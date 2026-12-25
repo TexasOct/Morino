@@ -1,4 +1,4 @@
-use octarium_domain::{TimelineItem, session::message::ExtensionMethod};
+use morino_domain::{TimelineItem, session::message::ExtensionMethod};
 
 use super::*;
 
@@ -66,7 +66,7 @@ fn work_time_pauses_for_input_and_starts_fresh_on_the_real_resume_setter() {
     let mut session = resource("waiting");
     let start = Instant::now();
     session.apply_session_event_at((PiEvent::AgentStart).into(), start);
-    let request = octarium_domain::session::message::ExtensionRequest {
+    let request = morino_domain::session::message::ExtensionRequest {
         id: "input".into(),
         method: ExtensionMethod::Confirm,
         title: None,

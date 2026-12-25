@@ -31,8 +31,8 @@ pub struct MutationFields {
     pub error: Signal<Option<String>>,
 }
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use morino_api::WorkspaceKey;
+use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
 use super::{
     FileCreateKind, RenameDraft, RenameStatus, ResourceError, ResourceTarget, create_copy,
@@ -167,7 +167,7 @@ impl MutationRegistration {
         if let Some(form) = self.active.get_untracked()
             && let Some(restore_focus) = form.dismissal()
         {
-            self.active.set(None);
+            untracked(|| self.active.set(None));
             restore_focus();
         }
     }
@@ -176,7 +176,7 @@ impl MutationRegistration {
         if let Some(form) = self.active.get_untracked()
             && form.dismissal().is_some()
         {
-            self.active.set(None);
+            untracked(|| self.active.set(None));
         }
     }
 
@@ -512,11 +512,9 @@ impl CreateFields {
 
 use std::rc::Rc;
 
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::style::ColorRole;
-use octarium_ui_surface::frame::{
-    InlineNamingOptions, NamingForm, inline_naming, tab_inline_naming,
-};
+use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_ui_kit::style::ColorRole;
+use morino_ui_surface::frame::{InlineNamingOptions, NamingForm, inline_naming, tab_inline_naming};
 
 pub struct FormActions {
     pub current: Rc<dyn Fn() -> bool>,
@@ -689,7 +687,7 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
         error,
         actions,
     } = form;
-    use octarium_ui_kit::style;
+    use morino_ui_kit::style;
 
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
     super::super::observe_error_text(move || {
@@ -737,7 +735,7 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     let close = actions.dismiss;
     let confirm_current = actions.current;
     let confirm = actions.confirm;
-    octarium_ui_kit::dialog::confirm_dialog(
+    morino_ui_kit::dialog::confirm_dialog(
         55,
         "file-delete-dialog",
         "trash",

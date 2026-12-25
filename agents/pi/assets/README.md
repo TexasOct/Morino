@@ -95,5 +95,5 @@ keep their original paths/hashes.
 
 Test-only process identity, lifecycle and network helpers live in
 [`tests/support/`](../tests/support/); the fork-bound native capture tooling is
-deleted. Shared agent operations remain in `octarium-agent-protocol`; other agents
+deleted. Shared agent operations remain in `morino-agent-protocol`; other agents
 own their own resources.

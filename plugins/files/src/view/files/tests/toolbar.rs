@@ -1,8 +1,8 @@
-use octarium_domain::settings::file_tree::{
+use morino_domain::settings::file_tree::{
     FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
     FileTreeSortField as SortField,
 };
-use octarium_i18n::I18n;
+use morino_i18n::I18n;
 
 use super::*;
 
@@ -104,7 +104,7 @@ fn explicit_toolbar_sort_menu_and_toggles_dispatch_deltas_on_the_same_root() {
 
 #[test]
 fn unsupported_folder_reason_tracks_locale_on_the_same_disabled_control() {
-    use octarium_domain::settings::locale::SupportedLocale;
+    use morino_domain::settings::locale::SupportedLocale;
 
     let mut ui = Mounted::new();
     let english = "New folder · Unsupported: safe exclusive folder creation is unavailable";

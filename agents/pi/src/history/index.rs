@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use octarium_domain::{self as domain, RuntimeState, SessionId, SessionSummary};
+use morino_domain::{self as domain, RuntimeState, SessionId, SessionSummary};
 use serde_json::Value;
 
 use super::SessionHeaderWire;
@@ -179,7 +179,7 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::SessionId;
+    use morino_domain::SessionId;
     use serde_json::{Value, json};
 
     use super::{discover_sessions, resolve_session_file, session_file_identity};
@@ -245,14 +245,14 @@ mod tests {
                 fixture["id"]
             );
             let expected_name =
-                octarium_domain::session::catalog::explicit_name(fixture["name"].as_str());
+                morino_domain::session::catalog::explicit_name(fixture["name"].as_str());
             assert_eq!(summary.name, expected_name);
             let raw_first = fixture["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find_map(|m| {
-                    octarium_domain::session::catalog::first_user_text(
+                    morino_domain::session::catalog::first_user_text(
                         &crate::protocol::normalize_message(m.clone()),
                     )
                 });

@@ -6,10 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
-use octarium_domain::workspace::TerminalAgentKind;
+use morino_domain::workspace::TerminalAgentKind;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -214,7 +214,7 @@ fn hook_event(value: &Value) -> String {
 /// Returns true only when the invocation belongs to this helper protocol.
 pub fn run_hook_helper() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(OsStr::new("--octarium-terminal-hook")) {
+    if args.next().as_deref() != Some(OsStr::new("--morino-terminal-hook")) {
         return false;
     }
     let (Some(socket), Some(token)) = (args.next(), args.next()) else {
@@ -381,7 +381,7 @@ pub(crate) fn frame_from_hook(value: &Value, token: String) -> Frame {
 mod tests {
     use std::os::unix::net::UnixStream;
 
-    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
+    use morino_api::terminal_agents::TerminalAgentTurn as AgentTurn;
 
     use super::*;
 
@@ -561,10 +561,10 @@ mod tests {
         //! Offline contract replay: native hook payloads → socket receiver → observations.
         use std::{io::Write as _, os::unix::net::UnixStream};
 
-        use octarium_api::terminal_agents::{
+        use morino_api::terminal_agents::{
             TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
         };
-        use octarium_domain::workspace::TerminalAgentKind;
+        use morino_domain::workspace::TerminalAgentKind;
         use serde_json::{Value, json};
 
         use super::super::{Receiver, native_frame};

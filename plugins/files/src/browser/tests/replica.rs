@@ -44,7 +44,7 @@ fn disclosure_and_cached_children_publish_before_the_daemon_answers() {
         FileTreePreferences::default(),
         Disclosure {
             expanded: vec![
-                octarium_domain::workspace::WorkspaceFileId::new(std::path::Path::new(
+                morino_domain::workspace::WorkspaceFileId::new(std::path::Path::new(
                     "hidden/nested",
                 ))
                 .unwrap(),

@@ -24,16 +24,14 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, ErrorCode, ServiceId, SessionKey, Wake, WorkspaceKey,
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_domain::{
-    session::DraftMode, settings::locale::SupportedLocale, workspace::ProjectId,
-};
-use octarium_logging::Logger;
-use octarium_sync::PoisonExt;
-use octarium_ui_message::{
+use morino_domain::{session::DraftMode, settings::locale::SupportedLocale, workspace::ProjectId};
+use morino_logging::Logger;
+use morino_sync::PoisonExt;
+use morino_ui_message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, NavigationView, ViewportAnchor,
         ViewportSample,
@@ -1589,7 +1587,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{
+    use morino_api::{
         self as api, Backend, BackendError, Cancellation, Capabilities, CommandResult, DraftScope,
         ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, SessionDraft,
         SnapshotSubscription, Wake,
@@ -1599,7 +1597,7 @@ mod tests {
             ReadingWindow, SessionCommandInventory, SettingAction, SettingChoice, SettingControl,
         },
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationDrafts, RuntimeState, SessionId,
         session::{
             PromptFile, PromptImage,
@@ -1608,7 +1606,7 @@ mod tests {
             queue::{QueuePauseReason, QueueState},
         },
     };
-    use octarium_ui_message::navigation::{
+    use morino_ui_message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
     };
     use serde_json::json;
@@ -1621,8 +1619,8 @@ mod tests {
 
     #[test]
     fn creation_sequence_advances_only_on_admission() {
-        use octarium_api::BackendId;
-        use octarium_domain::workspace::WorkspaceId;
+        use morino_api::BackendId;
+        use morino_domain::workspace::WorkspaceId;
 
         let (mailbox, inbox) = channel();
         let workspace = |key| WorkspaceKey {
@@ -1831,7 +1829,7 @@ mod tests {
 
     #[test]
     fn attachment_mailbox_persists_then_delivers_real_contents() {
-        use octarium_api::{Command, CommandResult, SessionDraft};
+        use morino_api::{Command, CommandResult, SessionDraft};
 
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
@@ -1959,7 +1957,7 @@ mod tests {
         };
         assert_eq!(session, &key);
         assert!(images.is_empty());
-        let (_, files) = octarium_domain::session::prompt::split_prompt_files(text).unwrap();
+        let (_, files) = morino_domain::session::prompt::split_prompt_files(text).unwrap();
         assert_eq!(files[0].text.as_ref(), "original file bytes 中文\n");
         assert_eq!(files[1], files[0]);
         assert!(
@@ -1992,7 +1990,7 @@ mod tests {
 
     #[test]
     fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_ime() {
-        use octarium_api::{
+        use morino_api::{
             Command, CommandResult,
             commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
             identity::{QueueItemId, RuntimeLease},
@@ -2130,7 +2128,7 @@ mod tests {
 
     #[test]
     fn compact_uses_native_command_and_clears_draft_only_after_success() {
-        use octarium_api::{Command, CommandResult, snapshots::InputCapabilities};
+        use morino_api::{Command, CommandResult, snapshots::InputCapabilities};
 
         let mut f = Fixture::new();
         let key = f.rows[0].key.clone();
@@ -2258,7 +2256,7 @@ mod tests {
 
     #[test]
     fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurrences() {
-        use octarium_api::{
+        use morino_api::{
             Command, CommandResult,
             commands::{DeliveryReceipt, PromptMode},
             identity::RuntimeLease,
@@ -2389,7 +2387,7 @@ mod tests {
                 images,
                 &vec![image.clone(); if submission == 1 { 2 } else { 0 }]
             );
-            let (_, files) = octarium_domain::session::prompt::split_prompt_files(text).unwrap();
+            let (_, files) = morino_domain::session::prompt::split_prompt_files(text).unwrap();
             assert_eq!(files.len(), count);
             assert_eq!(files[0], file);
             // A new equal file and newer caption arrive after frozen Send.
@@ -2471,7 +2469,7 @@ mod tests {
 
     #[test]
     fn permission_receipt_dirties_its_row_without_a_backend_revision() {
-        use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
+        use morino_domain::session::permission::{PermissionDecision, PermissionRequest};
 
         use crate::controller::DecisionIntent;
 
@@ -2774,7 +2772,7 @@ mod tests {
 
     #[test]
     fn context_meter_updates_on_detail_only_and_clears_on_withdrawal() {
-        use octarium_domain::session::usage::UsageSnapshot;
+        use morino_domain::session::usage::UsageSnapshot;
 
         let mut fixture = Fixture::new();
         let key = fixture.rows[0].key.clone();
@@ -2993,7 +2991,7 @@ mod tests {
 
     #[test]
     fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() {
-        use octarium_domain::session::history::{CanonicalEntryKind, EntryMeta};
+        use morino_domain::session::history::{CanonicalEntryKind, EntryMeta};
 
         use crate::controller::details::Demand;
 

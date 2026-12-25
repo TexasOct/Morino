@@ -8,7 +8,7 @@
 //! stripped one.
 //!
 //! Discovery is ordered: the ambient `PATH` always wins, then the home-relative
-//! install directories derived by [`octarium_paths::UserPaths::bin_directories`],
+//! install directories derived by [`morino_paths::UserPaths::bin_directories`],
 //! then the login shell's own `PATH`. The login shell is asked at most once per
 //! process, with a bounded wait, and only its last non-empty output line is
 //! read so start-up files cannot inject noise.
@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_paths::UserPaths;
+use morino_paths::UserPaths;
 
 /// How long a login shell may take to report its `PATH`.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);

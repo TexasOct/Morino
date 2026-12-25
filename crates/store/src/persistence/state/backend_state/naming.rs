@@ -1,6 +1,6 @@
 //! One-shot naming consumes trusted service acceptance, never transcript/title inference.
-use octarium_api::identity::{SessionKey, WorkspaceKey};
-use octarium_domain::workspace::{
+use morino_api::identity::{SessionKey, WorkspaceKey};
+use morino_domain::workspace::{
     ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
 };
 use unicode_segmentation::UnicodeSegmentation;

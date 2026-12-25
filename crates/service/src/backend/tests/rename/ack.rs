@@ -1,12 +1,12 @@
 //! Exact native ACK custody, not transport-admitted optimistic title changes.
 use std::time::Instant;
 
-use octarium_api::{
+use morino_api::{
     CommandResult, SessionKey, SubscriptionPoll,
     requests::{RequestHandle, RequestPhase, RetainedOutcome},
 };
-use octarium_pi::protocol::DecodedRecord;
-use octarium_sessions::resource::SessionResource;
+use morino_pi::protocol::DecodedRecord;
+use morino_sessions::resource::SessionResource;
 
 use super::*;
 
@@ -231,7 +231,7 @@ fn accepted_rename_cannot_settle_equal_key_replacement_owner_or_generation() {
         // Call the real correlation reducer directly before maintenance can clean
         // up, so the owner/generation guards cannot be hidden by receipt removal.
         let raw = serde_json::json!({"type":"response","id":receipt,"command":"set_session_name","success":true});
-        let DecodedRecord::Response(response) = octarium_pi::protocol::decode_record(raw) else {
+        let DecodedRecord::Response(response) = morino_pi::protocol::decode_record(raw) else {
             panic!("response")
         };
         assert!(

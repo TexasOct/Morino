@@ -11,15 +11,15 @@ use std::{
     path::Path,
 };
 
-use octarium_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, ThinkingLevel};
-use octarium_api::{
+use morino_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, ThinkingLevel};
+use morino_api::{
     BackendId, MessageKey,
     workspace::provisioning::{
         WorkspaceDispatchArmed, WorkspaceNativeAckReceipt, WorkspaceReservationRecord,
     },
 };
-use octarium_client_store::{RegistryProjection, state::RegistryView};
-use octarium_domain::{
+use morino_client_store::{RegistryProjection, state::RegistryView};
+use morino_domain::{
     SessionId,
     session::settings::SessionOptionChange,
     workspace::{
@@ -893,7 +893,7 @@ fn validate_session_read_cursor(
         || cursor.session.workspace.backend != state.backend_id
         || !epoch_valid
         || !binding_valid
-        || !octarium_api::is_valid_entry_id(&cursor.entry_id)
+        || !morino_api::is_valid_entry_id(&cursor.entry_id)
     {
         return Err(BackendStateError::InvalidSessionReadCursor);
     }
@@ -909,7 +909,7 @@ fn validate_session_read_cursors(state: &BackendState) -> Result<(), BackendStat
 
 /// Native bindings cannot create membership or broaden workspace authority.
 fn validate_session_bindings(state: &BackendState) -> Result<(), BackendStateError> {
-    use octarium_agent_protocol::NativeSessionRef;
+    use morino_agent_protocol::NativeSessionRef;
 
     let valid_path = |path: &Path| {
         path.is_absolute()

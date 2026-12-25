@@ -387,6 +387,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn platform_helpers_distinguish_ios_and_android_touch_and_curve() {
         let probe_platform = |os: Os| {
             let result = std::rc::Rc::new(std::cell::Cell::new((0.0_f32, BorderCurve::Circular)));

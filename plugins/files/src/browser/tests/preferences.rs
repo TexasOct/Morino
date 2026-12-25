@@ -1,4 +1,4 @@
-use octarium_domain::settings::file_tree::{
+use morino_domain::settings::file_tree::{
     FileTreePreferenceChange, FileTreePreferences, FileTreeSortDirection as SortDirection,
     FileTreeSortField as SortField,
 };

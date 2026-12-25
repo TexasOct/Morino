@@ -1,4 +1,4 @@
-use octarium_domain::session::message::MessageRole;
+use morino_domain::session::message::MessageRole;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -106,7 +106,7 @@ pub struct MessageWire {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{ContentBlock, MessageVisibility};
+    use morino_domain::session::message::{ContentBlock, MessageVisibility};
     use serde_json::json;
 
     use super::*;

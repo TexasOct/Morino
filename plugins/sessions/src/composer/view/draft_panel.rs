@@ -2,12 +2,12 @@
 //! neither persistence nor a live session is needed to mount the editor.
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
-use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::workspace::drafts::WorkspaceDraftAttachment;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     design::breakpoint::SHORT_HEIGHT, style::dimension::VIEWPORT_BOUNDING_FLOOR, viewport,
 };
+use nsh_core::prelude::*;
 
 use super::{
     ComposerOptions, SourceEditor, Translations, composer_attachment_tile,
@@ -138,10 +138,10 @@ pub fn draft_panel_with_ref(
                     },
                 )),
         )
-        .child(octarium_ui_kit::native::clip_scope(
+        .child(morino_ui_kit::native::clip_scope(
             card_ref,
             || {
-                if octarium_ui_kit::style::is_mobile_layout() {
+                if morino_ui_kit::style::is_mobile_layout() {
                     MOBILE_COMPOSER
                 } else {
                     COMPOSER
@@ -190,11 +190,11 @@ mod tests {
         collections::HashSet,
     };
 
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::I18n;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Size, element::Root,
     };
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::I18n;
 
     use super::*;
     use crate::composer::{NATIVE_COMPONENT, local_draft::LocalDraftEditor};

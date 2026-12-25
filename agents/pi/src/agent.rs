@@ -1,7 +1,7 @@
 //! Pi adapter mechanics behind the neutral runtime ports.
 //!
 //! Product identity, advertised capabilities and registration live in
-//! `octarium-daemon`. This module retains only the stable native-format key
+//! `morino-daemon`. This module retains only the stable native-format key
 //! and the codec, catalog and runtime mechanisms.
 /// Stable native configuration/storage key, not a product version.
 pub const KEY: &str = "pi";

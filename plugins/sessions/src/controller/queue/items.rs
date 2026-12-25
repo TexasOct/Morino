@@ -1,7 +1,7 @@
 //! Authoritative queue cards and original ChangeQueueItem observers. No local queue.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey,
     commands::{
@@ -10,11 +10,11 @@ use octarium_api::{
     identity::{QueueItemId, RuntimeLease},
     snapshots::{QueueItemSnapshot, SessionSnapshot},
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState,
     session::queue::{QueuePauseReason, QueueState},
 };
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use morino_i18n::message::{MessageId, UiText, UiValue};
 
 use super::control::{StopTarget, valid_request};
 use crate::controller::drafts::composer::Composers;
@@ -412,13 +412,13 @@ impl Items {
 mod tests {
     use std::{num::NonZeroU64, time::Duration};
 
-    use octarium_api::{
+    use morino_api::{
         BackendError, DraftScope, QueueControlKind, QueueControlReceipt, QueueControlRecovery,
         QueuedText,
         commands::{PromptMode, QueueItemDisposition, QueuePayload},
         snapshots::{InputCapabilities, QueueItemSnapshot},
     };
-    use octarium_domain::session::queue::{QueuePauseReason, QueueState};
+    use morino_domain::session::queue::{QueuePauseReason, QueueState};
 
     use super::*;
     use crate::{
@@ -700,7 +700,7 @@ mod tests {
 
     #[test]
     fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_preserve_draft() {
-        use octarium_domain::{
+        use morino_domain::{
             ConversationDrafts,
             session::{PromptFile, PromptImage},
         };

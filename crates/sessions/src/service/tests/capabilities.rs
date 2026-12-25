@@ -1,10 +1,10 @@
 //! Static capabilities constrain every session-intent transport entrance.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentResponse, Capability,
     ModelIdentity, PromptDelivery, ResponsePayload, SessionIntent, SessionOperation, ThinkingLevel,
 };
-use octarium_api::{ErrorCode, identity::QueueItemId};
-use octarium_domain::session::DraftMode;
+use morino_api::{ErrorCode, identity::QueueItemId};
+use morino_domain::session::DraftMode;
 
 use super::*;
 use crate::runtime::host::AcceptedPrompt;

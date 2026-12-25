@@ -1,13 +1,13 @@
 //! Mount the production toolbar, not a second implementation of its choices.
 use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, sync::Arc};
 
-use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, commands::ModelChoice};
-use octarium_domain::{
+use morino_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, commands::ModelChoice};
+use morino_domain::{
     RuntimeState, SessionId,
     session::DraftMode,
     workspace::{ProjectId, WorkspaceId},
 };
-use octarium_i18n::I18n;
+use morino_i18n::I18n;
 
 use super::*;
 use crate::{
@@ -432,7 +432,7 @@ fn model_search_matches_the_reference_inset_field_and_focus_fill() {
     let rest = app.styles[&field].clone();
     assert_eq!(
         rest.border_radius,
-        Points(octarium_ui_kit::style::shape::PICKER_SEARCH)
+        Points(morino_ui_kit::style::shape::PICKER_SEARCH)
     );
     assert_ne!(rest.background_color, nsh_core::Color::TRANSPARENT);
     let field_frame = app.core.measure(field).expect("search field layout");

@@ -8,8 +8,8 @@ use std::{
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceTerminalId;
 
 use crate::{
     binding::{Admission, Binding, BindingOwner, Retained, SavedTerminal},

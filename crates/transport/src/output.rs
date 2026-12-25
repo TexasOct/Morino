@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{OutputGrant, OutputMessage};
+use morino_protocol::{OutputGrant, OutputMessage};
 
 use crate::{
     lane::{DuplexTransport, FrameLane},
@@ -133,7 +133,7 @@ mod tests {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
-    use octarium_protocol::{OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
+    use morino_protocol::{OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
 
     use super::{OutputConnector, UnixOutputConnector, send_bind};
     use crate::{
@@ -151,7 +151,7 @@ mod tests {
             .as_nanos();
         let count = COUNTER.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "octarium-output-{}-{stamp}-{count}.sock",
+            "morino-output-{}-{stamp}-{count}.sock",
             std::process::id()
         ))
     }

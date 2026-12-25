@@ -1,7 +1,7 @@
-# octarium-ui-files
+# morino-ui-files
 
 The Files feature: browser, navigator, retained editors and file-view actions.
-Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
+Git has its own feature crate, [`morino-ui-git`](../git/README.md).
 
 **Layer**: UI feature.
 
@@ -40,7 +40,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 
 ## Boundaries
 
-- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files types feature requests and uses shared `octarium-ui-core::ipc` (`ui/core`) to send them on the supplied lane.
+- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files types feature requests and uses shared `morino-ui-core::ipc` (`ui/core`) to send them on the supplied lane.
 - Transport and draft IO run off the UI thread; the actor owns the buffers.
 - Saves carry the loaded generation and a fingerprint expectation; an external change
   fails the save instead of overwriting.
@@ -51,5 +51,5 @@ Business view: [工作区与文件](../../docs/business/workspaces.md#文件与�
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-files --lib
+cargo nextest run -p morino-ui-files --lib
 ```

@@ -1,6 +1,6 @@
 //! Registry actions against a captured project, independent of selected workspace.
-use octarium_api::{Command, ServiceId, snapshots::RegistryVersion};
-use octarium_domain::workspace::ProjectId;
+use morino_api::{Command, ServiceId, snapshots::RegistryVersion};
+use morino_domain::workspace::ProjectId;
 
 use super::validate_registry_name;
 use crate::registry::ProjectRow;

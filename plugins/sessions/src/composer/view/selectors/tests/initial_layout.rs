@@ -1,9 +1,9 @@
 //! A picker mounted before the window receives its first usable size.
 use std::{cell::RefCell, collections::HashMap};
 
+use morino_domain::settings::locale::SupportedLocale;
+use morino_i18n::I18n;
 use nsh_core::{EventKind, EventPayload, Size};
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_i18n::I18n;
 
 use super::*;
 

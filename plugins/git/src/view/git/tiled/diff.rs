@@ -4,14 +4,14 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
-use octarium_api::git::GitCommitFile;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::git::GitCommitFile;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ModernStyled, space},
 };
+use nsh_core::prelude::*;
 
 use super::{
     super::{
@@ -113,7 +113,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         effect(move || {
             let next = pane_sync.state().diff_wrap;
             if wrap.get_untracked() != next {
-                wrap.set(next);
+                untracked(|| wrap.set(next));
             }
         });
     }
@@ -131,7 +131,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         effect(move || {
             let next = pane_sync.state().diff_split;
             if split.get_untracked() != next {
-                split.set(next);
+                untracked(|| split.set(next));
             }
         });
     }
@@ -149,7 +149,7 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         effect(move || {
             let next = pane_sync.state().ignore_whitespace;
             if ignore.get_untracked() != next {
-                ignore.set(next);
+                untracked(|| ignore.set(next));
             }
         });
     }

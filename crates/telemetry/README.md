@@ -1,10 +1,10 @@
-# octarium-telemetry
+# morino-telemetry
 
 Backend-owned evidence: structured runtime facts emitted by the service and session
 owners. No raw result or error formatting crosses this seam.
 
-**Layer**: L1/L2 support. Depends on `octarium-api`, `octarium-domain`,
-`octarium-logging`.
+**Layer**: L1/L2 support. Depends on `morino-api`, `morino-domain`,
+`morino-logging`.
 
 ## Boundary
 
@@ -16,6 +16,6 @@ owners. No raw result or error formatting crosses this seam.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-telemetry --lib
-cargo nextest run -p octarium-telemetry --test telemetry
+cargo nextest run -p morino-telemetry --lib
+cargo nextest run -p morino-telemetry --test telemetry
 ```

@@ -2,14 +2,14 @@
 //!
 //! These values exercise the Pi codecs with a fake runtime. They are not the
 //! product profile: identity, availability and registration policy belong to
-//! `octarium-daemon`.
+//! `morino-daemon`.
 use std::sync::Arc;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport, ToolDisplayProfile,
 };
-use octarium_domain::session::subagents::{
+use morino_domain::session::subagents::{
     SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationSteerRequest, ObservationTarget},
 };

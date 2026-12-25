@@ -1,7 +1,7 @@
 //! Atomic registry-only reservation. No executor is granted by this module.
 use std::{collections::HashSet, io::Error, path::PathBuf};
 
-use octarium_api::{
+use morino_api::{
     SessionKey, WorkspaceKey,
     identity::RuntimeLease,
     workspace::{
@@ -13,7 +13,7 @@ use octarium_api::{
         },
     },
 };
-use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming};
+use morino_domain::workspace::{WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming};
 
 use super::{BackendState, BackendStateError};
 

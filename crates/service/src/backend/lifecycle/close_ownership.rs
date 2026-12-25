@@ -1,8 +1,8 @@
 //! Connection custody for uncommitted session closes, independent of observers.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, PermissionDecisionOwner, QueueRecoveryOwner,
     SessionCloseOwner,
 };
@@ -53,8 +53,8 @@ impl LocalBackend {
         let quiet = matches!(
             &command,
             Command::Settings {
-                intent: octarium_api::commands::SettingsIntent::Refresh
-                    | octarium_api::commands::SettingsIntent::Retry,
+                intent: morino_api::commands::SettingsIntent::Refresh
+                    | morino_api::commands::SettingsIntent::Retry,
                 ..
             } | Command::RefreshSubagentObservation { .. }
         );
@@ -70,7 +70,7 @@ impl LocalBackend {
         } else {
             None
         };
-        let operation = octarium_telemetry::operation(&command);
+        let operation = morino_telemetry::operation(&command);
         let (handle, completion) = self.inner.requests.admit(command)?;
         let completion = CommandCompletion::new(completion, &self.inner.command_started, quiet)
             .with_operation(operation)

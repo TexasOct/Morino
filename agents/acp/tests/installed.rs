@@ -6,12 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_acp::agent::{AcpHost, Catalog, Product};
-use octarium_agent_protocol::{
+use morino_acp::agent::{AcpHost, Catalog, Product};
+use morino_agent_protocol::{
     AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
     NativeSessionRef, ResponsePayload, SessionIntent,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationState, SessionId,
     session::{
         activity::ActivityState,
@@ -36,7 +36,7 @@ fn agy_config() -> AcpAgentConfig {
     )
     .arg("acp")
 }
-use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent};
+use morino_acp::{AcpStream, Event, SessionOptions, StreamEvent};
 
 #[test]
 #[ignore = "requires installed codex-acp and configured Codex credentials; makes a real model request"]
@@ -53,7 +53,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
     stream.set_event_ready_wake(Some(Arc::new(move || {
         let _ = wake_tx.send(());
     })));
-    stream.prompt(vec![schema::ContentBlock::Text(schema::TextContent::new("Run exactly one shell command: printf octarium_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
+    stream.prompt(vec![schema::ContentBlock::Text(schema::TextContent::new("Run exactly one shell command: printf morino_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
     let mut state = ConversationState::default();
     let mut finished = false;
     let mut started = false;
@@ -90,7 +90,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
         !state.activities.is_empty(),
         "real command must enter the domain tool stream"
     );
-    assert!(state.activities.values().any(|activity| activity.state == ActivityState::Succeeded && activity.output.as_ref().is_some_and(|blocks| blocks.iter().any(|block| matches!(block, ContentBlock::Text(text) if text.contains("octarium_acp_probe"))))));
+    assert!(state.activities.values().any(|activity| activity.state == ActivityState::Succeeded && activity.output.as_ref().is_some_and(|blocks| blocks.iter().any(|block| matches!(block, ContentBlock::Text(text) if text.contains("morino_acp_probe"))))));
     assert!(state.activities.values().all(|activity| !matches!(
         activity.state,
         ActivityState::Queued | ActivityState::Running

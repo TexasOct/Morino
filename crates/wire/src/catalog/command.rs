@@ -6,10 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     Command, CommandResult, commands::ReleasePreparation, identity::ExtensionRequestVersion,
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 use serde::{Deserialize, Serialize};
 
 use super::{WireProjectMetadata, WireSessionCommand, WireWorkspaceDefinition};

@@ -1,13 +1,13 @@
 use std::process::Command;
 
-use octarium_api::{
+use morino_api::{
     error::ErrorCode,
     git::{
         GitChange, GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery, GitMutation,
         GitPath,
     },
 };
-use octarium_git::GitCancellation;
+use morino_git::GitCancellation;
 
 use super::support::{Repository, controller, git, path};
 

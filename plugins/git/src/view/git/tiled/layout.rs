@@ -1,7 +1,7 @@
 //! Phase B split positions use the measured tile, never the host window.
+use morino_i18n::message::MessageId;
+use morino_ui_surface::frame::{SplitterLayout, hairline_splitter};
 use nsh_core::{geometry::Axis, prelude::*};
-use octarium_i18n::message::MessageId;
-use octarium_ui_surface::frame::{SplitterLayout, hairline_splitter};
 
 use super::{TileContext, tr};
 use crate::pane::GitPaneState;

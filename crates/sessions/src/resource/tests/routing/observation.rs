@@ -1,4 +1,4 @@
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::subagents::{
         SubagentEvent,
@@ -11,7 +11,7 @@ use super::{
 };
 
 fn snapshot(owner: &str, epoch: &str) -> PiEvent {
-    let snapshot = serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":owner,"epoch":epoch,"revision":1,
+    let snapshot = serde_json::from_value(json!({"kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":owner,"epoch":epoch,"revision":1,
         "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":{"ownerSessionUuid":owner,"providerId":"pi-subagents","runId":"run","nodeId":"root"},"kind":"run","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap();
     PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(

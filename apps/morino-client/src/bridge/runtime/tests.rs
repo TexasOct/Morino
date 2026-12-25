@@ -1,0 +1,170 @@
+use std::collections::HashMap;
+
+use morino_ui_workspace::snapshot::LOCAL_DAEMON_ROW;
+
+use super::*;
+
+#[test]
+fn runtime_info_reports_tsx_enabled_without_executable_sniffing() {
+    assert!(MorinoRuntime::info().tsx_enabled);
+}
+
+#[test]
+fn select_workspace_rejects_empty_and_unknown_paths() {
+    assert!(!MorinoRuntime::select_workspace(String::new()));
+    assert!(!MorinoRuntime::select_workspace("   ".to_owned()));
+    assert!(!MorinoRuntime::select_workspace(
+        "/nonexistent/morino/worktree".to_owned()
+    ));
+}
+
+#[test]
+fn project_snapshot_with_statuses_clears_stale_active_error_and_projects_archive() {
+    use morino_api::{
+        BackendId, ServiceId,
+        observe::summary::{Activity, WorkspaceActivity},
+        snapshots::RegistryVersion,
+    };
+    use morino_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+    use morino_ui_kit::style::StatusLight;
+    use morino_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, HostArchive, MemberFeedState, ProjectRow, WorkspaceRow,
+    };
+    use std::path::Path;
+
+    let backend = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend.clone(),
+        epoch: 1,
+    };
+    let project_id = ProjectId::from_persisted_path(Path::new("/tmp/p")).unwrap();
+    let ws_active = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-active").unwrap(),
+    };
+    let ws_running = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-running").unwrap(),
+    };
+    let ws_bg = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-bg").unwrap(),
+    };
+    let ws_arch = WorkspaceId::parse("ws-arch").unwrap();
+
+    let mut snap = Snapshot::connecting(7);
+    snap.connected = true;
+    snap.registry_service = Some(service.clone());
+    snap.daemons = vec![DaemonRow {
+        key: LOCAL_DAEMON_ROW.to_owned(),
+        id: None,
+        label: "This Mac".to_owned(),
+        primary: true,
+        connected: true,
+        connecting: false,
+        connect_supported: false,
+        service: Some(service.clone()),
+        verified_backend: Some(backend.clone()),
+        registry_version: Some(RegistryVersion {
+            generation: "1".into(),
+            revision: 1,
+        }),
+        hostname: Some("mini-mac".to_owned()),
+        endpoint: DaemonEndpointSummary::Unix {
+            socket: "/tmp/d.sock".into(),
+        },
+        error: None,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        can_manage_host: true,
+        can_manage_pairing: true,
+        reconnect: Default::default(),
+        projects: vec![ProjectRow {
+            id: project_id.clone(),
+            title: "Alpha".to_owned(),
+            archived: false,
+            version: None,
+        }],
+        workspaces: vec![
+            WorkspaceRow {
+                key: ws_active.clone(),
+                title: "Active".to_owned(),
+                project: "Alpha".to_owned(),
+                project_id: project_id.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: ws_running.clone(),
+                title: "Running".to_owned(),
+                project: "Alpha".to_owned(),
+                project_id: project_id.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: ws_bg.clone(),
+                title: "Bg".to_owned(),
+                project: "Alpha".to_owned(),
+                project_id: project_id.clone(),
+                checkout: None,
+                naming: None,
+            },
+        ],
+    }];
+    snap.member_activity = Arc::new(HashMap::from([
+        (
+            ws_active.clone(),
+            WorkspaceActivity {
+                activity: Activity::Error,
+                running: 0,
+            },
+        ),
+        (
+            ws_running.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 1,
+            },
+        ),
+    ]));
+    snap.archive.scope = Some((7, service.clone()));
+    snap.archive.hosts = vec![HostArchive {
+        service,
+        version: RegistryVersion {
+            generation: "1".into(),
+            revision: 2,
+        },
+        rows: vec![WorkspaceDefinition {
+            id: ws_arch,
+            project_id,
+            name: "Old Work".to_owned(),
+            checkout: None,
+            session_ids: Vec::new(),
+        }],
+    }];
+
+    let projected = project_snapshot_with_statuses(
+        &snap,
+        WorkspaceStatusRollup {
+            active: Some((ws_active.clone(), StatusLight::Normal)),
+            background: HashMap::from([(ws_bg.clone(), StatusLight::Done)]),
+        },
+    );
+    let light_for = |title: &str| {
+        projected
+            .workspaces
+            .iter()
+            .find(|w| w.title == title)
+            .map(|w| w.status_light.as_str())
+            .unwrap()
+    };
+    assert_eq!(light_for("Active"), "normal");
+    assert_eq!(light_for("Running"), "running");
+    assert_eq!(light_for("Bg"), "done");
+    assert!(!projected.archive_loading);
+    assert_eq!(projected.archive_chips.len(), 1);
+    assert_eq!(projected.archive_entries.len(), 1);
+    assert_eq!(projected.archive_entries[0].name, "Old Work");
+    assert_eq!(projected.archive_entries[0].project, "Alpha");
+}

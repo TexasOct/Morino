@@ -2,7 +2,7 @@
 //! in `commands`; physical stop/drain custody stays in the process owner.
 use std::{any::Any, time::Duration};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent,
     AgentLaunchRequest, AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult,
     AgentStatus, AgentStopOutcome, AgentWake, BoundedPoll, BoundedPollBatch, ExtensionReply,
@@ -10,8 +10,8 @@ use octarium_agent_protocol::{
     SessionOperation, StartPreparation, SubagentObserver, intent::ExtensionAnswer,
     response::SelectionMetadata,
 };
-use octarium_domain::SessionId;
-use octarium_logging::{LogContext, Logger};
+use morino_domain::SessionId;
+use morino_logging::{LogContext, Logger};
 
 use super::commands::{encode_intent, operation_from_wire};
 use crate::{
@@ -138,7 +138,7 @@ pub fn normalize_response(response: RpcResponse, accepted: Option<&str>) -> Agen
             blocks: data["output"]
                 .as_str()
                 .map(|text| {
-                    vec![octarium_domain::session::message::ContentBlock::Text(
+                    vec![morino_domain::session::message::ContentBlock::Text(
                         text.into(),
                     )]
                 })
@@ -165,7 +165,7 @@ pub fn normalize_response(response: RpcResponse, accepted: Option<&str>) -> Agen
         ),
         Some("clear_queue") => {
             let clear = protocol::decode_cleared_queue(data);
-            ResponsePayload::ClearedQueue(octarium_agent_protocol::ClearedQueue {
+            ResponsePayload::ClearedQueue(morino_agent_protocol::ClearedQueue {
                 steering: clear.steering,
                 follow_up: clear.follow_up,
             })
@@ -576,10 +576,10 @@ impl AccountedPoll for RuntimeSupervisor {
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AgentLaunchRequest, AgentObservation, NativeSessionRef, ThinkingLevel,
     };
-    use octarium_domain as domain;
+    use morino_domain as domain;
     use serde_json::{Value, json};
 
     use super::*;
@@ -645,7 +645,7 @@ mod tests {
     #[test]
     fn foreign_liveness_is_rejected_before_identity_erasing_domain_conversion() {
         let incoming = event(RuntimeEventKind::Record(decode_record(
-            json!({"type":"extension_ui_request","method":"setStatus","statusKey":"octarium-session-liveness","statusText":json!({"kind":"octarium.session-liveness","version":1,"sessionId":"foreign","active":false,"subagentsRegistered":true}).to_string()}),
+            json!({"type":"extension_ui_request","method":"setStatus","statusKey":"morino-session-liveness","statusText":json!({"kind":"morino.session-liveness","version":1,"sessionId":"foreign","active":false,"subagentsRegistered":true}).to_string()}),
         )));
         assert!(
             matches!(&incoming.kind, RuntimeEventKind::Record(DecodedRecord::Event(pi)) if matches!(pi.as_ref(), PiEvent::SessionLiveness { .. }))
@@ -744,7 +744,7 @@ mod tests {
             time::Instant,
         };
 
-        use octarium_agent_protocol::{HistoryAnchor, SessionOperation};
+        use morino_agent_protocol::{HistoryAnchor, SessionOperation};
 
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("runtime");
@@ -826,7 +826,7 @@ for line in sys.stdin:
             time::Instant,
         };
 
-        use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
+        use morino_domain::session::{event::SessionEvent, message::ContentBlock};
 
         let directory = tempfile::tempdir().unwrap();
         let session_file = directory.path().join("native.jsonl");
@@ -994,7 +994,7 @@ for line in sys.stdin:
     fn command_inventory_is_typed_and_observation_preserves_native_owner_for_routing() {
         let result = normalize_response(
             response(
-                json!({"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}}),
+                json!({"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"morino-subagents-inspect","source":"extension"}]}}),
             ),
             Some("get_commands"),
         );
@@ -1006,7 +1006,7 @@ for line in sys.stdin:
             matches!(result.payload, ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.inspect && !inventory.subagents.steer)
         );
         let incoming = event(RuntimeEventKind::Record(decode_record(
-            json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-control","widgetLines":[format!("MORINO_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"octarium.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
+            json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"morino-subagents-control","widgetLines":[format!("MORINO_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"morino.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
         )));
         assert!(matches!(
             incoming.kind,
@@ -1030,8 +1030,8 @@ for line in sys.stdin:
             time::Instant,
         };
 
-        use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
-        use octarium_domain::session::permission::PermissionConsumer;
+        use morino_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
+        use morino_domain::session::permission::PermissionConsumer;
 
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("runtime");

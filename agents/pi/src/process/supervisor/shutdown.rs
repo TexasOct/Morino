@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::ObservationOrigin;
-use octarium_domain::SessionId;
+use morino_agent_protocol::ObservationOrigin;
+use morino_domain::SessionId;
 
 use super::{
     super::lifecycle::RuntimeStopOutcome, ExitReport, FORCED_STOP_TIMEOUT, GRACEFUL_STOP_TIMEOUT,

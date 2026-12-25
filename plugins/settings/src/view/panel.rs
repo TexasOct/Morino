@@ -1,9 +1,11 @@
 //! Retained settings destination aligned with the Dia visual system.
 //! Native controls use the original neutral selection and preference writer.
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use nsh_core::{platform::Appearance, prelude::*};
-use octarium_domain::settings::{
+use morino_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::{FontPreferences, FontTarget, TerminalLineHeight},
     locale::LocalePreference,
@@ -11,15 +13,16 @@ use octarium_domain::settings::{
     shortcuts::{Shortcut, ShortcutPatch, ShortcutPreferences},
     syntax::SyntaxThemePreferences,
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     design::{FeedbackLevel, typography::CODE},
     style::{self, ColorRole, ModernStyled, shape, space},
 };
-use octarium_ui_surface::plugin::ClientPreferencesService;
-use octarium_ui_syntax::service::SyntaxService;
+use morino_ui_surface::plugin::ClientPreferencesService;
+use morino_ui_syntax::service::SyntaxService;
+use nsh_core::{platform::Appearance, prelude::*};
 
 use super::{
     copy::{Copy, SettingsCopy},
@@ -97,7 +100,7 @@ impl Feedback {
 #[derive(Clone)]
 pub struct SettingsPanel {
     open: Signal<bool>,
-    pub(super) page: Signal<Page>,
+    pub(super) page: Memo<Page>,
     pub(super) document: Document,
     pub(super) detail: Signal<bool>,
     pub(super) composing: Signal<bool>,
@@ -123,6 +126,8 @@ pub struct SettingsPanel {
     pub(super) updates: Signal<UpdateView>,
     pub(super) app_version: Option<&'static str>,
     worker: Option<Rc<Preferences>>,
+    snapshot: Rc<RefCell<SettingsPreferences>>,
+    hydrated: Rc<Cell<bool>>,
 }
 impl SettingsPanel {
     pub fn with_app_version(mut self, version: &'static str) -> Self {
@@ -141,6 +146,10 @@ impl SettingsPanel {
                 None
             }
         };
+        let initial_feedback = Feedback::of(&selection);
+        let initial_preferences = initial_feedback.preferences.clone();
+        let document = Document::new();
+        let page = computed(move || document.active.get().page());
         let panel = Self {
             open: signal(false),
             search: signal(String::new()),
@@ -148,12 +157,12 @@ impl SettingsPanel {
             font_picker_open: signal(false),
             syntax_picker_open: signal(false),
             syntax_preview: signal_with(None, SignalEquals::Never),
-            page: signal(Page::Appearance),
-            document: Document::new(),
+            page,
+            document,
             detail: signal(false),
             composing: signal(false),
             copy: Copy::new(),
-            feedback: signal(Feedback::of(&selection)),
+            feedback: signal(initial_feedback),
             selection: stored(selection),
             catalog: signal(None),
             syntax_resource_error: signal(None),
@@ -163,10 +172,9 @@ impl SettingsPanel {
             app_version: None,
             syntax: signal(SyntaxResourceState::default()),
             worker,
+            snapshot: Rc::new(RefCell::new(initial_preferences)),
+            hydrated: Rc::new(Cell::new(false)),
         };
-        let page = panel.page;
-        let active = panel.document.active;
-        effect(move || page.set(active.get().page()));
         let feedback = panel.feedback;
         let copy = panel.copy;
         super::observe_feedback(move || {
@@ -298,6 +306,10 @@ impl SettingsPanel {
     }
     fn publish(&self) {
         let feedback = self.selection.with(|selection| Feedback::of(selection));
+        if feedback.loaded || feedback.local_loaded {
+            self.hydrated.set(true);
+        }
+        *self.snapshot.borrow_mut() = feedback.preferences.clone();
         // Before validated hydration, do not replace the OS choice with defaults.
         let previous = self.feedback.get_untracked();
         if (feedback.loaded || feedback.local_loaded || feedback.appearance.unsaved)
@@ -552,6 +564,78 @@ impl SettingsPanel {
         });
         self.publish();
     }
+
+    /// Reactive neutral preference document, including optimistic local changes.
+    pub fn preferences(&self) -> Memo<SettingsPreferences> {
+        let feedback = self.feedback;
+        computed(move || feedback.get().preferences)
+    }
+
+    /// Latest neutral preference document, including optimistic local changes.
+    pub fn preference_snapshot(&self) -> SettingsPreferences {
+        self.snapshot.borrow().clone()
+    }
+
+    /// Whether the local preferences document has been decoded into the panel.
+    pub fn preferences_hydrated(&self) -> bool {
+        self.hydrated.get()
+    }
+
+    /// Applies one appearance change through the shared preference writer.
+    pub fn select_appearance(&self, value: AppearancePreference) {
+        self.choose(value);
+    }
+
+    /// Applies one theme preset through the shared preference writer.
+    pub fn select_preset(&self, value: ThemePreset) {
+        self.choose_preset(value);
+    }
+
+    /// Applies one locale preference through the shared preference writer.
+    pub fn select_locale(&self, value: LocalePreference) {
+        self.choose_locale(value);
+    }
+
+    /// Applies the material toggle through the shared preference writer.
+    pub fn select_material_enabled(&self, enabled: bool) {
+        self.choose_material_enabled(enabled);
+    }
+
+    /// Applies the material intensity through the shared preference writer.
+    pub fn select_material_intensity(&self, intensity: MaterialIntensity) {
+        self.choose_material_intensity(intensity);
+    }
+
+    /// Applies one font family choice through the shared preference writer.
+    pub fn select_font_family(&self, target: FontTarget, family: Option<String>) {
+        self.choose_font(target, family);
+    }
+
+    /// Applies one font size choice through the shared preference writer.
+    pub fn select_font_size(&self, target: FontTarget, size: Option<u8>) {
+        self.choose_font_size(target, size);
+    }
+
+    /// Applies one syntax theme choice through the shared preference writer.
+    pub fn select_syntax(&self, dark: bool, id: Option<String>) {
+        self.choose_syntax_theme(dark, id);
+    }
+
+    /// Validates and applies a global shortcut patch through the shared writer.
+    pub fn try_select_shortcuts(&self, patch: ShortcutPatch) -> bool {
+        let mut next = self.preference_snapshot();
+        next.shortcuts.apply(&patch);
+        if next
+            .shortcuts
+            .validate(morino_domain::settings::shortcuts::Platform::current())
+            .is_err()
+        {
+            return false;
+        }
+        self.choose_shortcuts(patch);
+        true
+    }
+
     pub(super) fn reset_fonts(&self) {
         self.selection
             .with(|selection| selection.reset_fonts(self.worker.as_deref()));
@@ -837,18 +921,18 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use nsh_base::button;
-    use nsh_core::{
-        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root,
-    };
-    use octarium_api::{BackendId, snapshots::RegistrySnapshot};
-    use octarium_client_store::{ClientPreferenceStore, ClientPreferences};
-    use octarium_domain::settings::{
+    use morino_api::{BackendId, snapshots::RegistrySnapshot};
+    use morino_client_store::{ClientPreferenceStore, ClientPreferences};
+    use morino_domain::settings::{
         appearance::ThemePreset,
         fonts::FontPreferences,
         locale::SupportedLocale,
         material::{MaterialIntensity, MaterialPreferences},
         syntax::SyntaxThemePreferences,
+    };
+    use nsh_base::button;
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root,
     };
 
     use super::{
@@ -1439,8 +1523,8 @@ mod tests {
 
     mod geometry {
         //! Style-only containment checks for Settings rows at real window breakpoints.
-        use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::{I18n, message::UiValue};
+        use morino_domain::settings::locale::SupportedLocale;
+        use morino_i18n::{I18n, message::UiValue};
 
         use super::*;
         use crate::{
@@ -1561,7 +1645,7 @@ mod tests {
 
         #[test]
         fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
-            use octarium_i18n::message::MessageId;
+            use morino_i18n::message::MessageId;
 
             use super::super::super::updates::UpdateProgress;
 
@@ -2729,8 +2813,8 @@ mod tests {
 
     #[test]
     fn shortcut_recording_changes_binding_only_on_save() {
+        use morino_domain::settings::shortcuts::{Platform, Shortcut, ShortcutOverride};
         use nsh_core::{KeyEvent, keymap::Modifiers};
-        use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutOverride};
 
         let mut ui = Ui::new(Err("offline fixture".into()));
         ui.press("Settings");
@@ -3112,7 +3196,7 @@ mod tests {
         let chinese = ui.engine(|panel| {
             let chinese = signal(false);
             panel.set_copy(Rc::new(move |id, args| {
-                use octarium_i18n::{I18n, message::UiValue};
+                use morino_i18n::{I18n, message::UiValue};
                 let locale = if chinese.get() {
                     SupportedLocale::ZhCn
                 } else {
@@ -3540,7 +3624,7 @@ mod tests {
     fn appearance_miniature_fixed_color_preserves_role_opacity() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
-        let [border_light, border_dark] = octarium_ui_kit::design::opacity(ColorRole::Border);
+        let [border_light, border_dark] = morino_ui_kit::design::opacity(ColorRole::Border);
 
         let light = fixed(ColorRole::Border, false);
         assert_eq!(light.light, light.dark);

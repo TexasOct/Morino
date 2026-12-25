@@ -6,15 +6,14 @@ use std::{
     time::Duration,
 };
 
-use nsh_core::{Color, prelude::*};
-use octarium_domain::settings::fonts::FontTarget;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{
+use morino_domain::settings::fonts::FontTarget;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
     shape::{CARD, INLINE, MOBILE_ROW},
     space, typography,
 };
-use octarium_ui_syntax::{
+use morino_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
     service::{
@@ -22,6 +21,7 @@ use octarium_ui_syntax::{
         SyntaxService,
     },
 };
+use nsh_core::{Color, prelude::*};
 
 use super::{
     SettingsPanel, SyntaxActions, SyntaxCatalogView, SyntaxOperation, SyntaxOperationKind,
@@ -125,7 +125,7 @@ pub(in crate::view) fn attach(
             .text_size(move || px(metrics().size))
             .line_height(move || px(metrics().line_height));
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            let base = base.font_family(octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK);
+            let base = base.font_family(morino_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK);
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             let base = base.font_family(move || family.get());
             base.children(paint.runs.into_iter().map(|run| {
@@ -357,16 +357,16 @@ mod tests {
         //! Mounted Settings over the shared parser and preference store.
         use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
+        use morino_api::{BackendId, snapshots::RegistrySnapshot};
+        use morino_client_store::ClientPreferenceStore;
+        use morino_domain::settings::locale::SupportedLocale;
+        use morino_i18n::{
+            I18n,
+            message::{MessageId, UiValue},
+        };
         use nsh_core::{
             ApproxTextEngine, AttributedText, Command, Core, EventKind, EventPayload, MountItem,
             NodeId, ROOT_ID, Size, element::Root, time::Clock,
-        };
-        use octarium_api::{BackendId, snapshots::RegistrySnapshot};
-        use octarium_client_store::ClientPreferenceStore;
-        use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::{
-            I18n,
-            message::{MessageId, UiValue},
         };
 
         use super::*;
@@ -390,11 +390,10 @@ mod tests {
                 Ok(service),
                 Rc::new(|label| {
                     Box::pin(async move {
-                        let paths = nsh_core::element::pick_paths(
-                            nsh_core::file_dialog::OpenDialog::files().button_label(label),
-                        )
-                        .await?;
-                        Ok(paths.and_then(|paths| paths.into_iter().next()))
+                        nsh_core::element::file_dialog()
+                            .button_label(label)
+                            .open_file()
+                            .await
                     })
                 }),
             );

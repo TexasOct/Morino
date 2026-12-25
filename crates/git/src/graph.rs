@@ -1,5 +1,5 @@
 //! Read-only history traversal on immutable, daemon-resolved branch tips.
-use octarium_api::{
+use morino_api::{
     error::{BackendError, ErrorCode},
     git::{
         GitBranch, GitCommit, GitGraphCursor, GitGraphPage, GitGraphQuery, GitIdentity,

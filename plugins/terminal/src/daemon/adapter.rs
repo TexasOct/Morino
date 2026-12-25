@@ -4,11 +4,11 @@
 //! launch executor.
 use std::sync::Arc;
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{async_runtime, request::Requests};
-use octarium_wire::pty::WirePtyTarget;
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{async_runtime, request::Requests};
+use morino_wire::pty::WirePtyTarget;
 
 use super::{PtyOpener, RemotePty, WirePtyOutput, WirePtySize, WirePtyStatus, exchange::Control};
 use crate::{
@@ -267,7 +267,7 @@ fn convert(output: WirePtyOutput) -> Result<PtyRead, String> {
             WirePtyStatus::Failed { detail } => PtyStatus::Failed { detail },
         },
         program_status: output.program_status.map(|report| {
-            use octarium_wire::pty::{WireProgramBlock, WireProgramState};
+            use morino_wire::pty::{WireProgramBlock, WireProgramState};
             let state = match report.state {
                 WireProgramState::Idle => ProgramState::Idle,
                 WireProgramState::Working => ProgramState::Working,

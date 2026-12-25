@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_client::{
+use morino_client::{
     ClientControl,
     service_tests::{LocalLaunch, LocalProfile, ensure_private_directory},
 };

@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentCatalogError, ModelCatalogReader};
-use octarium_api::{
+use morino_agent_protocol::{AgentCatalogError, ModelCatalogReader};
+use morino_api::{
     BackendError, BackendHandle, BackendId, ErrorCode, WorkspaceKey,
     snapshots::ProjectAgentSettings,
     workspace::{
@@ -18,8 +18,8 @@ use octarium_api::{
         provisioning::WorkspaceReservationPreflight,
     },
 };
-use octarium_domain::workspace::ProjectId;
-use octarium_service::TerminalAgentAdmission;
+use morino_domain::workspace::ProjectId;
+use morino_service::TerminalAgentAdmission;
 
 use super::{
     AdoptedSplit, HostBinding, HostError, LocalBackendHost, RuntimeDependencies,
@@ -219,7 +219,7 @@ impl LocalBackendOwner {
                 Ok(ProjectAgentSettings::new(
                     identity
                         .map(|identity| {
-                            vec![octarium_api::snapshots::AgentOption::new(
+                            vec![morino_api::snapshots::AgentOption::new(
                                 selected.clone(),
                                 identity.display_name,
                                 true,
@@ -228,7 +228,7 @@ impl LocalBackendOwner {
                         })
                         .unwrap_or_default(),
                     selected,
-                    octarium_agents::settings_snapshot(&reader(project.as_path())?),
+                    morino_agents::settings_snapshot(&reader(project.as_path())?),
                 ))
             }
         })
@@ -272,7 +272,7 @@ impl LocalBackendOwner {
             self.runtime_dependencies.profile().is_some_and(|profile| {
                 !matches!(
                     profile.availability(),
-                    octarium_agent_protocol::AgentAvailability::Unknown
+                    morino_agent_protocol::AgentAvailability::Unknown
                 )
             })
         }
@@ -474,7 +474,7 @@ impl LocalBackendOwner {
             .with_reservations(self.reservations.clone());
         let target = workspace.clone();
         let job = thread::Builder::new()
-            .name("octarium-workspace-acquire".into())
+            .name("morino-workspace-acquire".into())
             .spawn(move || {
                 let snapshot = registry.snapshot();
                 if let Some(version) = snapshot.version {

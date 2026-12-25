@@ -10,8 +10,8 @@ use std::{
 use agent_client_protocol::{
     AcpAgentConfig, ByteStreams, Client, schema::ProtocolVersion, v1::schema::*,
 };
-use octarium_agent_protocol::process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta};
-use octarium_domain::session::permission::PermissionDecision;
+use morino_agent_protocol::process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta};
+use morino_domain::session::permission::PermissionDecision;
 use tokio::sync::Notify;
 
 use crate::{
@@ -463,7 +463,7 @@ pub(crate) async fn run(
         {
             if let Some(host) = options.process_host.clone() {
                 let adopt_key = options.resume.as_ref().map(|resume_id| {
-                    octarium_agent_protocol::process_host::AdoptionKey {
+                    morino_agent_protocol::process_host::AdoptionKey {
                         agent_key: agent_key_for_meta.clone(),
                         workspace: options.workspace.clone(),
                         native_session_id: resume_id.0.to_string(),
@@ -513,7 +513,7 @@ pub(crate) async fn run(
                         .iter()
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect();
-                    let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                    let spec = morino_agent_protocol::process_host::PipesSpawnSpec {
                         id: format!("acp-{}-{seq}", std::process::id()),
                         label: agent_key_for_meta.clone(),
                         argv,

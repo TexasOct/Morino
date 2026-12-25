@@ -2,9 +2,9 @@
 //! the source. Measure the unconstrained inner flow so soft wraps count too.
 use std::sync::Arc;
 
+use morino_i18n::message::MessageId;
+use morino_ui_kit::style::{ModernStyled, space};
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{ModernStyled, space};
 
 use super::{Disclosures, ViewCopy};
 use crate::{
@@ -70,7 +70,7 @@ pub(super) fn body(
         .child(when(
             move || tall.get(),
             move || {
-                octarium_ui_kit::button::disclosure_view(
+                morino_ui_kit::button::disclosure_view(
                     move || open.get(),
                     label,
                     move || {

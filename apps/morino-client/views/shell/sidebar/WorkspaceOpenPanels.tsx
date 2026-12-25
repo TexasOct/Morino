@@ -1,0 +1,244 @@
+import { Icon, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
+import { computed, signal, Text, token, View } from "nsh";
+import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
+import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/native";
+import { dispatch } from "@/host/actions";
+import { getPanelContribution, getPanelSpec } from "@/plugins/registry";
+import { selectedWorkspaceKey, workspaceContentGroups, type WorkspaceContentItem } from "@/shell/workspaceContent";
+import { t } from "@/state";
+import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { collectLeaves, findLeaf } from "@/surface/model";
+import { createPanelRenderContext, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
+import { asIconName } from "@morino/kit";
+import { getSidebarDragVisual, sidebarGroupTarget, sidebarRowDrag, sidebarRowTarget } from "./drag";
+
+function WorkspacePanelRow(props: {
+  item: () => WorkspaceContentItem;
+  stageId: () => string;
+  stageIndex: () => number;
+  grouped: () => boolean;
+}) {
+  const hovered = signal(false);
+  const selected = () => props.item().active;
+  const panel = () => props.item().panel;
+  const icon = () => asIconName(panel().icon || getPanelSpec(panel().kind)?.icon || "stack");
+  const meta = () => {
+    const current = panel();
+    return {
+      panelId: current.id,
+      title: current.title,
+      stageId: props.stageId(),
+      stageIndex: props.stageIndex(),
+      leafId: props.item().leafId,
+      grouped: props.grouped(),
+    };
+  };
+  const drag = sidebarRowDrag(meta);
+  const target = sidebarRowTarget(meta);
+  const highlighted = () => getSidebarDragVisual()?.preview?.highlightRow === panel().id;
+  const dragging = () => getSidebarDragVisual()?.panelId === panel().id;
+  const renderCtx = computed(() => createPanelRenderContext(panel));
+  const tsxEntries = computed(
+    () => getPanelContribution(panel().kind)?.tabMenuEntries?.(renderCtx()) ?? [],
+  );
+  const leafTabs = () => findLeaf(getTilingRoot(), props.item().leafId)?.tabIds ?? [];
+  const paneCount = () => {
+    const stage = getStages().find((entry) => entry.id === props.stageId());
+    return stage ? collectLeaves(stage.root).length : 1;
+  };
+  return (
+    <View
+      ref={target}
+      {...drag.handlers}
+      testID={`sidebar-panel-row-${panel().id}`}
+      class="w-full"
+    >
+      <ContextMenu
+        disabled={isSurfaceBlocked() || Boolean(panel().inlineEditorActive)}
+        trigger={
+      <BaseButton
+        testID={`sidebar-panel-${panel().id}`}
+        selected={selected()}
+        onPress={() => void dispatch({ type: "FocusPanel", resource: panel().id })}
+        class={`w-full flex-row items-center gap-1 min-h-[39px] rounded-[8px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
+          highlighted()
+            ? "bg-primary/10"
+            : selected()
+              ? "bg-selected-row shadow-sm"
+              : hovered() ? "bg-foreground/5" : ""
+        }`}
+        style={{ opacity: dragging() ? 0.45 : 1 }}
+        onMouseEnter={() => hovered.set(true)}
+        onMouseLeave={() => hovered.set(false)}
+      >
+        <View
+          class={`w-[14px] h-[14px] items-center justify-center flex-none ${
+            selected() || hovered() ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
+          <If
+            when={panel().nativeChrome}
+            else={
+              <>
+                <Icon
+                  name={icon()}
+                  size={16}
+                  tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
+                />
+                <If when={panel().status !== "idle"}>
+                  <StatusDot
+                    tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
+                    size={6}
+                  />
+                </If>
+              </>
+            }
+          >
+            <CorePanelSidebarLeading panelId={panel().id} />
+          </If>
+        </View>
+        <Text
+          class={`min-w-0 flex-1 truncate ${TYPE.workspace} text-foreground`}
+          style={{ numberOfLines: 1, lineHeight: 17.6175, fontWeight: selected() ? 520 : undefined, textOverflow: "ellipsis" }}
+        >
+          {panel().title}
+        </Text>
+        <If when={panel().nativeChrome}>
+          <CorePanelSidebarStatus panelId={panel().id} />
+        </If>
+        <If when={!panel().nativeChrome && panel().status !== "idle"}>
+          <StatusDot
+            tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
+            size={6}
+          />
+        </If>
+      </BaseButton>
+        }
+        popupClass={`min-w-[176px] rounded-[12px] bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+        popupStartingClass={MOTION_CLASS.menuStartingDown}
+        popupEndingClass={MOTION_CLASS.menuEndingDown}
+      >
+        <MenuItem
+          testID="sidebar-panel-menu-close"
+          disabled={isSurfaceBlocked()}
+          onSelect={() => void dispatch({ type: "ClosePanel", resource: panel().id })}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-close-tab")}</Text>
+        </MenuItem>
+        <MenuItem
+          testID="sidebar-panel-menu-close-others"
+          disabled={isSurfaceBlocked() || leafTabs().length <= 1}
+          onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: panel().id })}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="circle-x" size={13} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-close-other-tabs")}</Text>
+        </MenuItem>
+        <Each of={readRustTabMenuEntries(panel().id)} key={(entry) => entry.id}>
+          {(entry) => (
+            <MenuItem
+              testID={`sidebar-panel-menu-rust-${entry().id}`}
+              disabled={isSurfaceBlocked() || entry().disabled}
+              onSelect={() => {
+                if (entry().id === "rename") {
+                  void dispatch({ type: "FocusPanel", resource: panel().id });
+                }
+                invokeRustTabMenuEntry(panel().id, entry().id);
+              }}
+              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+            >
+              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
+              <Text class={`${TYPE.menu} text-popover-foreground`}>{entry().label}</Text>
+            </MenuItem>
+          )}
+        </Each>
+        <Each of={tsxEntries()} key={(entry) => entry.id}>
+          {(entry) => (
+            <MenuItem
+              testID={`sidebar-panel-menu-${entry().id}`}
+              disabled={isSurfaceBlocked() || (entry().disabled?.() ?? false)}
+              onSelect={() => entry().onSelect(renderCtx())}
+              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+            >
+              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
+              <Text class={`${TYPE.menu} text-popover-foreground`}>{entry().label}</Text>
+            </MenuItem>
+          )}
+        </Each>
+        <MenuSeparator class="my-1 h-px bg-border/60" />
+        <MenuItem
+          testID="sidebar-panel-menu-split-horizontal"
+          disabled={isSurfaceBlocked()}
+          onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "horizontal" })}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-split-horizontal")}</Text>
+        </MenuItem>
+        <MenuItem
+          testID="sidebar-panel-menu-split-vertical"
+          disabled={isSurfaceBlocked()}
+          onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "vertical" })}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="rows-2" size={13} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-split-vertical")}</Text>
+        </MenuItem>
+        <MenuItem
+          testID="sidebar-panel-menu-detach"
+          disabled={isSurfaceBlocked() || paneCount() <= 1}
+          onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.item().leafId })}
+          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        >
+          <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
+          <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-detach-pane")}</Text>
+        </MenuItem>
+      </ContextMenu>
+    </View>
+  );
+}
+
+export function WorkspaceOpenPanels() {
+  const groups = computed(() => workspaceContentGroups());
+  return (
+    <Each of={groups()} key={(group) => group.stageId}>
+      {(group) => {
+        const groupMeta = () => ({
+          stageId: group().stageId,
+          stageIndex: group().stageIndex,
+          firstResource: group().items[0]?.panel.id ?? null,
+        });
+        const groupRef = sidebarGroupTarget(groupMeta);
+        const highlighted = () =>
+          getSidebarDragVisual()?.preview?.highlightGroup === group().stageId;
+        return (
+          <View
+            ref={(node) => {
+              if (group().split) groupRef(node);
+            }}
+            testID={group().split ? "sidebar-split-group" : undefined}
+            class={group().split
+              ? `flex-col gap-0.5 rounded-[10px] p-0.5 ${
+                  highlighted() ? "bg-primary/10" : "bg-foreground/7"
+                }`
+              : `flex-col gap-0.5 ${highlighted() ? "rounded-[8px] bg-primary/10" : ""}`}
+          >
+            <Each of={group().items} key={(item) => item.panel.id}>
+              {(item) => (
+                <WorkspacePanelRow
+                  item={item}
+                  stageId={() => group().stageId}
+                  stageIndex={() => group().stageIndex}
+                  grouped={() => group().split}
+                />
+              )}
+            </Each>
+          </View>
+        );
+      }}
+    </Each>
+  );
+}
+

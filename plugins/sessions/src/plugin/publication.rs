@@ -5,9 +5,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::SessionKey;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
+use morino_api::SessionKey;
+use morino_sync::PoisonExt;
+use morino_ui_core::runtime::scope::{ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::{

@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use morino_api::{ServiceId, WorkspaceKey};
 
 /// A request to make a directory available as a project.
 ///

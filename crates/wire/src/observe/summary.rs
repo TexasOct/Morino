@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use octarium_api::observe::summary::{
+use morino_api::observe::summary::{
     Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceChange, WorkspaceMembers,
 };
 use serde::{Deserialize, Serialize};

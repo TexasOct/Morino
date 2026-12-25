@@ -1,0 +1,254 @@
+import { TYPE } from "@morino/kit";
+import { CoreShellOverlays, CoreSurfaceMaterial, CoreSurfacePump, MorinoHost } from "morino-client/native";
+import {
+  Button,
+  LAYOUT,
+  MATERIAL,
+  materialEnabled,
+  registerModalOcclusionHandler,
+  shellOpacity,
+  skyOpacity,
+} from "@morino/kit";
+import { colorScheme, ErrorBoundary, effect, mount, platform, Text, token, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { dispatch } from "@/host/actions";
+import {
+  applyWindowMaterial,
+  bindMainWindow,
+  getWindowMode,
+  isWindowOpen,
+  markWindowHidden,
+  openCloseChoice,
+  setWindowFocused,
+  setWindowMode,
+  titlebarHeight,
+  windowControlInset,
+} from "@/host/window";
+
+import { SettingsSidebar, Sidebar } from "@/shell/sidebar/Sidebar";
+import { SidebarOverlay } from "@/shell/sidebar/SidebarOverlay";
+import { ShellModals } from "@/shell/ShellModals";
+import { HostManager } from "@/hosts/HostManager";
+import { CloseChoiceDialog, QuitFailureDialog } from "@/surface/close/CloseChoiceDialog";
+import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { setDialogModalOpen } from "@/surface/guards/occlusion";
+import { getMainPageId } from "@/surface/store";
+import { getTabDragState } from "@/surface/drag/coordinator";
+import { Titlebar } from "@/shell/Titlebar";
+import {
+  applyPreferencesSnapshot,
+  bindLocaleState,
+  bindPreferencesState,
+  finishSidebarOverlayCloseImmediately,
+  getNotificationEvent,
+  getPreferences,
+  getSystemEnvironment,
+  hostProfile,
+  initAppStore,
+  isSidebarDocked,
+  isSettingsOpen,
+  isSidebarFullscreen,
+  isSidebarOpen,
+  isSidebarOverlay,
+  isSidebarOverlayClosing,
+  isDrawerOpen,
+  isDrawerOverlay,
+  refreshLocaleCatalog,
+  sidebarDisplayWidth,
+  t,
+} from "@/state";
+import { bindPanelLifecycle } from "@/surface/lifecycle";
+import { bindWorkspaceLayout } from "@/surface/layoutPersistence";
+import { bindCommands, runCommand } from "@/host/commands";
+import { bindDesktop } from "@/host/desktop";
+import { getHostContext } from "@/host/context";
+import { FrameworkFeedback } from "@/surface/close/feedback";
+import { SurfaceCanvas } from "@/surface/views/SurfaceCanvas";
+
+registerModalOcclusionHandler(setDialogModalOpen);
+
+function materialHost() {
+  if (platform.os !== "macos") return "other" as const;
+  return hostProfile().host === "gpui" ? ("gpui" as const) : ("appkit" as const);
+}
+
+function materialActive() {
+  const prefs = getPreferences();
+  return materialEnabled(
+    prefs.materialEnabled,
+    getSystemEnvironment().reduceTransparency,
+    getWindowMode(),
+    materialHost(),
+  );
+}
+
+function ShellBackground() {
+  const fillOpacity = () => {
+    if (!materialActive()) return 1;
+    return shellOpacity(getPreferences().materialIntensity, materialHost(), colorScheme() === "dark");
+  };
+  const gradientOpacity = () => {
+    const intensity = getPreferences().materialIntensity;
+    return (materialActive() ? skyOpacity(intensity) : 1) * 0.46;
+  };
+  return (
+    <View
+      class="absolute inset-0"
+      style={{ pointerEvents: "none" }}
+      macos={{
+        backdrop: materialActive() && materialHost() === "appkit"
+          ? {
+              material: "hudWindow",
+              blending: "behindWindow",
+              state: "active",
+            }
+          : undefined,
+      }}
+    >
+      <View
+        class="flex-1 bg-shell"
+        style={{ opacity: fillOpacity() }}
+      />
+      <View
+        class="absolute inset-0"
+        style={{
+          pointerEvents: "none",
+          opacity: gradientOpacity(),
+          backgroundImage: `linear-gradient(${MATERIAL.skyAngleDeg}deg, ${token("muted")} 0%, transparent ${MATERIAL.skyMidStop * 100}%, ${token("accent")} 100%)`,
+        }}
+      />
+    </View>
+  );
+}
+
+function ShellRoot() {
+  bindCommands();
+  bindPanelLifecycle();
+  bindWorkspaceLayout();
+  effect(() => {
+    const docked = !isSidebarOverlay();
+    if (docked) queueMicrotask(() => finishSidebarOverlayCloseImmediately());
+  });
+  effect(() => {
+    if (isSurfaceBlocked() && getTabDragState()) {
+      queueMicrotask(() => {
+        if (isSurfaceBlocked() && getTabDragState()) void dispatch({ type: "CancelTabDrag" });
+      });
+    }
+  });
+  effect(() => {
+    const active = materialActive();
+    applyWindowMaterial(active, active && materialHost() === "gpui" ? "window" : "none");
+  });
+  let lastNotificationSeq = 0;
+  effect(() => {
+    const event = getNotificationEvent();
+    if (event.seq === lastNotificationSeq || !event.message) return;
+    lastNotificationSeq = event.seq;
+    const message = event.message;
+    const level = event.level === "error" || event.level === "warning" || event.level === "success"
+      ? event.level
+      : "info";
+    queueMicrotask(() => void dispatch({ type: "ShowToast", message, level }));
+  });
+  effect(() => {
+    const host = getHostContext();
+    const off = host.events.on("preferences.changed", (next) => {
+      applyPreferencesSnapshot(next as Parameters<typeof applyPreferencesSnapshot>[0]);
+    });
+    return off;
+  });
+  let lastPreferredLanguage: string | null = null;
+  effect(() => {
+    const env = getSystemEnvironment();
+    const language = env.preferredLanguage;
+    if (lastPreferredLanguage === language) return;
+    lastPreferredLanguage = language;
+    queueMicrotask(() => {
+      if (getPreferences().locale === "system") refreshLocaleCatalog();
+    });
+  });
+
+  return (
+    <ErrorBoundary
+      fallback={(error, reset) => (
+        <View class="flex-1 items-center justify-center gap-3 bg-shell p-8">
+          <Text class={`${TYPE.heading} font-semibold text-destructive`}>
+            {t("navigator-status-error")}
+          </Text>
+          <Text class={`${TYPE.small} text-muted-foreground`}>
+            {String((error as Error)?.stack ?? error)}
+          </Text>
+          <Button variant="primary" label={t("navigator-retry")} onPress={reset} />
+        </View>
+      )}
+    >
+      <View class="relative flex-1 flex-col min-w-0 min-h-0 font-sans">
+        <CoreSurfacePump />
+        <ShellBackground />
+        <Titlebar />
+        <View class="relative flex-1 flex-row min-w-0 min-h-0">
+          <If when={isSidebarDocked()}>
+            <If when={isSettingsOpen()} else={<Sidebar />}>
+              <SettingsSidebar />
+            </If>
+          </If>
+          <View class="flex-1 flex-row min-w-0 min-h-0">
+            <SurfaceCanvas />
+          </View>
+          <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarOverlay() && !isSidebarFullscreen()}>
+            <SidebarOverlay />
+          </If>
+        </View>
+        <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarFullscreen()}>
+          <SidebarOverlay fullscreen />
+        </If>
+        <FrameworkFeedback />
+        <ShellModals />
+        <CoreShellOverlays />
+        <HostManager />
+        <CloseChoiceDialog />
+        <QuitFailureDialog />
+      </View>
+    </ErrorBoundary>
+  );
+}
+
+if (!MorinoHost.bootstrap()) {
+  throw new Error("Morino host bootstrap failed");
+}
+initAppStore(true);
+function RootWindow() {
+  bindDesktop();
+  bindPreferencesState();
+  bindLocaleState();
+  const height = () => titlebarHeight();
+  return (
+    <Window
+      id="main"
+      title="Morino"
+      open={isWindowOpen()}
+      closeOnPress={false}
+      onClosePress={() => openCloseChoice()}
+      onOpenChange={(event) => { if (!event.open) markWindowHidden(); }}
+      onFocusChange={(event) => setWindowFocused(event.focused)}
+      onModeChange={(event) => setWindowMode(event.mode)}
+      ref={bindMainWindow}
+      titleBar={{
+        style: "hidden",
+        height: height(),
+        controlsOffset: { x: 9, y: windowControlInset(height()) },
+      }}
+      transparent={materialActive()}
+      backdrop={materialActive() && materialHost() === "gpui" ? "window" : "none"}
+      defaultSize={{ width: 1180, height: 780 }}
+      restoreBounds
+    >
+      <CoreSurfaceMaterial>
+        <ShellRoot />
+      </CoreSurfaceMaterial>
+    </Window>
+  );
+}
+
+mount(() => <RootWindow />);

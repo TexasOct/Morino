@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-acp"
+name              = "morino-acp"
 version.workspace = true
 
 [dependencies]
@@ -10,9 +10,9 @@ async-io                          = "2"
 async-process                     = "2"
 futures-lite                      = "2"
 jiff.workspace                    = true
-octarium-agent-protocol.workspace = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
+morino-agent-protocol.workspace = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
 serde.workspace                   = true
 serde_json.workspace              = true
 sha2.workspace                    = true
@@ -24,6 +24,6 @@ rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 agent-client-protocol    = { version = "=5.6.1", features = ["process"] }
-octarium-api.workspace   = true
-octarium-host.workspace  = true
-octarium-store.workspace = true
+morino-api.workspace   = true
+morino-host.workspace  = true
+morino-store.workspace = true

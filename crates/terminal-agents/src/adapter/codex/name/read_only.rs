@@ -8,7 +8,7 @@ use std::{
 
 use rusqlite::ffi;
 
-const NAME: &CStr = c"octarium-codex-display-readonly";
+const NAME: &CStr = c"morino-codex-display-readonly";
 
 #[repr(C)]
 struct Guard {

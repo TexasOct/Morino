@@ -1,25 +1,24 @@
 //! Settings-specific layout metrics, typography, and view recipes.
 //!
 //! Shared semantic colors, base spacing/radius scales, and generic controls
-//! live in [`octarium_ui_kit`]; this module owns only Settings-exclusive tokens
+//! live in [`morino_ui_kit`]; this module owns only Settings-exclusive tokens
 //! and compositions.
 
-use nsh_base::{ButtonElement, SelectElement};
-use nsh_core::prelude::*;
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled, TypeRole, raised_surface, shape, space,
     typography::SETTINGS_TITLE, weight,
 };
+use nsh_base::{ButtonElement, SelectElement};
+use nsh_core::prelude::*;
 
 pub(crate) mod typography {
-    use octarium_ui_kit::style::{TypeRole, typography::VALUE_FIELD};
+    use morino_ui_kit::style::{TypeRole, typography::VALUE_FIELD};
 
     #[cfg(test)]
-    pub(crate) const SETTINGS_SEARCH: TypeRole = octarium_ui_kit::style::typography::SEARCH_FIELD;
+    pub(crate) const SETTINGS_SEARCH: TypeRole = morino_ui_kit::style::typography::SEARCH_FIELD;
     pub(crate) const SETTINGS_NAV: TypeRole = TypeRole::new(13.5, 20.0);
     pub(crate) const SETTINGS_INTRO: TypeRole = TypeRole::new(12.0, 19.8);
     pub(crate) const SETTINGS_ROW: TypeRole = VALUE_FIELD;
-    pub(crate) const SETTINGS_SWATCH_LABEL: TypeRole = TypeRole::new(10.0, 16.0);
 }
 
 pub(crate) mod dimension {
@@ -42,7 +41,7 @@ pub(crate) mod dimension {
     pub(crate) const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
     #[cfg(test)]
     pub(crate) const SETTINGS_SEARCH_INSET: f32 =
-        octarium_ui_kit::style::dimension::SEARCH_FIELD_INSET;
+        morino_ui_kit::style::dimension::SEARCH_FIELD_INSET;
     pub(crate) const SETTINGS_SEARCH_GAP: f32 = 7.5;
     pub(crate) const SETTINGS_GROUP_GAP: f32 = 24.0;
     pub(crate) const SETTINGS_ROW_INSET_Y: f32 = 16.0;
@@ -51,7 +50,7 @@ pub(crate) mod dimension {
     pub(crate) const SETTINGS_FONT_STEPPER: f32 = 104.0;
     #[cfg(test)]
     pub(crate) const SETTINGS_FONT_SELECT_INSET_Y: f32 =
-        octarium_ui_kit::style::dimension::VALUE_FIELD_INSET_Y;
+        morino_ui_kit::style::dimension::VALUE_FIELD_INSET_Y;
     pub(crate) const SETTINGS_PICKER_POPUP: f32 = 280.0;
     pub(crate) const SETTINGS_SWATCH: f32 = 27.0;
     pub(crate) const SETTINGS_SWATCH_OPTION: f32 = 40.0;

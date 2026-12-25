@@ -1,7 +1,7 @@
 //! Queue-control transport receipts, deadlines and generation rechecks.
 
-use octarium_agent_protocol::AgentLaunchRequest;
-use octarium_api::ErrorCode;
+use morino_agent_protocol::AgentLaunchRequest;
+use morino_api::ErrorCode;
 
 use super::*;
 
@@ -44,7 +44,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
         h.service
             .send_command(
                 &id,
-                octarium_pi::agent::commands::intent_from_command(
+                morino_pi::agent::commands::intent_from_command(
                     serde_json::json!({"type":"prompt","message":"new"})
                 )
                 .unwrap()

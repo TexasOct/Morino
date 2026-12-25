@@ -1,7 +1,7 @@
 //! Per-panel localization and presentation-only mapping of semantic states.
 use std::sync::{Arc, Mutex};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationPhase, RuntimeState,
     session::{
         hook::HookState,
@@ -9,7 +9,7 @@ use octarium_domain::{
     },
     settings::locale::SupportedLocale,
 };
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -121,7 +121,7 @@ pub fn role(role: &MessageRole) -> Option<MessageId> {
 /// Keep result-only tools distinct from invocations and preserve reported hook
 /// and notification semantics instead of substituting generic native titles.
 pub fn information(info: &InformationModel, locale: &SessionLocale) -> String {
-    use octarium_domain::session::message::ExtensionNotificationLevel;
+    use morino_domain::session::message::ExtensionNotificationLevel;
 
     use crate::presentation::{InformationKind, SectionKind};
     match &info.kind {
@@ -169,7 +169,7 @@ pub fn information(info: &InformationModel, locale: &SessionLocale) -> String {
             &[("level", UiValue::Text(level.clone()))],
         ),
         InformationKind::SupervisorNotice(notice) => {
-            use octarium_domain::session::message::SupervisorNoticeReason;
+            use morino_domain::session::message::SupervisorNoticeReason;
             locale.text(match notice.reason {
                 SupervisorNoticeReason::Decision => MessageId::SessionSupervisorDecision,
                 SupervisorNoticeReason::Interview => MessageId::SessionSupervisorInterview,
@@ -177,7 +177,7 @@ pub fn information(info: &InformationModel, locale: &SessionLocale) -> String {
             })
         }
         InformationKind::MessageNotice(notice) => {
-            use octarium_domain::session::message::MessageNoticeKind;
+            use morino_domain::session::message::MessageNoticeKind;
             locale.text(match notice.kind {
                 MessageNoticeKind::Info => MessageId::SessionNotificationInfo,
                 MessageNoticeKind::Attention => MessageId::SessionNoticeAttention,
@@ -202,10 +202,10 @@ pub fn information(info: &InformationModel, locale: &SessionLocale) -> String {
 /// Format only neutral adapter-supplied display facts. Neither producer prose
 /// nor raw detail JSON determines available controls or execution state.
 pub(super) fn notice_summary(
-    notice: &octarium_domain::session::message::MessageNotice,
+    notice: &morino_domain::session::message::MessageNotice,
     locale: &SessionLocale,
 ) -> String {
-    use octarium_domain::session::message::{MessageNoticeFact, MessageNoticeOutcome};
+    use morino_domain::session::message::{MessageNoticeFact, MessageNoticeOutcome};
     let mut facts = notice
         .summary
         .iter()

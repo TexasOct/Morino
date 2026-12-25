@@ -91,7 +91,7 @@ pub fn connect_tcp(host: &str, port: u16) -> Result<TcpTransport, TransportError
 mod tests {
     use std::time::Duration;
 
-    use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
+    use morino_protocol::{ChannelId, FrameKind, Limits, encode};
 
     use super::{TcpAcceptor, connect_tcp};
     use crate::{lane::DuplexTransport, transport::Transport};

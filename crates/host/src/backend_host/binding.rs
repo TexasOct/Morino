@@ -1,7 +1,7 @@
 //! Immutable identity snapshot for one composed workspace host.
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use morino_api::{BackendId, ServiceId, WorkspaceKey};
 
 use super::{HostError, LocalBackendHost};
 

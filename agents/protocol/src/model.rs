@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_domain::session::{
+use morino_domain::session::{
     model::ThinkingLevel,
     prompt::PromptInputPolicy,
     settings::{SessionOption, SessionOptionChange, SessionOptionChoice},

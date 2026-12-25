@@ -7,12 +7,12 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::{
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     design::FeedbackLevel,
     style::{
@@ -25,7 +25,7 @@ use octarium_ui_kit::{
         weight::SELECTED_ROW,
     },
 };
-use octarium_ui_surface::plugin::LinkPhase;
+use morino_ui_surface::plugin::LinkPhase;
 
 use super::{FilesFeedback, FilesLinkState, FilesModel};
 use crate::{
@@ -38,7 +38,7 @@ pub(crate) mod icons;
 mod media;
 mod resources;
 pub use media::{mime_for_image_path, register_image_loader, resolve_image_file_id};
-use octarium_api::files::operations::FileCreateKind;
+use morino_api::files::operations::FileCreateKind;
 pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod errors;
 pub use errors::ResourceError;

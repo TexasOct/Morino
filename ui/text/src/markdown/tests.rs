@@ -15,9 +15,9 @@ use crate::{image::ImageRequest, prose::has_markdown_structure};
 fn markdown_code_and_table_have_external_spacing() {
     use std::collections::HashMap;
 
+    use morino_ui_kit::style::space;
     use nsh_base::text_view::text_view;
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root, prelude::*};
-    use octarium_ui_kit::style::space;
 
     const SOURCE: &str =
         "Before\n\n```\nSample code\n```\n\n| Header |\n| --- |\n| Table value |\n\nAfter";
@@ -238,7 +238,7 @@ fn inline_and_block_markdown_route_to_rich_output() {
 
 #[test]
 fn link_classification_allows_only_web_and_mail_as_external() {
-    use octarium_ui_kit::file_links::{LinkTarget, classify_link};
+    use morino_ui_kit::file_links::{LinkTarget, classify_link};
     for target in [
         "https://example.com/a",
         "HTTP://example.com",
@@ -461,7 +461,7 @@ fn plain_markdown_without_mapped_blocks_omits_source_offsets_table() {
 
 #[test]
 fn activation_resolves_relative_files_against_the_host_base() {
-    use octarium_ui_kit::file_links::FileOpenHost;
+    use morino_ui_kit::file_links::FileOpenHost;
 
     let opened = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
     let record = opened.clone();

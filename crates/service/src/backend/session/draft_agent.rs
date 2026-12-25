@@ -1,12 +1,12 @@
 //! The agent can change only before a newly created session acquires runtime work.
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode, SessionKey,
     commands::{CommandResult, SettingsIntent},
     snapshots::{SettingAction, SettingChoice, SettingControl, SettingsSnapshot},
 };
-use octarium_domain::SessionId;
-use octarium_sessions::SettingsFailureKind;
+use morino_domain::SessionId;
+use morino_sessions::SettingsFailureKind;
 
 use crate::backend::LocalBackendWorker;
 

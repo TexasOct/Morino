@@ -1,7 +1,7 @@
 //! Retained session, opening, editor and queue projections.
 use std::collections::{HashMap, HashSet};
 
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     catalog::{RuntimeState, SessionSummary},
     conversation::{TimelineItem, TimelineSource},

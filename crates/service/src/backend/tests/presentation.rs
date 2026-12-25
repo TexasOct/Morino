@@ -1,7 +1,7 @@
 //! Canonical producer controls for immutable client presentation values.
-use octarium_agent_protocol::{AgentObservation, ModelCapabilities, ModelIdentity, ThinkingLevel};
-use octarium_api::{BackendError, CommandResult, SessionKey};
-use octarium_pi::process::RuntimeEventKind;
+use morino_agent_protocol::{AgentObservation, ModelCapabilities, ModelIdentity, ThinkingLevel};
+use morino_api::{BackendError, CommandResult, SessionKey};
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 

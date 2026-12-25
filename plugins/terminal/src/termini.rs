@@ -1,7 +1,7 @@
 //! Bounded, non-authoritative VT replay for the opt-in Termini surface.
 use std::{collections::VecDeque, sync::Mutex};
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 const TURN: usize = 32 * 1024;

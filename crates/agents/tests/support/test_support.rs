@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration,
     AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
@@ -20,8 +20,8 @@ use octarium_agent_protocol::{
     NativeSessionRef, Receipt, SavedHistory, SavedOpening, SavedSession, SessionIntent,
     SubagentAction, SubagentObserver, ThinkingLevel, catalog::SavedSourceIdentity,
 };
-use octarium_api::{BackendId, CommandResult, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendId, CommandResult, WorkspaceKey};
+use morino_domain::{
     SessionId, SessionSummary,
     session::{
         history::HistoryBatch,
@@ -29,8 +29,8 @@ use octarium_domain::{
     },
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
-use octarium_sync::PoisonExt;
+use morino_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
+use morino_sync::PoisonExt;
 
 #[derive(Default)]
 pub struct Trace {

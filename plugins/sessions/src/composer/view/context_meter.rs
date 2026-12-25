@@ -1,12 +1,12 @@
 //! Compact context-window readout; cumulative consumption never fills the ring.
-use nsh_base::PopoverEvent;
-use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     badge::BadgeTone,
     occlusion::Popup,
     style::{self, ColorRole, ModernStyled, space, typography, weight},
 };
+use nsh_base::PopoverEvent;
+use nsh_core::prelude::*;
 
 use super::{Translations, tr};
 use crate::{
@@ -166,7 +166,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 )),
         )
         .child(when(has_window, move || {
-            octarium_ui_kit::surface::progress_bar(
+            morino_ui_kit::surface::progress_bar(
                 move || ratio().unwrap_or_default() as f32,
                 move || style::color(status_color(ratio())),
                 Some("session-context-bar-fill"),
@@ -347,7 +347,7 @@ fn breakdown_chip(
     label: MessageId,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    octarium_ui_kit::badge::chip(BadgeTone::Neutral)
+    morino_ui_kit::badge::chip(BadgeTone::Neutral)
         .gap(px(space::XXS))
         .bg(style::wash_surface())
         .border(px(0.0))
@@ -439,8 +439,8 @@ mod tests {
         time::{Duration, SystemTime},
     };
 
+    use morino_i18n::I18n;
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root};
-    use octarium_i18n::I18n;
 
     use super::*;
 
@@ -618,7 +618,7 @@ mod tests {
         let fill = frames[&ids["session-context-bar-fill"]];
         assert_eq!(
             track.size.height.0,
-            octarium_ui_kit::style::dimension::COMPOSER_CONTEXT_BAR
+            morino_ui_kit::style::dimension::COMPOSER_CONTEXT_BAR
         );
         let ratio = fill.size.width.0 / track.size.width.0;
         assert!(

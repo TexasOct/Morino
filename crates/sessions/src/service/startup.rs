@@ -2,12 +2,12 @@
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentLaunchRequest, AgentStartError, Capability, ExitReason, RecordedSelection,
     StartPreparation,
 };
-use octarium_domain::SessionId;
-use octarium_telemetry::{
+use morino_domain::SessionId;
+use morino_telemetry::{
     RUNTIME_CONNECTION_LOST, RUNTIME_CONNECTION_READY, RUNTIME_CONNECTION_STARTED,
     RUNTIME_RECOVERY_COMPLETED, RUNTIME_RECOVERY_FAILED, START_REQUESTED,
 };
@@ -104,7 +104,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
             if let Some(logger) = &self.logger {
                 logger.emit(
                     &START_REQUESTED,
-                    &octarium_telemetry::start_context(
+                    &morino_telemetry::start_context(
                         logger,
                         &self.service,
                         &owned.workspace,
@@ -225,7 +225,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         let wake = self.worker_wake.clone();
         let start_session_id = id.clone();
         let log_identity = self.logger.as_ref().map(|logger| {
-            octarium_telemetry::service_context(
+            morino_telemetry::service_context(
                 logger,
                 &self.service,
                 Some(&self.sessions[id].workspace),

@@ -1,7 +1,7 @@
 //! App surfaces share the window's effective material mode, not its preference.
 
+use morino_domain::settings::material::MaterialIntensity;
 use nsh_core::{element::AdaptiveColor, prelude::*};
-use octarium_domain::settings::material::MaterialIntensity;
 
 use crate::design::{
     surface::{FLOAT_SHADOW, POPOVER_SHADOW, SCRIM_DARK, SHADE_SHADOW},

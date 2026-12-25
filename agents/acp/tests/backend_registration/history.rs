@@ -1,11 +1,11 @@
 use std::{collections::BTreeMap, path::Path};
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, SessionKey,
     commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent},
     snapshots::SettingsSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState,
     session::{
         history::{HistoryBatch, SessionEntryKind},
@@ -364,7 +364,7 @@ fn first_text_input_joins_the_automatic_connection_without_an_explicit_connect()
 
 #[test]
 fn first_input_does_not_replay_cached_models_into_session_discovered_settings() {
-    use octarium_api::commands::{InitialModel, SessionInitialState, ThinkingChoice};
+    use morino_api::commands::{InitialModel, SessionInitialState, ThinkingChoice};
     let directory = tempfile::tempdir().unwrap();
     let log = directory.path().join("methods.jsonl");
     with_workspace(

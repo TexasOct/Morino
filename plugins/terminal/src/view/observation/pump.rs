@@ -14,7 +14,7 @@ use std::{
 };
 
 use alacritty_terminal::term::TermMode;
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use tokio::sync::mpsc;
 
 use super::{

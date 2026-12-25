@@ -3,12 +3,12 @@ use std::{
     process::Command,
 };
 
-use octarium_api::{
+use morino_api::{
     git::{GitMutation, GitPath},
     identity::{BackendId, WorkspaceKey},
 };
-use octarium_domain::workspace::WorkspaceId;
-use octarium_git::{GitCancellation, GitController, GitOptions};
+use morino_domain::workspace::WorkspaceId;
+use morino_git::{GitCancellation, GitController, GitOptions};
 use tempfile::TempDir;
 
 pub(super) struct Repository {

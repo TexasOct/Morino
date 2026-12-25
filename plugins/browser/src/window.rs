@@ -2,13 +2,13 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
-use octarium_ui_surface::{
+use morino_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
+use morino_domain::workspace::{BrowserTabId, BrowserUrl};
+use morino_ui_surface::{
     frame::LeafId,
     plugin::{LinkPhase, PendingRpc},
 };
+use nsh_core::prelude::*;
 
 /// The last loaded URL of each browser tab, keyed by workspace and tab id.
 pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;

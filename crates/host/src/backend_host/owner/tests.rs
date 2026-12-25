@@ -3,19 +3,19 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply,
     ModelCatalog, ModelDefaults, Receipt, SessionIntent,
 };
-use octarium_api::{
+use morino_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll,
     workspace::drafts::{WorkspaceDraftPayload, WorkspaceDraftSettings},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_store::workspaces::RegistryAccess;
+use morino_store::workspaces::RegistryAccess;
 
 use super::*;
 use crate::runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome};
@@ -79,7 +79,7 @@ impl AgentRuntimeHost for DormantRuntime {
         panic!("acquisition cannot stop")
     }
     fn poll(&mut self) -> Vec<AgentEnvelope> {
-        let events: Vec<octarium_pi::process::RuntimeEvent> = vec![];
+        let events: Vec<morino_pi::process::RuntimeEvent> = vec![];
         events.into_iter().map(Into::into).collect()
     }
 }

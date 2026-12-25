@@ -3,9 +3,9 @@
 //! A file is addressed by workspace and path; the incarnation distinguishes
 //! two live documents of the same file. Nothing here names the client.
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_surface::plugin::ResourceKey;
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_ui_surface::plugin::ResourceKey;
 
 use crate::surface::FILE_KIND;
 

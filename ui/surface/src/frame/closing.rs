@@ -39,6 +39,11 @@ impl CloseEntry {
     pub fn is_pending(&self) -> bool {
         self.phase.is_pending()
     }
+
+    /// Whether a settled entry also removes the panel from the frame.
+    pub fn removes_panel(&self) -> bool {
+        self.remove_panel
+    }
 }
 
 /// What one poll settled.
@@ -288,7 +293,7 @@ impl CloseQueue {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use octarium_i18n::message::UiText;
+    use morino_i18n::message::UiText;
 
     use super::{ClosePhase, CloseQueue};
     use crate::{

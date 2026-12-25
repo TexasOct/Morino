@@ -3,12 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_api::{
+use morino_api::{
     self as api, BackendId, FileKey, MessageKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
     identity::{PreparationToken, RuntimeLease},
     queries::Query,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceFileId, WorkspaceId},
 };
@@ -312,14 +312,14 @@ fn invalid_query_and_command_inputs_are_refused_before_the_backend() {
     let outside_window = WireCommand::PrepareSessionCloseAtBy {
         session: WireSessionKey::from(&session),
         incarnation: 1,
-        lease: Some(octarium_wire_runtime_lease(&runtime)),
+        lease: Some(morino_wire_runtime_lease(&runtime)),
         deadline_after_ms: 60_001,
     };
     let error = api::Command::try_from(outside_window).unwrap_err();
     assert_eq!(error.code, WireErrorCode::InvalidInput);
 
     let zero_version = WireCommand::RespondToExtension {
-        lease: octarium_wire_runtime_lease(&runtime),
+        lease: morino_wire_runtime_lease(&runtime),
         request: "extension".into(),
         version: 0,
         answer: crate::session::WireExtensionAnswer::Cancel,
@@ -1050,8 +1050,8 @@ fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
         workspaces: vec![wire_definition()],
         workspace_naming: HashMap::from([("workspace".into(), naming)]),
     };
-    let octarium_api = snapshot.to_api().unwrap();
-    assert_eq!(WireRegistrySnapshot::from(&octarium_api), snapshot);
+    let morino_api = snapshot.to_api().unwrap();
+    assert_eq!(WireRegistrySnapshot::from(&morino_api), snapshot);
     let mut missing_field = serde_json::to_value(&snapshot).unwrap();
     missing_field
         .as_object_mut()
@@ -1099,8 +1099,8 @@ fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
         expected_revision: 4,
         name: "Renamed".into(),
     };
-    let octarium_api = api::Command::try_from(command.clone()).unwrap();
-    assert_eq!(WireCommand::try_from(&octarium_api).unwrap(), command);
+    let morino_api = api::Command::try_from(command.clone()).unwrap();
+    assert_eq!(WireCommand::try_from(&morino_api).unwrap(), command);
     let result = WireCommandResult::WorkspaceRenamed {
         workspace: wire_workspace(),
         name: "Renamed".into(),
@@ -1111,8 +1111,8 @@ fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
             auto_name_settled: true,
         },
     };
-    let octarium_api = result.to_api().unwrap();
-    assert_eq!(WireCommandResult::try_from(&octarium_api).unwrap(), result);
+    let morino_api = result.to_api().unwrap();
+    assert_eq!(WireCommandResult::try_from(&morino_api).unwrap(), result);
     let json = serde_json::to_value(&result).unwrap();
     assert_eq!(
         serde_json::from_value::<WireCommandResult>(json).unwrap(),
@@ -1185,8 +1185,8 @@ fn session_rename_requires_and_preserves_both_capture_fields() {
             "accepted missing {field}"
         );
     }
-    let octarium_api = api::Command::try_from(command).unwrap();
-    let round_trip = WireCommand::try_from(&octarium_api).unwrap();
+    let morino_api = api::Command::try_from(command).unwrap();
+    let round_trip = WireCommand::try_from(&morino_api).unwrap();
     assert_eq!(serde_json::to_value(round_trip).unwrap(), value);
     let mut malformed = value;
     malformed["expected_service"]["backend"]["value"] = serde_json::json!("");
@@ -1219,13 +1219,13 @@ fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
     assert_eq!(error.code, WireErrorCode::Unsupported);
 }
 
-fn octarium_wire_runtime_lease(lease: &RuntimeLease) -> WireRuntimeLease {
+fn morino_wire_runtime_lease(lease: &RuntimeLease) -> WireRuntimeLease {
     WireRuntimeLease::from(lease)
 }
 
 #[test]
 fn borrowed_history_serializers_match_owned_wire_bytes_across_every_entry_variant() {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         history::{
             CanonicalEntryKind, EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind,
         },

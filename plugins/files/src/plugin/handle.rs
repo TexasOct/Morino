@@ -9,12 +9,12 @@ use std::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-use octarium_api::files::operations::FileCreateObservation;
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::files::FileOperationError;
+use morino_api::files::operations::FileCreateObservation;
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::files::FileOperationError;
 #[cfg(any(test, feature = "test-support"))]
-use octarium_sync::PoisonExt;
-use octarium_ui_core::{
+use morino_sync::PoisonExt;
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{
         scope::{ScopeStamp, Scoped},
@@ -218,7 +218,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
     }
 
     pub fn install_preferences(&self, preferences: Arc<dyn FileTreePreferencesStore>) {
-        *octarium_sync::PoisonExt::lock_or_recover(&*self.preferences) = Some(preferences);
+        *morino_sync::PoisonExt::lock_or_recover(&*self.preferences) = Some(preferences);
         self.env.wake_worker();
     }
 
@@ -341,7 +341,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
             })
             .map_err(|_| FileOperationError::WriteFailed("Files worker unavailable".into()))?;
         self.env.wake_worker();
-        Ok(octarium_ui_core::ipc::async_runtime::spawn(async move {
+        Ok(morino_ui_core::ipc::async_runtime::spawn(async move {
             let inner = reply_rx
                 .await
                 .map_err(|_| FileOperationError::WriteFailed("Files worker stopped".into()))??;
@@ -471,7 +471,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_editor_for_test(&self, workspace: WorkspaceKey, editor: Editor) {
-        octarium_sync::PoisonExt::lock_or_recover(&*self.editors).insert(workspace, editor);
+        morino_sync::PoisonExt::lock_or_recover(&*self.editors).insert(workspace, editor);
     }
 
     #[cfg(any(test, feature = "test-support"))]

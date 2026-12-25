@@ -7,12 +7,12 @@ owns the daemon's process lifetime.
 ## Build and run
 
 ```sh
-cargo build --locked -p octarium-client -p octarium-daemon -p octarium-supervisor \
+cargo build --locked -p morino-client -p morino-daemon -p morino-supervisor \
   --bin morino --bin morino-daemon --bin morino-supervisor
 cargo run --locked --bin morino
 ```
 
-The default workspace is `apps/octarium-client`. Startup registers a local daemon
+The default workspace is `apps/morino-client`. Startup registers a local daemon
 profile, starts `morino-supervisor` on demand, then attaches to the daemon socket.
 `--socket PATH` attaches without starting anything.
 
@@ -25,19 +25,19 @@ only changes this client. It does not stop the daemon or delete its data.
 
 | Path | Package(s) | Role |
 | --- | --- | --- |
-| `apps/octarium-client` | `octarium-client` | NSH desktop UI plus the headless IPC client |
-| `apps/octarium-daemon` | `octarium-daemon` | Backend: store, agents, sessions, files, Git, PTY |
-| `apps/octarium-supervisor` | `octarium-supervisor` | Process management for one deployment |
-| `agents/protocol` | `octarium-agent-protocol` | Agent-neutral port contract |
+| `apps/morino-client` | `morino-client` | NSH desktop UI plus the headless IPC client |
+| `apps/morino-daemon` | `morino-daemon` | Backend: store, agents, sessions, files, Git, PTY |
+| `apps/morino-supervisor` | `morino-supervisor` | Process management for one deployment |
+| `agents/protocol` | `morino-agent-protocol` | Agent-neutral port contract |
 | `agents/pi`, `agents/codex`, `agents/claude`, `agents/acp` | adapter crates | Concrete agent products |
 | `crates/` | core, daemon and support crates | Domain values, API/contracts, wire, transport, store, service, sessions, host, Git, logging |
-| `ui/` | `octarium-ui-*`, `octarium-i18n` | Feature views and the shared visual layer |
+| `ui/` | `morino-ui-*`, `morino-i18n` | Feature views and the shared visual layer |
 
 ## Boundaries
 
 - The client graph excludes backend execution crates. It opens no store and starts no
   agent.
-- `octarium-wire` is the versioned cross-process boundary; `octarium-api` is the
+- `morino-wire` is the versioned cross-process boundary; `morino-api` is the
   in-process contract. Adding one does not add the other.
 - Feature crates reach the daemon only through injected ports; they never open a socket.
 - Explicit connections are attach-only. Business requests are never replayed after a
@@ -71,7 +71,7 @@ packager defaults to AppKit on macOS. Pass `--client-host gpui` to package the
 GPUI Fast host. Run GPUI Fast locally with:
 
 ```sh
-cargo run --locked -p octarium-client --no-default-features --features gpui
+cargo run --locked -p morino-client --no-default-features --features gpui
 ```
 
 Use `--output-dir target/distribution/<new-name>` for another internal build.

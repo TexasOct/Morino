@@ -1,10 +1,9 @@
 //! Explicit request choices; the original worker remains the receipt/no-replay owner.
-use nsh_core::prelude::*;
-use octarium_domain::session::permission::{
+use morino_domain::session::permission::{
     PermissionDecision, PermissionOptionKind, PermissionRequest,
 };
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     button::ButtonTone,
     style::{
@@ -14,7 +13,8 @@ use octarium_ui_kit::{
         weight::MEDIUM,
     },
 };
-use octarium_ui_message::style::typography::TOOL_COMMAND;
+use morino_ui_message::style::typography::TOOL_COMMAND;
+use nsh_core::prelude::*;
 
 use super::{Translations, tr};
 use crate::{
@@ -202,7 +202,7 @@ pub(super) fn permissions(state: Composer, copy: Translations) -> impl IntoEleme
                 })
         });
         if model.permission_submission() >= pending.submission && authoritative {
-            custody.update(|custody| custody.pending = None);
+            untracked(|| custody.update(|custody| custody.pending = None));
         }
     });
     let captures = computed(move || {

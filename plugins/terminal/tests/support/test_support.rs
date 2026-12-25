@@ -13,8 +13,8 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::Rgb,
 };
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_sync::PoisonExt;
+use morino_api::terminal_agents::TerminalAgentSnapshot;
+use morino_sync::PoisonExt;
 
 use crate::runtime::{TerminalRuntime, TerminalSize};
 

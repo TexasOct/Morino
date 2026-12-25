@@ -99,7 +99,7 @@ fn the_kernel_names_no_feature() {
                 "{} names the {feature} feature: {literal}",
                 path.display()
             );
-            let import = format!("octarium_ui_{feature}");
+            let import = format!("morino_ui_{feature}");
             assert!(
                 !code.contains(&import),
                 "{} imports the {feature} feature crate",
@@ -153,9 +153,9 @@ fn the_surface_depends_only_on_foundation_crates() {
             continue;
         };
         let name = name.split('.').next().unwrap_or(name);
-        if name.starts_with("octarium-ui-") {
+        if name.starts_with("morino-ui-") {
             assert!(
-                matches!(name, "octarium-ui-kit"),
+                matches!(name, "morino-ui-kit"),
                 "the surface may only depend on foundation crates, found {name}"
             );
         }

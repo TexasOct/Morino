@@ -1,7 +1,7 @@
 //! DTOs for typed observation; not registered as served operations by this crate.
 use std::num::NonZeroU64;
 
-use octarium_api::{
+use morino_api::{
     SessionKey,
     identity::RuntimeLease,
     observe::{
@@ -11,7 +11,7 @@ use octarium_api::{
     },
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     session::{
         conversation::{TimelineItem, TimelineSource},
         history::CanonicalEntryKind,
@@ -444,7 +444,7 @@ impl WireBaseline {
                 Ok(Baseline::FilesDirectory(value))
             }
             (Self::GitOverview(value), Interest::GitOverview { scope, .. }) => {
-                let value: octarium_api::observe::resources::GitOverview = value.try_into()?;
+                let value: morino_api::observe::resources::GitOverview = value.try_into()?;
                 value.validate_scope(*scope).map_err(invalid)?;
                 Ok(Baseline::GitOverview(value))
             }
@@ -517,7 +517,7 @@ impl WireChange {
                 Interest::GitOverview { scope, .. },
                 Some(Baseline::GitOverview(before)),
             ) => {
-                let next: octarium_api::observe::resources::GitOverview = next.try_into()?;
+                let next: morino_api::observe::resources::GitOverview = next.try_into()?;
                 next.validate_scope(*scope).map_err(invalid)?;
                 // Presence may change under a live subscription (a repository
                 // appearing or disappearing), but the resolved subject may not:

@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     git::{
         GitChange, GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitDiffContent,

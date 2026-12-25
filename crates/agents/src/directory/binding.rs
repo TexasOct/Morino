@@ -5,10 +5,10 @@
 //! directory only caches the routing decision in memory after that commit.
 use std::sync::Arc;
 
-use octarium_agent_protocol::{AgentCatalog, AgentKey};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::SessionId;
-use octarium_sync::PoisonExt;
+use morino_agent_protocol::{AgentCatalog, AgentKey};
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::SessionId;
+use morino_sync::PoisonExt;
 
 use super::AgentDirectory;
 

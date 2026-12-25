@@ -1,5 +1,5 @@
 //! Structural reuse keeps occurrence/source boundaries, never just equal bytes.
-use octarium_domain::session::message::ContentBlock;
+use morino_domain::session::message::ContentBlock;
 
 use super::*;
 use crate::presentation::ProseBlock;

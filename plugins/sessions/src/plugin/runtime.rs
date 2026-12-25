@@ -13,15 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, BackendSnapshot, Command, CommandResult, MessageKey, Query, QueryResult,
     RequestHandle, RequestPoll, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor,
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
+use morino_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
-use octarium_sync::PoisonExt;
-use octarium_ui_core::{
+use morino_sync::PoisonExt;
+use morino_ui_core::{
     self as ui_core,
     runtime::{
         activity::ClientActivityMode,
@@ -1284,7 +1284,7 @@ fn worker_cx<'a>(
 
 impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
     fn id(&self) -> &'static str {
-        "octarium.sessions"
+        "morino.sessions"
     }
 
     fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {

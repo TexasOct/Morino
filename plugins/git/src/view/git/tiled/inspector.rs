@@ -4,14 +4,14 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
-use octarium_api::git::{GitChange, GitCommitTarget, GitLineStats};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::git::{GitChange, GitCommitTarget, GitLineStats};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     badge,
     design::dimension,
     style::{self, ColorRole, ModernStyled, space, typography, weight},
 };
+use nsh_core::prelude::*;
 
 use super::{
     super::{
@@ -792,7 +792,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
     let expired = when(
         move || selected.get().is_some() && !authority.get() && !loading.get(),
         move || {
-            octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+            morino_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                 tr(copy, MessageId::GitCommitSelectionExpired)
             })
         },
@@ -801,7 +801,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         move || {
             selected.get().is_some() && authority.get() && changes.get().is_none() && loading.get()
         },
-        move || octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
+        move || morino_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading)),
     );
     let error_state = when(
         move || {

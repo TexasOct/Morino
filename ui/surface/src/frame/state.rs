@@ -9,10 +9,10 @@ use std::{
     rc::Rc,
 };
 
+use morino_api::WorkspaceKey;
+use morino_i18n::message::UiText;
+use morino_ui_kit::{design::FeedbackLevel, style::StatusLight};
 use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
-use octarium_api::WorkspaceKey;
-use octarium_i18n::message::UiText;
-use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
     plugin::{
         AddMenuEntry, ContentFocus, DaemonBridge, DemandLedger, DragPolicy, EventBus,
         GuardArbitrator, HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey,
-        LifecycleEvent, ModalRequest, NativeHost, OctariumPlugin, OpenPanelSummary,
+        LifecycleEvent, ModalRequest, MorinoPlugin, NativeHost, OpenPanelSummary,
         PaneSizeConstraints, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
         PluginRegistry, RegistryError, RequestBus, ResourceKey, SearchEntry, ServiceContainer,
         SurfaceSlot, WindowFocusHook, WorkerRegistry,
@@ -976,7 +976,7 @@ impl FrameState {
     }
 
     /// Install one plugin after the frame exists; later opens see it.
-    pub fn install(&mut self, plugin: &dyn OctariumPlugin) -> Result<(), RegistryError> {
+    pub fn install(&mut self, plugin: &dyn MorinoPlugin) -> Result<(), RegistryError> {
         self.registry.install(plugin)
     }
 
@@ -1294,6 +1294,65 @@ impl FrameState {
         WorkspaceStatusRollup { active, background }
     }
 
+    /// Mounts the live provider view for an already open resource instance.
+    pub fn mount_resource(&self, resource: &ResourceKey) -> Option<nsh_core::prelude::AnyElement> {
+        let key = self.instance_for_resource(resource)?.key.clone();
+        let instance = self.instance(&key)?;
+        Some(instance.instance.mount())
+    }
+
+    /// Mounts an open resource instance, wrapping tiling panels in the shared
+    /// focus boundary so `PanelFocus` and native focus listeners match
+    /// `WorkspaceFrame`.
+    pub fn mount_resource_in_boundary(
+        frame: &std::rc::Rc<std::cell::RefCell<super::WorkspaceFrame>>,
+        resource: &ResourceKey,
+    ) -> Option<nsh_core::prelude::AnyElement> {
+        let (slot, sink, guards, snapshot) = {
+            let borrowed = frame.borrow();
+            let state = borrowed.state();
+            let instance = state.instance_for_resource(resource)?;
+            (
+                instance.slot,
+                state.command_sink(),
+                state.guards().clone(),
+                state.snapshot_for(&instance.key),
+            )
+        };
+        if slot != crate::plugin::SurfaceSlot::Tiling {
+            let borrowed = frame.borrow();
+            return borrowed.state().mount_resource(resource);
+        }
+        let mount_frame = std::rc::Rc::clone(frame);
+        let mount_resource = resource.clone();
+        Some(super::focus::boundary(
+            resource.clone(),
+            sink,
+            guards,
+            snapshot,
+            || true,
+            move || {
+                let borrowed = mount_frame.borrow();
+                borrowed
+                    .state()
+                    .mount_resource(&mount_resource)
+                    .unwrap_or_else(|| {
+                        nsh_core::prelude::IntoElement::into_element(nsh_core::prelude::view())
+                    })
+            },
+        ))
+    }
+
+    pub fn mount_navigation_for(
+        &self,
+        resource: &ResourceKey,
+        on_select: std::rc::Rc<dyn Fn()>,
+    ) -> Option<nsh_core::prelude::AnyElement> {
+        let key = self.instance_for_resource(resource)?.key.clone();
+        let instance = self.instance(&key)?;
+        instance.instance.mount_navigation(on_select)
+    }
+
     pub fn instance_for_resource(&self, resource: &ResourceKey) -> Option<&Instance> {
         self.instances
             .values()
@@ -1361,12 +1420,12 @@ impl FrameState {
         ];
         let single_pane = if let Some(leaf) = maximized_leaf {
             SinglePaneReason::Maximized(leaf)
-        } else if current.panes.len() > 1 && window_single_pane {
-            SinglePaneReason::NarrowViewport(active_leaf)
         } else if current.panes.len() > 1
-            && tiling_viewport[2] > 0.0
-            && tiling_viewport[3] > 0.0
-            && (tiling_viewport[2] + 0.01 < full_min.0 || tiling_viewport[3] + 0.01 < full_min.1)
+            && (window_single_pane
+                || (tiling_viewport[2] > 0.0
+                    && tiling_viewport[3] > 0.0
+                    && (tiling_viewport[2] + 0.01 < full_min.0
+                        || tiling_viewport[3] + 0.01 < full_min.1)))
         {
             SinglePaneReason::NarrowViewport(active_leaf)
         } else {
@@ -2115,7 +2174,7 @@ impl FrameState {
         leaf
     }
 
-    fn promote_leaf_items_to_stages(&mut self, leaf: LeafId) {
+    pub fn promote_leaf_items_to_stages(&mut self, leaf: LeafId) {
         let displaced = {
             let Some(pane) = self.pane_mut(leaf) else {
                 return;
@@ -2127,11 +2186,11 @@ impl FrameState {
         if displaced.is_empty() {
             return;
         }
-        let mut insert_at = self
+        let insert_at = self
             .stage_index_for_leaf(leaf)
             .or_else(|| self.stage_index(self.active_stage))
             .map_or(self.stages.len(), |idx| idx + 1);
-        for resource in displaced {
+        for (offset, resource) in displaced.into_iter().enumerate() {
             let stage_id = self.next_stage;
             self.next_stage += 1;
             let fresh_leaf = self.next_leaf;
@@ -2148,8 +2207,7 @@ impl FrameState {
             {
                 instance.leaf = fresh_leaf;
             }
-            self.stages.insert(insert_at, stage);
-            insert_at += 1;
+            self.stages.insert(insert_at + offset, stage);
         }
     }
 
@@ -2269,6 +2327,23 @@ impl FrameState {
     /// Split one named leaf on a specific edge (`Left`/`Top` place the new leaf first).
     pub fn split_leaf_edge(&mut self, leaf: LeafId, edge: SplitEdge) -> Result<LeafId, FrameError> {
         self.split_leaf_inner(leaf, edge, 0.5)
+    }
+
+    /// Split one leaf with a chosen placement and ratio (used by host adapters).
+    pub fn split_leaf_at(
+        &mut self,
+        leaf: LeafId,
+        axis: SplitAxis,
+        first: bool,
+        ratio: f32,
+    ) -> Result<LeafId, FrameError> {
+        let edge = match (axis, first) {
+            (SplitAxis::Horizontal, true) => SplitEdge::Left,
+            (SplitAxis::Horizontal, false) => SplitEdge::Right,
+            (SplitAxis::Vertical, true) => SplitEdge::Top,
+            (SplitAxis::Vertical, false) => SplitEdge::Bottom,
+        };
+        self.split_leaf_inner(leaf, edge, ratio)
     }
 
     /// Wrap the whole tiling tree against an outer edge (`Left`/`Right`/`Top`/`Bottom`).
@@ -2493,6 +2568,77 @@ impl FrameState {
         self.collapse_leaf(source);
         self.sync_facts();
         Ok(())
+    }
+
+    /// Moves a resource to a leaf, optionally at a specific tab index.
+    pub fn move_resource_to(
+        &mut self,
+        resource: &ResourceKey,
+        target: LeafId,
+        target_index: Option<usize>,
+    ) -> Result<(), FrameError> {
+        let key = self
+            .instance_for_resource(resource)
+            .map(|instance| instance.key.clone())
+            .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
+        if self.pane(target).is_none() {
+            return Err(FrameError::UnknownLeaf(target));
+        }
+        let source = self.instances.get(&key).map(|instance| instance.leaf);
+        if source != Some(target) {
+            self.move_panel(&key, target)?;
+        }
+        if let Some(pane) = self.pane_mut(target)
+            && let Some(position) = pane.items.iter().position(|item| item == resource)
+        {
+            let item = pane.items.remove(position);
+            let index = target_index
+                .map(|index| index.min(pane.items.len()))
+                .unwrap_or(pane.items.len());
+            pane.items.insert(index, item);
+            pane.selected = Some(resource.clone());
+        }
+        self.sync_facts();
+        Ok(())
+    }
+
+    /// Reset the whole surface to one fresh panel for a workspace.
+    pub fn reset_surface(&mut self, resource: ResourceKey) -> Result<(), FrameError> {
+        for instance in self.instances.values() {
+            instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+        }
+        self.instances.clear();
+        self.open_panels.borrow_mut().clear();
+        self.facts.borrow_mut().clear();
+        self.stages = vec![StageState::single(0, 0)];
+        self.active_stage = 0;
+        self.next_stage = 1;
+        self.next_leaf = 1;
+        self.main_page = None;
+        self.drawer = DrawerState::default();
+        self.close_queue = CloseQueue::new();
+        self.close_errors.clear();
+        self.toasts.clear();
+        self.modals.clear();
+        self.reconnect_requested = false;
+        self.pending_workspace = None;
+        self.layout_generation = self.layout_generation.wrapping_add(1);
+        self.sync_facts();
+        self.open_panel(
+            crate::plugin::SurfaceSlot::Tiling,
+            resource,
+            PlacementHint::ActivePane,
+        )?;
+        Ok(())
+    }
+
+    /// Closes the current main page instance, if any.
+    pub fn close_main_page(&mut self) {
+        if let Some(key) = self.main_page.clone() {
+            let _ = self.retire_resource(&key.resource);
+        }
+        self.main_page = None;
+        self.sync_facts();
     }
 
     /// Remove an empty leaf, giving its space to the sibling, or remove an
@@ -3434,6 +3580,13 @@ impl FrameState {
     }
 
     /// Apply every command plugins queued since the last drain.
+    /// Drains queued host commands as raw commands for a host adapter that
+    /// renders its own surface (for example the TSX shell).
+    pub fn drain_host_commands(&mut self) -> Vec<HostCommand> {
+        let queued = std::mem::take(&mut *self.commands.borrow_mut());
+        queued.into_iter().map(|entry| entry.command).collect()
+    }
+
     pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
         self.drain_commands_with_navigation().0
     }

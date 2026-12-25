@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use octarium_domain::session::{
+use morino_domain::session::{
     history::{EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind},
     message::HistoryReconciliation,
 };
@@ -196,14 +196,14 @@ fn with_role(mut value: Value, role: &str) -> Value {
 mod tests {
     use std::borrow::Cow;
 
-    use octarium_domain::session::message::{MessageRole, MessageVisibility};
+    use morino_domain::session::message::{MessageRole, MessageVisibility};
     use serde_json::json;
 
     use super::*;
 
     #[test]
     fn large_opaque_custom_entry_remains_exact_and_shares_its_compact_body() {
-        use octarium_domain::{
+        use morino_domain::{
             ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode,
         };
 
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn only_saved_wrapper_branches_authorize_semantic_reconciliation() {
-        use octarium_domain::session::message::HistoryReconciliation;
+        use morino_domain::session::message::HistoryReconciliation;
         for kind in ["custom_message", "branch_summary", "compaction"] {
             let raw = json!({"type":kind,"id":"wrapper","content":"body","summary":"body"});
             let entry = decode_session_entry(raw.clone());

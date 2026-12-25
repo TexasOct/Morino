@@ -6,15 +6,15 @@ use std::rc::Rc;
 pub use dialog::{
     actions, backdrop, card, close_button, gutter, heading, marker, notice, notice_text, overlay,
 };
-use nsh_base::ButtonElement;
-use nsh_core::{element::input, prelude::*};
-use octarium_ui_kit::{
+use morino_ui_kit::{
     dialog,
     input::placeholder_quiet,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
     },
 };
+use nsh_base::ButtonElement;
+use nsh_core::{element::input, prelude::*};
 
 /// Optional shell-provided callback to open the host connection / pairing flow.
 #[derive(Clone)]

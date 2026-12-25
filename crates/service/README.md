@@ -1,7 +1,7 @@
-# octarium-service
+# morino-service
 
 Local composition of the transport-independent service contract. `LocalBackend` is the
-single local owner behind `octarium_api::Backend`.
+single local owner behind `morino_api::Backend`.
 
 **Layer**: L3. Daemon-side only.
 
@@ -30,11 +30,14 @@ single local owner behind `octarium_api::Backend`.
 - Dropping a handle does not replay or cancel an admitted operation.
 - Snapshot capture and listener registration share one revision barrier; request
   outcomes are retained separately from the event stream.
-- Composes `octarium-sessions`, the file adapter, the workspace registry adapter and one
+- Composes `morino-sessions`, the file adapter, the workspace registry adapter and one
   `EventHub`. It does not implement agent behavior.
 
 ## Verify
 
+Targets (`daemon-backend`): `L1/service/lib`, `L2/service/instrumentation`.
+
 ```sh
-cargo nextest run -p octarium-service --locked --offline
+cargo nextest run -p morino-service --lib --locked --offline
+cargo nextest run -p morino-service --test instrumentation --locked --offline
 ```

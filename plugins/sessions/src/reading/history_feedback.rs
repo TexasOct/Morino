@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
-use nsh_core::{element::timer, prelude::*};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, space},
 };
-use octarium_ui_message::style::typography::TOOL_META;
+use morino_ui_message::style::typography::TOOL_META;
+use nsh_core::{element::timer, prelude::*};
 
 use crate::reading::transcript::{HistoryLoad, PagingFeedback};
 

@@ -1,9 +1,7 @@
 //! Daily-output regressions through original Backend receipts and real subprocesses.
 use std::time::Instant;
 
-use octarium_logging::{
-    LogContext, LogScope, Logger, LoggingGuard, LoggingOptions, OperationOrigin,
-};
+use morino_logging::{LogContext, LogScope, Logger, LoggingGuard, LoggingOptions, OperationOrigin};
 use serde_json::Value;
 
 use super::*;
@@ -11,7 +9,7 @@ use crate::backend::allocate_service_id;
 
 fn capture(filter: &str) -> (tempfile::TempDir, LoggingGuard, Logger, PathBuf) {
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = morino_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -42,7 +40,7 @@ fn records(directory: PathBuf) -> Vec<Value> {
 
 #[test]
 fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_remain() {
-    for filter in ["octarium=debug", "octarium=info"] {
+    for filter in ["morino=debug", "morino=info"] {
         let (_logs, guard, logger, directory) = capture(filter);
         let mut h = harness();
         h.worker
@@ -112,8 +110,7 @@ fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_r
             (failed.id(), "runtime.operation.failed", "ERROR", 1),
         ] {
             let context =
-                serde_json::to_value(octarium_telemetry::request_context(&logger, request))
-                    .unwrap();
+                serde_json::to_value(morino_telemetry::request_context(&logger, request)).unwrap();
             let own: Vec<_> = records
                 .iter()
                 .filter(|r| r["context"]["request_ref"] == context["request_ref"])
@@ -134,7 +131,7 @@ fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_r
 fn actual_backend_process_prompt_local_and_observed_states_share_canonical_session_identity() {
     use std::os::unix::fs::PermissionsExt;
     let h = harness();
-    let (_logs, guard, logger, directory) = capture("octarium=debug");
+    let (_logs, guard, logger, directory) = capture("morino=debug");
     let script = h._dir.path().join("PRIVATE_runtime");
     // Read barriers prevent EOF or eager events from racing generation adoption.
     // The protocol id is parsed from each real serialized command, not guessed.
@@ -143,7 +140,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   kind=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"type":"\([^"]*\)".*/\1/p')
   case "$kind" in
-    get_state) data='{"sessionId":"PRIVATE_daily","sessionFile":"/tmp/octarium-daily-native.jsonl","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
+    get_state) data='{"sessionId":"PRIVATE_daily","sessionFile":"/tmp/morino-daily-native.jsonl","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
     get_available_thinking_levels) data='{"levels":["off","low","high"]}';;
     get_entries) data='{"entries":[],"leafId":null}';;
     prompt) data='{}';;
@@ -156,7 +153,7 @@ done
 "#).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     let service = allocate_service_id(h.workspace.backend.clone());
-    let mut supervisor = octarium_pi::process::RuntimeSupervisor::new(&script);
+    let mut supervisor = morino_pi::process::RuntimeSupervisor::new(&script);
     supervisor.set_logger(Some(logger.clone()));
     let runtime = RuntimeService::with_runtime(
         service,
@@ -199,13 +196,13 @@ done
         .command(Command::Prompt {
             session: key.clone(),
             text: "PRIVATE_prompt".into(),
-            mode: octarium_api::commands::PromptMode::Prompt,
+            mode: morino_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     worker.run_once();
     while !matches!(
         worker.state.sessions.sessions[&key.session].runtime_state(),
-        octarium_domain::RuntimeState::Running
+        morino_domain::RuntimeState::Running
     ) {
         h.run_jobs();
         worker.pump();
@@ -226,7 +223,7 @@ done
         .runtime
         .send_command(
             &key.session,
-            octarium_pi::agent::commands::intent_from_command(serde_json::json!({"type":"abort"}))
+            morino_pi::agent::commands::intent_from_command(serde_json::json!({"type":"abort"}))
                 .unwrap(),
         )
         .unwrap();
@@ -236,7 +233,7 @@ done
         assert!(Instant::now() < deadline, "real parent must settle");
         std::thread::yield_now();
     }
-    let expected = serde_json::to_value(octarium_telemetry::service_context(
+    let expected = serde_json::to_value(morino_telemetry::service_context(
         &logger,
         &receipt.lease.service,
         Some(&key.workspace),
@@ -252,7 +249,7 @@ done
             .lock()
             .unwrap()
             .stop(&key.session, Duration::from_secs(1)),
-        octarium_pi::process::RuntimeStopOutcome::Stopped { .. }
+        morino_pi::process::RuntimeStopOutcome::Stopped { .. }
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
@@ -286,7 +283,7 @@ done
         .unwrap();
     assert_eq!(
         delivered["context"],
-        serde_json::to_value(octarium_telemetry::delivered_context(&logger, &receipt)).unwrap()
+        serde_json::to_value(morino_telemetry::delivered_context(&logger, &receipt)).unwrap()
     );
     let spawn = records
         .iter()

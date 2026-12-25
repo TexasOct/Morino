@@ -1,13 +1,13 @@
 //! Actual writer publication and first retirement outcome only.
-use octarium_logging::{FieldKind, FieldSpec};
+use morino_logging::{FieldKind, FieldSpec};
 
-octarium_logging::events! {
+morino_logging::events! {
     pub static INVENTORY = {
-        pub WRITER_SNAPSHOT: Debug, "octarium::persistence", "diagnostic.writer.snapshot", "Current admitted preference writer state", { "admitted_revision" => Unsigned, "persisted_revision" => Unsigned, "pending" => Boolean, "retirement_phase" => Label(&["active", "retiring", "terminal"]) };
-        pub PREFERENCES_FLUSHED: Debug, "octarium::persistence", "persistence.preferences.flushed", "Client preference write completed", [FIELDS];
-        pub PREFERENCES_FAILED: Error, "octarium::persistence", "persistence.preferences.failed", "Client preference write failed", [FIELDS];
-        pub WRITER_FINALIZED: Info, "octarium::persistence", "persistence.writer.finalized", "Original writer physically retired", [FIELDS];
-        pub WRITER_FAILED: Error, "octarium::persistence", "persistence.writer.failed", "Original writer finalization failed", [FIELDS];
+        pub WRITER_SNAPSHOT: Debug, "morino::persistence", "diagnostic.writer.snapshot", "Current admitted preference writer state", { "admitted_revision" => Unsigned, "persisted_revision" => Unsigned, "pending" => Boolean, "retirement_phase" => Label(&["active", "retiring", "terminal"]) };
+        pub PREFERENCES_FLUSHED: Debug, "morino::persistence", "persistence.preferences.flushed", "Client preference write completed", [FIELDS];
+        pub PREFERENCES_FAILED: Error, "morino::persistence", "persistence.preferences.failed", "Client preference write failed", [FIELDS];
+        pub WRITER_FINALIZED: Info, "morino::persistence", "persistence.writer.finalized", "Original writer physically retired", [FIELDS];
+        pub WRITER_FAILED: Error, "morino::persistence", "persistence.writer.failed", "Original writer finalization failed", [FIELDS];
     }
 }
 const FIELDS: &[FieldSpec] = &[
@@ -44,6 +44,6 @@ mod tests {
     use super::INVENTORY;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(INVENTORY).unwrap();
+        morino_logging::validate_inventory(INVENTORY).unwrap();
     }
 }

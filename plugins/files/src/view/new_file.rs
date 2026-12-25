@@ -1,9 +1,9 @@
 //! Local validation and presentation for one captured file-create operation.
 use std::{cell::Cell, time::Instant};
 
-use octarium_api::BackendError;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::{design::FeedbackLevel, style::ColorRole};
+use morino_api::BackendError;
+use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_ui_kit::{design::FeedbackLevel, style::ColorRole};
 
 use super::FileCopy;
 use crate::{
@@ -113,8 +113,8 @@ impl RefreshCreatedDirectory {
 mod tests {
     use std::time::Duration;
 
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::FilesTreePath;

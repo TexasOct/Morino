@@ -4,11 +4,11 @@
 //! colour marks its rail, its commit chips, its topology card and its header.
 //! The palette is the shared Git lane family, so branch marks read as part of
 //! the same product rather than a separate colour system.
-use nsh_core::prelude::*;
-use octarium_ui_kit::{
+use morino_ui_kit::{
     badge::BadgeTone,
     style::{self, ColorRole, ModernStyled, typography},
 };
+use nsh_core::prelude::*;
 
 /// FNV-1a over the full ref: identity, never the row position in the graph.
 pub fn branch_role(reference: &str) -> ColorRole {
@@ -39,6 +39,6 @@ pub fn branch_chip(
 
 /// Status chip for a derivation state; the tone carries the meaning.
 pub fn status_chip(label: impl Fn() -> String + 'static, tone: BadgeTone) -> View {
-    octarium_ui_kit::badge::chip(tone)
+    morino_ui_kit::badge::chip(tone)
         .child(text(label).modern_type(typography::SECONDARY).truncate())
 }

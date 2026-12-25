@@ -45,7 +45,7 @@ fn the_client_names_no_business_surface_port() {
     rust_files(&client_root().join("src"), &mut files);
     assert!(!files.is_empty(), "the client source must be scanned");
     for path in files {
-        let code = code_only(&source(&path));
+        let code = code_only(&super::rust_layout::mask_test_items(&source(&path)));
         for word in code.split(|c: char| !c.is_alphanumeric() && c != '_') {
             assert!(
                 !word.ends_with("SurfacePort"),
@@ -58,10 +58,7 @@ fn the_client_names_no_business_surface_port() {
 
 #[test]
 fn the_app_host_stays_plugin_agnostic() {
-    let path = client_root().join("src/nsh/app_host.rs");
-    if !path.exists() {
-        return;
-    }
+    let path = client_root().join("src/core/client.rs");
     let code = code_only(&source(&path));
     for forbidden in [
         "FilesView",
@@ -75,7 +72,7 @@ fn the_app_host_stays_plugin_agnostic() {
     ] {
         assert!(
             !code.contains(forbidden),
-            "AppHost names the plugin-owned {forbidden}"
+            "ClientCore names the plugin-owned {forbidden}"
         );
     }
 }
@@ -89,7 +86,7 @@ fn the_client_model_trait_coupling_is_a_ratchet() {
         if is_test(&path) {
             continue;
         }
-        let code = code_only(&source(&path));
+        let code = code_only(&super::rust_layout::mask_test_items(&source(&path)));
         if BUSINESS_MODELS.iter().any(|name| code.contains(name)) {
             found.push(
                 path.strip_prefix(client_root())
@@ -104,28 +101,28 @@ fn the_client_model_trait_coupling_is_a_ratchet() {
 
 #[test]
 fn app_host_names_no_feature_plugin_crates() {
-    let code = code_only(&source(&client_root().join("src/nsh/app_host.rs")));
+    let code = code_only(&source(&client_root().join("src/core/client.rs")));
     for forbidden in [
-        "octarium_ui_files",
-        "octarium_ui_terminal",
-        "octarium_ui_git",
-        "octarium_ui_browser",
-        "octarium_ui_sessions",
+        "morino_ui_files",
+        "morino_ui_terminal",
+        "morino_ui_git",
+        "morino_ui_browser",
+        "morino_ui_sessions",
         "post_frame",
     ] {
         assert!(
             !code.contains(forbidden),
-            "app_host.rs must remain feature-plugin agnostic, found {forbidden}"
+            "client_core.rs must remain feature-plugin agnostic, found {forbidden}"
         );
     }
 }
 
 #[test]
 fn client_nsh_app_does_not_reach_into_terminal_or_files() {
-    let raw = source(&client_root().join("src/nsh/app.rs"));
+    let raw = source(&client_root().join("src/platform/app.rs"));
     let production = raw.split("#[cfg(test)]").next().unwrap_or_default();
     let code = code_only(production);
-    for forbidden in ["octarium_ui_terminal", "octarium_ui_files"] {
+    for forbidden in ["morino_ui_terminal", "morino_ui_files"] {
         assert!(
             !code.contains(forbidden),
             "nsh/app.rs must not bypass Surface contracts via {forbidden}"
@@ -136,7 +133,7 @@ fn client_nsh_app_does_not_reach_into_terminal_or_files() {
 #[test]
 fn terminal_plugin_does_not_hardcode_file_panel_kind() {
     let code = masked_source(
-        &source(&member_path("octarium-ui-terminal").join("src/surface.rs")),
+        &source(&member_path("morino-ui-terminal").join("src/surface.rs")),
         false,
     );
     assert!(
@@ -150,12 +147,12 @@ fn daemon_bridge_stays_business_agnostic() {
     let raw = source(&client_root().join("src/composition/daemon_bridge.rs"));
     let code = code_only(&raw);
     for forbidden in [
-        "octarium_ui_browser",
-        "octarium_ui_git",
-        "octarium_ui_files",
-        "octarium_ui_terminal",
-        "octarium_ui_sessions",
-        "octarium_ui_settings",
+        "morino_ui_browser",
+        "morino_ui_git",
+        "morino_ui_files",
+        "morino_ui_terminal",
+        "morino_ui_sessions",
+        "morino_ui_settings",
         "\"browser.links\"",
     ] {
         assert!(
@@ -184,13 +181,13 @@ fn composition_plugins_only_installs_plugins() {
 }
 
 #[test]
-fn shell_and_sidebar_stay_feature_crate_agnostic() {
+fn shell_and_surface_core_stay_feature_crate_agnostic() {
     let mut files = vec![
-        client_root().join("src/nsh/shell.rs"),
-        client_root().join("src/nsh/sidebar.rs"),
+        client_root().join("src/core/client.rs"),
+        client_root().join("src/core/surface.rs"),
     ];
-    rust_files(&client_root().join("src/nsh/shell"), &mut files);
-    rust_files(&client_root().join("src/nsh/sidebar"), &mut files);
+    rust_files(&client_root().join("src/core/client"), &mut files);
+    rust_files(&client_root().join("src/core/surface"), &mut files);
     for path in files {
         if is_test(&path) {
             continue;
@@ -199,10 +196,10 @@ fn shell_and_sidebar_stay_feature_crate_agnostic() {
         let prod = raw.split("#[cfg(test)]").next().unwrap_or_default();
         let code = code_only(prod);
         for forbidden in [
-            "octarium_ui_git",
-            "octarium_ui_browser",
-            "octarium_ui_files",
-            "octarium_ui_terminal",
+            "morino_ui_git",
+            "morino_ui_browser",
+            "morino_ui_files",
+            "morino_ui_terminal",
         ] {
             assert!(
                 !code.contains(forbidden),
@@ -211,12 +208,6 @@ fn shell_and_sidebar_stay_feature_crate_agnostic() {
             );
         }
     }
-    let overlays = source(&client_root().join("src/nsh/shell/overlays.rs"));
-    let overlays_prod = overlays.split("#[cfg(test)]").next().unwrap_or_default();
-    assert!(
-        !code_only(overlays_prod).contains("octarium_ui_settings"),
-        "nsh/shell/overlays.rs must query PanelDescriptor::occludes_native via FrameState::main_page_occludes_native"
-    );
 }
 
 #[test]
@@ -226,18 +217,9 @@ fn browser_runtime_and_navigation_stay_in_the_plugin() {
     rust_files(&root, &mut files);
     assert!(!files.is_empty());
     for path in files.into_iter().filter(|path| !is_test(path)) {
-        let code = code_only(&source(&path));
+        let code = code_only(&super::rust_layout::mask_test_items(&source(&path)));
         for name in ["cef::", "BrowserWindowState", "pending_browser_timers"] {
             assert!(!code.contains(name), "{} uses {name}", path.display());
         }
-    }
-    let sync = source(&root.join("nsh/shell/surface_sync.rs"));
-    let production = code_only(sync.split("#[cfg(test)]").next().unwrap());
-    for name in [
-        "SyncedTabKey::Browser",
-        "SyncedTabPayload::Browser",
-        "BrowserTabId",
-    ] {
-        assert!(!production.contains(name), "shell sync uses {name}");
     }
 }

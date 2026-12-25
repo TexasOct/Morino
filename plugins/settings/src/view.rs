@@ -4,7 +4,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_ui_kit::design::FeedbackLevel;
 mod fonts;
 mod locale;
 mod material;

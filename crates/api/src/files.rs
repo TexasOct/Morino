@@ -1,5 +1,5 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-use octarium_domain::{
+use morino_domain::{
     files::{DraftAdapterError, FileDraft, FileFingerprint, LineEnding},
     session::identity::SessionId,
 };

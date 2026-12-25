@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use crate::{
     error::{BackendError, ErrorCode},

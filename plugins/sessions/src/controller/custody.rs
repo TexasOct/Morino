@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use octarium_api::{BackendError, ErrorCode, SessionKey, snapshots::SessionSnapshot};
+use morino_api::{BackendError, ErrorCode, SessionKey, snapshots::SessionSnapshot};
 
 use super::{
     SessionController,

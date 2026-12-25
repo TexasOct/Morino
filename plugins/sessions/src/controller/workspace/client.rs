@@ -5,13 +5,13 @@
 //! feature modules submit their own commands and retain their own handles.
 use std::{collections::HashSet, sync::Arc};
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, PermissionConsumerRequest, ServiceId,
     Subscription, SubscriptionPoll, Wake, WorkspaceKey,
     events::{BackendEvent, Event},
     identity::{EventCursor, ResourceKey},
 };
-use octarium_domain::session::permission::PermissionConsumerGuard;
+use morino_domain::session::permission::PermissionConsumerGuard;
 
 pub(crate) enum ClientObservation {
     Empty,
@@ -337,7 +337,7 @@ pub(crate) mod tests {
         },
     };
 
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation,
         Capabilities, Command, CommandResult, ErrorCode, LocalLifetimePolicy,
         PermissionConsumerRequest, Query, QueryResult, QueueRecoveryConsumer, QueueRecoveryOwner,
@@ -353,7 +353,7 @@ pub(crate) mod tests {
             InputCapabilities, OpeningSnapshot, RegistrySnapshot, SessionSnapshot, SettingsSnapshot,
         },
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationState, RuntimeState, SessionId, SessionSummary,
         session::{
             permission::{PermissionConsumer, PermissionConsumerGuard},
@@ -365,7 +365,7 @@ pub(crate) mod tests {
         },
         workspace::{ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
     };
-    use octarium_logging::{LogScope, OperationOrigin};
+    use morino_logging::{LogScope, OperationOrigin};
 
     use super::{super::WorkspaceState, ClientObservation, WorkspaceClient};
 
@@ -397,7 +397,7 @@ pub(crate) mod tests {
         let cursor = state.snapshot.as_ref().unwrap().cursor.clone();
         let mut foreign = key;
         foreign.workspace.workspace = WorkspaceId::parse("foreign").unwrap();
-        let event = octarium_api::events::Event {
+        let event = morino_api::events::Event {
             cursor: EventCursor {
                 revision: cursor.revision + 1,
                 ..cursor.clone()
@@ -799,7 +799,7 @@ pub(crate) mod tests {
         ) -> Result<SubagentInspectionRequest, BackendError> {
             let request = match target {
                 SubagentInspectionTarget::Observation(target) => {
-                    octarium_pi::protocol::subagents::observation::new_inspection_request(
+                    morino_pi::protocol::subagents::observation::new_inspection_request(
                         target, lines,
                     )
                     .map(SubagentInspectionRequest::Observation)
@@ -813,7 +813,7 @@ pub(crate) mod tests {
             target: ObservationTarget,
             text: String,
         ) -> Result<ObservationSteerRequest, BackendError> {
-            octarium_pi::protocol::subagents::observation::new_steer_request(target, text)
+            morino_pi::protocol::subagents::observation::new_steer_request(target, text)
                 .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
         }
 

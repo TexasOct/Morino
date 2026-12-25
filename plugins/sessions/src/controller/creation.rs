@@ -1,13 +1,13 @@
 //! Original create and first-prompt receipts outlive navigation. Neither command is replayed.
 use std::sync::{Arc, Mutex};
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, SessionKey,
     WorkspaceKey,
     commands::{PromptMode, SessionInitialState},
 };
-use octarium_domain::session::PromptImage;
-use octarium_sync::PoisonExt;
+use morino_domain::session::PromptImage;
+use morino_sync::PoisonExt;
 
 pub type FirstPromptReceipt = Arc<Mutex<Option<bool>>>;
 
@@ -240,15 +240,15 @@ impl Creations {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
         CommandResult, ErrorCode, Query, QueryResult, RequestHandle, RequestId, ServiceId,
         SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
         identity::ResourceKey,
         requests::{Completion, RequestQueue, RequestReceiver},
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
-    use octarium_sync::PoisonExt;
+    use morino_domain::{SessionId, workspace::WorkspaceId};
+    use morino_sync::PoisonExt;
 
     use super::*;
 

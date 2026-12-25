@@ -1,9 +1,9 @@
-use octarium_api::{
+use morino_api::{
     commands::ThinkingChoice,
     identity::{BackendId, RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
     snapshots::{Selection, SettingsSnapshot},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use morino_domain::{SessionId, workspace::WorkspaceId};
 
 #[test]
 fn runtime_confirmation_requires_a_lease_without_falling_back_to_stale_selection() {

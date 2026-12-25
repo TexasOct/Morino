@@ -1,5 +1,5 @@
 //! Resident admission is not a substitute for the current durable launch fence.
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
 
 use super::*;
 use crate::persistence::SessionBinding;

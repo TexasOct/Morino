@@ -1,14 +1,14 @@
 //! Offline control for the first User row across one recorded Pi lifecycle.
 //! This proves domain and projector row persistence only: it is not native
 //! viewport evidence and does not establish service/resource revisions.
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::{
         conversation::HistoryApplyMode,
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record},
 };

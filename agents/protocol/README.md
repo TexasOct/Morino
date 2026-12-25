@@ -1,9 +1,9 @@
-# octarium-agent-protocol
+# morino-agent-protocol
 
 Agent-neutral port contract: what Morino needs from any agent, and nothing about how a
 particular agent provides it.
 
-**Layer**: L1. Implementations (`octarium-pi`, `octarium-codex`, `octarium-claude`, `octarium-acp`) sit
+**Layer**: L1. Implementations (`morino-pi`, `morino-codex`, `morino-claude`, `morino-acp`) sit
 below this crate and own their wire format, process model, storage layout and version
 gates.
 
@@ -41,7 +41,7 @@ gates.
 
 - Nothing here names a wire command, event tag, JSONL shape, CLI flag, filesystem layout
   or product version.
-- Values describing the product come from `octarium-domain`; this crate adds only the
+- Values describing the product come from `morino-domain`; this crate adds only the
   transport vocabulary around them.
 - Under-declaring a capability is allowed; over-declaring it is a defect, which is why
   `AgentCommandError::Unsupported` exists.
@@ -55,6 +55,6 @@ Business view: [Agent](../../docs/business/agents.md).
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-agent-protocol --lib
-cargo nextest run -p octarium-agent-protocol --test contracts
+cargo nextest run -p morino-agent-protocol --lib
+cargo nextest run -p morino-agent-protocol --test contracts
 ```

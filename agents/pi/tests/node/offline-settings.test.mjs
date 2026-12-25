@@ -12,7 +12,7 @@ const packageName = '@earendil-works/pi-coding-agent';
 const binaryName = process.platform === 'win32' ? 'pi.cmd' : 'pi';
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'octarium-sdk-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'morino-sdk-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'workspace');

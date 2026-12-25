@@ -1,9 +1,8 @@
 //! Update presentation. The client owns validation, scheduling and actions.
 use std::{rc::Rc, time::Duration};
 
-use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
     control::{SegmentedOption, segmented_toggle, switch},
     style::{
@@ -13,6 +12,7 @@ use octarium_ui_kit::{
     },
     surface::{EdgeProgress, brand_app_icon, edge_progress_bar, spinner},
 };
+use nsh_core::prelude::*;
 
 use super::panel::SettingsPanel;
 use crate::style::{

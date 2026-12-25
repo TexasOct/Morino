@@ -88,7 +88,7 @@ pub(super) fn stages(
         assert_eq!(record["fields"]["after"], *after);
         assert_eq!(record["fields"].as_object().unwrap().len(), 4);
         assert_eq!(record["level"], "TRACE");
-        assert_eq!(record["target"], "octarium::runtime::wire");
+        assert_eq!(record["target"], "morino::runtime::wire");
     }
     for (context, stage, _, _, _) in expected {
         let count = records
@@ -127,7 +127,7 @@ fn present_wrong_stage_fields_cannot_retry_with_another_missing_record() {
     ];
     assert!(!stages(&[], &expected, &healthy, &loss));
     assert!(std::panic::catch_unwind(|| stages(&[], &expected, &healthy, &healthy)).is_err());
-    let wrong = serde_json::json!({"schema_version":1,"event":"runtime.event.observed","level":"TRACE","target":"octarium::runtime::wire","context":{"operation_id":"test"},"fields":{"stage":"decoded","disposition":"wrong","before":"unknown","after":"unknown"}});
+    let wrong = serde_json::json!({"schema_version":1,"event":"runtime.event.observed","level":"TRACE","target":"morino::runtime::wire","context":{"operation_id":"test"},"fields":{"stage":"decoded","disposition":"wrong","before":"unknown","after":"unknown"}});
     assert!(std::panic::catch_unwind(|| stages(&[wrong], &expected, &healthy, &loss)).is_err());
     let mut bad = loss;
     bad["files_json"]["write_indeterminate"] = 1.into();

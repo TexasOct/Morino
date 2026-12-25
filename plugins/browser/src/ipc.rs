@@ -1,16 +1,16 @@
 //! Typed daemon wire exchange for workspace shared browser links.
 
-use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::SharedBrowserLink;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire as wire;
+use morino_api::{WorkspaceKey, workspace::BrowserLinksAction};
+use morino_domain::workspace::SharedBrowserLink;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire as wire;
 
 pub async fn browser_links(
     requests: &Requests,
     workspace: &WorkspaceKey,
     action: BrowserLinksAction,
 ) -> Result<Vec<SharedBrowserLink>, RequestError> {
-    use octarium_wire::workspace::browser_links::{BrowserLinksRequest, OPERATION};
+    use morino_wire::workspace::browser_links::{BrowserLinksRequest, OPERATION};
 
     let action = match action {
         BrowserLinksAction::List => wire::workspace::browser_links::BrowserLinksAction::List,

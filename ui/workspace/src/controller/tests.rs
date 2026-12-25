@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use octarium_api::{
+use morino_api::{
     BackendId, RequestId, ServiceId, WorkspaceKey, snapshots::RegistryVersion,
     workspace::drafts::ClientWindowId,
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceId};
+use morino_domain::workspace::{ProjectId, WorkspaceId};
 
 use super::{
     ProjectScope, Refusal, WorkspaceController,

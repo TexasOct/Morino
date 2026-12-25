@@ -7,8 +7,8 @@
 //! them before any Backend command.
 use std::sync::Arc;
 
-use octarium_api::{ServiceId, identity::RuntimeLease, snapshots::SessionSnapshot};
-use octarium_domain::session::subagents::{
+use morino_api::{ServiceId, identity::RuntimeLease, snapshots::SessionSnapshot};
+use morino_domain::session::subagents::{
     SubagentSnapshot,
     observation::{ObservationIdentity, ObservationSnapshot, ObservationTarget},
 };

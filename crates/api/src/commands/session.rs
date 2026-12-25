@@ -1,7 +1,7 @@
 //! Session, settings and delivery command payloads.
 use std::path::PathBuf;
 
-use octarium_domain::session::{catalog::SessionSummary, settings::SessionOptionChange};
+use morino_domain::session::{catalog::SessionSummary, settings::SessionOptionChange};
 
 use crate::identity::{RequestId, RuntimeLease};
 

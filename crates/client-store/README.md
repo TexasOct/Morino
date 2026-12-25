@@ -1,9 +1,9 @@
-# octarium-client-store
+# morino-client-store
 
 Client-owned local persistence, storage primitives, preference custody, and file drafts.
 
 **Layer**: L2. Shared client-safe persistence; never opens backend documents, never runs
-filesystem watchers (`notify`), and never depends on `octarium-agent-protocol`.
+filesystem watchers (`notify`), and never depends on `morino-agent-protocol`.
 
 ## Entry points
 
@@ -21,14 +21,14 @@ filesystem watchers (`notify`), and never depends on `octarium-agent-protocol`.
 
 ## Boundaries
 
-- Client crates (`octarium-client`, `octarium-ui-core`, `octarium-ui-settings`) depend on
-  this crate instead of `octarium-store`.
-- Never depends on `octarium-store`, `octarium-agent-protocol`, `notify`, or daemon-side
+- Client crates (`morino-client`, `morino-ui-core`, `morino-ui-settings`) depend on
+  this crate instead of `morino-store`.
+- Never depends on `morino-store`, `morino-agent-protocol`, `notify`, or daemon-side
   workspace/file services.
 - Optional write fencing for tests is injected via the `WriteFence` trait rather than compiled into client binaries.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-client-store --lib
+cargo nextest run -p morino-client-store --lib
 ```

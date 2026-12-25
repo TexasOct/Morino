@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, HistoryIndexLimits, HistoryOpenLimits, HistoryPageError, HistoryPageLimits,
     NativeSessionIdentity, NativeSessionRef,
 };

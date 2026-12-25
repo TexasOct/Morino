@@ -9,6 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use morino_api::{BackendId, WorkspaceKey};
+use morino_client::platform::native::NativeView;
+use morino_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use morino_ui_terminal::{
+    controller::{PointerClaimError, TerminalController, TerminalScope, TerminalState},
+    pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+    runtime::TerminalSize,
+    view::{self, TerminalLeaf},
+};
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId,
     element::{AnyValue, Children, PropError, PropSpec, Slot, TsTypes},
@@ -22,15 +31,6 @@ use objc2_app_kit::{
     NSWindowDidResignKeyNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{NSNotificationCenter, NSPoint, NSRange, NSRect, NSSize, NSString};
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_client::nsh::native::NativeView;
-use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
-use octarium_ui_terminal::{
-    controller::{PointerClaimError, TerminalController, TerminalScope, TerminalState},
-    pty::{Pty, PtyOpen, PtyRead, PtyStatus},
-    runtime::TerminalSize,
-    view::{self, TerminalLeaf},
-};
 use serde_json::Value;
 
 type Events = Rc<RefCell<Vec<(String, Value)>>>;
@@ -263,7 +263,7 @@ impl Fixture {
         }));
         let events: Events = Rc::default();
         let sink = events.clone();
-        let host = octarium_client::nsh::native::terminal::native_host(move |name, value| {
+        let host = morino_client::platform::native::terminal::native_host(move |name, value| {
             sink.borrow_mut().push((name.into(), value))
         });
         let grid = host.view();
@@ -1085,7 +1085,7 @@ fn file_links(mtm: MainThreadMarker) {
 // Explicit opt-in counters let this external fixture attest native payload
 // release, without adding a product debug accessor or inspecting any text.
 fn hidden_memory() {
-    use octarium_ui_terminal::memory;
+    use morino_ui_terminal::memory;
     assert!(memory::enabled(), "run with MORINO_TERMINAL_MEMORY=1");
     let mut f = Fixture::new();
     f.ready();

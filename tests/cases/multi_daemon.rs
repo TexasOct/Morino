@@ -7,26 +7,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ErrorCode, workspace::BrowserLinksAction};
-use octarium_client::{
+use morino_api::{ErrorCode, workspace::BrowserLinksAction};
+use morino_client::{
     ClientControl, LocalDaemon, RemoteError,
     daemon::{
         ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
     },
     service_tests::{ClientInstaller, Connection, ProfileChange},
 };
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core::ipc::async_runtime::block_on;
-use octarium_ui_git::{
+use morino_service_tests::process::SpawnedDaemon;
+use morino_ui_core::ipc::async_runtime::block_on;
+use morino_ui_git::{
     plugin::GitHandle,
     reader::{GitAction, GitIntent, GitView},
 };
-use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot, Status};
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+use morino_ui_workspace::snapshot::{self, MemberFeedState, Snapshot, Status};
+use morino_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 fn install_git() -> ClientInstaller {
     Box::new(|env, owner, workers| {
-        let (handle, feature) = octarium_ui_git::plugin::install(env)?;
+        let (handle, feature) = morino_ui_git::plugin::install(env)?;
         owner.git = Some(handle);
         workers.register(feature);
         Ok(())
@@ -589,7 +589,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         Err(RemoteError::Operation(error)) if error.code == ErrorCode::Unsupported
     ));
     assert!(
-        octarium_ui_workspace::registry::set_host_name(
+        morino_ui_workspace::registry::set_host_name(
             lane.requests(),
             service,
             version.clone(),
@@ -600,7 +600,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         .contains("requires an authenticated local connection")
     );
     assert!(
-        octarium_ui_workspace::registry::set_project_archived(
+        morino_ui_workspace::registry::set_project_archived(
             lane.requests(),
             service,
             project.as_path(),
@@ -640,7 +640,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     let links = block_on(async {
         tokio::time::timeout(
             Duration::from_secs(5),
-            octarium_ui_browser::ipc::browser_links(
+            morino_ui_browser::ipc::browser_links(
                 lane.requests(),
                 lane.key(),
                 BrowserLinksAction::List,
@@ -656,7 +656,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
             if error.code == ErrorCode::Denied
     ));
 
-    use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
+    use morino_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
 
     let git = connection.feature::<GitHandle>().unwrap();
     git.set_demand(select_req, observing_b.service);

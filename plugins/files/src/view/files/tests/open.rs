@@ -1,4 +1,4 @@
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::WorkspaceFileId;
 
 use super::*;
 

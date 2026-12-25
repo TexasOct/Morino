@@ -8,9 +8,9 @@ use std::{
     },
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{async_runtime, request::Requests};
+use morino_api::WorkspaceKey;
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{async_runtime, request::Requests};
 use tokio::sync::Notify;
 
 use crate::DirectoryReplica;

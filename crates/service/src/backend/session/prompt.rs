@@ -1,24 +1,24 @@
 //! Original API observers for the runtime host's single unsent prompt slot.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentRuntimeHost, PromptDelivery, SessionIntent, SettingsDiscovery};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, PromptDelivery, SessionIntent, SettingsDiscovery};
+use morino_api::{
     BackendError, CommandResult, ErrorCode,
     commands::{DeliveryReceipt, PromptMode},
     identity::{RequestId, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{
+use morino_domain::{
     DiagnosticOrigin, SessionId,
     session::{PromptImage, event::SessionEvent, presentation::ClosePhase},
 };
-use octarium_sessions::{
+use morino_sessions::{
     SettingsFailureKind,
     service::{
         CaptureAttemptError, ExecutionFeedback, PromptFailure, RuntimeOwnership, START_TIMEOUT,
     },
 };
-use octarium_telemetry::PROMPT_SUPERSEDED;
+use morino_telemetry::PROMPT_SUPERSEDED;
 
 use super::{composer_for, feedback_error};
 use crate::backend::{
@@ -103,7 +103,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         {
             bootstrap.history = Some((
                 request.into(),
-                matches!(anchor, octarium_agent_protocol::HistoryAnchor::After(_)),
+                matches!(anchor, morino_agent_protocol::HistoryAnchor::After(_)),
             ));
         }
     }
@@ -315,7 +315,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         self.lock_draft_agent(&key);
         // The display label belongs to this exact unsent slot; a superseded
         // predecessor withdraws its own label before the replacement is noted.
-        let command = octarium_sessions::resource::command_name(&text).map(str::to_owned);
+        let command = morino_sessions::resource::command_name(&text).map(str::to_owned);
         let (queue, composer) = composer_for(mode);
         self.state.services.runtime.hold_prompt_with_images(
             &key.session,
@@ -905,13 +905,13 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             if let Some(logger) = self.state.services.runtime.logger() {
                 logger.emit(
                     &PROMPT_SUPERSEDED,
-                    &octarium_telemetry::request_context(logger, completion.id()),
+                    &morino_telemetry::request_context(logger, completion.id()),
                     |f| {
                         f.label("reason", "superseded");
                         f.label("effect", "none");
                         f.label("phase", "transport_admission");
                         f.label("operation", completion.operation());
-                        f.label("result", octarium_telemetry::result_kind(&result));
+                        f.label("result", morino_telemetry::result_kind(&result));
                         if let Some(duration) = completion.take_duration() {
                             f.unsigned(
                                 "duration_ms",

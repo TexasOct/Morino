@@ -6,22 +6,22 @@ use std::{
     },
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentCatalog, AgentCatalogError, AgentFactory,
     AgentIdentity, AgentKey, AgentProfile, AgentRegistration, AgentRegistry, AgentRuntimeHost,
     AgentUnavailable, AvailableModel, CapturedHistory, ModelCapabilities, ModelCatalog,
     ModelDefaults, ModelIdentity, NativeSessionRef, SavedOpening, SavedSession, ThinkingLevel,
     UnavailableReason, WorkspaceReservationInputPolicy,
 };
-use octarium_agents::AgentDirectory;
-use octarium_api::{
+use morino_agents::AgentDirectory;
+use morino_api::{
     ErrorCode,
     workspace::drafts::{
         WorkspaceDraftAttachment, WorkspaceDraftModel, WorkspaceDraftPayload,
         WorkspaceDraftSettings,
     },
 };
-use octarium_domain::{SessionId, workspace::ProjectId};
+use morino_domain::{SessionId, workspace::ProjectId};
 
 use crate::test_support::{Trace, fixture, registry};
 

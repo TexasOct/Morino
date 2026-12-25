@@ -10,8 +10,8 @@ use std::{
 };
 
 use adapter::{LaunchContext, ProgramSpec, adapter};
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 use tempfile::TempDir;
 
 mod adapter;
@@ -225,7 +225,7 @@ impl PreparedAgent {
             });
         }
         let directory = tempfile::Builder::new()
-            .prefix("octarium-agent-")
+            .prefix("morino-agent-")
             .tempdir_in("/tmp")
             .map_err(|e| e.to_string())?;
         let version = probe_version(&executable, directory.path(), cancelled)?;
@@ -330,7 +330,7 @@ impl PreparedAgent {
         if dir
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("octarium-agent-"))
+            .is_some_and(|name| name.starts_with("morino-agent-"))
         {
             let _ = fs::remove_dir_all(dir);
         }
@@ -556,8 +556,8 @@ fn wait_for_version_probe_cancellable(
 mod tests {
     use std::panic::AssertUnwindSafe;
 
-    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
-    use octarium_domain::workspace::TerminalAgentRestore;
+    use morino_api::terminal_agents::TerminalAgentTurn as AgentTurn;
+    use morino_domain::workspace::TerminalAgentRestore;
 
     use super::*;
 

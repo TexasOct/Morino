@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, time::Instant};
 
-use octarium_domain::{
+use morino_domain::{
     HistoryView, LiveRevision,
     session::{PromptImage, activity, conversation, history, projection::ConversationSnapshot},
 };
@@ -62,7 +62,7 @@ impl From<WirePromptImage> for PromptImage {
     }
 }
 
-pub(crate) use octarium_domain::session::{
+pub(crate) use morino_domain::session::{
     activity::ActivityItem,
     conversation::{ConversationPhase, ExtensionWidgetState, TimelineItem},
     history::CanonicalEntryKind,

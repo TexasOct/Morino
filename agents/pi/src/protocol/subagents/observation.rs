@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use octarium_domain::session::subagents::{
+use morino_domain::session::subagents::{
     InspectionMessageKind, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent,
     observation::{
         InspectProducer, MAX_STEER_TEXT_BYTES, OBSERVATION_CONTROL_KIND,
@@ -12,11 +12,11 @@ use octarium_domain::session::subagents::{
 };
 use serde_json::Value;
 
-pub const OBSERVATION_WIDGET_KEY: &str = "octarium-subagents";
+pub const OBSERVATION_WIDGET_KEY: &str = "morino-subagents";
 pub const OBSERVATION_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_JSON:";
-pub const OBSERVATION_INSPECT_WIDGET_KEY: &str = "octarium-subagents-inspect";
+pub const OBSERVATION_INSPECT_WIDGET_KEY: &str = "morino-subagents-inspect";
 pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_INSPECT_JSON:";
-pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "octarium-subagents-control";
+pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "morino-subagents-control";
 pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_CONTROL_JSON:";
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_CONTENT_BYTES: usize = 128 * 1024;
@@ -549,12 +549,12 @@ pub fn inspection_command(request: &ObservationInspectRequest) -> Result<Value, 
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(source);
     Ok(
-        serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-inspect {encoded}")}),
+        serde_json::json!({"type":"prompt", "message":format!("/morino-subagents-inspect {encoded}")}),
     )
 }
 
 pub fn has_inspection_command(data: &Value) -> Result<bool, String> {
-    super::has_extension_command(data, "octarium-subagents-inspect")
+    super::has_extension_command(data, "morino-subagents-inspect")
 }
 
 pub fn new_inspection_request(
@@ -594,13 +594,11 @@ pub fn steer_command(request: &ObservationSteerRequest) -> Result<Value, String>
     }
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(source);
-    Ok(
-        serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-steer {encoded}")}),
-    )
+    Ok(serde_json::json!({"type":"prompt", "message":format!("/morino-subagents-steer {encoded}")}))
 }
 
 pub fn has_steer_command(data: &Value) -> Result<bool, String> {
-    super::has_extension_command(data, "octarium-subagents-steer")
+    super::has_extension_command(data, "morino-subagents-steer")
 }
 
 pub fn new_steer_request(
@@ -621,7 +619,7 @@ pub fn new_steer_request(
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use octarium_domain::{
+    use morino_domain::{
         ConversationState,
         session::{
             event::SessionEvent,
@@ -853,7 +851,7 @@ mod tests {
         assert_eq!(retained.freshness, Some(ObservationFreshness::Disconnected));
         assert_eq!(
             retained.state,
-            octarium_domain::session::subagents::SubagentState::Running
+            morino_domain::session::subagents::SubagentState::Running
         );
     }
 
@@ -912,7 +910,7 @@ mod tests {
         let encoded = command["message"]
             .as_str()
             .unwrap()
-            .strip_prefix("/octarium-subagents-inspect ")
+            .strip_prefix("/morino-subagents-inspect ")
             .unwrap();
         assert!(!encoded.contains(char::is_whitespace));
         let decoded: ObservationInspectRequest = serde_json::from_slice(
@@ -948,7 +946,7 @@ mod tests {
         let encoded = command["message"]
             .as_str()
             .unwrap()
-            .strip_prefix("/octarium-subagents-steer ")
+            .strip_prefix("/morino-subagents-steer ")
             .unwrap();
         let decoded: ObservationSteerRequest = serde_json::from_slice(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD

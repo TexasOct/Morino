@@ -4,16 +4,16 @@
 //! observation and by source/lifecycle facts; the service queue remains the
 //! only owner of the original envelope and its suffix.
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_domain::{
+use morino_agent_protocol::AgentObservation;
+use morino_domain::{
     SessionId,
     session::{
         presentation::ClosePhase,
         projection::{PreviewBudget, PreviewUsage},
     },
 };
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, Logger};
-use octarium_sessions::resource::{HistorySource, RetainedOwner, SessionResource};
+use morino_logging::{EventSpec, FieldKind, FieldSpec, Level, Logger};
+use morino_sessions::resource::{HistorySource, RetainedOwner, SessionResource};
 
 use crate::runtime::AgentEnvelope;
 
@@ -29,7 +29,7 @@ const PRESSURE_FIELDS: &[FieldSpec] = &[
 const RESUMED_FIELDS: &[FieldSpec] = &[FieldSpec::new("queued_events", FieldKind::Unsigned)];
 
 pub(in crate::backend) static ADMISSION_BLOCKED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "preview.admission.blocked",
     "Preview growth retained behind queue pressure",
@@ -37,7 +37,7 @@ pub(in crate::backend) static ADMISSION_BLOCKED: EventSpec = EventSpec::new(
 );
 
 pub(in crate::backend) static ADMISSION_QUEUE_RESUMED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "preview.admission.queue_resumed",
     "Blocked preview queue resumed",
@@ -244,8 +244,8 @@ pub(in crate::backend) fn is_preview_growth(event: &AgentEnvelope) -> bool {
     matches!(
         &event.kind,
         crate::runtime::AgentEvent::Session(
-            octarium_domain::session::event::SessionEvent::MessageStart { .. }
-                | octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
+            morino_domain::session::event::SessionEvent::MessageStart { .. }
+                | morino_domain::session::event::SessionEvent::MessageUpdate { .. }
         )
     )
 }
@@ -254,16 +254,16 @@ pub(in crate::backend) fn is_preview_growth(event: &AgentEnvelope) -> bool {
 mod tests {
     use std::path::PathBuf;
 
-    use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-    use octarium_domain::{
+    use morino_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+    use morino_domain::{
         RuntimeState, SessionId, SessionSummary,
         session::{
             event::SessionEvent,
             message::{ContentBlock, MessageRole, NormalizedMessage},
         },
     };
-    use octarium_logging::validate_inventory;
-    use octarium_sessions::resource::SessionResource;
+    use morino_logging::validate_inventory;
+    use morino_sessions::resource::SessionResource;
     use serde_json::Value;
 
     use super::*;

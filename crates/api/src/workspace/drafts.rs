@@ -6,7 +6,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use octarium_domain::{
+use morino_domain::{
     session::{identity::SessionId, prompt::PromptImage, settings::SessionOptionChange},
     workspace::{ProjectId, TerminalAgentKind, WorkspaceId},
 };
@@ -69,7 +69,7 @@ impl WorkspaceDraftPayload {
 
     /// Prepare an ordinary first message without reopening any imported paths.
     pub fn into_first_prompt(self) -> Result<(String, Vec<PromptImage>), BackendError> {
-        use octarium_domain::session::prompt::{PromptFile, prompt_delivery_text};
+        use morino_domain::session::prompt::{PromptFile, prompt_delivery_text};
 
         validate_payload(&self)?;
         if self.is_empty() {

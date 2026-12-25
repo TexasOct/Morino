@@ -8,8 +8,8 @@
 //! Dropping a lane detaches; only [`Pty::close`] ends the daemon process.
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use octarium_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use morino_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
+use morino_domain::workspace::WorkspaceTerminalId;
 
 use crate::runtime::{TerminalSize, TerminalStartError};
 

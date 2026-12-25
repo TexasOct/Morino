@@ -1,5 +1,5 @@
 //! Exact-emission verification for fresh wire suites. No production logging seam.
-use octarium_logging::{self as logging, LogContext};
+use morino_logging::{self as logging, LogContext};
 
 use super::*;
 
@@ -59,9 +59,9 @@ fn check_fields(record: &Value, versions: Option<(&str, &str)>, oversized: bool)
     assert_eq!(
         record["target"],
         if record["event"] == "runtime.process.spawned" {
-            "octarium::runtime"
+            "morino::runtime"
         } else {
-            "octarium::runtime::wire"
+            "morino::runtime::wire"
         }
     );
     assert!(fields.is_object());
@@ -145,7 +145,7 @@ pub(super) fn check_health(health: &Value) {
 fn exact_capture_verifier_validates_present_before_loss_and_rejects_nonadmission() {
     let healthy = serde_json::json!({"closed":true,"invalid_fields":0,"invalid_events":0,"oversized_records":0,"manifest_failed":false,"file_start_failed":false,"files_text":{"status":"closed","failure":"none","accepted":1,"written":1,"write_failed":0,"write_indeterminate":0,"abandoned":0,"pending":0,"in_flight":0},"files_json":{"status":"closed","failure":"none","accepted":1,"written":1,"write_failed":0,"write_indeterminate":0,"abandoned":0,"pending":0,"in_flight":0}});
     let context = LogContext::new();
-    let record = serde_json::json!({"schema_version":1,"level":"WARN","target":"octarium::runtime::wire","event":"runtime.protocol.invalid","context":context,"fields":{"count":1,"kind":"malformed","size_bytes":b"\xffPRIVATE_FRAME".len()}});
+    let record = serde_json::json!({"schema_version":1,"level":"WARN","target":"morino::runtime::wire","event":"runtime.protocol.invalid","context":context,"fields":{"count":1,"kind":"malformed","size_bytes":b"\xffPRIVATE_FRAME".len()}});
     let emissions = vec![
         (
             "runtime.protocol.invalid",

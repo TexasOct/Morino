@@ -11,18 +11,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, ErrorCode, MessageKey, Query, QueryResult, RequestHandle,
     RequestPoll, ServiceId, SessionHistoryPage, SessionKey, Wake,
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::history::{CanonicalEntryKind, EntryMeta, SessionEntry, SessionEntryKind},
     settings::locale::SupportedLocale,
 };
-use octarium_logging::Logger;
-use octarium_ui_message::{
+use morino_logging::Logger;
+use morino_ui_message::{
     navigation::{Navigation, NavigationIntent, NavigationView, ViewportAnchor, ViewportSample},
     rows::{RowId, TranscriptRow},
     transcripts::{CapturedViewport, HistoryJoin, Transcripts},
@@ -2039,7 +2039,7 @@ fn oldest_native_boundary(snapshot: &SessionSnapshot) -> Option<&EntryMeta> {
 #[cfg(test)]
 pub(super) fn paging_snapshot(key: &SessionKey) -> SessionSnapshot {
     let mut snapshot = crate::controller::drafts::composer::test_snapshot(key);
-    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+    snapshot.reading_window = Some(morino_api::snapshots::ReadingWindow {
         timeline_start: 5,
         omitted_entries: 5,
     });

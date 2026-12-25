@@ -1,8 +1,8 @@
+use morino_api::ServiceId;
+use morino_domain::session::message::MessageRole;
+use morino_sync::PoisonExt;
+use morino_ui_message::transcripts::HistoryJoin;
 use nsh_core::element::reactive::Runtime;
-use octarium_api::ServiceId;
-use octarium_domain::session::message::MessageRole;
-use octarium_sync::PoisonExt;
-use octarium_ui_message::transcripts::HistoryJoin;
 
 use super::*;
 use crate::{
@@ -191,7 +191,7 @@ fn attachment_only_prompt_freezes_file_content_and_retains_it_on_failure() {
 #[test]
 fn image_and_model_are_sent_separately_from_the_caption() {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use octarium_api::commands::{InitialModel, ModelChoice, SessionInitialState};
+    use morino_api::commands::{InitialModel, ModelChoice, SessionInitialState};
     let runtime = Runtime::default();
     let _enter = runtime.enter();
     let (drafts, scope, store, receipt) = submitted();

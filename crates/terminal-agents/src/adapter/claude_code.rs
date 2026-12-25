@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
 
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
 use serde_json::{Value, json};
@@ -252,7 +252,7 @@ fn first_user_label(record: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::workspace::TerminalAgentKind;
+    use morino_domain::workspace::TerminalAgentKind;
 
     use super::*;
     use crate::{

@@ -1,8 +1,8 @@
 //! Typed observation inspection over the exact captured target.
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::CommandResult;
-use octarium_pi::{self as pi, process::RuntimeEventKind};
+use morino_agent_protocol::AgentObservation;
+use morino_api::CommandResult;
+use morino_pi::{self as pi, process::RuntimeEventKind};
 
 use super::*;
 
@@ -32,7 +32,7 @@ fn typed_observation_inspection_dispatches_exact_opaque_target_through_existing_
         &key,
         lease.generation,
         &receipt,
-        "octarium-subagents-inspect",
+        "morino-subagents-inspect",
     );
     let RequestPoll::Ready(Ok(CommandResult::ObservationInspectionDispatched {
         lease: actual,
@@ -132,7 +132,7 @@ fn typed_observation_inspection_rechecks_epoch_capability_and_cancellation_on_or
             if variant == 1 {
                 "subagents-inspect-rpc"
             } else {
-                "octarium-subagents-inspect"
+                "morino-subagents-inspect"
             },
         );
         let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {

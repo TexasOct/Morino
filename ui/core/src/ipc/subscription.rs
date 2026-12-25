@@ -7,7 +7,7 @@ use std::{
     task::Waker,
 };
 
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     lifecycle::{OPERATION_UNSUBSCRIBE, WireUnsubscribeRequest},
 };

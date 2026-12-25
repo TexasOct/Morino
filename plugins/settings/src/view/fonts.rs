@@ -1,22 +1,22 @@
 //! Searchable platform catalog plus explicit custom-family fallback.
 use std::sync::Arc;
 
-use nsh_base::{SelectEvent, SelectItem, SelectValue};
-use nsh_core::{
-    element::{Composition, SubmitBehavior, input},
-    prelude::*,
-};
-use octarium_domain::settings::fonts::{
+use morino_domain::settings::fonts::{
     FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     style::{
         self, ColorRole, ModernStyled, space,
         typography::{CODE, SETTINGS_TITLE, UI},
         weight,
     },
+};
+use nsh_base::{SelectEvent, SelectItem, SelectValue};
+use nsh_core::{
+    element::{Composition, SubmitBehavior, input},
+    prelude::*,
 };
 
 use super::panel::SettingsPanel;
@@ -92,6 +92,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                             text(move || copy.text(title))
                                 .modern_type(SETTINGS_TITLE)
                                 .font_weight(weight::EMPHASIS)
+                                .text_color(style::color(ColorRole::Text))
                                 .truncate(),
                         )
                         .child(
@@ -220,7 +221,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .search_class("border-0 focus:!bg-[var(--secondary)]")
                                         .empty(
                                             text(move || copy.text(MessageId::SettingsSearchEmpty))
-                                                .p(px(space::SM)),
+                                                .p(px(space::SM))
+                                                .text_color(style::color(ColorRole::Muted)),
                                         )
                                         .on_change(move |value: &Option<SharedString>| {
                                             if blocked.get() {
@@ -257,7 +259,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             }
                                         })
                                         .trigger(
-                                            octarium_ui_kit::input::select_trigger(
+                                            morino_ui_kit::input::select_trigger(
                                                 "case-sensitive",
                                                 move || {
                                                     feedback
@@ -417,7 +419,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             MIN_TERMINAL_FONT_SIZE
         };
         let update = update.clone();
-        octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
+        morino_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
             .test_id(&format!("{prefix}-font-size-{suffix}"))
             .accessibility_label(move || Some(label(generic, terminal).into()))
             .disabled_style(move |s| {

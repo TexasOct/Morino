@@ -1,7 +1,7 @@
 //! Native dialog resolution retires the published reply owner without settling the turn.
-use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-use octarium_api::commands::ExtensionAnswer;
-use octarium_domain::session::event::SessionEvent;
+use morino_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use morino_api::commands::ExtensionAnswer;
+use morino_domain::session::event::SessionEvent;
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         h.drain_runtime();
         let snapshot = public_snapshot(&mut h, &key);
         if cleared {
-            assert_eq!(snapshot.runtime, octarium_domain::RuntimeState::Running);
+            assert_eq!(snapshot.runtime, morino_domain::RuntimeState::Running);
             assert!(snapshot.conversation.pending_extension_request.is_none());
             assert!(snapshot.conversation.pending_extension_deadline.is_none());
             assert!(snapshot.extension_request_version.is_none());
@@ -41,7 +41,7 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         } else {
             assert_eq!(
                 snapshot.runtime,
-                octarium_domain::RuntimeState::WaitingForInput
+                morino_domain::RuntimeState::WaitingForInput
             );
             assert_eq!(
                 snapshot

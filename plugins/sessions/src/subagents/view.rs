@@ -1,7 +1,7 @@
 //! The Subagents NSH views: inventory pane, details, child reading.
 use std::rc::Rc;
 
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_ui_kit::design::FeedbackLevel;
 mod copy;
 mod details;
 mod panel;

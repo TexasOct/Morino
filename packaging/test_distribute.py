@@ -136,7 +136,7 @@ class ChromiumDownloadTests(unittest.TestCase):
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="Octarium layout ")
+        self.temp = tempfile.TemporaryDirectory(prefix="Morino layout ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
@@ -919,11 +919,11 @@ class FormalReleaseTests(unittest.TestCase):
             result = distribute.build_binaries("appkit", cef_payload=Path("/tmp/cef-payload"))
             self.assertEqual(len(result), 3)
         command = run.call_args.args
-        self.assertIn("octarium-daemon", command)
-        self.assertIn("octarium-supervisor", command)
-        self.assertIn("octarium-client", command)
+        self.assertIn("morino-daemon", command)
+        self.assertIn("morino-supervisor", command)
+        self.assertIn("morino-client", command)
         self.assertIn(chromium.HELPER_BINARY, command)
-        self.assertIn("octarium-client/appkit", command)
+        self.assertIn("morino-client/appkit", command)
         self.assertEqual(run.call_args.kwargs["env"]["CEF_PATH"], "/tmp/cef-payload")
 
     def test_client_only_build_requests_only_the_helper(self):
@@ -936,9 +936,9 @@ class FormalReleaseTests(unittest.TestCase):
             )
             self.assertEqual(len(result), 1)
         command = run.call_args.args
-        self.assertIn("octarium-client", command)
-        self.assertNotIn("octarium-daemon", command)
-        self.assertNotIn("octarium-supervisor", command)
+        self.assertIn("morino-client", command)
+        self.assertNotIn("morino-daemon", command)
+        self.assertNotIn("morino-supervisor", command)
 
     def test_nsh_package_shares_root_target_dir_and_uses_thin_lto(self):
         with tempfile.TemporaryDirectory() as temp:

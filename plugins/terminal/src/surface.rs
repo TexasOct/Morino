@@ -1,27 +1,26 @@
 //! Terminal as a surface plugin: one retained native panel per instance.
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::{
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::{
     SyncedTerminalStatus, TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     brand::agent_icon,
     design::{FeedbackLevel, dimension::TAB_MARK_GAP},
     file_links::{FileOpenHost, FileTarget},
     style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::{
         RetainedContent,
         close::{CloseJob, CloseKind, ClosePromptItem},
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
-        GuardKind, GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin,
-        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, RequestKind, ResourceKey, SurfaceSlot, TabPresentation,
-        WorkspaceVcsService,
+        GuardKind, GuardLease, HostBridge, HostCommand, MorinoPlugin, MountMode, PaneHeaderDivider,
+        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
+        ResourceKey, SurfaceSlot, TabPresentation, WorkspaceVcsService,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -34,8 +33,8 @@ use std::{
     rc::Rc,
 };
 
+use morino_i18n::message::{MessageId, UiText};
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText};
 use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::{
@@ -94,7 +93,7 @@ impl SyncedTerminalMetadata {
             next.insert((workspace.clone(), id), info);
         }
         if next != before {
-            self.entries.set(next);
+            untracked(|| self.entries.set(next));
         }
     }
 }
@@ -177,7 +176,7 @@ impl TerminalPlugin {
     }
 }
 
-impl OctariumPlugin for TerminalPlugin {
+impl MorinoPlugin for TerminalPlugin {
     fn id(&self) -> &'static str {
         TERMINAL_KIND
     }
@@ -208,6 +207,7 @@ impl PanelProvider for TerminalProvider {
             .requires_backend(true)
             .close_order_weight(20)
             .listed_in_sidebar(true)
+            .with_icon("terminal")
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -273,7 +273,7 @@ impl PanelProvider for TerminalProvider {
         let state = shared_state(&self.state);
         if let Err(error) = state.open_terminal(&host, agent, placement) {
             let phase = host.snapshot.link_phase.get_untracked();
-            match octarium_ui_surface::plugin::evaluate_error_text(
+            match morino_ui_surface::plugin::evaluate_error_text(
                 RequestKind::Mutation,
                 &error,
                 phase,
@@ -632,7 +632,7 @@ impl PanelInstance for TerminalInstance {
                         ) {
                             return;
                         }
-                        binding_signal.set(Some(next));
+                        untracked(|| binding_signal.set(Some(next)));
                     }
                     return;
                 }
@@ -677,7 +677,7 @@ impl PanelInstance for TerminalInstance {
                 ) {
                     Ok(Some(next)) if next.request == request => {
                         *last_restore.borrow_mut() = Some(stamp);
-                        binding_signal.set(Some(next));
+                        untracked(|| binding_signal.set(Some(next)));
                     }
                     Ok(_) => {
                         *last_restore.borrow_mut() = Some(stamp);
@@ -756,7 +756,7 @@ impl PanelInstance for TerminalInstance {
                                     {
                                         last_failure.set(Some(failure.id));
                                         let phase = toast_host.snapshot.link_phase.get_untracked();
-                                        match octarium_ui_surface::plugin::evaluate_error_text(
+                                        match morino_ui_surface::plugin::evaluate_error_text(
                                             RequestKind::Mutation,
                                             &failure.message,
                                             phase,

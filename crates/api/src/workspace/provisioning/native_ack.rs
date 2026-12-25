@@ -1,5 +1,5 @@
 //! Durable historical native acknowledgement, never dispatch or replay authority.
-use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
+use morino_domain::{session::identity::SessionId, workspace::WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 use super::{WorkspaceDispatchArmed, WorkspaceReservationRecord};

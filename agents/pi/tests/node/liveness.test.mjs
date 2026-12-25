@@ -70,7 +70,7 @@ test("RPC lifecycle publishes changes and cleans up its sampler", () => {
     assert.equal(records.length, 0);
     handlers.get("session_start")({}, ctx);
     assert.equal(records.length, 1);
-    assert.equal(records[0].key, "octarium-session-liveness");
+    assert.equal(records[0].key, "morino-session-liveness");
     assert.equal(records[0].value.sessionId, "parent");
     assert.equal(records[0].value.active, true);
     handlers.get("agent_settled")({}, ctx);

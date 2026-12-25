@@ -1,11 +1,11 @@
 //! Shared visual styles for native Markdown; never rewrites the document.
-use nsh_base::text_view::{PartStyle, TextViewStyles};
-use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled, dimension, shape, space,
     surface::{BADGE, INLINE_CODE_FILL},
     typography, weight,
 };
+use nsh_base::text_view::{PartStyle, TextViewStyles};
+use nsh_core::{element::StyleRefinement, prelude::*};
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())

@@ -1,14 +1,14 @@
 //! Local composition of the transport-independent service contract.
 //!
-//! [`LocalBackend`] is the single local owner behind [`octarium_api::Backend`]. It
+//! [`LocalBackend`] is the single local owner behind [`morino_api::Backend`]. It
 //! composes the headless session execution service
-//! ([`octarium_sessions::service::RuntimeService`], B1-E), the contained file adapter
+//! ([`morino_sessions::service::RuntimeService`], B1-E), the contained file adapter
 //! ([`crate::files::FileServiceAdapter`], B1-M) and the durable workspace registry
 //! adapter ([`crate::workspaces::WorkspaceRegistryAdapter`], B1-M), and it publishes
-//! change notifications through one [`octarium_api::events::EventHub`].
+//! change notifications through one [`morino_api::events::EventHub`].
 //!
 //! `command`/`query` only admit a bounded request and return a typed
-//! [`octarium_api::RequestHandle`]; a dedicated worker owns the mutable
+//! [`morino_api::RequestHandle`]; a dedicated worker owns the mutable
 //! authoritative state and performs the real work, so no UI frame ever holds a
 //! service lock.
 //!
@@ -20,8 +20,8 @@
 //! - snapshot capture and listener registration share one revision barrier;
 //! - request outcomes are retained separately from the event stream.
 
-use octarium_agent_protocol::ModelCatalogReader;
-use octarium_api::{
+use morino_agent_protocol::ModelCatalogReader;
+use morino_api::{
     Capabilities, CommandResult, Query, QueryResult,
     backend::HistoryPageOwner,
     identity::{BackendId, WorkspaceKey},
@@ -43,7 +43,7 @@ pub struct LocalBackendConfig {
     pub workspace: WorkspaceKey,
     pub capabilities: Capabilities,
     /// Reads the workspace's offline model/thinking catalog without starting Pi.
-    /// Production captures [`octarium_agent_protocol::AgentCatalog::model_catalog`]; tests
+    /// Production captures [`morino_agent_protocol::AgentCatalog::model_catalog`]; tests
     /// inject a deterministic semantic reader. It never consults a developer SDK store
     /// unless the caller supplies it.
     pub offline_reader: ModelCatalogReader,

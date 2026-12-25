@@ -3,22 +3,22 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentKey, AgentRegistry, CapturedHistory, ModelCatalog,
     NativeSessionIdentity, NativeSessionRef, SavedOpening, SavedSession, SavedSessionBinding,
 };
-use octarium_api::{
+use morino_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult,
     commands::{SessionInitialState, SessionOpenSource},
     identity::RuntimeLease,
     requests::RequestPoll,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId, SessionSummary,
     session::history::{EntryMeta, HistoryBatch},
     workspace::WorkspaceId,
 };
-use octarium_pi::agent::catalog::PiCatalog;
+use morino_pi::agent::catalog::PiCatalog;
 
 use super::{FakeRuntime, RuntimeService, RuntimeTrace, WorkerSpawner, fs, harness, local_catalog};
 
@@ -557,8 +557,8 @@ fn rejected_explicit_source_leaves_cold_binding_cache_unchanged_then_plain_open_
 
 #[test]
 fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
-    use octarium_agents::AgentDirectory;
-    use octarium_store::{
+    use morino_agents::AgentDirectory;
+    use morino_store::{
         persistence::{SessionBinding, SplitStorePaths},
         workspaces::WorkspaceRegistryAdapter,
     };
@@ -581,7 +581,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     let capabilities = h.backend.capabilities();
     let directory = |store: WorkspaceRegistryAdapter| {
         let mut agents = AgentRegistry::new();
-        let mut pi = octarium_pi::test_support::registration();
+        let mut pi = morino_pi::test_support::registration();
         pi.catalog = Some(Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
             Ok(local_catalog("a"))
         }))));

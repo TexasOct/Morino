@@ -1,7 +1,7 @@
 //! Invocation-scoped observation via native TUI status and hook interfaces.
 use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
 use serde_json::{Value, json};
 
 use super::{LaunchContext, NO_RESUME, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume};
@@ -92,7 +92,7 @@ impl TerminalAgentAdapter for Profile {
             Self::Copilot => {
                 write_json(
                     &directory.join("plugin.json"),
-                    json!({"name":"octarium-terminal-observer","version":"1.0.0"}),
+                    json!({"name":"morino-terminal-observer","version":"1.0.0"}),
                 )?;
                 let hooks: serde_json::Map<_, _> = [
                     "sessionStart",
@@ -155,7 +155,7 @@ fn configure_cursor(launch: &mut LaunchContext<'_>) -> Result<(), String> {
     fs::create_dir_all(&hooks_dir).map_err(|err| err.to_string())?;
     write_json(
         &manifest.join("plugin.json"),
-        json!({"name":"octarium-terminal-observer","version":"1.0.0"}),
+        json!({"name":"morino-terminal-observer","version":"1.0.0"}),
     )?;
     let hooks: serde_json::Map<_, _> = ["sessionStart", "beforeSubmitPrompt", "stop", "sessionEnd"]
         .into_iter()
@@ -243,7 +243,7 @@ mod tests {
     fn cursor_and_droid_prepare_only_launch_scoped_hook_configuration() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use octarium_domain::workspace::TerminalAgentKind;
+        use morino_domain::workspace::TerminalAgentKind;
 
         for (kind, version) in [
             (TerminalAgentKind::Cursor, "2026.12.02-5c6ebdc"),
@@ -271,7 +271,7 @@ mod tests {
             if kind == TerminalAgentKind::Cursor {
                 assert_eq!(flag, "--plugin-dir");
                 let manifest = read_json(&path.join(".cursor-plugin/plugin.json"));
-                assert_eq!(manifest["name"], "octarium-terminal-observer");
+                assert_eq!(manifest["name"], "morino-terminal-observer");
                 let config = read_json(&path.join("hooks/hooks.json"));
                 let command = &config["hooks"]["beforeSubmitPrompt"][0];
                 assert_eq!(command["failClosed"], false);

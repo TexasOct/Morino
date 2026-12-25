@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef, SavedOpening};
-use octarium_api::{BackendError, ErrorCode, identity::SessionKey};
-use octarium_domain::{DiagnosticOrigin, SessionId, session::event::SessionEvent};
-use octarium_sessions::SettingsFailureKind;
+use morino_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef, SavedOpening};
+use morino_api::{BackendError, ErrorCode, identity::SessionKey};
+use morino_domain::{DiagnosticOrigin, SessionId, session::event::SessionEvent};
+use morino_sessions::SettingsFailureKind;
 
 use super::{OpeningResult, Outcome, session_error};
 use crate::backend::LocalBackendWorker;
@@ -196,7 +196,7 @@ pub(in crate::backend) fn read_catalog_history(
         .map_err(|error| {
             let code = if matches!(
                 &error,
-                octarium_agent_protocol::AgentCatalogError::SourceMissing { .. }
+                morino_agent_protocol::AgentCatalogError::SourceMissing { .. }
             ) {
                 ErrorCode::SourceMissing
             } else {

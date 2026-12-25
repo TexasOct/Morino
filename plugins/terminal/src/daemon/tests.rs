@@ -1,18 +1,18 @@
 use std::sync::{Arc, Mutex};
 
-use octarium_api::BackendId;
-use octarium_domain::workspace::{
+use morino_api::BackendId;
+use morino_domain::workspace::{
     TerminalAgentKind, TerminalAgentRestore, WorkspaceId, WorkspaceTerminalId,
 };
-use octarium_protocol::{
+use morino_protocol::{
     Epoch, ErrorBody, FrameHeader, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
     ServerIdentity, decode,
 };
-use octarium_transport::{Transport, TransportError};
-use octarium_ui_core::ipc::{
+use morino_transport::{Transport, TransportError};
+use morino_ui_core::ipc::{
     control_lane::ControlLane, inbound::LaneInbox, outbound::Outbound, request::Requests,
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireErrorCode,
     ids::WireWorkspaceKey,
@@ -84,7 +84,7 @@ fn mapping_selects_the_retained_cursor_and_rejects_other_workspaces() {
 
 #[test]
 fn agent_metadata_is_fenced_by_acquired_workspace_service_not_daemon_epoch() {
-    use octarium_api::terminal_agents::{TerminalAgentRunId, TerminalAgentSnapshot};
+    use morino_api::terminal_agents::{TerminalAgentRunId, TerminalAgentSnapshot};
 
     let workspace = workspace();
     let service = ServiceId {

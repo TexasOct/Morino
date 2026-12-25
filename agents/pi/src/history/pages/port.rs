@@ -1,13 +1,13 @@
 //! Adapter bridge: generic callers never see native offsets or file stamps.
 use std::{path::Path, sync::Arc};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryIndexLimits,
     HistoryOpenLimits, HistoryPage, HistoryPageError, HistoryPageLimits, HistoryPageSource,
     SavedHistoryWindow,
 };
-use octarium_domain::{SessionId, session::history::HistoryBatch};
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
+use morino_domain::{SessionId, session::history::HistoryBatch};
+use morino_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
 
 use super::{OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryIndex, SavedHistoryPages};
 
@@ -16,7 +16,7 @@ use super::{OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryIndex, SavedH
 const PAGE_SCAN_BYTES: usize = 64 * 1024 * 1024;
 
 static NATIVE_FAILURE: EventSpec = EventSpec::new(
-    "octarium::pi::history",
+    "morino::pi::history",
     Level::Info,
     "pi.history.native_failure",
     "Pi native history operation could not complete",

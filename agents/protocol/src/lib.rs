@@ -1,6 +1,6 @@
 //! Agent-neutral port contract.
 //!
-//! This crate answers one question: **what does Octarium need from any agent, and
+//! This crate answers one question: **what does Morino need from any agent, and
 //! nothing about how a particular agent provides it.** A concrete implementation
 //! (today Pi's JSONL/RPC subprocess, later others) lives below this contract and
 //! owns its own wire types, process model, storage layout and version gates.
@@ -9,7 +9,7 @@
 //!
 //! * Nothing here may name a wire command, event tag, JSONL shape, CLI flag, filesystem layout or
 //!   product version of a specific agent.
-//! * Values that describe the product are [`octarium_domain`] types: transcript entries, normalized
+//! * Values that describe the product are [`morino_domain`] types: transcript entries, normalized
 //!   messages, extension dialogs, subagent observations and session identity. This crate adds only
 //!   the *transport* vocabulary around them: intents, envelopes, receipts, capabilities and status.
 //! * Implementations may be richer than the contract. Under-declaring a capability is allowed;
@@ -62,8 +62,8 @@ pub use model::{
     AvailableModel, ModelCapabilities, ModelCatalog, ModelCatalogReader, ModelDefaults,
     ModelIdentity, RecordedSelection, Selection, SessionSelection, SessionSettingsFacts,
 };
+pub use morino_domain::session::model::ThinkingLevel;
 pub use observation::{AgentObservation, ObservationOrigin};
-pub use octarium_domain::session::model::ThinkingLevel;
 pub use profile::{
     AgentProfile, AttachHistoryMode, SessionRecoverySupport, SettingsDiscovery, ToolDisplayProfile,
     ToolMatcher, ToolRule, WorkspaceReservationInputPolicy,

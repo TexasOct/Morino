@@ -1,9 +1,9 @@
 //! Parent consumer: reference equivalence plus retained identity/record boundaries.
-use octarium_api::{
+use morino_api::{
     BackendId,
     snapshots::{OpeningSnapshot, SettingsSnapshot},
 };
-use octarium_domain::{
+use morino_domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationSnapshot, ConversationState,
     RuntimeState, SessionId, SessionSummary, TimelineItem,
     session::{

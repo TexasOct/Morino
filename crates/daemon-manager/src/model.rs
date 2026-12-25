@@ -123,11 +123,11 @@ impl LocalLaunch {
 }
 /// The launch environment a locally spawned supervisor and daemon inherit.
 ///
-/// `octarium-bootstrap` owns both the inherited-variable allowlist and the
+/// `morino-bootstrap` owns both the inherited-variable allowlist and the
 /// dynamic `PATH` discovery, so a packaged client and its services agree on
 /// where registries are looked up.
 fn captured() -> BTreeMap<String, String> {
-    octarium_bootstrap::launch_environment()
+    morino_bootstrap::launch_environment()
 }
 #[derive(Clone, Debug)]
 pub struct LocalProfile {

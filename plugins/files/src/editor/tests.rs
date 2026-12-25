@@ -1,6 +1,6 @@
 use std::{path::PathBuf, time::Instant};
 
-use octarium_domain::{
+use morino_domain::{
     files::{
         DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileImage, FileOperationError,
         FileSaveRequest, LineEnding,
@@ -32,7 +32,7 @@ mod regressions;
 mod stale_restore;
 
 use access::{Operation, Reply};
-use octarium_api::{BackendId, identity::FileKey};
+use morino_api::{BackendId, identity::FileKey};
 
 #[derive(Default)]
 pub(crate) struct Drafts(Mutex<HashMap<FileKey, FileDraft>>);
@@ -433,7 +433,7 @@ fn save_completion_never_replaces_a_newer_buffer_and_conflict_is_explicit() {
         panic!()
     };
     assert!(
-        matches!(overwrite.target, octarium_domain::files::FileSaveTarget::Existing { expected } if expected == fingerprint(3))
+        matches!(overwrite.target, morino_domain::files::FileSaveTarget::Existing { expected } if expected == fingerprint(3))
     );
 }
 #[test]
@@ -469,7 +469,7 @@ fn a_reopened_tab_rejects_actions_captured_for_its_retired_incarnation() {
 
 #[test]
 fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_change() {
-    use octarium_store::files::WorkspaceService;
+    use morino_store::files::WorkspaceService;
 
     struct ImageSource {
         dir: PathBuf,
@@ -524,10 +524,8 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
     }
 
     let scope = scope();
-    let dir = std::env::temp_dir().join(format!(
-        "octarium-ui-files-img-{}",
-        scope.workspace.workspace
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("morino-ui-files-img-{}", scope.workspace.workspace));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = WorkspaceFileId::new("assets/demo.png").unwrap();

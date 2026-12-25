@@ -1,8 +1,8 @@
 //! Per-message overrides for technical payloads and local file links.
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use morino_ui_text::markdown::reading_styles;
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
-use octarium_ui_text::markdown::reading_styles;
 
 use crate::style::typography::{MOBILE_USER_MESSAGE, TOOL, TOOL_COMMAND};
 

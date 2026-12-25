@@ -5,9 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::ExitReason;
-use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::SessionId;
+use morino_agent_protocol::ExitReason;
+use morino_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use morino_domain::SessionId;
 
 use super::{AgentRuntimeHost, IdleRelease, RuntimeService};
 use crate::runtime::AgentStatus;

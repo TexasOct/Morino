@@ -9,21 +9,21 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentCatalog, AgentLaunchRequest, AgentRuntimeHost,
     AgentStartError, AgentStartResult, BoundedPollBatch, Capability, ExtensionReply, PreparedStart,
     QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt,
     SessionIntent, SubagentAction, SubagentObserver, catalog::ExecutionSource,
 };
-use octarium_api::ServiceId;
-use octarium_domain::{
+use morino_api::ServiceId;
+use morino_domain::{
     SessionId,
     session::{
         permission::PermissionConsumer,
         subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
     },
 };
-use octarium_logging::{LogContext, Logger};
+use morino_logging::{LogContext, Logger};
 
 use crate::runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome, AgentWake};
 
@@ -74,7 +74,7 @@ pub(super) struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn AgentCatalog>
 #[cfg(test)]
 impl Default for ExecutionReservations {
     fn default() -> Self {
-        Self::with_catalog(Arc::new(octarium_pi::agent::catalog::PiCatalog::default()))
+        Self::with_catalog(Arc::new(morino_pi::agent::catalog::PiCatalog::default()))
     }
 }
 
@@ -427,7 +427,7 @@ impl AgentRuntimeHost for ReservedRuntime {
         self.runtime.queue_custody()?;
         Some(self)
     }
-    fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
+    fn bounded_poll(&mut self) -> Option<&mut dyn morino_agent_protocol::BoundedPoll> {
         // Availability and fanout are stable across the returned exclusive
         // borrow, so capture the fanout once and reacquire after lifecycle work.
         let max_envelopes_per_record = self.runtime.bounded_poll()?.max_envelopes_per_record();
@@ -550,7 +550,7 @@ impl AgentRuntimeHost for ReservedRuntime {
     }
 }
 
-impl octarium_agent_protocol::BoundedPoll for ReservedRuntime {
+impl morino_agent_protocol::BoundedPoll for ReservedRuntime {
     fn max_envelopes_per_record(&self) -> usize {
         self.bounded_envelope_limit
     }
@@ -759,12 +759,12 @@ impl SubagentObserver for ReservedRuntime {
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         self as agent_protocol, AgentStartError, AgentStartResult, ExtensionReply, Receipt,
         RecordedSelection, SessionIntent,
     };
-    use octarium_api::BackendId;
-    use octarium_pi as pi;
+    use morino_api::BackendId;
+    use morino_pi as pi;
     use serde_json::{Value, json};
 
     use super::*;
@@ -781,7 +781,7 @@ mod tests {
             sync::{Arc, Mutex},
         };
 
-        use octarium_agent_protocol::{
+        use morino_agent_protocol::{
             AccountedPoll, AccountedPollBatch, AgentDiagnostic, AgentEvent, AgentLaunchRequest,
             AgentObservation, AgentStartError, AgentStartResult, BoundedPoll, BoundedPollBatch,
             ExtensionReply, Receipt, SessionIntent,
@@ -962,7 +962,7 @@ mod tests {
             reservations: &ExecutionReservations,
             trace: Arc<Mutex<Trace>>,
         ) -> ReservedRuntime {
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("bounded-reservation").unwrap(),
             )
             .unwrap();
@@ -1404,7 +1404,7 @@ mod tests {
             fail_start: false,
             drain_io: false,
         }));
-        let service = octarium_service::try_allocate_service_id(
+        let service = morino_service::try_allocate_service_id(
             BackendId::parse("reserved-application").unwrap(),
         )
         .unwrap();

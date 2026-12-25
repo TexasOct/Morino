@@ -1,0 +1,6 @@
+{
+  "name": "@morino/kit",
+  "exports": {
+    "@morino/kit": "src/index.ts"
+  }
+}

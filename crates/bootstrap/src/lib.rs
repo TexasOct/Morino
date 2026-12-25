@@ -5,8 +5,8 @@
 //!   token.
 //! - [`environment`] owns the launch `PATH` a packaged client hands to the processes it starts.
 //! - [`remote`] owns the client-side remote profile data: host/port and the pinned server SPKI.
-//!   TLS/QUIC identity, enrollment and transport remain in `octarium-quic`; process lifecycle
-//!   remains in `octarium-daemon-manager`.
+//!   TLS/QUIC identity, enrollment and transport remain in `morino-quic`; process lifecycle
+//!   remains in `morino-daemon-manager`.
 //!
 //! This is the common seam where a future remote bootstrap resolves its endpoint
 //! and trust inputs before the QUIC link is opened. It performs no business

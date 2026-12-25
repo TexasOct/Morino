@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 const REQUEST = "subagents:rpc:v1:request";
 const READY = "subagents:rpc:v1:ready";
 const CHANGED = "subagents:observer:v1:changed";
-const SNAPSHOT_KEY = "octarium-subagents";
-const DETAIL_KEY = "octarium-subagents-inspect";
-const CONTROL_KEY = "octarium-subagents-control";
+const SNAPSHOT_KEY = "morino-subagents";
+const DETAIL_KEY = "morino-subagents-inspect";
+const CONTROL_KEY = "morino-subagents-control";
 const MAX_BYTES = 64 * 1024;
 const MAX_DETAIL_BYTES = 1024 * 1024;
 const TARGET_FIELDS = [
@@ -109,7 +109,7 @@ export default function subagentsBridge(pi, observer) {
         reject(new Error("Subagent query capacity reached."));
         return;
       }
-      const requestId = controlRequestId ?? `octarium-observe-${randomUUID()}`;
+      const requestId = controlRequestId ?? `morino-observe-${randomUUID()}`;
       if (pending.has(requestId)) {
         reject(new Error("Child request is already pending."));
         return;
@@ -222,7 +222,7 @@ export default function subagentsBridge(pi, observer) {
             "Subagent observation ownership or version is invalid.",
           );
         }
-        const data = { ...snapshot, kind: "octarium.subagents.snapshot" };
+        const data = { ...snapshot, kind: "morino.subagents.snapshot" };
         const source = JSON.stringify(data);
         if (source === lastSource) return;
         wire(SNAPSHOT_KEY, "MORINO_SUBAGENTS_JSON:", data);
@@ -448,7 +448,7 @@ export default function subagentsBridge(pi, observer) {
     discover();
   });
   pi.on("session_shutdown", stop);
-  pi.registerCommand("octarium-subagents-observe", {
+  pi.registerCommand("morino-subagents-observe", {
     description: "Read current subagent observations without starting work",
     handler: async (_args, ctx) => {
       if (!validContext(ctx))
@@ -462,7 +462,7 @@ export default function subagentsBridge(pi, observer) {
       if (!capable || companion) await fullStatus();
     },
   });
-  pi.registerCommand("octarium-subagents-inspect", {
+  pi.registerCommand("morino-subagents-inspect", {
     description: "Read the exact selected subagent target",
     handler: async (encoded, ctx) => {
       if (!validContext(ctx))
@@ -517,8 +517,8 @@ export default function subagentsBridge(pi, observer) {
         return;
       wire(DETAIL_KEY, "MORINO_SUBAGENTS_INSPECT_JSON:", {
         ...detail,
-        kind: "octarium.subagents.inspect-reply",
-        // Octarium renders child evidence only from its own capture. A plugin
+        kind: "morino.subagents.inspect-reply",
+        // Morino renders child evidence only from its own capture. A plugin
         // reply describes status; its preview text is never a conversation.
         producer: captured ? "capture" : "plugin",
         nodeKind: detail.kind,
@@ -527,7 +527,7 @@ export default function subagentsBridge(pi, observer) {
       current.ui.setWidget(DETAIL_KEY, undefined);
     },
   });
-  pi.registerCommand("octarium-subagents-steer", {
+  pi.registerCommand("morino-subagents-steer", {
     description:
       "Steer one exact existing child, or read its retained delivery receipt",
     handler: async (encoded, ctx) => {
@@ -597,7 +597,7 @@ export default function subagentsBridge(pi, observer) {
         return;
       wire(CONTROL_KEY, "MORINO_SUBAGENTS_CONTROL_JSON:", {
         ...receipt,
-        kind: "octarium.subagents.control-reply",
+        kind: "morino.subagents.control-reply",
       });
       current.ui.setWidget(CONTROL_KEY, undefined);
     },

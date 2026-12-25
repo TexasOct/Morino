@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use octarium_api::{BackendError, identity::RequestId};
-use octarium_domain::SessionId;
+use morino_api::{BackendError, identity::RequestId};
+use morino_domain::SessionId;
 
 use crate::backend::queue::{PendingQueueAdmission, PendingQueueControl, ReconciliationLedger};
 

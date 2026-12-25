@@ -1,8 +1,8 @@
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{CommandResult, RequestHandle, SessionKey, identity::RuntimeLease};
-use octarium_domain::{ActivityState, RuntimeState, TimelineItem};
-use octarium_logging::LoggingOptions;
-use octarium_pi::{process::RuntimeEventKind, protocol::decode_record};
+use morino_agent_protocol::AgentObservation;
+use morino_api::{CommandResult, RequestHandle, SessionKey, identity::RuntimeLease};
+use morino_domain::{ActivityState, RuntimeState, TimelineItem};
+use morino_logging::LoggingOptions;
+use morino_pi::{process::RuntimeEventKind, protocol::decode_record};
 use serde_json::Value;
 
 use super::*;
@@ -398,7 +398,7 @@ fn assert_compact_applied(h: &mut Harness, handle: &RequestHandle<CommandResult>
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(query.try_poll().unwrap(),RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Ok(result))))) if matches!(*result,CommandResult::Applied{..}))
+        matches!(query.try_poll().unwrap(),RequestPoll::Ready(Ok(QueryResult::RequestOutcome(morino_api::requests::RetainedOutcome::Command(Ok(result))))) if matches!(*result,CommandResult::Applied{..}))
     );
 }
 #[test]
@@ -678,7 +678,7 @@ fn native_compact_timeout_stays_terminal_after_late_success() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(morino_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::DeadlineExceeded)
     );
     manual_event(
         &mut h,
@@ -704,11 +704,11 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
         let (key, lease) = idle(&mut h, "PRIVATE_COMPACTION");
         h.settle_attached_settings(&key);
         let logs = tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -761,8 +761,7 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
         assert_eq!(logger.health().invalid_fields(), 0);
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
         let context =
-            serde_json::to_value(octarium_telemetry::request_context(&logger, request.id()))
-                .unwrap();
+            serde_json::to_value(morino_telemetry::request_context(&logger, request.id())).unwrap();
         let mut records = Vec::new();
         for entry in fs::read_dir(directory).unwrap().flatten() {
             if entry.path().extension().is_some_and(|e| e == "jsonl") {

@@ -5,14 +5,14 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
     ServiceId, SessionKey, WorkspaceKey,
     identity::{PreparationToken, RuntimeLease},
     requests::PREPARATION_ADMISSION_BUDGET,
 };
-use octarium_sync::PoisonExt;
-use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
+use morino_sync::PoisonExt;
+use morino_ui_surface::frame::close::{CloseJob, CloseProgress};
 
 use crate::reading::row::SessionRow;
 
@@ -429,13 +429,13 @@ impl Closes {
 #[cfg(test)]
 mod tests {
     //! Pure original-handle fixtures: no daemon, socket, PTY or native window.
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendId, Cancellation, Capabilities, Query, QueryResult,
         RequestId, SnapshotSubscription, Wake,
         identity::{PreparationToken, ResourceKey},
         requests::{Completion, RequestQueue, RequestReceiver},
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

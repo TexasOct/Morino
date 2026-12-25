@@ -1,5 +1,5 @@
 //! Layout-only summaries. Agent adapters own tool names and argument semantics.
-use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
+use morino_domain::session::tool::{ToolCategory, ToolPresentation};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,7 +11,7 @@ pub struct ToolSummary {
 }
 
 pub fn bounded(text: &str) -> String {
-    let visible = octarium_ui_text::ansi::visible_text(text);
+    let visible = morino_ui_text::ansi::visible_text(text);
     let normalized = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = normalized.chars();
     let prefix: String = chars.by_ref().take(60).collect();
@@ -57,7 +57,7 @@ pub(crate) fn value_preview(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
+    use morino_domain::session::tool::{ToolCategory, ToolPresentation};
 
     use super::{bounded, presentation};
 

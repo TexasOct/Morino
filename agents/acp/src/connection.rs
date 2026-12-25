@@ -18,8 +18,8 @@ use agent_client_protocol::{
         SessionUpdate, SetSessionConfigOptionResponse,
     },
 };
-use octarium_agent_protocol::process_host::ProcessHost;
-use octarium_domain::session::{
+use morino_agent_protocol::process_host::ProcessHost;
+use morino_domain::session::{
     permission::{PermissionConsumer, PermissionRequest},
     prompt::{PromptContentBudget, PromptInputPolicy},
 };
@@ -242,10 +242,10 @@ pub(crate) fn standalone_runtime() -> &'static Handle {
         .get_or_init(|| {
             Builder::new_multi_thread()
                 .worker_threads(1)
-                .thread_name("octarium-acp-tasks")
+                .thread_name("morino-acp-tasks")
                 .enable_all()
                 .build()
-                .expect("octarium-acp Tokio runtime must start")
+                .expect("morino-acp Tokio runtime must start")
         })
         .handle()
 }
@@ -632,10 +632,10 @@ impl AcpConnection {
     pub fn decide_permission(
         &self,
         request: String,
-        decision: octarium_domain::session::permission::PermissionDecision,
+        decision: morino_domain::session::permission::PermissionDecision,
     ) -> Result<u64, ConnectionError> {
         if request.len() > 1024
-            || matches!(&decision, octarium_domain::session::permission::PermissionDecision::Select(option) if option.len() > 1024)
+            || matches!(&decision, morino_domain::session::permission::PermissionDecision::Select(option) if option.len() > 1024)
         {
             return Err(ConnectionError::Backpressure);
         }
@@ -904,7 +904,7 @@ mod tests {
         ContentBlock, ContentChunk, SessionId, SessionNotification, SessionUpdate, StopReason,
         TextContent,
     };
-    use octarium_domain::session::permission::PermissionConsumer;
+    use morino_domain::session::permission::PermissionConsumer;
     use tokio::sync::Notify;
 
     use super::*;

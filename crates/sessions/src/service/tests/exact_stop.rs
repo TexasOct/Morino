@@ -1,6 +1,6 @@
 //! Exact-generation stop ownership, deadline and terminal outcomes.
 
-use octarium_api::ErrorCode;
+use morino_api::ErrorCode;
 
 use super::*;
 

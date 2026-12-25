@@ -43,12 +43,12 @@ impl DiagnosticScope {
                     .is_some_and(|rest| rest.starts_with("::"))
         };
         match self {
-            Self::Startup => prefix("octarium::app"),
-            Self::Sessions => prefix("octarium::runtime") && !prefix("octarium::runtime::wire"),
-            Self::Wire => prefix("octarium::runtime::wire"),
-            Self::Workspace => prefix("octarium::workspace") || prefix("octarium::persistence"),
-            Self::FilesAndTerminal => prefix("octarium::files") || prefix("octarium::terminal"),
-            Self::UiPerformance => prefix("octarium::ui"),
+            Self::Startup => prefix("morino::app"),
+            Self::Sessions => prefix("morino::runtime") && !prefix("morino::runtime::wire"),
+            Self::Wire => prefix("morino::runtime::wire"),
+            Self::Workspace => prefix("morino::workspace") || prefix("morino::persistence"),
+            Self::FilesAndTerminal => prefix("morino::files") || prefix("morino::terminal"),
+            Self::UiPerformance => prefix("morino::ui"),
         }
     }
 }

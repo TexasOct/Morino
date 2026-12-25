@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use octarium_api::{
+use morino_api::{
     error::{BackendError, ErrorCode},
     git::{GitChange, GitMutation, GitPath, GitWorktree, GitWorktreeCheckout},
 };

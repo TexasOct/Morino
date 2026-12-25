@@ -20,7 +20,7 @@ import daemon_gc
 
 def main():
     command = [
-        "cargo", "build", "-p", "octarium-daemon", "-p", "octarium-supervisor",
+        "cargo", "build", "-p", "morino-daemon", "-p", "morino-supervisor",
         "--bins", "--locked", "--offline", "--message-format=json-render-diagnostics",
     ]
     artifacts = {}
@@ -53,7 +53,7 @@ def main():
             raise RuntimeError("expected a command after --")
     else:
         command = [
-            "cargo", "nextest", "run", "-p", "octarium-service-tests",
+            "cargo", "nextest", "run", "-p", "morino-service-tests",
             "--locked", "--offline", *arguments,
         ]
     daemon_gc.reap()

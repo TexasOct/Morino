@@ -11,7 +11,7 @@ pub const PROTOCOL_VERSION: u16 = 6;
 pub const MIN_PROTOCOL_VERSION: u16 = 6;
 
 /// TLS ALPN protocol identifier negotiated before the first frame.
-pub const ALPN: &[u8] = b"octarium";
+pub const ALPN: &[u8] = b"morino";
 
 /// Whether `received` falls inside the accepted version window.
 ///
@@ -39,6 +39,6 @@ mod tests {
 
     #[test]
     fn alpn_identifies_the_business_protocol() {
-        assert_eq!(ALPN, b"octarium");
+        assert_eq!(ALPN, b"morino");
     }
 }

@@ -1,6 +1,6 @@
 //! Exact UTF-16 completion token bounds (`/` slash command or `@` workspace
 //! file mention) in one unchanged native snapshot.
-use octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES;
+use morino_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES;
 
 use super::super::protocol::EditorSnapshot;
 

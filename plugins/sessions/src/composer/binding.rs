@@ -3,8 +3,8 @@
 //! One in-flight native transaction retains its complete source and authority.
 //! Only a correlated observed snapshot can produce the worker's Bound proof.
 
-use octarium_api::SessionKey;
-use octarium_domain::session::DraftMode;
+use morino_api::SessionKey;
+use morino_domain::session::DraftMode;
 use serde::{Deserialize, Serialize};
 
 use super::protocol::{EditorEvent, EditorRequest, EditorSnapshot, EventKind};
@@ -428,7 +428,7 @@ impl Default for Binding {
 }
 
 mod slot {
-    use octarium_domain::session::DraftMode;
+    use morino_domain::session::DraftMode;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub(super) fn serialize<S: Serializer>(
@@ -457,8 +457,8 @@ mod slot {
 pub(crate) mod tests {
     //! Current binding equivalents of the retained native-editor regressions.
     //! These are protocol tests, not claims about AppKit setters or IME delivery.
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
     use crate::composer::protocol::Selection;

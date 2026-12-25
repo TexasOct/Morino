@@ -4,14 +4,14 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
     RequestPoll, SessionKey, commands::PromptMode, identity::RuntimeLease,
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{self as domain, SessionId};
-use octarium_pi::{self as pi, protocol::PiEvent};
+use morino_domain::{self as domain, SessionId};
+use morino_pi::{self as pi, protocol::PiEvent};
 
 use super::super::*;
 use crate::test_support::{Runtime, Trace, event, reader, stores};

@@ -1,9 +1,9 @@
-use octarium_api::{
+use morino_api::{
     BackendId, MessageKey, SessionKey, SessionReadState, UnreadCount, WorkspaceKey,
     commands::{ModelChoice, ThinkingChoice},
     snapshots::{ReadingWindow, Selection, SessionCommandInventory, SessionSettingsAvailability},
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationState, RuntimeState, SessionId, SessionSummary,
     session::settings::SessionOptionChoice, workspace::WorkspaceId,
 };
@@ -54,7 +54,7 @@ fn snapshot() -> SessionSnapshot {
 }
 
 fn stream_pair() -> (SessionSnapshot, SessionSnapshot) {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
         projection::StreamingMessage,
         provenance::StreamEpoch,

@@ -1,6 +1,6 @@
 //! Coordinate business and Store acceptance without owning the layout schema.
 
-use octarium_api::WorkspaceKey;
+use morino_api::WorkspaceKey;
 
 use super::{Refusal, WorkspaceController, lifecycle::TabGeneration};
 

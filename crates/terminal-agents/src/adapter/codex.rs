@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
 use serde_json::{Value, json};
 
 use super::{

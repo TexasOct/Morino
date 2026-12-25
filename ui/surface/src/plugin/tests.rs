@@ -1,10 +1,10 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use morino_i18n::message::MessageId;
 use nsh_core::{
     element::reactive::Runtime,
     prelude::{AnyElement, IntoElement, Memo, Owner, computed, signal, view},
 };
-use octarium_i18n::message::MessageId;
 use serde::Deserialize;
 
 use super::{
@@ -19,7 +19,7 @@ use super::{
     registry::{PluginRegistry, RegistryError},
     request::RequestBus,
     service::ServiceContainer,
-    r#trait::{OctariumPlugin, PanelInstance, PanelProvider},
+    r#trait::{MorinoPlugin, PanelInstance, PanelProvider},
 };
 use crate::plugin::ResourceKey;
 
@@ -62,7 +62,7 @@ struct MockPlugin {
     providers: Vec<Rc<dyn PanelProvider>>,
 }
 
-impl OctariumPlugin for MockPlugin {
+impl MorinoPlugin for MockPlugin {
     fn id(&self) -> &'static str {
         self.id
     }
@@ -215,7 +215,7 @@ fn commands_route_to_the_client_sink() {
             resource: ResourceKey::new("file", "src/lib.rs"),
             placement: PlacementHint::SplitRight,
         });
-        bridge.dispatch(HostCommand::ShowDrawer("octarium.files"));
+        bridge.dispatch(HostCommand::ShowDrawer("morino.files"));
         bridge.dispatch(HostCommand::CloseDrawer);
 
         let commands = recorded.borrow();
@@ -228,7 +228,7 @@ fn commands_route_to_the_client_sink() {
                 ..
             }
         ));
-        assert_eq!(commands[1], HostCommand::ShowDrawer("octarium.files"));
+        assert_eq!(commands[1], HostCommand::ShowDrawer("morino.files"));
         assert_eq!(commands[2], HostCommand::CloseDrawer);
     });
 }

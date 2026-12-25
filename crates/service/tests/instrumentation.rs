@@ -1,5 +1,5 @@
 //! Backend-owned evidence tests: they drive real sessions, resources, workers
-//! and writers, so the seam they exercise lives in `octarium-telemetry` while the
+//! and writers, so the seam they exercise lives in `morino-telemetry` while the
 //! cases stay beside the code that emits them.
 use std::{
     collections::VecDeque,
@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentObservation, ObservationOrigin, observation::ObservationProducer,
 };
-use octarium_api::{BackendId, RequestId, ServiceId, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendId, RequestId, ServiceId, WorkspaceKey};
+use morino_domain::{
     DiagnosticOrigin, RuntimeState, SessionId, SessionSummary,
     session::{
         conversation::TimelineItem,
@@ -21,22 +21,22 @@ use octarium_domain::{
     },
     workspace::WorkspaceId,
 };
-use octarium_logging as logging;
-use octarium_sessions::resource::RoutedEvent;
+use morino_logging as logging;
+use morino_sessions::resource::RoutedEvent;
 use serde_json::Value;
 #[path = "instrumentation/capture_verifier.rs"]
 mod capture_verifier;
 
-use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
-use octarium_pi::{
+use morino_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
+use morino_pi::{
     process::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor},
     protocol::{DecodedRecord, PiEvent},
 };
-use octarium_sessions::{
+use morino_sessions::{
     resource::SessionResource,
     service::{RoutedExecutionEvent, RuntimeService, WorkerSpawner},
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 fn summary(id: &str) -> SessionSummary {
     SessionSummary {
         id: SessionId::new(id),
@@ -144,7 +144,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("warn,octarium=debug")
+            .with_filter("warn,morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -232,7 +232,7 @@ sys.stdout.flush()
                         "unknown",
                         "unknown",
                     ));
-                    let before = octarium_telemetry::state(resource.runtime_state());
+                    let before = morino_telemetry::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
                         RoutedEvent::Applied
@@ -242,7 +242,7 @@ sys.stdout.flush()
                         "resource",
                         "applied",
                         before,
-                        octarium_telemetry::state(resource.runtime_state()),
+                        morino_telemetry::state(resource.runtime_state()),
                     ));
                     applied += 1;
                 }
@@ -252,7 +252,7 @@ sys.stdout.flush()
                     let context =
                         serde_json::to_value(observation.context(&logger, &input.id.0, generation))
                             .unwrap();
-                    let before = octarium_telemetry::state(resource.runtime_state());
+                    let before = morino_telemetry::state(resource.runtime_state());
                     resource.note_observed_exit(code, &observation);
                     expected.push((context.clone(), "created", "received", "unknown", "unknown"));
                     expected.push((
@@ -260,7 +260,7 @@ sys.stdout.flush()
                         "resource",
                         "applied",
                         before,
-                        octarium_telemetry::state(resource.runtime_state()),
+                        morino_telemetry::state(resource.runtime_state()),
                     ));
                     exited = true;
                 }
@@ -378,10 +378,9 @@ sys.stdout.flush()
             "unknown",
         ));
     }
-    let artifacts = Path::new(
-        "/tmp/octarium-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
-    )
-    .join(logger.run_id());
+    let artifacts =
+        Path::new("/tmp/morino-logging-instrumentation-dispatch/rework-r6-final/backend-captures")
+            .join(logger.run_id());
     std::fs::create_dir_all(&artifacts).unwrap();
     for entry in std::fs::read_dir(&directory).unwrap().flatten() {
         std::fs::copy(entry.path(), artifacts.join(entry.file_name())).unwrap();
@@ -435,7 +434,7 @@ fn unknown_exit_code_does_not_invent_unexpected_cause() {
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -488,8 +487,8 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
         },
         sequence: 1,
     };
-    let a = serde_json::to_value(octarium_telemetry::request_context(&logger, &a)).unwrap();
-    let b = serde_json::to_value(octarium_telemetry::request_context(&logger, &b)).unwrap();
+    let a = serde_json::to_value(morino_telemetry::request_context(&logger, &a)).unwrap();
+    let b = serde_json::to_value(morino_telemetry::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
     let first = ObservationProducer::default();
     let second = ObservationProducer::default();
@@ -499,7 +498,7 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     assert_ne!(a["session_ref"], b["session_ref"]);
     assert_eq!(
         logger.emit(
-            &octarium_agent_protocol::observation::EVENT_OBSERVED,
+            &morino_agent_protocol::observation::EVENT_OBSERVED,
             &Default::default(),
             |_| panic!("filtered field construction")
         ),
@@ -577,7 +576,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        octarium_domain::session::presentation::CloseRequest::AwaitDecision
+        morino_domain::session::presentation::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
@@ -668,7 +667,7 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -807,7 +806,7 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -873,7 +872,7 @@ fn actual_retry_recovered_and_compaction_started_have_positive_original_observat
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )

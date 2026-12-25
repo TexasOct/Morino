@@ -7,10 +7,10 @@
 
 use std::collections::HashMap;
 
+use morino_api::SessionKey;
+use morino_domain::workspace::SessionTabLabel;
+use morino_ui_kit::brand::AgentMark;
 use nsh_core::prelude::*;
-use octarium_api::SessionKey;
-use octarium_domain::workspace::SessionTabLabel;
-use octarium_ui_kit::brand::AgentMark;
 
 use crate::{
     controller::mailbox::Watermarks,

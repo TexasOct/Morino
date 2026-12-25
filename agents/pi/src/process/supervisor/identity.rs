@@ -4,11 +4,11 @@ use std::{
 };
 
 use anyhow::Result;
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     NativeSessionIdentity, NativeSessionRef,
     process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta},
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 use serde_json::Value;
 
 use super::{

@@ -1,10 +1,10 @@
 //! The original rename owns its read/start continuation and terminal outcome.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentVersion, Capability,
 };
-use octarium_api::{CommandResult, SessionKey, requests::RequestHandle};
+use morino_api::{CommandResult, SessionKey, requests::RequestHandle};
 
 use super::*;
 
@@ -42,7 +42,7 @@ fn assert_failure(h: &mut Harness, request: &RequestHandle<CommandResult>, code:
     };
     assert_eq!(error.code, code);
     assert!(matches!(prompt_outcome(h, request.id()),
-        octarium_api::requests::RetainedOutcome::Command(Err(retained)) if retained == error));
+        morino_api::requests::RetainedOutcome::Command(Err(retained)) if retained == error));
     assert_eq!(h.command_count("set_session_name"), 0);
 }
 

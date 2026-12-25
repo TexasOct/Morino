@@ -10,7 +10,7 @@ use std::{
 use agent_client_protocol::v1::schema::{
     ContentBlock, SessionNotification, SessionUpdate, ToolCallContent,
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     history::{EntryMeta, SessionEntry, SessionEntryKind},
     message::NormalizedMessage,
 };
@@ -563,7 +563,7 @@ fn decode_entry(value: Value) -> Result<SessionEntry, String> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         history::SessionEntryKind,
         message::{ContentBlock, MessageRole, NormalizedMessage},
     };

@@ -1,4 +1,4 @@
-# octarium-codex
+# morino-codex
 
 Native Codex App Server implementation of the neutral agent ports. Owns JSONL framing,
 request correlation, thread/turn/item identities, normalization, native storage
@@ -46,5 +46,5 @@ Integration overview: [Agent](../../docs/business/agents.md).
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-codex --lib
+cargo nextest run -p morino-codex --lib
 ```

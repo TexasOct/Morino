@@ -1,7 +1,7 @@
 //! Client-facing commands and the small values they carry.
 
-use octarium_i18n::message::UiText;
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_i18n::message::UiText;
+use morino_ui_kit::design::FeedbackLevel;
 use serde_json::Value;
 
 use crate::{

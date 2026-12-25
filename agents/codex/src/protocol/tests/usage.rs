@@ -1,4 +1,4 @@
-use octarium_domain::{ConversationState, HistoryApplyMode};
+use morino_domain::{ConversationState, HistoryApplyMode};
 
 use super::*;
 

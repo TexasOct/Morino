@@ -4,8 +4,8 @@ name              = "process-supervisor"
 version.workspace = true
 
 [features]
-default = []
 client  = ["dep:base64", "dep:tokio"]
+default = []
 host    = ["client", "dep:rust-pty"]
 
 [dependencies]

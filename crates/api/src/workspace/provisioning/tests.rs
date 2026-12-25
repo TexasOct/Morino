@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 
 use super::*;
 use crate::{

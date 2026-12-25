@@ -1,7 +1,7 @@
 //! Canonical child conversation reading in the auxiliary pane.
 //!
 //! Rows, tool pairing and disclosure identity come from the shared
-//! `octarium_ui_message` presentation; rows render through the one shared
+//! `morino_ui_message` presentation; rows render through the one shared
 //! `message_row` in its child style. Bounded producer evidence stays visible
 //! beside it, and an unavailable canonical reading keeps its own typed line.
 use std::{
@@ -9,13 +9,13 @@ use std::{
     sync::Arc,
 };
 
-use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{ColorRole, space};
-use octarium_ui_message::{
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::style::{ColorRole, space};
+use morino_ui_message::{
     rows::{RowId, TranscriptRow},
     view::{Disclosures, Reading, RowStyle},
 };
+use nsh_core::prelude::*;
 
 use super::copy::{SubagentsCopy, args, tr};
 use crate::subagents::reading::{ChildReading, ReadingStatus};
@@ -38,7 +38,7 @@ pub(super) fn child_conversation(
     effect(move || {
         let mut keys = HashSet::new();
         rows.with(|rows| collect_keys(rows, &mut keys));
-        disclosures.update(|states| states.retain(|key, _| keys.contains(key)));
+        untracked(|| disclosures.update(|states| states.retain(|key, _| keys.contains(key))));
     });
     view()
         .flex_col()
@@ -54,7 +54,7 @@ pub(super) fn child_conversation(
                 })
             },
             move || {
-                octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+                morino_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                     status(copy, reading.get().as_deref())
                 })
             },

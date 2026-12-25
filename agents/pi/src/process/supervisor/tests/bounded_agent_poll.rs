@@ -7,13 +7,13 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
     AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply, NativeSessionIdentity,
     NativeSessionRef, Receipt, SessionIntent,
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     event::SessionEvent, message::ContentBlock, subagents::SessionLiveness,
 };
 

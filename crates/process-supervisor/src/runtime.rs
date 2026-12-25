@@ -310,13 +310,15 @@ impl Supervisor {
     }
 }
 
+type ControlMessage = (
+    ContainerControl,
+    usize,
+    std::sync::mpsc::Sender<Result<WorkerStatus, String>>,
+);
+
 struct ContainerHost {
     socket_path: PathBuf,
-    control_rx: Receiver<(
-        ContainerControl,
-        usize,
-        std::sync::mpsc::Sender<Result<WorkerStatus, String>>,
-    )>,
+    control_rx: Receiver<ControlMessage>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     thread: Option<thread::JoinHandle<()>>,
 }

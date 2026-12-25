@@ -6,19 +6,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, HistoryContinuation, HistoryIndexLimits, HistoryOpenLimits,
     HistoryPage, HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
     SavedHistoryWindow,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, HISTORY_RETENTION, MAX_ENTRY_ID_UTF16, MessageKey, SessionHistoryPage,
     backend::HistoryPageOwner,
     identity::{ServiceId, SessionKey},
 };
-use octarium_domain::session::history::HistoryBatch;
-use octarium_logging::{LogContext, Logger};
-use octarium_telemetry::HISTORY_PAGE_READ;
+use morino_domain::session::history::HistoryBatch;
+use morino_logging::{LogContext, Logger};
+use morino_telemetry::HISTORY_PAGE_READ;
 
 // Shared observation policy; cursor and payload limits stay service-local
 // because they measure reader handles, not encoded client pages.
@@ -1041,16 +1041,16 @@ mod tests {
         thread::ThreadId,
     };
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         HistoryCursorScope, HistoryPage, NativeSessionRef, SavedHistoryWindow,
     };
-    use octarium_api::identity::{BackendId, WorkspaceKey};
-    use octarium_domain::{
+    use morino_api::identity::{BackendId, WorkspaceKey};
+    use morino_domain::{
         SessionId,
         session::history::{EntryMeta, SessionEntry, SessionEntryKind},
         workspace::WorkspaceId,
     };
-    use octarium_logging::LoggingOptions;
+    use morino_logging::LoggingOptions;
     use serde_json::Value;
 
     use super::*;
@@ -1557,12 +1557,12 @@ mod tests {
     fn history_logs_fallback_and_result_without_native_identifiers() {
         let (service, fence) = setup();
         let directory = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(directory.path())
                 .unwrap()
                 .with_stderr(false)
-                .with_filter("warn,octarium=info")
+                .with_filter("warn,morino=info")
                 .unwrap(),
         )
         .unwrap();

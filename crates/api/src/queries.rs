@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use octarium_domain::{
+use morino_domain::{
     files::FileFingerprint,
     session::history::HistoryBatch,
     workspace::{ProjectId, WorkspaceFileId},

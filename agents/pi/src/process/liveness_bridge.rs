@@ -25,7 +25,7 @@ impl LivenessBridge {
             .unwrap_or_default()
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "octarium-liveness-{}-{tick:x}-{sequence:x}",
+            "morino-liveness-{}-{tick:x}-{sequence:x}",
             std::process::id()
         ));
         let mut builder = DirBuilder::new();

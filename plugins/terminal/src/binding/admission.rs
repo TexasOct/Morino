@@ -6,9 +6,9 @@ use std::{
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
-use octarium_ui_core::runtime::scope::WorkspaceAccess;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use morino_ui_core::runtime::scope::WorkspaceAccess;
 
 use super::{Binding, Registry, SavedTerminal, retained::LiveTerminals};
 use crate::{
@@ -33,10 +33,10 @@ impl<W: WorkspaceAccess> BindingOwner for W {
     }
 
     fn pty_opener(&self) -> PtyOpener {
-        let lane = octarium_ui_core::runtime::scope::shared_client_resource(
-            self,
-            |requests, connector| PtyLane::new(requests.clone(), connector),
-        );
+        let lane =
+            morino_ui_core::runtime::scope::shared_client_resource(self, |requests, connector| {
+                PtyLane::new(requests.clone(), connector)
+            });
         PtyOpener::new(
             lane,
             self.key().clone(),
@@ -250,11 +250,11 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_protocol::{Epoch, Limits, ServerIdentity};
-    use octarium_transport::{Transport, TransportError};
-    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+    use morino_api::{BackendId, ServiceId, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_protocol::{Epoch, Limits, ServerIdentity};
+    use morino_transport::{Transport, TransportError};
+    use morino_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
 
     use super::*;
     use crate::{

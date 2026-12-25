@@ -122,10 +122,10 @@ fn load_workspace_graph() -> WorkspaceGraph {
 fn l0_pure_crates_have_no_workspace_production_dependencies() {
     let graph = graph();
     for crate_name in [
-        "octarium-domain",
-        "octarium-protocol",
-        "octarium-paths",
-        "octarium-sync",
+        "morino-domain",
+        "morino-protocol",
+        "morino-paths",
+        "morino-sync",
         "process-supervisor",
     ] {
         let deps = graph.direct_workspace_deps(crate_name);
@@ -139,25 +139,25 @@ fn l0_pure_crates_have_no_workspace_production_dependencies() {
 #[test]
 fn client_transitive_graph_excludes_backend_crates_and_watchers() {
     let graph = graph();
-    let closure = graph.closure_with_root("octarium-client");
+    let closure = graph.closure_with_root("morino-client");
     let forbidden_crates = [
-        "octarium-store",
-        "octarium-host",
-        "octarium-service",
-        "octarium-sessions",
-        "octarium-agents",
-        "octarium-git",
-        "octarium-terminal-agents",
-        "octarium-agent-protocol",
-        "octarium-pi",
-        "octarium-claude",
-        "octarium-codex",
-        "octarium-acp",
+        "morino-store",
+        "morino-host",
+        "morino-service",
+        "morino-sessions",
+        "morino-agents",
+        "morino-git",
+        "morino-terminal-agents",
+        "morino-agent-protocol",
+        "morino-pi",
+        "morino-claude",
+        "morino-codex",
+        "morino-acp",
     ];
     for forbidden in forbidden_crates {
         assert!(
             !closure.contains(forbidden),
-            "octarium-client production graph must exclude {forbidden}, transitive closure: {closure:?}"
+            "morino-client production graph must exclude {forbidden}, transitive closure: {closure:?}"
         );
     }
     for pkg in &closure {
@@ -171,17 +171,17 @@ fn client_transitive_graph_excludes_backend_crates_and_watchers() {
 #[test]
 fn client_store_stays_free_of_backend_store_watchers_and_agent_protocol() {
     let graph = graph();
-    let closure = graph.closure_with_root("octarium-client-store");
-    for forbidden in ["octarium-store", "octarium-agent-protocol"] {
+    let closure = graph.closure_with_root("morino-client-store");
+    for forbidden in ["morino-store", "morino-agent-protocol"] {
         assert!(
             !closure.contains(forbidden),
-            "octarium-client-store production graph must exclude {forbidden}, found {closure:?}"
+            "morino-client-store production graph must exclude {forbidden}, found {closure:?}"
         );
     }
     for pkg in &closure {
         assert!(
             !graph.has_prod_dep(pkg, "notify"),
-            "octarium-client-store transitive member {pkg} must not depend on notify"
+            "morino-client-store transitive member {pkg} must not depend on notify"
         );
     }
 }
@@ -189,11 +189,11 @@ fn client_store_stays_free_of_backend_store_watchers_and_agent_protocol() {
 #[test]
 fn daemon_does_not_bypass_host_into_service_or_sessions() {
     let graph = graph();
-    let direct = graph.direct_workspace_deps("octarium-daemon");
-    for forbidden in ["octarium-service", "octarium-sessions", "octarium-agents"] {
+    let direct = graph.direct_workspace_deps("morino-daemon");
+    for forbidden in ["morino-service", "morino-sessions", "morino-agents"] {
         assert!(
             !direct.contains(forbidden),
-            "octarium-daemon must compose via octarium-host instead of directly depending on {forbidden}: {direct:?}"
+            "morino-daemon must compose via morino-host instead of directly depending on {forbidden}: {direct:?}"
         );
     }
 }
@@ -202,17 +202,17 @@ fn daemon_does_not_bypass_host_into_service_or_sessions() {
 fn ui_feature_crates_do_not_depend_on_transport_or_backend_store() {
     let graph = graph();
     for pkg in &graph.workspace_members {
-        if !pkg.starts_with("octarium-ui-") {
+        if !pkg.starts_with("morino-ui-") {
             continue;
         }
         assert!(
-            !graph.has_prod_dep(pkg, "octarium-store"),
-            "{pkg} must depend on octarium-client-store rather than octarium-store"
+            !graph.has_prod_dep(pkg, "morino-store"),
+            "{pkg} must depend on morino-client-store rather than morino-store"
         );
-        if pkg != "octarium-ui-core" {
+        if pkg != "morino-ui-core" {
             assert!(
-                !graph.has_prod_dep(pkg, "octarium-transport"),
-                "{pkg} must use octarium-ui-core ports instead of directly depending on octarium-transport"
+                !graph.has_prod_dep(pkg, "morino-transport"),
+                "{pkg} must use morino-ui-core ports instead of directly depending on morino-transport"
             );
         }
     }
@@ -222,21 +222,16 @@ fn ui_feature_crates_do_not_depend_on_transport_or_backend_store() {
 fn agent_adapters_depend_only_on_l0_and_l1() {
     let graph = graph();
     let allowed: BTreeSet<&str> = [
-        "octarium-domain",
-        "octarium-protocol",
-        "octarium-paths",
-        "octarium-sync",
-        "octarium-agent-protocol",
-        "octarium-logging",
+        "morino-domain",
+        "morino-protocol",
+        "morino-paths",
+        "morino-sync",
+        "morino-agent-protocol",
+        "morino-logging",
     ]
     .into_iter()
     .collect();
-    for adapter in [
-        "octarium-pi",
-        "octarium-claude",
-        "octarium-codex",
-        "octarium-acp",
-    ] {
+    for adapter in ["morino-pi", "morino-claude", "morino-codex", "morino-acp"] {
         let deps = graph.direct_workspace_deps(adapter);
         let unexpected: Vec<&str> = deps
             .iter()
@@ -254,7 +249,7 @@ fn agent_adapters_depend_only_on_l0_and_l1() {
 fn supervisor_stays_minimal() {
     let graph = graph();
     let allowed: BTreeSet<&str> = ["process-supervisor"].into_iter().collect();
-    let deps = graph.direct_workspace_deps("octarium-supervisor");
+    let deps = graph.direct_workspace_deps("morino-supervisor");
     let unexpected: Vec<&str> = deps
         .iter()
         .map(String::as_str)
@@ -262,21 +257,21 @@ fn supervisor_stays_minimal() {
         .collect();
     assert!(
         unexpected.is_empty(),
-        "octarium-supervisor must depend only on process-supervisor, found unexpected production deps {unexpected:?}"
+        "morino-supervisor must depend only on process-supervisor, found unexpected production deps {unexpected:?}"
     );
 }
 
 #[test]
 fn supervisor_has_zero_business_or_ai_sdk_dependencies() {
     let graph = graph();
-    let closure = graph.closure_with_root("octarium-supervisor");
-    let expected: BTreeSet<String> = ["octarium-supervisor", "process-supervisor"]
+    let closure = graph.closure_with_root("morino-supervisor");
+    let expected: BTreeSet<String> = ["morino-supervisor", "process-supervisor"]
         .into_iter()
         .map(str::to_owned)
         .collect();
     assert_eq!(
         closure, expected,
-        "octarium-supervisor transitive workspace closure must contain only itself and process-supervisor"
+        "morino-supervisor transitive workspace closure must contain only itself and process-supervisor"
     );
     for pkg in &closure {
         assert!(
@@ -289,59 +284,61 @@ fn supervisor_has_zero_business_or_ai_sdk_dependencies() {
 #[test]
 fn layered_crates_depend_strictly_downward() {
     let graph = graph();
-    let test_only: BTreeSet<&str> = ["octarium-test-support", "octarium-service-tests"]
+    let test_only: BTreeSet<&str> = ["morino-test-support", "morino-service-tests"]
         .into_iter()
         .collect();
     let ranks: HashMap<&str, u8> = [
         // L0: pure domain, protocol, paths, sync, process-supervisor
-        ("octarium-domain", 0),
-        ("octarium-protocol", 0),
-        ("octarium-paths", 0),
-        ("octarium-sync", 0),
+        ("morino-domain", 0),
+        ("morino-protocol", 0),
+        ("morino-paths", 0),
+        ("morino-sync", 0),
         ("process-supervisor", 0),
         // L1: contracts, transport, logging, bootstrap
-        ("octarium-api", 1),
-        ("octarium-logging", 1),
-        ("octarium-bootstrap", 1),
-        ("octarium-transport", 1),
-        ("octarium-agent-protocol", 1),
+        ("morino-api", 1),
+        ("morino-logging", 1),
+        ("morino-bootstrap", 1),
+        ("morino-transport", 1),
+        ("morino-agent-protocol", 1),
         // L2: stores, wire, quic, git, terminal-agents, telemetry, daemon-manager, i18n, agent adapters
-        ("octarium-client-store", 2),
-        ("octarium-store", 2),
-        ("octarium-wire", 2),
-        ("octarium-quic", 2),
-        ("octarium-git", 2),
-        ("octarium-terminal-agents", 2),
-        ("octarium-telemetry", 2),
-        ("octarium-daemon-manager", 2),
-        ("octarium-i18n", 2),
-        ("octarium-pi", 2),
-        ("octarium-claude", 2),
-        ("octarium-codex", 2),
-        ("octarium-acp", 2),
+        ("morino-client-store", 2),
+        ("morino-store", 2),
+        ("morino-wire", 2),
+        ("morino-quic", 2),
+        ("morino-git", 2),
+        ("morino-terminal-agents", 2),
+        ("morino-telemetry", 2),
+        ("morino-daemon-manager", 2),
+        ("morino-i18n", 2),
+        ("morino-plugin-sdk", 2),
+        ("morino-pi", 2),
+        ("morino-claude", 2),
+        ("morino-codex", 2),
+        ("morino-acp", 2),
         // L3: runtime orchestrators and UI crates
-        ("octarium-agents", 3),
-        ("octarium-sessions", 3),
-        ("octarium-service", 3),
-        ("octarium-ui-kit", 3),
-        ("octarium-ui-syntax", 3),
-        ("octarium-ui-text", 3),
-        ("octarium-ui-surface", 3),
-        ("octarium-ui-message", 3),
-        ("octarium-ui-core", 3),
-        ("octarium-ui-browser", 3),
-        ("octarium-ui-files", 3),
-        ("octarium-ui-git", 3),
-        ("octarium-ui-sessions", 3),
-        ("octarium-ui-settings", 3),
-        ("octarium-ui-terminal", 3),
-        ("octarium-ui-workspace", 3),
+        ("morino-agents", 3),
+        ("morino-sessions", 3),
+        ("morino-service", 3),
+        ("morino-ui-kit", 3),
+        ("morino-ui-syntax", 3),
+        ("morino-ui-text", 3),
+        ("morino-ui-surface", 3),
+        ("morino-ui-message", 3),
+        ("morino-ui-core", 3),
+        ("morino-ui-browser", 3),
+        ("morino-ui-files", 3),
+        ("morino-ui-git", 3),
+        ("morino-ui-sessions", 3),
+        ("morino-ui-settings", 3),
+        ("morino-ui-terminal", 3),
+        ("morino-ui-workspace", 3),
+        ("morino-ui-rust-demo", 3),
         // L4: process host
-        ("octarium-host", 4),
+        ("morino-host", 4),
         // L5: executables
-        ("octarium-client", 5),
-        ("octarium-daemon", 5),
-        ("octarium-supervisor", 5),
+        ("morino-client", 5),
+        ("morino-daemon", 5),
+        ("morino-supervisor", 5),
     ]
     .into_iter()
     .collect();

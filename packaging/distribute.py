@@ -373,7 +373,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         "package",
         "--target",
         "macos",
-        ROOT / "apps/octarium-client",
+        ROOT / "apps/morino-client",
         "--out",
         nsh_stage,
         "--id",
@@ -718,14 +718,14 @@ def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False, cef_payload=N
     if is_darwin:
         if cef_payload is None:
             raise RuntimeError("The macOS client requires the pinned Chromium payload")
-        packages = [] if client_only else ["octarium-daemon", "octarium-supervisor"]
+        packages = [] if client_only else ["morino-daemon", "morino-supervisor"]
         names = [] if client_only else list(SERVICE_BINARIES)
-        packages.append("octarium-client")
+        packages.append("morino-client")
         names.append(chromium.HELPER_BINARY)
         env["CEF_PATH"] = str(cef_payload)
-        extra_flags = ["--no-default-features", "--features", f"octarium-client/{host}"]
+        extra_flags = ["--no-default-features", "--features", f"morino-client/{host}"]
     else:
-        packages = ["octarium-client", "octarium-daemon", "octarium-supervisor"]
+        packages = ["morino-client", "morino-daemon", "morino-supervisor"]
         names = ["morino", "morino-daemon", "morino-supervisor"]
         extra_flags = []
 

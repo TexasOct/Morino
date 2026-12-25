@@ -1,7 +1,7 @@
 //! Transient presentation invalidation and verified stream completion locations.
 use std::collections::BTreeMap;
 
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -13,7 +13,7 @@ use octarium_domain::{
 mod tests {
     use std::collections::BTreeMap;
 
-    use octarium_domain::{
+    use morino_domain::{
         DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem,
         session::{
             event::SessionEvent,
@@ -23,7 +23,7 @@ mod tests {
             provenance::BlockIdentity,
         },
     };
-    use octarium_pi::{
+    use morino_pi::{
         process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, PiEvent},
     };
@@ -58,7 +58,7 @@ mod tests {
     //     for fixture in fixtures.as_array().unwrap() {
     //         let mut r = resource();
     //         for raw in fixture["messages"].as_array().unwrap() {
-    //             let message = octarium_pi::protocol::normalize_message(raw.clone());
+    //             let message = morino_pi::protocol::normalize_message(raw.clone());
     //             r.apply_session_event(
     //                 (PiEvent::MessageStart {
     //                     message: message.clone(),
@@ -73,7 +73,7 @@ mod tests {
     //         let runtime = r.runtime_state().clone();
     //         r.drafts_mut().prompt = "draft".into();
     //         for name in fixture["names"].as_array().into_iter().flatten() {
-    //             let record = octarium_pi::protocol::decode_record(if name.is_null() {
+    //             let record = morino_pi::protocol::decode_record(if name.is_null() {
     //                 json!({"type":"session_info_changed"})
     //             } else {
     //                 json!({"type":"session_info_changed","name":name})
@@ -81,7 +81,7 @@ mod tests {
     //             assert!(matches!(
     //                 r.route_runtime_event(
     //                     (RuntimeEvent {
-    //                         observation: octarium_agent_protocol::AgentObservation::synthetic(),
+    //                         observation: morino_agent_protocol::AgentObservation::synthetic(),
     //                         session_id: r.session_id().clone(),
     //                         generation: 1,
     //                         kind: RuntimeEventKind::Record(record)
@@ -117,7 +117,7 @@ mod tests {
             assert!(matches!(
                 r.route_runtime_event(
                     (RuntimeEvent {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                        observation: morino_agent_protocol::AgentObservation::synthetic(),
                         session_id,
                         generation,
                         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -450,7 +450,7 @@ mod tests {
             assert_eq!(
                 r.route_runtime_event(
                     (RuntimeEvent {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                        observation: morino_agent_protocol::AgentObservation::synthetic(),
                         session_id: session,
                         generation,
                         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn detached_marker_empty_and_mixed_completion_ranges_never_store_handoffs() {
-        use octarium_domain::session::activity::{
+        use morino_domain::session::activity::{
             DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState,
         };
         let mut r = resource();

@@ -9,16 +9,16 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::{AgentRuntimeHost, RecordedSelection};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, RecordedSelection};
+use morino_api::{
     BackendError, ErrorCode,
     commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
     identity::{RuntimeLease, ServiceId, SessionKey},
     workspace::provisioning::WorkspaceReservationRecord,
 };
-use octarium_domain::SessionId;
-use octarium_sessions::{resource::RetainedOwner, service::START_TIMEOUT};
-use octarium_store::workspaces::WorkspaceDispatchWinner;
+use morino_domain::SessionId;
+use morino_sessions::{resource::RetainedOwner, service::START_TIMEOUT};
+use morino_store::workspaces::WorkspaceDispatchWinner;
 
 use super::{ACK_DEADLINE, Destination, Intake, ReservedPromptAcceptance, unknown};
 use crate::backend::{LocalBackend, LocalBackendWorker, lifecycle};
@@ -110,7 +110,7 @@ fn selection_matches(selection: &RecordedSelection, record: &WorkspaceReservatio
             .as_ref()
             .is_some_and(|expected| model.provider == expected.provider && model.id == expected.id)
     }) && selection.thinking.as_ref().is_some_and(|thinking| {
-        !matches!(thinking, octarium_agent_protocol::ThinkingLevel::Unknown(_))
+        !matches!(thinking, morino_agent_protocol::ThinkingLevel::Unknown(_))
             && record.effective_settings.thinking.as_deref() == Some(thinking.as_str())
     })
 }

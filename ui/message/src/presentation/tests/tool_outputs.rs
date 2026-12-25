@@ -1,7 +1,7 @@
 //! Partial-output observation through the real borrowed projection path.
 use std::collections::BTreeMap;
 
-use octarium_domain::{
+use morino_domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, StreamingMessage, TimelineItem,
     session::{
         event::SessionEvent,
@@ -593,7 +593,7 @@ fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes(
 fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
     use std::time::Instant;
 
-    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    use morino_domain::session::activity::{ActivityTiming, ObservedToolTiming};
 
     let timeline = vec![];
     let activities = BTreeMap::from([(

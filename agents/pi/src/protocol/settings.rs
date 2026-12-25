@@ -136,7 +136,7 @@ pub fn decode_levels(data: Value) -> Result<Vec<ThinkingLevel>, String> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::ConversationState;
+    use morino_domain::ConversationState;
     use serde_json::json;
 
     use super::{ThinkingLevel, decode_levels, decode_model, decode_models, decode_selection};

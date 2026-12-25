@@ -6,13 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::prelude::*;
-use octarium_domain::ActivityState;
-use octarium_i18n::{
+use morino_domain::ActivityState;
+use morino_i18n::{
     format::SystemTimeZone,
     message::{MessageId, UiValue},
 };
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use nsh_core::prelude::*;
 
 use super::{Disclosures, ViewCopy};
 use crate::{

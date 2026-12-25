@@ -11,10 +11,7 @@ fn recorded_output_only_result_has_explicit_completion_without_a_call_join() {
     let SessionEntryKind::Message(message) = &history.entries[0].kind else {
         panic!("expected a result message");
     };
-    assert_eq!(
-        message.state,
-        Some(octarium_domain::ActivityState::Succeeded)
-    );
+    assert_eq!(message.state, Some(morino_domain::ActivityState::Succeeded));
     assert!(message.tool_call_id.is_none());
     assert_eq!(message.plain_text(), "returned body");
 }

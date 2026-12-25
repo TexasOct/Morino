@@ -1,5 +1,5 @@
 //! A correlated empty read of already-empty history is not a source change.
-use octarium_agent_protocol::{AgentObservation, HistoryAnchor, SessionIntent};
+use morino_agent_protocol::{AgentObservation, HistoryAnchor, SessionIntent};
 
 use super::*;
 
@@ -48,7 +48,7 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({
             "type":"response", "id":request, "success":true,
             "data":{"entries":[],"leafId":null}
         }))),
@@ -74,7 +74,7 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     assert_eq!(h.command_count("prompt"), before + 1);
     if diagnostic_before_history.is_some() {
         assert!(h.worker.state.sessions.sessions[&key.session].conversation().timeline.iter().any(
-            |item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == "startup around empty history")
+            |item| matches!(item, morino_domain::TimelineItem::Diagnostic { message, .. } if message == "startup around empty history")
         ));
     }
     h.worker.inner.pump();

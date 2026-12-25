@@ -1,6 +1,6 @@
 //! Shared identity validation for client-owned file and session draft storage.
 
-use octarium_domain::{
+use morino_domain::{
     files::DraftAdapterError, session::identity::SessionId, workspace::WorkspaceId,
 };
 

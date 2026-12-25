@@ -11,7 +11,7 @@ mod test_support;
 
 use catalog::Catalog;
 use message::{MessageId, UiText, UiValue};
-use octarium_domain::settings::locale::SupportedLocale;
+use morino_domain::settings::locale::SupportedLocale;
 
 pub struct I18n {
     locale: SupportedLocale,

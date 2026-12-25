@@ -38,13 +38,13 @@ test("discovers either producer load order and coalesces unchanged observations 
     try {
       if (readyFirst) f.events.emit(readyEvent, { capabilities: { runObservation: { version: 1 } } });
       f.handlers.get("session_start")({}, f.ctx);
-      await wait(() => f.widgets.some(widget => widget.key === "octarium-subagents"));
+      await wait(() => f.widgets.some(widget => widget.key === "morino-subagents"));
       const before = f.widgets.length;
       for (let n = 0; n < 8; n++) f.events.emit(changedEvent, { version: 1, ...snapshot });
       await new Promise(resolve => setTimeout(resolve, 140));
       assert.equal(f.widgets.length, before);
       assert.equal(f.calls.filter(call => call.method === "observe").length, 2);
-      assert.equal(JSON.parse(f.widgets[0].lines[0].slice("MORINO_SUBAGENTS_JSON:".length)).kind, "octarium.subagents.snapshot");
+      assert.equal(JSON.parse(f.widgets[0].lines[0].slice("MORINO_SUBAGENTS_JSON:".length)).kind, "morino.subagents.snapshot");
     } finally { producer(); f.stop(); }
     assert.equal(f.listeners.size, 0);
   }
@@ -62,17 +62,17 @@ test("selected inspection is exact, bounded and emit/retract correlated; foreign
     f.handlers.get("session_start")({}, f.ctx);
     await wait(() => f.widgets.length > 0);
     const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
-    await f.commands.get("octarium-subagents-inspect").handler(encode({ requestId: "native-42", target, limit: 100 }), f.ctx);
-    const details = f.widgets.filter(widget => widget.key === "octarium-subagents-inspect");
+    await f.commands.get("morino-subagents-inspect").handler(encode({ requestId: "native-42", target, limit: 100 }), f.ctx);
+    const details = f.widgets.filter(widget => widget.key === "morino-subagents-inspect");
     assert.equal(details.length, 2);
     const reply = JSON.parse(details[0].lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.deepEqual(reply.target, target); assert.equal(reply.requestId, "native-42"); assert.equal(reply.task, "Exact\n任务");
     assert.equal(reply.producer, "plugin", "a plugin reply never claims captured evidence");
     assert.equal(details[1].lines, undefined);
     const before = f.calls.length;
-    await assert.rejects(f.commands.get("octarium-subagents-inspect").handler(encode({ requestId: "foreign", target: { ...target, ownerSessionUuid: "other" } }), f.ctx));
+    await assert.rejects(f.commands.get("morino-subagents-inspect").handler(encode({ requestId: "foreign", target: { ...target, ownerSessionUuid: "other" } }), f.ctx));
     assert.equal(f.calls.length, before);
-    await assert.rejects(f.commands.get("octarium-subagents-inspect").handler(encode({ requestId: "huge", target, limit: 201 }), f.ctx));
+    await assert.rejects(f.commands.get("morino-subagents-inspect").handler(encode({ requestId: "huge", target, limit: 201 }), f.ctx));
   } finally { producer(); f.stop(); }
   assert.equal(f.listeners.size, 0);
 });
@@ -104,7 +104,7 @@ test("legacy producer leaves async widgets intact and refuses all-run detail que
     assert.equal(f.widgets.length, 0);
     assert.equal(f.notices.length, 1);
     assert.match(f.notices[0], /no negotiated incremental/);
-    await assert.rejects(f.commands.get("octarium-subagents-inspect").handler(Buffer.from(JSON.stringify({ requestId: "old", target })).toString("base64url"), f.ctx));
+    await assert.rejects(f.commands.get("morino-subagents-inspect").handler(Buffer.from(JSON.stringify({ requestId: "old", target })).toString("base64url"), f.ctx));
   } finally { producer(); f.stop(); }
 });
 
@@ -120,8 +120,8 @@ test("observation failure retracts live freshness and recovery republishes an un
   try {
     f.handlers.get("session_start")({}, f.ctx); await wait(() => f.widgets.length > 0);
     fail = true;
-    await assert.rejects(f.commands.get("octarium-subagents-observe").handler("", f.ctx));
-    assert.equal(f.widgets.at(-1).key, "octarium-subagents");
+    await assert.rejects(f.commands.get("morino-subagents-observe").handler("", f.ctx));
+    assert.equal(f.widgets.at(-1).key, "morino-subagents");
     assert.equal(f.widgets.at(-1).lines, undefined);
     fail = false; f.events.emit(readyEvent, { capabilities: { runObservation: { version: 1 } } });
     await wait(() => f.widgets.at(-1).lines !== undefined);
@@ -147,19 +147,19 @@ test("explicit child control uses the exact method and stable request ID; receip
   const encode = input => Buffer.from(JSON.stringify(input)).toString("base64url");
   try {
     f.handlers.get("session_start")({}, f.ctx);
-    await wait(() => f.widgets.some(widget => widget.key === "octarium-subagents"));
+    await wait(() => f.widgets.some(widget => widget.key === "morino-subagents"));
     const input = { requestId: "child-exact-42", target, message: " exact 😀\n", receiptOnly: false };
-    await f.commands.get("octarium-subagents-steer").handler(encode(input), f.ctx);
-    await f.commands.get("octarium-subagents-steer").handler(encode({ ...input, receiptOnly: true }), f.ctx);
+    await f.commands.get("morino-subagents-steer").handler(encode(input), f.ctx);
+    await f.commands.get("morino-subagents-steer").handler(encode({ ...input, receiptOnly: true }), f.ctx);
     assert.deepEqual(controlCalls.map(call => call.method), ["steerObserved", "controlReceipt"]);
     assert.ok(controlCalls.every(call => call.requestId === input.requestId));
     assert.deepEqual(controlCalls[0].params, { target, message: input.message });
     assert.deepEqual(controlCalls[1].params, { target });
-    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
+    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "morino-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
     assert.deepEqual(receipt.target, target);
     assert.equal(receipt.state, "queued");
     for (const bad of [{ ...input, target: { ...target, ownerSessionUuid: "foreign" } }, { ...input, message: " " }, { ...input, message: "😀".repeat(2049) }]) {
-      await assert.rejects(f.commands.get("octarium-subagents-steer").handler(encode(bad), f.ctx));
+      await assert.rejects(f.commands.get("morino-subagents-steer").handler(encode(bad), f.ctx));
     }
     assert.equal(controlCalls.length, 2);
   } finally { producer(); f.stop(); }
@@ -179,11 +179,11 @@ test("control capability is separate and a mismatched control reply remains unkn
     await wait(() => f.widgets.length > 0);
     const input = { requestId: "uncertain-42", target, message: "draft", receiptOnly: false };
     const encoded = Buffer.from(JSON.stringify(input)).toString("base64url");
-    await assert.rejects(f.commands.get("octarium-subagents-steer").handler(encoded, f.ctx));
+    await assert.rejects(f.commands.get("morino-subagents-steer").handler(encoded, f.ctx));
     assert.equal(writes, 0);
     f.events.emit(readyEvent, { capabilities: { runObservation: { version: 1 }, observedAgentControl: { version: 1 } } });
-    await f.commands.get("octarium-subagents-steer").handler(encoded, f.ctx);
-    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
+    await f.commands.get("morino-subagents-steer").handler(encoded, f.ctx);
+    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "morino-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
     assert.equal(receipt.state, "unknown");
     assert.deepEqual(receipt.target, target);
     assert.equal(writes, 1);
@@ -198,7 +198,7 @@ test('legacy fullTree status fallback negotiates full projection; observe remain
    if(request.method==='observe') f.reply(request,snapshot);
    if(request.method==='status') {assert.deepEqual(request.params,{projection:'full'});f.reply(request,{asyncSnapshot:{kind:'pi-subagents.async-status-snapshot',version:1,projection:'full',runs:[],omitted:{runs:0,children:0,byteLimitExceeded:false}}});}
   });
-  try {f.handlers.get('session_start')({},f.ctx);await wait(()=>f.widgets.length>0);assert.equal(f.widgets[0].key,observed?'octarium-subagents':'subagent-async');assert.equal(f.calls.some(c=>c.method==='status'),!observed);}
+  try {f.handlers.get('session_start')({},f.ctx);await wait(()=>f.widgets.length>0);assert.equal(f.widgets[0].key,observed?'morino-subagents':'subagent-async');assert.equal(f.calls.some(c=>c.method==='status'),!observed);}
   finally {producer();f.stop();}
  }
 });
@@ -370,7 +370,7 @@ test('negotiated companion always publishes complete inventory; renderer animati
   await wait(() => f.widgets.some(widget => widget.key === 'subagent-async'));
   const inventory = f.widgets.find(widget => widget.key === 'subagent-async');
   assert.equal(JSON.parse(inventory.lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs.length, 60);
-  assert.ok(f.widgets.some(widget => widget.key === 'octarium-subagents'));
+  assert.ok(f.widgets.some(widget => widget.key === 'morino-subagents'));
   const calls = f.calls.length;
   for (let index = 0; index < 20; index++) f.ctx.ui.setWidget('subagent-async', ['renderer-animation']);
   await new Promise(resolve => setTimeout(resolve, 1150)); assert.equal(f.calls.length, calls);
@@ -415,11 +415,11 @@ test("exact child detail has an independent budget; inventory is still bounded",
     f.handlers.get("session_start")({}, f.ctx);
     await wait(() => f.widgets.length > 0);
     const encoded = Buffer.from(JSON.stringify({ requestId: "long", target })).toString("base64url");
-    await f.commands.get("octarium-subagents-inspect").handler(encoded, f.ctx);
-    const detail = f.widgets.find(widget => widget.key === "octarium-subagents-inspect" && widget.lines);
+    await f.commands.get("morino-subagents-inspect").handler(encoded, f.ctx);
+    const detail = f.widgets.find(widget => widget.key === "morino-subagents-inspect" && widget.lines);
     assert.ok(Buffer.byteLength(detail.lines[0]) > 64 * 1024);
     huge = true;
-    await assert.rejects(f.commands.get("octarium-subagents-inspect").handler(encoded, f.ctx), /bound/);
+    await assert.rejects(f.commands.get("morino-subagents-inspect").handler(encoded, f.ctx), /bound/);
   } finally { producer(); f.stop(); }
   assert.equal(f.listeners.size, 0);
 });

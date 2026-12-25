@@ -2,8 +2,7 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::Signal;
-use octarium_api::{
+use morino_api::{
     ServiceId,
     commands::SettingsIntent,
     snapshots::{ProjectAgentSettings, SettingAction, SettingChoice},
@@ -11,8 +10,9 @@ use octarium_api::{
         WorkspaceDraftAgent, WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget,
     },
 };
-use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::MessageId;
+use morino_domain::workspace::ProjectId;
+use morino_i18n::message::MessageId;
+use nsh_core::prelude::Signal;
 
 use super::{Controls, Discovery, Locale, tr};
 use crate::{
@@ -66,7 +66,7 @@ pub(super) fn agent_choices(
             ComposerPickerOption {
                 id: key.clone(),
                 label: option.name.clone(),
-                mark: octarium_ui_kit::brand::agent_mark(&option.key),
+                mark: morino_ui_kit::brand::agent_mark(&option.key),
                 description: if available {
                     None
                 } else {
@@ -156,7 +156,7 @@ pub(super) fn options_value(
             let SettingAction::Settings(SettingsIntent::Option(change)) = &choice.action else {
                 return None;
             };
-            (choice.selected && choice.label == control.value).then(|| change.id.as_str())
+            (choice.selected && choice.label == control.value).then_some(change.id.as_str())
         });
         let find_override_label = |option_id: &str| {
             let selected = target
@@ -268,12 +268,12 @@ pub(super) fn thinking_choices(
 mod tests {
     use std::path::Path;
 
-    use octarium_api::{
+    use morino_api::{
         BackendId,
         snapshots::{ProjectAgentSettings, SettingControl, SettingsSnapshot},
         workspace::drafts::WorkspaceDraftAgent,
     };
-    use octarium_domain::session::settings::SessionOptionChange;
+    use morino_domain::session::settings::SessionOptionChange;
 
     use super::*;
 

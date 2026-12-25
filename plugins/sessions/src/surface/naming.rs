@@ -1,16 +1,16 @@
 //! Session rename state, ticket polling, and inline on-tab editing.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use nsh_core::prelude::*;
-use octarium_api::SessionKey;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{design::FeedbackLevel, style::ColorRole};
-use octarium_ui_surface::{
+use morino_api::SessionKey;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{design::FeedbackLevel, style::ColorRole};
+use morino_ui_surface::{
     frame::{NamingForm, navigation_blocked, tab_inline_naming},
     plugin::{
         GuardKind, GuardLease, GuardSnapshot, HostBridge, HostCommand, ResourceKey, TabInlineEditor,
     },
 };
+use nsh_core::prelude::*;
 
 use super::worker::SessionBinding;
 use crate::{
@@ -180,11 +180,13 @@ impl SessionNaming {
         if form.composing.get_untracked() {
             return;
         }
-        if matches!(form.phase.get_untracked(), Some(RenamePhase::Pending)) {
-            form.visible.set(false);
-        } else {
-            self.form.set(None);
-        }
+        untracked(|| {
+            if matches!(form.phase.get_untracked(), Some(RenamePhase::Pending)) {
+                form.visible.set(false);
+            } else {
+                self.form.set(None);
+            }
+        });
         if !navigation_blocked(form.host.guards()) {
             form.trigger.focus();
         }

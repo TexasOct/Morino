@@ -10,17 +10,17 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration,
     AgentStartError, ModelCatalog, NativeSessionIdentity, PreparedStart, StartPreparation,
 };
-use octarium_agents::AgentDirectory;
-use octarium_api::{
+use morino_agents::AgentDirectory;
+use morino_api::{
     BackendError, ErrorCode,
     snapshots::{AgentOption, ProjectAgentSettings},
 };
-use octarium_domain::{SessionId, workspace::ProjectId};
-use octarium_store::workspaces::WorkspaceRegistryAdapter;
+use morino_domain::{SessionId, workspace::ProjectId};
+use morino_store::workspaces::WorkspaceRegistryAdapter;
 
 /// Agent answers the session runtime and its host need for one session.
 pub trait SessionAgentDirectory: Send + Sync {

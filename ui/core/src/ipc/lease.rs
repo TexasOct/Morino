@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_sync::PoisonExt;
+use morino_api::WorkspaceKey;
+use morino_sync::PoisonExt;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 

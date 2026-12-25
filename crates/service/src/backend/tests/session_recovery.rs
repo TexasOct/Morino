@@ -2,13 +2,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentObservation,
     AgentProfile, AgentResponse, Capability, ExitReason, ResponsePayload, SessionOperation,
     SessionRecoverySupport, response::CommandInventory,
 };
-use octarium_api::{CommandResult, ErrorCode, identity::SessionKey};
-use octarium_domain::{
+use morino_api::{CommandResult, ErrorCode, identity::SessionKey};
+use morino_domain::{
     HistoryApplyMode, TimelineItem,
     session::{
         activity::ActivityState,
@@ -18,8 +18,8 @@ use octarium_domain::{
         permission::{PermissionDecision, PermissionRequest},
     },
 };
-use octarium_pi::process::RuntimeEventKind;
-use octarium_sessions::service::ConnectionLifecycle;
+use morino_pi::process::RuntimeEventKind;
+use morino_sessions::service::ConnectionLifecycle;
 
 use super::*;
 
@@ -72,8 +72,7 @@ impl AgentProfile for NonRecoverableProfile {
 }
 
 fn harness_recoverable() -> Harness {
-    let h = harness_with_agent_policy(None, None, None, None, Arc::new(RecoverableProfile));
-    h
+    harness_with_agent_policy(None, None, None, None, Arc::new(RecoverableProfile))
 }
 
 fn crash_generation(h: &mut Harness, key: &SessionKey, generation: u64) {

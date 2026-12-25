@@ -1,14 +1,14 @@
 //! Read-only presentation: no repository commands or mutable path targets.
 use std::collections::BTreeSet;
 
-use nsh_core::prelude::*;
-use octarium_api::git::{GitDiffContent, GitLineStats};
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_api::git::{GitDiffContent, GitLineStats};
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     badge::BadgeTone,
     style::{self, ColorRole, ModernStyled, dimension, space, typography::MOBILE_META},
 };
+use nsh_core::prelude::*;
 
 use super::{
     GitCopy, GitView, changed_file_icon, changes, count, head,

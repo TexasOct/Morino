@@ -7,13 +7,13 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, WorkspaceKey,
     git::{GitOperation, GitOperationResult},
 };
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
     git::{
@@ -104,7 +104,7 @@ pub(super) fn execute(
                 OPERATION_GIT_BEGIN,
                 serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
             )?;
-            if !octarium_wire::schema_is_supported(reservation.schema) {
+            if !morino_wire::schema_is_supported(reservation.schema) {
                 return Err(RequestError::Operation(BackendError::new(
                     ErrorCode::Unsupported,
                     "Git reservation schema mismatch",
@@ -237,7 +237,7 @@ impl GitCancellation {
     }
 }
 fn dispatch_cancel(client: Arc<Requests>, id: u64) {
-    octarium_ui_core::ipc::async_runtime::spawn_blocking(move || {
+    morino_ui_core::ipc::async_runtime::spawn_blocking(move || {
         let _ = client.send_without_wait(
             OPERATION_GIT_CANCEL,
             serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": id}),

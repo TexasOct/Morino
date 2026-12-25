@@ -1,4 +1,4 @@
-# octarium-sessions
+# morino-sessions
 
 Per-session runtime coordination and retained state, independent of any UI toolkit.
 
@@ -25,11 +25,11 @@ Per-session runtime coordination and retained state, independent of any UI toolk
 - A slow agent handshake is prepared outside the runtime writer lock; other sessions keep
   sending, changing settings and stopping, and only installation is serialized.
 - `RuntimeService` distinguishes draining exit windows (`RuntimeOwnership::Draining`) from genuine cross-generation replacement (`Replaced`) and unconfirmed disappearance (`Uncertain`), coordinates single-flight bounded automatic recovery, and never replaces an incompatible or missing native session implicitly.
-- `octarium-pi` is an optional `test-support` dependency only, never a production one.
+- `morino-pi` is an optional `test-support` dependency only, never a production one.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-sessions --lib
-cargo nextest run -p octarium-sessions --lib --features test-support
+cargo nextest run -p morino-sessions --lib
+cargo nextest run -p morino-sessions --lib --features test-support
 ```

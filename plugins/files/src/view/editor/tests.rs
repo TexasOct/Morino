@@ -5,13 +5,13 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicUsize},
 };
 
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
+use morino_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
 mod modern_tests;
 
+use morino_api::WorkspaceKey;
+use morino_i18n::I18n;
+use morino_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_api::WorkspaceKey;
-use octarium_i18n::I18n;
-use octarium_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
 
 use super::*;
 use crate::{

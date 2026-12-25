@@ -3,8 +3,8 @@
 //! Queries never fabricate a result: a retained history error, a superseded cursor and a missing
 //! runtime each map onto their typed API refusal.
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode,
     identity::{SessionKey, WorkspaceKey},
     queries::QueryResult,

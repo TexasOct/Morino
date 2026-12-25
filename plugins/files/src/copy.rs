@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };

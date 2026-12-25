@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-use octarium_api::{BackendId, workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES};
+use morino_api::{BackendId, workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES};
 
 use crate::persistence::{
     ActivationV1, BackendState, BackendStateError, BackendStateShards, ClientStateError,

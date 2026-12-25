@@ -1,7 +1,7 @@
-//! Typed business vocabulary shared by a Octarium client and the local daemon.
+//! Typed business vocabulary shared by a Morino client and the local daemon.
 //!
 //! This crate is the versioned boundary between the process that owns the
-//! backend and the process that presents it. It depends on `octarium-api` only to
+//! backend and the process that presents it. It depends on `morino-api` only to
 //! convert: nothing here re-exports a backend trait, a handle, a GPUI type or a
 //! transport object.
 //!
@@ -16,7 +16,7 @@
 //!   negotiate the highest common schema.
 //!
 //! The catalog is intentionally a closed list. Adding a variant to
-//! `octarium_api::Query`/`Command` does not add it here; the daemon refuses it as
+//! `morino_api::Query`/`Command` does not add it here; the daemon refuses it as
 //! unsupported until this crate and its conversions learn it.
 //!
 //! Consumers reach protocol types through their owning module. File creation

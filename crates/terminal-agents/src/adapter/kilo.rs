@@ -1,7 +1,7 @@
 //! Kilo uses the legacy TUI plugin API, not the OpenCode 2 observer API.
 use std::{ffi::OsString, fs};
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
 use serde_json::json;
 
 use super::{
@@ -37,7 +37,7 @@ impl TerminalAgentAdapter for Kilo {
         let directory = launch.directory().to_path_buf();
         let entry = directory.join("tui.mjs");
         fs::write(&entry, include_str!("../../assets/kilo/tui.mjs")).map_err(|e| e.to_string())?;
-        fs::write(directory.join("package.json"), r#"{"name":"octarium-terminal-observer","type":"module","exports":{"./tui":"./tui.mjs"}}"#).map_err(|e| e.to_string())?;
+        fs::write(directory.join("package.json"), r#"{"name":"morino-terminal-observer","type":"module","exports":{"./tui":"./tui.mjs"}}"#).map_err(|e| e.to_string())?;
         let config = directory.join("tui.json");
         fs::write(
             &config,

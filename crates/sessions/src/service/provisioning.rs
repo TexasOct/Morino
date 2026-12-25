@@ -5,14 +5,14 @@ use std::sync::{
     mpsc::{self, Receiver, TryRecvError},
 };
 
-use octarium_agent_protocol::{PromptDelivery, SessionIntent};
-use octarium_api::{
+use morino_agent_protocol::{PromptDelivery, SessionIntent};
+use morino_api::{
     BackendError, ErrorCode,
     identity::RuntimeLease,
     workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings},
 };
-use octarium_domain::SessionId;
-use octarium_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
+use morino_domain::SessionId;
+use morino_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
 
 use super::{
     AgentRuntimeHost, ProducerGuard, ProducerResult, RuntimeDispatchOwner, RuntimeService,
@@ -135,7 +135,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         .and_then(|selection| {
             let model = selection.model.as_ref()?;
             let thinking = selection.thinking_level.as_ref()?;
-            if matches!(thinking, octarium_agent_protocol::ThinkingLevel::Unknown(_)) {
+            if matches!(thinking, morino_agent_protocol::ThinkingLevel::Unknown(_)) {
                 return None;
             }
             Some(WorkspaceDraftSettings {

@@ -1,20 +1,20 @@
 //! Original completion, lifecycle and no-replay tests over the real Backend.
 use std::time::Instant;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentObservation, AgentProfile,
     AgentResponse, Capability, ResponsePayload, SessionOperation,
 };
-use octarium_api::{
+use morino_api::{
     CommandResult, PermissionDecisionOwner, RequestHandle,
     identity::RuntimeLease,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState,
     session::permission::{PermissionConsumerGuard, PermissionDecision, PermissionRequest},
 };
-use octarium_pi::test_support::FixtureProfile;
+use morino_pi::test_support::FixtureProfile;
 
 use super::*;
 

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use octarium_domain::{
+use morino_domain::{
     self as domain,
     session::{
         conversation::DiagnosticOrigin,

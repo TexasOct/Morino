@@ -2,7 +2,7 @@
 //! controller's one subscription, not a second transport or draft owner.
 use std::{collections::HashSet, time::Instant};
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Wake, WorkspaceKey,
     events::{BackendEvent, Event},
     identity::{EventCursor, RuntimeLease},

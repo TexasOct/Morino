@@ -4,21 +4,21 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentAvailability, ModelCatalog, ModelDefaults, ModelIdentity, SettingsDiscovery, ThinkingLevel,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     workspace::{
         drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftSettings},
         provisioning::WorkspaceReservationPreflight,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     session::{PromptFile, prompt::prompt_delivery_text},
     workspace::ProjectId,
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::AgentDirectory;
 

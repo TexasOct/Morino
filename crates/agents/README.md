@@ -1,9 +1,9 @@
-# octarium-agents
+# morino-agents
 
 Agent directory: which agents exist, which agent owns a durable session, and which
 project/session settings a lookup may use.
 
-**Layer**: L3. Daemon-side composition over `octarium-agent-protocol`.
+**Layer**: L3. Daemon-side composition over `morino-agent-protocol`.
 
 ## Entry points
 
@@ -28,6 +28,9 @@ project/session settings a lookup may use.
 
 ## Verify
 
+Targets (`agent-adapters`): `L1/agents/lib`, `L2/agents/directory`.
+
 ```sh
-cargo nextest run -p octarium-agents --locked --offline
+cargo nextest run -p morino-agents --lib --locked --offline
+cargo nextest run -p morino-agents --test directory --locked --offline
 ```

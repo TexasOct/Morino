@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use octarium_domain::session::message::{
+use morino_domain::session::message::{
     CompactionBoundary, ContentBlock, MessageRole, MessageTimestamp, MessageVisibility,
     NormalizedMessage,
 };
@@ -93,7 +93,7 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     message.visibility = visibility;
     message.reported_at = wire.timestamp.map(MessageTimestamp::from_millis);
     message.reported_duration = wire.duration_ms.and_then(|milliseconds| {
-        use octarium_domain::session::message::MessageDuration;
+        use morino_domain::session::message::MessageDuration;
         let elapsed = Duration::from_millis(milliseconds);
         match message.role {
             MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
@@ -150,14 +150,14 @@ fn normalize_block(raw: Value) -> ContentBlock {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::event::{RetryInfo, SessionEvent};
+    use morino_domain::session::event::{RetryInfo, SessionEvent};
     use serde_json::json;
 
     use super::*;
 
     #[test]
     fn title_eligibility_excludes_native_summary_fallback_and_preserves_original_source() {
-        use octarium_domain::session::catalog::first_user_text;
+        use morino_domain::session::catalog::first_user_text;
         for content in [
             None,
             Some(Value::Null),
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn message_timestamp_is_decoded_as_reported_creation_instant() {
-        use octarium_domain::session::message::MessageTimestamp;
+        use morino_domain::session::message::MessageTimestamp;
         for (value, expected) in [
             (Some(json!(0)), Some(0)),
             (Some(json!(1_794_644_039_383u64)), Some(1_794_644_039_383)),

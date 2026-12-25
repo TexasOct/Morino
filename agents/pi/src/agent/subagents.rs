@@ -1,9 +1,9 @@
 //! Pi active child transport and bounded command discovery normalization.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCommandError, AgentRuntimeHost, Receipt, SessionIntent, SubagentAction, SubagentObserver,
     response::{AgentCommand, CommandInventory},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
 };
@@ -17,7 +17,7 @@ use crate::{
 pub fn encode_action(action: &SubagentAction) -> Result<Value, AgentCommandError> {
     match action {
         SubagentAction::Refresh => {
-            Ok(serde_json::json!({"type":"prompt","message":"/octarium-subagents-observe"}))
+            Ok(serde_json::json!({"type":"prompt","message":"/morino-subagents-observe"}))
         }
         SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
             subagents::observation::inspection_command(request)
@@ -114,9 +114,9 @@ pub fn command_inventory(data: &Value) -> Result<CommandInventory, String> {
             .unwrap_or("extension");
         if active_valid && source == "extension" {
             match name {
-                "octarium-subagents-observe" => inventory.subagents.refresh = true,
-                "octarium-subagents-inspect" => inventory.subagents.inspect = true,
-                "octarium-subagents-steer" => inventory.subagents.steer = true,
+                "morino-subagents-observe" => inventory.subagents.refresh = true,
+                "morino-subagents-inspect" => inventory.subagents.inspect = true,
+                "morino-subagents-steer" => inventory.subagents.steer = true,
                 _ => {}
             }
         }
@@ -135,7 +135,7 @@ pub fn command_inventory(data: &Value) -> Result<CommandInventory, String> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::subagents::observation::ObservationTarget;
+    use morino_domain::session::subagents::observation::ObservationTarget;
     use serde_json::json;
 
     use super::*;
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn bounded_discovery_requires_explicit_extension_authority() {
         for source in ["prompt", "skill", "extension"] {
-            let data = json!({"commands":[{"name":"octarium-subagents-steer","source":source}]});
+            let data = json!({"commands":[{"name":"morino-subagents-steer","source":source}]});
             let result = command_inventory(&data).unwrap();
             assert_eq!(result.subagents.steer, source == "extension");
             assert!(!result.subagents.inspect);
@@ -159,7 +159,7 @@ mod tests {
                 .is_empty()
         );
         assert!(command_inventory(&json!({"commands":[{"name":"bad name"}]})).is_err());
-        assert!(!command_inventory(&json!({"commands":[{"name":"octarium-subagents-steer","source":"extension"},{"name":"legacy-no-source"}]})).unwrap().subagents.steer);
+        assert!(!command_inventory(&json!({"commands":[{"name":"morino-subagents-steer","source":"extension"},{"name":"legacy-no-source"}]})).unwrap().subagents.steer);
         assert!(
             command_inventory(
                 &json!({"commands":vec![json!({"name":"ok","source":"extension"});4097]})
@@ -180,7 +180,7 @@ mod tests {
         let encoded = subagents["message"]
             .as_str()
             .unwrap()
-            .strip_prefix("/octarium-subagents-steer ")
+            .strip_prefix("/morino-subagents-steer ")
             .unwrap();
         let decoded: ObservationSteerRequest = serde_json::from_slice(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -223,18 +223,17 @@ mod tests {
         );
         let id = SessionId::new("owner");
         let mut launch =
-            octarium_agent_protocol::AgentLaunchRequest::new(id.clone(), directory.path());
+            morino_agent_protocol::AgentLaunchRequest::new(id.clone(), directory.path());
         launch.storage_root = Some(directory.path().join("sessions"));
         AgentRuntimeHost::start(&mut host, launch).unwrap();
         let port =
             AgentRuntimeHost::subagents(&mut host).expect("declared active capability has a port");
         let discovery = port.discover(&id).unwrap();
-        let observed =
-            octarium_domain::session::subagents::observation::ObservationInspectRequest {
-                request_id: "observed-exact".into(),
-                target: target(),
-                limit: 7,
-            };
+        let observed = morino_domain::session::subagents::observation::ObservationInspectRequest {
+            request_id: "observed-exact".into(),
+            target: target(),
+            limit: 7,
+        };
         let probe = ObservationSteerRequest {
             request_id: "probe-exact".into(),
             target: target(),
@@ -262,8 +261,8 @@ mod tests {
         let mut commands = Vec::new();
         while commands.len() < 4 {
             for event in AgentRuntimeHost::poll(&mut host) {
-                if let octarium_agent_protocol::AgentEvent::Session(
-                    octarium_domain::session::event::SessionEvent::Unknown { raw, .. },
+                if let morino_agent_protocol::AgentEvent::Session(
+                    morino_domain::session::event::SessionEvent::Unknown { raw, .. },
                 ) = event.kind
                 {
                     commands.push(raw);

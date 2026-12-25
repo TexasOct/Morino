@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use octarium_api::BackendId;
-use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+use morino_api::BackendId;
+use morino_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
 
 use super::*;
 use crate::{

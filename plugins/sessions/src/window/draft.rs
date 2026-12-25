@@ -1,6 +1,6 @@
 //! Rules for a pre-workspace session draft: target derivation, model and
 //! thinking selection, initial session title, and confirmed handoff state.
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId,
     commands::{InitialModel, ModelChoice, SessionInitialState, SettingsIntent, ThinkingChoice},
     snapshots::{ProjectAgentSettings, SettingsSnapshot},
@@ -8,7 +8,7 @@ use octarium_api::{
         WorkspaceDraftAgent, WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget,
     },
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 
 use crate::controller::creation::FirstPromptReceipt;
 
@@ -136,7 +136,7 @@ pub fn thinking_enabled(
 /// Both the workspace and its first session start with this title, leaving
 /// room for a project-local suffix.
 pub fn initial_title(text: &str) -> String {
-    let mut title = octarium_domain::session::catalog::display_title(text)
+    let mut title = morino_domain::session::catalog::display_title(text)
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -211,7 +211,7 @@ pub fn confirmed_session_initial_state(
                         choice.enabled
                             && matches!(
                                 &choice.action,
-                                octarium_api::snapshots::SettingAction::Settings(
+                                morino_api::snapshots::SettingAction::Settings(
                                     SettingsIntent::Option(advertised)
                                 ) if advertised == *change
                             )
@@ -233,7 +233,7 @@ pub fn confirmed_session_initial_state(
 mod tests {
     use std::path::Path;
 
-    use octarium_api::snapshots::{AgentOption, ModelOption, Selection};
+    use morino_api::snapshots::{AgentOption, ModelOption, Selection};
 
     use super::*;
 
@@ -379,7 +379,7 @@ pub fn settle_submission(
     owns_navigation: impl FnOnce(&FirstPromptReceipt) -> bool,
     composing: impl FnOnce() -> bool,
 ) -> Option<DraftSettlement> {
-    use octarium_sync::PoisonExt;
+    use morino_sync::PoisonExt;
 
     let (receipt, submitted_revision) = pending.as_ref()?;
     let delivered = (*receipt.lock_or_recover())?;
@@ -405,8 +405,8 @@ pub fn settle_submission(
 mod option_tests {
     use std::path::Path;
 
-    use octarium_api::snapshots::AgentOption;
-    use octarium_domain::session::settings::{
+    use morino_api::snapshots::AgentOption;
+    use morino_domain::session::settings::{
         SessionOption, SessionOptionChange, SessionOptionChoice,
     };
 
@@ -447,7 +447,7 @@ mod option_tests {
         .with_details(None, Some("mode".into()));
         let mut settings = SettingsSnapshot::default();
         settings.controls.options =
-            octarium_api::snapshots::offline_options_control(std::slice::from_ref(&option), &[]);
+            morino_api::snapshots::offline_options_control(std::slice::from_ref(&option), &[]);
         let discovered = ProjectAgentSettings::new(
             vec![AgentOption::new("pi", "Pi", true, None)],
             "pi",

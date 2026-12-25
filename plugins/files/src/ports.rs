@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_domain::workspace::{IdentityError, WorkspaceId};
+use morino_domain::workspace::{IdentityError, WorkspaceId};
 
 pub use crate::browser::{DirectoryEntry, DirectoryFailure, DirectoryUpdate};
 

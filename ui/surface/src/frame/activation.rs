@@ -5,7 +5,7 @@
 //! words live in the surface kernel so Files, Terminal and Sessions speak the
 //! same language instead of each growing a parallel two-phase machine.
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use morino_api::{ServiceId, WorkspaceKey};
 
 use crate::frame::state::LeafId;
 
@@ -140,8 +140,8 @@ impl<T> Prepared<T> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

@@ -4,8 +4,8 @@
 //! a preview slot. An earlier envelope of the response's own session still
 //! fences it.
 
-use octarium_agent_protocol::HistoryAnchor;
-use octarium_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
+use morino_agent_protocol::HistoryAnchor;
+use morino_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
 
 use super::*;
 use crate::backend::tests::Harness;
@@ -237,7 +237,7 @@ fn history_response_under_pressure(
             .get_mut(&preview.session)
             .unwrap()
             .route_runtime_event(released),
-        octarium_sessions::resource::RoutedEvent::Applied
+        morino_sessions::resource::RoutedEvent::Applied
     );
     assert_eq!(
         h.trace.lock().unwrap().commands.len(),

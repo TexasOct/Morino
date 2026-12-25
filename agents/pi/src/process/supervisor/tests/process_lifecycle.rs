@@ -407,7 +407,7 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: morino_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Exited { code: Some(0) },

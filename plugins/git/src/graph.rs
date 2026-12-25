@@ -1,5 +1,5 @@
 //! Lane assignment for a newest-first, children-before-parents history window.
-use octarium_api::git::GitCommit;
+use morino_api::git::GitCommit;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LaneRow {

@@ -1,6 +1,6 @@
 //! Fresh reserved startup owns Pathless selection through attachment and ACK.
-use octarium_api::commands::{SettingsIntent, ThinkingChoice};
-use octarium_sessions::resource::SessionResource;
+use morino_api::commands::{SettingsIntent, ThinkingChoice};
+use morino_sessions::resource::SessionResource;
 
 use super::{super::super::ReservedPromptAcceptance, *};
 

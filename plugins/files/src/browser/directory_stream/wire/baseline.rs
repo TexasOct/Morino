@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use octarium_wire::files::{
+use morino_wire::files::{
     MAX_FILES_DELTA_BASE_BYTES, WireDirectoryChange, WireFileFailure, WireFileNode,
     file_delta_weight,
 };
@@ -130,7 +130,7 @@ fn validate_nodes<'a>(
 
 #[cfg(test)]
 mod tests {
-    use octarium_wire::ids::WirePath;
+    use morino_wire::ids::WirePath;
 
     use super::*;
 

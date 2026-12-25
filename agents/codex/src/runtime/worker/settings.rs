@@ -1,6 +1,6 @@
 //! Live settings mutation: submission acknowledgement plus fresh native facts.
 //! No resume, hidden turn, or local requested-value success is permitted.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEvent, AvailableModel, ResponsePayload, SessionIntent, SessionOperation,
     SessionSettingsFacts, ThinkingLevel,
 };

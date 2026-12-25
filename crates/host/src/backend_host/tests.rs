@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{ErrorCode, Query, QueryResult, RequestPoll, WorkspaceKey};
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use morino_api::{ErrorCode, Query, QueryResult, RequestPoll, WorkspaceKey};
+use morino_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use tempfile::tempdir;
 
 use super::{AdoptedSplit, HostError, LocalBackendHost, activate};
@@ -237,8 +237,8 @@ fn shutdown_worker_panic_is_retained_as_failure() {
 }
 
 mod configured_discovery {
-    use octarium_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
 
     use super::{Duration, LocalBackendHost, project_root, seed_workspace};
     use crate::{RuntimeDependencies, persistence::SplitStorePaths};

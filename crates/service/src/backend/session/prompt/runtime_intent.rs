@@ -4,15 +4,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentRuntimeHost, SessionIntent, SettingsDiscovery};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, SessionIntent, SettingsDiscovery};
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode,
     events::BackendEvent,
     identity::{RequestId, ResourceKey, RuntimeLease, ServiceId, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{RuntimeState, SessionId};
-use octarium_sessions::{
+use morino_domain::{RuntimeState, SessionId};
+use morino_sessions::{
     resource::RetainedOwner,
     service::{ExecutionFeedback, START_TIMEOUT},
 };
@@ -838,7 +838,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 )));
             }
             if let Some(Err(failure)) = &attempt.terminal {
-                use octarium_sessions::service::StartAttemptFailure;
+                use morino_sessions::service::StartAttemptFailure;
                 let message = match failure {
                     StartAttemptFailure::Retired => {
                         return Some(Err(BackendError::new(

@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 pub use exchange::GitCancellation;
 use exchange::GitError;
-use octarium_api::{
+use morino_api::{
     BackendError, WorkspaceKey,
     git::{GitOperation, GitOperationResult},
 };
-use octarium_ui_core::ipc::request::{RequestError, Requests};
+use morino_ui_core::ipc::request::{RequestError, Requests};
 
 use crate::port::{GitService, PreparedGit};
 

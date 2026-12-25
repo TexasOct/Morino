@@ -12,23 +12,23 @@ python3 packaging/ios_sim_package.py --release       # optimized runner
 python3 packaging/ios_sim_package.py --device <UDID|name>  # another simulator
 python3 packaging/ios_sim_package.py --online --readonly-home  # verify read-only $HOME
 python3 scripts/test_ios_sim.py                      # Stage 1 paths + Stage 2 app under 0555 $HOME
-python3 scripts/test_ios_sim.py --paths-only         # only Stage 1 octarium-paths in simulator
+python3 scripts/test_ios_sim.py --paths-only         # only Stage 1 morino-paths in simulator
 ```
 
-- Artifact: `target/distribution/octarium-client-ios-sim/Morino.app`, with
+- Artifact: `target/distribution/morino-client-ios-sim/Morino.app`, with
   `CFBundleIdentifier = app.morino.client`, `CFBundleExecutable = Morino`,
   `UIDeviceFamily = [1, 2]` and `NSAppTransportSecurity.NSAllowsLocalNetworking`
   for the daemon connection that comes later.
-- Runner: the client's `octarium` binary, built from the same
-  `apps/octarium-client/src/main.rs` entry for `aarch64-apple-ios-sim` with
+- Runner: the client's `morino` binary, built from the same
+  `apps/morino-client/src/main.rs` entry for `aarch64-apple-ios-sim` with
   `--no-default-features`. The `cfg(target_os = "ios")` arm under
   `nsh/framework/ios.rs` starts NSH's UIKit runner. It links the client crate
-  and NSH's UIKit runtime; it never links `octarium-daemon-manager`, the daemon
+  and NSH's UIKit runtime; it never links `morino-daemon-manager`, the daemon
   or the supervisor (`target_os = "ios"` excludes them).
 - Default device: `iPhone 18 Pro`
   (`F354D35A-FCF1-458B-BBBA-AA63D32622FE`).
-- Screenshots: `/tmp/octarium-ios-sim.png` (shell) and
-  `/tmp/octarium-ios-sim-draft.png` (draft composer).
+- Screenshots: `/tmp/morino-ios-sim.png` (shell) and
+  `/tmp/morino-ios-sim-draft.png` (draft composer).
 
 The app starts into the style preview: no endpoint is configured, so the shell,
 sidebar, pages, settings and composer render from local state.

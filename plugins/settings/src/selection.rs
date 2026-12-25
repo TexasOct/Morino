@@ -3,7 +3,7 @@
 //!
 //! Every category keeps its own submission counter, admitted revision and
 //! feedback, so one category's write cannot clear or overwrite another's.
-use octarium_domain::settings::{
+use morino_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::FontTarget,
     locale::LocalePreference,

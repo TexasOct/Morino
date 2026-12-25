@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::Result;
-use octarium_domain::{
+use morino_domain::{
     files::{
         EditableText, FileFingerprint, FileOperationError, MAX_EDITABLE_BYTES, is_image_path,
         text::{validate_editable_bytes, validate_text_for_save},

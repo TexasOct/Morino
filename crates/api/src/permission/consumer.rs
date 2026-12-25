@@ -1,6 +1,6 @@
 //! Pending response interest is not permission authority. Dropping a request
 //! withdraws its unclaimed registration; only a validated guard may respond.
-use octarium_domain::session::permission::PermissionConsumerGuard;
+use morino_domain::session::permission::PermissionConsumerGuard;
 
 use crate::error::{BackendError, ErrorCode};
 
@@ -60,7 +60,7 @@ impl Drop for PermissionConsumerRequest {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::permission::PermissionConsumer;
+    use morino_domain::session::permission::PermissionConsumer;
 
     use super::*;
 

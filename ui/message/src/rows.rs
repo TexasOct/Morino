@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         PromptFile,
@@ -23,12 +23,12 @@ use octarium_domain::{
         message::{ExtensionNotificationLevel, MessageRole},
     },
 };
-use octarium_i18n::{
+use morino_i18n::{
     format::SentAt,
     message::{MessageId, UiValue},
 };
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_text::native::ReadingKind;
+use morino_ui_kit::design::FeedbackLevel;
+use morino_ui_text::native::ReadingKind;
 
 use crate::{
     content::{Content, ContentKind, PreparedImage},

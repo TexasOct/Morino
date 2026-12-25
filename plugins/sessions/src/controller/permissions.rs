@@ -1,12 +1,12 @@
 //! Exact permission decisions owned by the same controller as observation and
 //! responding registration. Original observers survive observation withdrawal.
-use octarium_api::{
+use morino_api::{
     BackendHandle, BackendSnapshot, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey, WorkspaceKey,
     identity::{EventCursor, RuntimeLease},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
+use morino_domain::session::permission::{PermissionDecision, PermissionRequest};
 
 use super::SessionController;
 

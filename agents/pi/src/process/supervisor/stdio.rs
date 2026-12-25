@@ -13,7 +13,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 use serde_json::Value;
 
 #[cfg(not(unix))]
@@ -108,20 +108,15 @@ fn spawn_writer_thread(
                 let mut context = events.producer.context(logger, &session_id.0, generation);
                 let parent = logger
                     .reference(
-                        octarium_logging::IdentityKind::RuntimeOwner,
+                        morino_logging::IdentityKind::RuntimeOwner,
                         None,
                         &events.producer.owner_key(),
                     )
                     .expect("bounded owner");
                 if let Some(id) = command.get("id").and_then(Value::as_str).and_then(|id| {
-                    logger.reference(
-                        octarium_logging::IdentityKind::RpcRequest,
-                        Some(&parent),
-                        id,
-                    )
+                    logger.reference(morino_logging::IdentityKind::RpcRequest, Some(&parent), id)
                 }) {
-                    context =
-                        context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
+                    context = context.with_reference(morino_logging::IdentityKind::RpcRequest, id);
                 }
                 context
             });
@@ -150,7 +145,7 @@ fn spawn_writer_thread(
             if let Err(error) = result {
                 let observation = events
                     .producer
-                    .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
+                    .observe(morino_agent_protocol::ObservationOrigin::Synthetic);
                 observation.trace(
                     events.logger.as_ref(),
                     &session_id.0,
@@ -270,20 +265,15 @@ pub(super) fn spawn_writer_async(
                 let mut context = events.producer.context(logger, &session_id.0, generation);
                 let parent = logger
                     .reference(
-                        octarium_logging::IdentityKind::RuntimeOwner,
+                        morino_logging::IdentityKind::RuntimeOwner,
                         None,
                         &events.producer.owner_key(),
                     )
                     .expect("bounded owner");
                 if let Some(id) = command.get("id").and_then(Value::as_str).and_then(|id| {
-                    logger.reference(
-                        octarium_logging::IdentityKind::RpcRequest,
-                        Some(&parent),
-                        id,
-                    )
+                    logger.reference(morino_logging::IdentityKind::RpcRequest, Some(&parent), id)
                 }) {
-                    context =
-                        context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
+                    context = context.with_reference(morino_logging::IdentityKind::RpcRequest, id);
                 }
                 context
             });
@@ -318,7 +308,7 @@ pub(super) fn spawn_writer_async(
             if let Err(error) = result {
                 let observation = events
                     .producer
-                    .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
+                    .observe(morino_agent_protocol::ObservationOrigin::Synthetic);
                 observation.trace(
                     events.logger.as_ref(),
                     &session_id.0,
@@ -498,7 +488,7 @@ pub(super) fn spawn_stdout_reader_async(
                             RuntimeEvent {
                                 observation: events
                                     .producer
-                                    .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                    .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                                 session_id: session_id.clone(),
                                 generation,
                                 kind,
@@ -526,7 +516,7 @@ pub(super) fn spawn_stdout_reader_async(
                         RuntimeEvent {
                             observation: events
                                 .producer
-                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                             session_id: session_id.clone(),
                             generation,
                             kind: RuntimeEventKind::Stderr(format!(
@@ -552,7 +542,7 @@ pub(super) fn spawn_stdout_reader_async(
                         RuntimeEvent {
                             observation: events
                                 .producer
-                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                             session_id,
                             generation,
                             kind: RuntimeEventKind::Record(record),
@@ -616,7 +606,7 @@ pub(super) fn spawn_stderr_reader_async(
                 RuntimeEvent {
                     observation: events
                         .producer
-                        .observe(octarium_agent_protocol::ObservationOrigin::Synthetic),
+                        .observe(morino_agent_protocol::ObservationOrigin::Synthetic),
                     session_id: session_id.clone(),
                     generation,
                     kind: RuntimeEventKind::Stderr(line),
@@ -835,7 +825,7 @@ fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> 
                             RuntimeEvent {
                                 observation: events
                                     .producer
-                                    .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                    .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                                 session_id: session_id.clone(),
                                 generation,
                                 kind,
@@ -864,7 +854,7 @@ fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> 
                         RuntimeEvent {
                             observation: events
                                 .producer
-                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                             session_id: session_id.clone(),
                             generation,
                             kind: RuntimeEventKind::Stderr(format!(
@@ -890,7 +880,7 @@ fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> 
                     RuntimeEvent {
                         observation: events
                             .producer
-                            .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                            .observe(morino_agent_protocol::ObservationOrigin::Stdout),
                         session_id,
                         generation,
                         kind: RuntimeEventKind::Record(record),
@@ -945,7 +935,7 @@ fn spawn_stderr_reader_thread(mut stderr: ChildStderr, context: PipeContext) -> 
                 RuntimeEvent {
                     observation: events
                         .producer
-                        .observe(octarium_agent_protocol::ObservationOrigin::Synthetic),
+                        .observe(morino_agent_protocol::ObservationOrigin::Synthetic),
                     session_id: session_id.clone(),
                     generation,
                     kind: RuntimeEventKind::Stderr(line),

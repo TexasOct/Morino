@@ -1,6 +1,6 @@
 //! Workspace display-name commands never move the project root.
-use octarium_api::{Command, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceNaming;
+use morino_api::{Command, ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceNaming;
 
 use super::{NameError, validate_registry_name};
 use crate::registry::WorkspaceRow;

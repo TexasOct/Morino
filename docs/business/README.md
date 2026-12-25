@@ -7,16 +7,16 @@
 
 | 术语 | 含义 | owner |
 | --- | --- | --- |
-| **Project** | 磁盘上的一个根目录，加显示名、描述和一个默认 agent | `octarium-store` 注册表 |
-| **Workspace** | Project 下的一个工作现场：会话成员、Dock 布局、终端绑定、文件与 Git 视图 | `octarium-store/workspaces` |
-| **Session** | 一次 agent 对话：原生会话身份、transcript、队列、设置、运行时 | `octarium-sessions` |
-| **Agent** | 提供对话的产品实现（Pi / Codex / ACP），以中性端口被访问 | `octarium-agent-protocol` + `agents/*` |
-| **Transcript** | 会话的可读投影：消息、工具结果、压缩、hook、通知、诊断 | `octarium-domain` + `ui/message` |
-| **Runtime** | 一个会话对应的 agent 进程世代，由 `RuntimeLease` 标识 | `octarium-sessions/runtime` |
-| **Queue** | 尚未发出的输入条目；有 recovery claim 语义 | `octarium-service` |
-| **Permission** | agent 请求的授权决策，需要一个显式响应消费者 | `octarium-service` |
-| **Observation** | 子代理/子会话的只读观察，加上有界证据 | `octarium-agents` + `ui/sessions` |
-| **PTY** | daemon 拥有的终端字节流，游标是字节偏移 | `octarium-daemon` + `ui/terminal` |
+| **Project** | 磁盘上的一个根目录，加显示名、描述和一个默认 agent | `morino-store` 注册表 |
+| **Workspace** | Project 下的一个工作现场：会话成员、Dock 布局、终端绑定、文件与 Git 视图 | `morino-store/workspaces` |
+| **Session** | 一次 agent 对话：原生会话身份、transcript、队列、设置、运行时 | `morino-sessions` |
+| **Agent** | 提供对话的产品实现（Pi / Codex / ACP），以中性端口被访问 | `morino-agent-protocol` + `agents/*` |
+| **Transcript** | 会话的可读投影：消息、工具结果、压缩、hook、通知、诊断 | `morino-domain` + `ui/message` |
+| **Runtime** | 一个会话对应的 agent 进程世代，由 `RuntimeLease` 标识 | `morino-sessions/runtime` |
+| **Queue** | 尚未发出的输入条目；有 recovery claim 语义 | `morino-service` |
+| **Permission** | agent 请求的授权决策，需要一个显式响应消费者 | `morino-service` |
+| **Observation** | 子代理/子会话的只读观察，加上有界证据 | `morino-agents` + `ui/sessions` |
+| **PTY** | daemon 拥有的终端字节流，游标是字节偏移 | `morino-daemon` + `ui/terminal` |
 
 ## 生命周期地图
 
@@ -48,7 +48,7 @@ Project（根目录）
    客户端可以乐观显示，但不能据此推断后端已接受。
 2. **失败不重放**。admission 阶段的 `Busy` 可以重试；拿到 `RequestHandle` 之后的失败属于
    该操作，重放会制造重复变更。
-3. **封闭目录**。新增业务能力必须同时扩展 `octarium-api`、`octarium-wire`、daemon 派发
+3. **封闭目录**。新增业务能力必须同时扩展 `morino-api`、`morino-wire`、daemon 派发
    与客户端适配；daemon 对未登记 operation 一律拒绝。
 4. **一对身份**。每个跨进程对象都有稳定 key（`WorkspaceKey`、`SessionKey`）与易变世代
    （`RuntimeLease.generation`、`incarnation`）。用 key 定位，用世代判断是否仍然有效。

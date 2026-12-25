@@ -1,4 +1,4 @@
-//! Business-free, NSH-free runtime kernel primitives for the Octarium client.
+//! Business-free, NSH-free runtime kernel primitives for the Morino client.
 
 pub mod activity;
 pub mod clock;

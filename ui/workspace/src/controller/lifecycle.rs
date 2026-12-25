@@ -1,4 +1,4 @@
-use octarium_api::{RequestId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use morino_api::{RequestId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 
 use super::{Refusal, WorkspaceController, navigation::Selection};
 

@@ -3,8 +3,8 @@
 //! A workspace release captures every runtime lease and opening before commit; each later step
 //! revalidates the capture instead of trusting the prepared draft.
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode,
     commands::{CapturedRegistryAuthority, CommandResult, PreparedOpening, ReleasePreparation},
     identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey},

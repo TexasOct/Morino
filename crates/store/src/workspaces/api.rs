@@ -12,16 +12,16 @@ use std::{
 };
 
 use arc_swap::ArcSwapOption;
-use octarium_api::{
+use morino_api::{
     BackendId,
     commands::CapturedRegistryAuthority,
     error::{BackendError, ErrorCode},
     identity::ResourceKey,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
-use octarium_client_store::coordinator::WriteFence;
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use octarium_sync::PoisonExt;
+use morino_client_store::coordinator::WriteFence;
+use morino_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use morino_sync::PoisonExt;
 
 use crate::persistence::{
     BackendState, BackendStateError, DurableHistoryStore, MigrationError, SPLIT_STORE_WRITE_LOCK,

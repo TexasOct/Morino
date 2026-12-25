@@ -1,7 +1,7 @@
 //! Semantic observations for managed terminal processes. ANSI output is never evidence here.
 use std::sync::Arc;
 
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
 use crate::identity::{ServiceId, WorkspaceKey};
 

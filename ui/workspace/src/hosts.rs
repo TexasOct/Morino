@@ -1,6 +1,6 @@
 //! Pure multi-daemon host menu and offline-host projections.
 
-use octarium_api::BackendId;
+use morino_api::BackendId;
 
 use crate::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
@@ -271,9 +271,9 @@ pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
 mod tests {
     use std::path::Path;
 
-    use octarium_api::{ServiceId, WorkspaceKey};
-    use octarium_domain::workspace::{ProjectId, WorkspaceId};
-    use octarium_ui_core::runtime::profile::ProfileId;
+    use morino_api::{ServiceId, WorkspaceKey};
+    use morino_domain::workspace::{ProjectId, WorkspaceId};
+    use morino_ui_core::runtime::profile::ProfileId;
 
     use super::*;
     use crate::snapshot::{ReconnectSnapshot, WorkspaceRow};

@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 mod wire;
-use octarium_domain::session::activity::{
+use morino_domain::session::activity::{
     DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState, ToolActivityProjection,
 };
 pub use wire::{

@@ -25,13 +25,21 @@ fn production_source(root: &Path) -> String {
 
 #[test]
 fn client_mounts_the_surface_frame_through_app_host() {
-    let app = production_source(&client_root().join("src/nsh/app.rs"));
-    let host = production_source(&client_root().join("src/nsh/app_host.rs"));
-    assert!(app.contains("AppHost"));
-    assert!(app.contains("WorkspaceFrame") || host.contains("WorkspaceFrame"));
-    assert!(host.contains("PluginRegistry"));
-    assert!(host.contains("into_frame_with_layout"));
-    assert!(host.contains("FrameLayoutDocument"));
+    let app = production_source(&client_root().join("src/platform/app.rs"));
+    let core = production_source(&client_root().join("src/core/client.rs"));
+    let mut surface = production_source(&client_root().join("src/core/surface.rs"));
+    for file in scanner::rust_files(&client_root().join("src/core/surface")) {
+        if !scanner::is_test_module_file(&file) {
+            surface.push('\n');
+            surface.push_str(&production_source(&file));
+        }
+    }
+    let panel = production_source(&client_root().join("src/bridge/panel.rs"));
+    assert!(surface.contains("ClientCore") && surface.contains("WorkspaceFrame"));
+    assert!(panel.contains("ClientCore") && core.contains("WorkspaceFrame"));
+    assert!(core.contains("PluginRegistry"));
+    assert!(core.contains("into_frame_with_layout"));
+    assert!(core.contains("FrameLayoutDocument"));
     let client_store = source(&client_root().join("src/persistence/layout.rs"));
     assert!(client_store.contains("FrameLayoutDocument"));
     assert!(client_store.contains("FrameLayoutDocument::from_json"));
@@ -42,33 +50,27 @@ fn client_mounts_the_surface_frame_through_app_host() {
         "WindowCloseKind",
         "FILES_DRAWER",
         "GIT_DRAWER",
-        "octarium_ui_window",
-        "octarium_ui_plugin",
+        "morino_ui_window",
+        "morino_ui_plugin",
     ] {
         assert!(
             !code_only(&app).contains(retired),
             "client root still names {retired}"
         );
         assert!(
-            !code_only(&host).contains(retired),
-            "AppHost still names {retired}"
+            !code_only(&core).contains(retired),
+            "ClientCore still names {retired}"
         );
     }
 }
 
 #[test]
 fn client_has_no_legacy_composition_modules() {
-    let root = client_root().join("src/nsh");
-    for retired in ["plugins.rs", "ui.rs", "window.rs"] {
+    let src = client_root().join("src");
+    for retired in ["nsh", "nsh.rs"] {
         assert!(
-            !root.join(retired).exists(),
-            "retired module remains: {retired}"
-        );
-    }
-    for retired in ["app", "ui", "window"] {
-        assert!(
-            !root.join(retired).exists(),
-            "retired module tree remains: {retired}"
+            !src.join(retired).exists(),
+            "retired module remains: src/{retired}"
         );
     }
 }
@@ -76,15 +78,15 @@ fn client_has_no_legacy_composition_modules() {
 #[test]
 fn client_depends_on_surface_without_legacy_plugin_edges() {
     let manifest = source(&client_root().join("Cargo.toml"));
-    assert!(manifest.contains("octarium-ui-surface"));
+    assert!(manifest.contains("morino-ui-surface"));
     let production = manifest
         .split("[dev-dependencies]")
         .next()
         .unwrap_or_default();
     for retired in [
-        "octarium-ui-plugin.workspace",
-        "octarium-ui-plugin-wire.workspace",
-        "octarium-ui-window.workspace",
+        "morino-ui-plugin.workspace",
+        "morino-ui-plugin-wire.workspace",
+        "morino-ui-window.workspace",
     ] {
         assert!(
             !production.contains(retired),
@@ -98,15 +100,15 @@ fn feature_crates_depend_on_surface_contract() {
     for feature in [
         "files", "git", "sessions", "terminal", "settings", "browser",
     ] {
-        let manifest = source(&member_path(&format!("octarium-ui-{feature}")).join("Cargo.toml"));
+        let manifest = source(&member_path(&format!("morino-ui-{feature}")).join("Cargo.toml"));
         assert!(
-            manifest.contains("octarium-ui-surface"),
+            manifest.contains("morino-ui-surface"),
             "ui/{feature} must depend on the surface contract"
         );
         for legacy in [
-            "octarium-ui-window",
-            "octarium-ui-plugin",
-            "octarium-ui-plugin-wire",
+            "morino-ui-window",
+            "morino-ui-plugin",
+            "morino-ui-plugin-wire",
         ] {
             assert!(
                 !manifest.contains(legacy),
@@ -128,7 +130,6 @@ fn surface_kernel_owns_plugin_frame_and_v2_persistence_modules() {
         "frame.rs",
         "frame/close.rs",
         "frame/state.rs",
-        "frame/retained_layer.rs",
         "frame/drawer.rs",
         "frame/persistence.rs",
     ] {
@@ -146,19 +147,20 @@ fn surface_kernel_owns_plugin_frame_and_v2_persistence_modules() {
 #[test]
 fn app_host_is_the_only_client_feature_catalog() {
     let root = client_root().join("src");
-    let app_host = code_only(&source(&root.join("nsh/app_host.rs")));
+    let core = code_only(&source(&root.join("core/client.rs")));
     for file in scanner::rust_files(&root) {
-        if file.ends_with("app_host.rs") || scanner::is_test_module_file(&file) {
+        if file.ends_with("core/client.rs") || scanner::is_test_module_file(&file) {
             continue;
         }
         let text = code_only(&rust_layout::mask_test_items(&source(&file)));
         assert!(
-            !text.contains("PluginRegistry::new") || file.ends_with("app_host.rs"),
+            !text.contains("PluginRegistry::new"),
             "{} constructs a second plugin catalog",
             file.display()
         );
     }
-    assert!(app_host.contains("install_plugins"));
+    assert!(core.contains("AppHost"));
+    assert!(core.contains("install_plugins"));
 }
 
 #[test]
@@ -179,7 +181,7 @@ fn ui_core_stays_nsh_and_surface_free() {
         .split("[dev-dependencies]")
         .next()
         .unwrap_or_default();
-    for forbidden in ["nsh-", "octarium-ui-surface", "octarium-ui-kit"] {
+    for forbidden in ["nsh-", "morino-ui-surface", "morino-ui-kit"] {
         assert!(
             !production.contains(forbidden),
             "ui/core must remain headless and NSH/UI-free, found {forbidden}"
@@ -189,16 +191,20 @@ fn ui_core_stays_nsh_and_surface_free() {
 
 #[test]
 fn ui_terminal_stays_decoupled_from_ui_text() {
-    let manifest = source(&member_path("octarium-ui-terminal").join("Cargo.toml"));
+    let manifest = source(&member_path("morino-ui-terminal").join("Cargo.toml"));
     assert!(
-        !manifest.contains("octarium-ui-text"),
-        "ui/terminal must consume file_links from octarium-ui-kit without depending on octarium-ui-text"
+        !manifest.contains("morino-ui-text"),
+        "ui/terminal must consume file_links from morino-ui-kit without depending on morino-ui-text"
     );
 }
 
 #[test]
 fn transient_ime_guards_never_dim_controls() {
-    let mut roots = vec![client_root().join("src/nsh")];
+    let mut roots = vec![
+        client_root().join("src/core"),
+        client_root().join("src/bridge"),
+        client_root().join("src/platform"),
+    ];
     for crate_name in [
         "kit", "surface", "sessions", "files", "git", "settings", "terminal", "browser",
     ] {
@@ -236,8 +242,8 @@ fn transient_ime_guards_never_dim_controls() {
                 if !is_transient_gate {
                     continue;
                 }
-                // `ui/browser` uses `blocked` for webview unavailability/modal cover, not IME.
-                if file.ends_with("ui/browser/src/view/browser.rs")
+                // `plugins/browser` uses `blocked` for webview unavailability/modal cover, not IME.
+                if file.ends_with("plugins/browser/src/view/browser.rs")
                     && !call.contains("composing")
                     && !call.contains("navigation_blocked")
                 {

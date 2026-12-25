@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentObservation, ObservationOrigin, ThinkingLevel};
-use octarium_domain::{
+use morino_agent_protocol::{AgentObservation, ObservationOrigin, ThinkingLevel};
+use morino_domain::{
     ActivityState, ConversationPhase, DiagnosticOrigin, HistoryEffect,
     session::{
         activity::{ActivityTiming, ObservedToolTiming},
@@ -11,7 +11,7 @@ use octarium_domain::{
         provenance::BlockIdentity,
     },
 };
-use octarium_telemetry::{
+use morino_telemetry::{
     COMPACTION_FINISHED, COMPACTION_STARTED, PARENT_SETTLED, RETRY_RECOVERED, RETRY_SCHEDULED,
     STATE_CHANGED, WORK_INTERRUPTED,
 };
@@ -291,7 +291,7 @@ impl SessionResource {
         observation
     }
     fn foreign_native_owner(&self, event: &SessionEvent) -> bool {
-        matches!(event, SessionEvent::Subagents(octarium_domain::session::subagents::SubagentEvent::Observation(event))
+        matches!(event, SessionEvent::Subagents(morino_domain::session::subagents::SubagentEvent::Observation(event))
             if event.owner().is_some_and(|owner| self.native_session_id().is_none_or(|native| owner != native.0)))
     }
 
@@ -312,7 +312,7 @@ impl SessionResource {
             );
             return;
         }
-        let before = octarium_telemetry::state(&self.summary.runtime_state);
+        let before = morino_telemetry::state(&self.summary.runtime_state);
         let parent_was_settled = self.runtime.parent_settled;
         if let SessionEvent::SessionInfoChanged { name } = pi_event {
             self.set_observed_name(name);
@@ -531,7 +531,7 @@ impl SessionResource {
         if compaction_end && self.conversation.phase != previous_phase {
             self.summary.runtime_state = next_state;
         }
-        let after = octarium_telemetry::state(&self.summary.runtime_state);
+        let after = morino_telemetry::state(&self.summary.runtime_state);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -598,7 +598,7 @@ impl SessionResource {
     }
     pub fn note_observed_exit(&mut self, code: Option<i32>, observation: &AgentObservation) {
         let was_attached = self.runtime.attached;
-        let before = octarium_telemetry::state(&self.summary.runtime_state);
+        let before = morino_telemetry::state(&self.summary.runtime_state);
         self.omit_running_tool_timings();
         self.conversation.clear_pending_tool_process_exits();
         if self.conversation.interrupt_compaction() {
@@ -649,7 +649,7 @@ impl SessionResource {
                     f.label("before", before);
                     f.label(
                         "after",
-                        octarium_telemetry::state(&self.summary.runtime_state),
+                        morino_telemetry::state(&self.summary.runtime_state),
                     );
                 },
             );
@@ -660,10 +660,7 @@ impl SessionResource {
             self.runtime.generation,
             "resource",
             "applied",
-            (
-                before,
-                octarium_telemetry::state(&self.summary.runtime_state),
-            ),
+            (before, morino_telemetry::state(&self.summary.runtime_state)),
         );
         self.runtime.attached = false;
         self.conversation.retire_previews();

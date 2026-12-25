@@ -2,7 +2,7 @@
 //! Neither wire blocks nor source indexes are rewritten by this projection.
 use std::ops::Range;
 
-use octarium_domain::{ActivityState, session::message::ContentBlock};
+use morino_domain::{ActivityState, session::message::ContentBlock};
 
 use super::{
     Atom, ConversationPhase, DisplayBody, DisplayRow, InformationKind, MessageRole, Presentation,

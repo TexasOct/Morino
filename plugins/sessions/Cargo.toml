@@ -1,0 +1,46 @@
+[package]
+autotests         = false
+edition.workspace = true
+name              = "morino-ui-sessions"
+version.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+base64.workspace              = true
+image.workspace               = true
+nsh-base.workspace            = true
+nsh-core.workspace            = true
+morino-api.workspace        = true
+morino-domain.workspace     = true
+morino-i18n.workspace       = true
+morino-logging.workspace    = true
+morino-plugin-sdk.workspace = true
+morino-sync.workspace       = true
+morino-ui-core.workspace    = true
+morino-ui-kit.workspace     = true
+morino-ui-message.workspace = true
+morino-ui-surface.workspace = true
+morino-ui-text.workspace    = true
+morino-wire.workspace       = true
+serde.workspace               = true
+serde_json.workspace          = true
+tokio.workspace               = true
+
+# Race-safe regular-file attachment opens use these flags only on Unix.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+anyhow.workspace                  = true
+morino-agent-protocol.workspace = true
+morino-host.workspace           = true
+morino-pi                       = { workspace = true, features = ["test-support"] }
+morino-protocol.workspace       = true
+morino-service.workspace        = true
+morino-sessions.workspace       = true
+morino-store.workspace          = true
+morino-test-support.workspace   = true
+morino-transport.workspace      = true
+tempfile.workspace                = true

@@ -1,6 +1,9 @@
-//! Structural module-boundary guards introduced by the `octarium-client` reorganization.
+//! Structural module-boundary guards introduced by the `morino-client` reorganization.
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use super::{
     rust_layout::mask_test_items,
@@ -8,6 +11,67 @@ use super::{
         client_root, code_only, is_test_module_file, masked_source, rust_files, source, tokens,
     },
 };
+
+#[test]
+fn tsx_host_actions_cover_rust_host_commands() {
+    use std::collections::BTreeSet;
+
+    let root = client_root().join("../..");
+    let rust = source(&root.join("ui/surface/src/plugin/command.rs"));
+    let sdk = source(&root.join("packages/sdk/src/actions.ts"));
+    let dispatcher = source(&client_root().join("views/host/defaults.ts"));
+    let shell = source(&client_root().join("views/host/shellDefaults.ts"));
+    let variants = rust
+        .split_once("pub enum HostCommand {")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(char::is_uppercase))
+        .map(|line| line.split([' ', '(', ',']).next().unwrap())
+        .collect::<BTreeSet<_>>();
+    let actions = sdk
+        .split_once("export type HostAction =")
+        .unwrap()
+        .1
+        .split_once("export type ShellAction =")
+        .unwrap()
+        .0
+        .split("{ type: \"")
+        .skip(1)
+        .map(|tail| tail.split('"').next().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert!(!variants.is_empty());
+    assert_eq!(variants, actions);
+    for name in actions {
+        assert!(
+            dispatcher.contains(&format!("case \"{name}\":")),
+            "missing TSX dispatch for {name}"
+        );
+    }
+    let shell_actions = sdk
+        .split_once("export type ShellAction =")
+        .unwrap()
+        .1
+        .split_once("export type AppAction")
+        .unwrap()
+        .0
+        .split("{ type: \"")
+        .skip(1)
+        .map(|tail| tail.split('"').next().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert!(!shell_actions.is_empty());
+    for name in &shell_actions {
+        assert!(
+            shell.contains(&format!("case \"{name}\":"))
+                && dispatcher.contains(&format!("\"{name}\"")),
+            "missing TSX shell dispatch or routing for {name}"
+        );
+    }
+}
 
 fn production_files(relative: &str) -> Vec<PathBuf> {
     let base = client_root().join("src").join(relative);
@@ -51,12 +115,32 @@ fn reorganized_legacy_files_and_facades_are_removed() {
         "nsh/workspace.rs",
         "nsh/workspace",
         "nsh/material.rs",
+        "nsh/hosts.rs",
+        "nsh/hosts",
+        "nsh/projects.rs",
+        "nsh/projects",
+        "nsh/sidebar.rs",
+        "nsh/sidebar",
+        "nsh/shell.rs",
+        "nsh/shell",
+        "composition/surface_sync.rs",
+        "persistence/shell.rs",
+        "nsh/chromium.rs",
+        "nsh/client_core.rs",
+        "nsh/surface_core.rs",
+        "nsh/tsx_bridge.rs",
+        "nsh",
+        "nsh.rs",
     ] {
         assert!(
             !src.join(retired).exists(),
             "retired client module path remains: src/{retired}"
         );
     }
+    assert!(
+        !client_root().join("tsx").exists(),
+        "retired language-labeled client directory remains: apps/morino-client/tsx"
+    );
 }
 
 #[test]
@@ -65,11 +149,13 @@ fn composition_root_stays_nsh_widget_free() {
     assert!(!files.is_empty(), "src/composition must exist");
     for path in files {
         let code = code_only(&mask_test_items(&source(&path)));
-        assert!(
-            !contains_module_reference(&code, &["crate", "nsh"]),
-            "{} must not depend back on crate::nsh",
-            path.display()
-        );
+        for forbidden in ["core", "bridge", "platform"] {
+            assert!(
+                !contains_module_reference(&code, &["crate", forbidden]),
+                "{} must not depend back on crate::{forbidden}",
+                path.display()
+            );
+        }
         let words = tokens(&code);
         for widget_token in ["AnyElement", "IntoElement"] {
             assert!(
@@ -101,7 +187,7 @@ fn persistence_layer_stays_below_ui_and_ipc() {
     assert!(!files.is_empty(), "src/persistence must exist");
     for path in files {
         let code = code_only(&mask_test_items(&source(&path)));
-        for forbidden in ["nsh", "ipc", "daemon"] {
+        for forbidden in ["core", "bridge", "platform", "ipc", "daemon"] {
             assert!(
                 !contains_module_reference(&code, &["crate", forbidden]),
                 "{} must not depend up on crate::{forbidden}",
@@ -112,46 +198,11 @@ fn persistence_layer_stays_below_ui_and_ipc() {
 }
 
 #[test]
-fn nsh_shell_hosts_and_projects_form_an_acyclic_dag() {
-    for path in production_files("nsh/shell") {
-        let code = code_only(&mask_test_items(&source(&path)));
-        for forbidden in ["sidebar", "hosts", "projects"] {
-            assert!(
-                !contains_module_reference(&code, &["crate", "nsh", forbidden])
-                    && !contains_module_reference(&code, &["super", forbidden])
-                    && !contains_module_reference(&code, &[forbidden, ""]),
-                "{} must not reference nsh::{forbidden}; keep shell below feature modals",
-                path.display()
-            );
-        }
-    }
-
-    for (owner, forbidden_peers) in [
-        ("nsh/hosts", ["projects", "sidebar"]),
-        ("nsh/projects", ["hosts", "sidebar"]),
-    ] {
-        for path in production_files(owner) {
-            let code = code_only(&mask_test_items(&source(&path)));
-            for forbidden in forbidden_peers {
-                assert!(
-                    !contains_module_reference(&code, &["crate", "nsh", forbidden])
-                        && !contains_module_reference(&code, &["super", forbidden]),
-                    "{} must not cross-depend on nsh::{forbidden}",
-                    path.display()
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn git_workspace_summary_logic_stays_in_ui_git() {
-    let titlebar = code_only(&source(&client_root().join("src/nsh/shell/titlebar.rs")));
-    assert!(
-        !titlebar.contains("GitPresence"),
-        "titlebar.rs must not inspect raw GitPresence states"
-    );
-    for panel_rel in ["ui/sessions/src/surface.rs", "ui/terminal/src/surface.rs"] {
+    for panel_rel in [
+        "plugins/sessions/src/surface.rs",
+        "plugins/terminal/src/surface.rs",
+    ] {
         let panel_src = code_only(&source(&client_root().join("../..").join(panel_rel)));
         assert!(
             panel_src.contains("summary_for"),
@@ -188,11 +239,11 @@ fn client_runtime_tests_do_not_own_feature_plugin_internals() {
     for path in files {
         let code = code_only(&source(&path));
         for forbidden in [
-            "octarium_ui_files::create::coordinator",
-            "octarium_ui_git::plugin::install",
-            "octarium_ui_sessions::plugin::build",
-            "octarium_ui_sessions::controller::creation",
-            "octarium_ui_sessions::controller::naming",
+            "morino_ui_files::create::coordinator",
+            "morino_ui_git::plugin::install",
+            "morino_ui_sessions::plugin::build",
+            "morino_ui_sessions::controller::creation",
+            "morino_ui_sessions::controller::naming",
         ] {
             assert!(
                 !code.contains(forbidden),
@@ -205,7 +256,7 @@ fn client_runtime_tests_do_not_own_feature_plugin_internals() {
     for path in rust_files(&client_root().join("src/runtime/tests")) {
         let code = code_only(&source(&path));
         assert!(
-            !code.contains("octarium_ui_files::plugin::build"),
+            !code.contains("morino_ui_files::plugin::build"),
             "{} must stay workspace-and-daemon-only without building ui/files plugin internals",
             path.display()
         );
@@ -251,6 +302,361 @@ fn client_src_never_implements_feature_workspace_owner_traits() {
             assert!(
                 !words.iter().any(|word| word == symbol),
                 "{} must not reference feature workspace-owner symbol `{symbol}`; bind owners in the plugin crates via WorkspaceAccess",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn tsx_alias_map_matches_shared_tsconfig_paths() {
+    use std::collections::BTreeMap;
+    use std::path::{Component, Path, PathBuf};
+
+    fn normalize(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    }
+
+    let root = normalize(&client_root().join("../.."));
+    let app = normalize(&client_root());
+    let nsh: serde_json::Value =
+        serde_json::from_str(&source(&app.join("nsh.json"))).expect("valid client nsh.json");
+    let base: serde_json::Value = serde_json::from_str(&source(&root.join("tsconfig.base.json")))
+        .expect("valid tsconfig.base.json");
+    let aliases = nsh["resolve"]["alias"]
+        .as_object()
+        .expect("nsh.json resolve.alias");
+    let paths = base["compilerOptions"]["paths"]
+        .as_object()
+        .expect("tsconfig.base.json compilerOptions.paths");
+
+    let mut alias_map = BTreeMap::new();
+    for (key, value) in aliases {
+        let target = value.as_str().expect("alias target is a string");
+        alias_map.insert(key.clone(), normalize(&app.join(target)));
+    }
+    let mut path_map = BTreeMap::new();
+    for (key, value) in paths {
+        if matches!(key.as_str(), "nsh" | "nsh/*" | "*") {
+            continue;
+        }
+        let target = value[0].as_str().expect("path target is a string");
+        path_map.insert(key.clone(), normalize(&root.join(target)));
+    }
+    assert_eq!(
+        alias_map, path_map,
+        "nsh.json resolve.alias and tsconfig.base.json paths must stay in sync"
+    );
+}
+
+#[test]
+fn client_has_one_shared_core_runtime_entry() {
+    let src = client_root().join("src");
+    let mut connection_starts = Vec::new();
+    let mut frame_states = Vec::new();
+    let mut plugin_registries = Vec::new();
+    for path in rust_files(&src) {
+        if is_test_module_file(&path) {
+            continue;
+        }
+        let code = code_only(&mask_test_items(&source(&path)));
+        let rel = path
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        for _ in code.match_indices("Connection::start(") {
+            connection_starts.push(rel.clone());
+        }
+        for _ in code.match_indices("FrameState::new(") {
+            frame_states.push(rel.clone());
+        }
+        if code.contains("HostDependencies::new(") {
+            panic!("{rel} creates a separate HostDependencies; use FrameState host bridges");
+        }
+        for _ in code.match_indices("PluginRegistry::new(") {
+            plugin_registries.push(rel.clone());
+        }
+    }
+    assert_eq!(
+        connection_starts,
+        vec!["core/client.rs".to_owned()],
+        "ClientCore must be the only production connection/runtime initializer"
+    );
+    assert_eq!(
+        frame_states,
+        vec!["core/client.rs".to_owned()],
+        "ClientCore must own the production FrameState"
+    );
+    assert_eq!(
+        plugin_registries,
+        vec!["core/client.rs".to_owned()],
+        "ClientCore must own the production PluginRegistry"
+    );
+}
+
+#[test]
+fn sessions_console_uses_shared_core_and_generic_bridge_only() {
+    let root = client_root().join("../..");
+    let tsx = source(&root.join("plugins/sessions/tsx/index.tsx"));
+    let hybrid = source(&root.join("plugins/sessions/src/hybrid.rs"));
+    let core = source(&client_root().join("src/core/client.rs"));
+    let mut surface = source(&client_root().join("src/core/surface.rs"));
+    for file in rust_files(&client_root().join("src/core/surface")) {
+        if !is_test_module_file(&file) {
+            surface.push('\n');
+            surface.push_str(&source(&file));
+        }
+    }
+    let sdk_services = source(&root.join("packages/sdk/src/services.ts"));
+    let sdk_actions = source(&root.join("packages/sdk/src/actions.ts"));
+    assert!(
+        tsx.contains("CorePanelHost"),
+        "sessions panel must mount the generic core host"
+    );
+    assert!(
+        tsx.contains("ctx.instance().resourceKey"),
+        "sessions panels must render their projected resource through the generic host"
+    );
+    assert!(
+        !tsx.contains("SessionsBackend"),
+        "TSX must not call a plugin-specific daemon backend"
+    );
+    assert!(
+        !hybrid.contains("resolve_hybrid_workspace"),
+        "sessions Rust backend must not keep a direct daemon query path"
+    );
+    assert!(core.contains("SurfaceCore") && core.contains("ClientCore"));
+    assert!(surface.contains("FrameLayoutDocument") && surface.contains("close_queue"));
+    assert!(
+        sdk_services.contains("from \"morino-client/native\""),
+        "SDK workspace snapshot definitions must bind from Rust"
+    );
+    assert!(sdk_actions.contains("from \"morino-plugin-sdk/native\""));
+}
+
+#[test]
+fn tsx_frontend_state_uses_one_root_store_and_shared_rust_contracts() {
+    let tsx = client_root().join("views");
+    let root_store = source(&tsx.join("state/registry.ts"));
+    let app_store = source(&tsx.join("state/index.ts"));
+    let frame_store = source(&tsx.join("surface/store.ts"));
+    let defaults = source(&tsx.join("host/defaults.ts"));
+    assert!(
+        root_store.contains("defineFrontendSlice") && root_store.contains("dispatchFrontendAction")
+    );
+    assert!(app_store.contains("defineFrontendSlice(\"shell\""));
+    assert!(app_store.contains("defineFrontendSlice(\"projection\""));
+    assert!(frame_store.contains("defineFrontendSlice(\"surface\""));
+    assert!(defaults.contains("dispatchFrontendAction"));
+    let root = client_root().join("../..");
+    let sdk_actions = source(&root.join("packages/sdk/src/actions.ts"));
+    assert!(
+        sdk_actions.contains("ActionKind")
+            && sdk_actions.contains("from \"morino-plugin-sdk/native\""),
+        "SDK action contract must be exported from morino-plugin-sdk/native"
+    );
+}
+
+#[test]
+fn ts_kit_and_sdk_export_directly_from_rust_crates() {
+    let root = client_root().join("../..");
+    for rel in [
+        "packages/kit/src/tokens.ts",
+        "packages/kit/src/material.ts",
+        "packages/kit/src/Icon.tsx",
+    ] {
+        let text = source(&root.join(rel));
+        assert!(
+            text.contains("from \"morino-ui-kit/native\""),
+            "{rel} must export directly from morino-ui-kit/native"
+        );
+    }
+    for rel in [
+        "packages/sdk/src/actions.ts",
+        "packages/sdk/src/context.ts",
+        "packages/sdk/src/contributions.ts",
+        "packages/sdk/src/lifecycle.ts",
+    ] {
+        let text = source(&root.join(rel));
+        assert!(
+            text.contains("from \"morino-plugin-sdk/native\""),
+            "{rel} must export directly from morino-plugin-sdk/native"
+        );
+    }
+    assert!(
+        !client_root().join("src/bridge/icons.rs").exists(),
+        "client icon bridge must stay retired; use morino-ui-kit/native"
+    );
+    assert!(
+        !client_root().join("views/ui/Icon.tsx").exists(),
+        "client Icon shim must stay retired; use @morino/kit"
+    );
+}
+
+fn production_files_with_suffix(root: &Path, suffixes: &[&str]) -> Vec<PathBuf> {
+    fn walk(dir: &Path, suffixes: &[&str], files: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, suffixes, files);
+            } else if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| suffixes.iter().any(|suffix| name.ends_with(suffix)))
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, suffixes, &mut files);
+    files
+}
+
+#[test]
+fn desktop_host_selection_has_no_host_mode() {
+    let src = client_root().join("src");
+    for path in rust_files(&src) {
+        let code = code_only(&source(&path));
+        let words = tokens(&code);
+        for forbidden in ["HostMode", "active_host_mode", "set_host_mode"] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} reintroduces `{forbidden}`; select the host through `Host`/the framework adapter",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn native_registration_does_not_sniff_executables_or_start_hosts() {
+    let lib = client_root().join("src/lib.rs");
+    let code = code_only(&source(&lib));
+    for forbidden in [
+        "current_exe",
+        "file_stem",
+        "macos-host",
+        "macos-app",
+        "init_for_runner",
+        "init_for_tsx_host",
+        "std::process::exit",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "{} must keep `#[native_module]` as registration only (`{forbidden}` found)",
+            lib.display()
+        );
+    }
+    assert!(
+        code.contains("native_module") && code.contains("bridge::register"),
+        "lib.rs native() must register the bridge modules only"
+    );
+}
+
+#[test]
+fn desktop_string_command_bus_and_tsx_lifecycle_stay_removed() {
+    let src = client_root().join("src");
+    assert!(
+        !src.join("platform/tsx_lifecycle.rs").exists(),
+        "platform/tsx_lifecycle.rs must remain deleted"
+    );
+    assert!(
+        !src.join("nsh/app_host.rs").exists(),
+        "nsh/app_host.rs must remain deleted"
+    );
+    for path in rust_files(&src) {
+        let code = code_only(&source(&path));
+        let words = tokens(&code);
+        for forbidden in [
+            "DesktopSnapshot",
+            "tsx_lifecycle",
+            "MorinoDesktop",
+            "inject_action",
+            "refresh_tray",
+            "action_seq",
+        ] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} reintroduces string desktop bridge `{forbidden}`",
+                path.display()
+            );
+        }
+    }
+    let mut tsx_sources =
+        production_files_with_suffix(&client_root().join("views"), &[".ts", ".tsx"]);
+    tsx_sources.push(client_root().join("App.tsx"));
+    for path in tsx_sources {
+        let text = source(&path);
+        for forbidden in [
+            "DesktopSnapshot",
+            "MorinoDesktop",
+            "getDesktopSnapshot",
+            "refreshDesktopTray",
+            "actionSeq",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{} reintroduces string desktop bridge `{forbidden}`",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn tsx_bridge_does_not_sniff_host_executables() {
+    let bridge = client_root().join("src/bridge");
+    for path in rust_files(&bridge) {
+        if is_test_module_file(&path) {
+            continue;
+        }
+        let code = code_only(&mask_test_items(&source(&path)));
+        for forbidden in ["\"macos-host\"", "\"macos-app\""] {
+            assert!(
+                !code.contains(forbidden),
+                "{} must not sniff host executable name {forbidden}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_objc2_calls_stay_in_framework_seams() {
+    let src = client_root().join("src");
+    for path in rust_files(&src) {
+        if is_test_module_file(&path) {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(&src)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative.starts_with("platform/") {
+            continue;
+        }
+        let code = code_only(&source(&path));
+        let words = tokens(&code);
+        for forbidden in ["objc2", "objc2_app_kit", "objc2_foundation", "block2"] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} imports `{forbidden}` outside platform/ seams",
                 path.display()
             );
         }

@@ -1,0 +1,14 @@
+{
+  "extends": [
+    "./.nsh/tsconfig.json",
+    "../../tsconfig.base.json"
+  ],
+  "include": [
+    "*.tsx",
+    "views/**/*.ts",
+    "views/**/*.tsx",
+    "tests/views/**/*.ts",
+    "tests/views/**/*.tsx",
+    "../../ui/surface/tsx/**/*.ts"
+  ]
+}

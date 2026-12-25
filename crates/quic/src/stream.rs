@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{HEADER_BYTES, Limits};
-use octarium_transport::{Transport, TransportError};
+use morino_protocol::{HEADER_BYTES, Limits};
+use morino_transport::{Transport, TransportError};
 use quinn::{RecvStream, SendStream};
 use tokio::runtime::Runtime;
 

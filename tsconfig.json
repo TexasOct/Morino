@@ -1,0 +1,25 @@
+{
+  "extends": [
+    "./apps/morino-client/.nsh/tsconfig.json",
+    "./tsconfig.base.json"
+  ],
+  "include": [
+    "apps/morino-client/*.tsx",
+    "apps/morino-client/views/**/*.ts",
+    "apps/morino-client/views/**/*.tsx",
+    "apps/morino-client/tests/views/**/*.ts",
+    "apps/morino-client/tests/views/**/*.tsx",
+    "packages/**/*.ts",
+    "packages/**/*.tsx",
+    "plugins/*/tsx/**/*.ts",
+    "plugins/*/tsx/**/*.tsx",
+    "ui/surface/tsx/**/*.ts",
+    "ui/surface/tsx/**/*.tsx"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/.nsh",
+    "target",
+    "**/target"
+  ]
+}

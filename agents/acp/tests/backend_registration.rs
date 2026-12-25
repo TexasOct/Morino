@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult,
     RequestPoll, SessionKey, WorkspaceKey,
     commands::{
@@ -27,17 +27,17 @@ mod settings;
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
-use octarium_agent_protocol::{AgentKey, AgentRegistration, AgentRegistry};
-use octarium_domain::{
+use morino_agent_protocol::{AgentKey, AgentRegistration, AgentRegistry};
+use morino_domain::{
     ActivityKind, ActivityState, ConversationPhase,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
-use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
+use morino_host::{LocalBackendHost, RuntimeDependencies, activate};
+use morino_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 
 #[test]
 fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_before_send() {
-    use octarium_domain::session::PromptImage;
+    use morino_domain::session::PromptImage;
     for mode in ["complete", "images"] {
         let config = AcpAgentConfig::new("python3").args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -125,8 +125,8 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
 
 #[test]
 fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_changing_settings() {
-    use octarium_api::identity::RuntimeLease;
-    use octarium_domain::session::permission::PermissionDecision;
+    use morino_api::identity::RuntimeLease;
+    use morino_domain::session::permission::PermissionDecision;
     for option in ["allow", "deny"] {
         let config = AcpAgentConfig::new("python3").args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -257,8 +257,8 @@ fn registered_acp_bootstraps_and_delivers_the_first_prompt_without_a_model_catal
 fn installed_codex_acp_registration_delivers_the_first_backend_prompt() {
     assert_first_prompt(
         installed_config::codex_config(),
-        "This is a registration diagnostic in a disposable workspace. Execute exactly one shell command: printf octarium_acp_registration_probe. Do not inspect files, environment, configuration or network. Then briefly acknowledge completion.",
-        Some("octarium_acp_registration_probe"),
+        "This is a registration diagnostic in a disposable workspace. Execute exactly one shell command: printf morino_acp_registration_probe. Do not inspect files, environment, configuration or network. Then briefly acknowledge completion.",
+        Some("morino_acp_registration_probe"),
     );
 }
 
@@ -390,7 +390,7 @@ fn assert_first_prompt(config: AcpAgentConfig, prompt: &str, marker: Option<&str
             else {
                 panic!("session snapshot unavailable")
             };
-            let succeeded = snapshot.conversation.activities.values().any(|a| a.kind == ActivityKind::Tool && a.state == ActivityState::Succeeded && marker.is_none_or(|marker| a.output.as_ref().is_some_and(|output| output.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text.contains(marker))))));
+            let succeeded = snapshot.conversation.activities.values().any(|a| a.kind == ActivityKind::Tool && a.state == ActivityState::Succeeded && marker.is_none_or(|marker| a.output.as_ref().is_some_and(|output| output.iter().any(|block| matches!(block, morino_domain::session::message::ContentBlock::Text(text) if text.contains(marker))))));
             if snapshot.conversation.phase == ConversationPhase::Settled && succeeded {
                 break;
             }
@@ -570,7 +570,7 @@ fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_m
 
 #[test]
 fn additional_session_options_are_live_fenced_mutations_not_offline_preferences() {
-    use octarium_domain::session::settings::SessionOptionChange;
+    use morino_domain::session::settings::SessionOptionChange;
     for (mode, id, value) in [
         ("options", "config:fast-key", "true"),
         ("legacy-mode", "mode", "auto"),

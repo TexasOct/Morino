@@ -1,4 +1,4 @@
-//! Compile-time Tabler artwork keyed by stable Octarium icon names.
+//! Compile-time Tabler artwork keyed by stable Morino icon names.
 //!
 //! The registry maps semantic names to upstream SVGs in `assets/icons/tabler`.
 //! Renderers supply the tint via `currentColor`; filled variants communicate state.

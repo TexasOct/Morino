@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 // OpenCode's selected TUI session is the authority, not the server's next event.
 // Polling reads native state/route changes; elapsed silence is never evidence.
 export default {
-  id: "octarium-terminal-observer",
+  id: "morino-terminal-observer",
   setup(api) {
     const socket = process.env.MORINO_OPENCODE_OBSERVER_SOCKET;
     const token = process.env.MORINO_OPENCODE_OBSERVER_TOKEN;

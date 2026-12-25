@@ -7,8 +7,8 @@
 
 use std::time::Instant;
 
-use octarium_api::WorkspaceKey;
-use octarium_ui_core::runtime::worker::{WorkerEvent, WorkerHost, WorkerPlugin};
+use morino_api::WorkspaceKey;
+use morino_ui_core::runtime::worker::{WorkerEvent, WorkerHost, WorkerPlugin};
 
 /// The worker plugins mounted on one workspace runtime.
 #[derive(Default)]
@@ -133,9 +133,9 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_core::runtime::tasks::{FeatureTasks, TaskKey};
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_core::runtime::tasks::{FeatureTasks, TaskKey};
 
     use super::*;
 

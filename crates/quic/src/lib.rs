@@ -1,8 +1,8 @@
 //! QUIC endpoint, identity pinning and a framed lane for the remote backend.
 //!
-//! This crate owns transport mechanics only. `octarium-protocol` owns the frame
-//! header, handshake and limits; `octarium-wire` owns payloads. The current slice
-//! exposes one bidirectional stream as a [`Transport`](octarium_transport::Transport)
+//! This crate owns transport mechanics only. `morino-protocol` owns the frame
+//! header, handshake and limits; `morino-wire` owns payloads. The current slice
+//! exposes one bidirectional stream as a [`Transport`](morino_transport::Transport)
 //! so the existing handshake and codec can be exercised over QUIC.
 //!
 //! Boundary rules:

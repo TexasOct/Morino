@@ -1,10 +1,10 @@
 //! B5-37-A: actual settings ownership must retire unsent prompt observers.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
-use octarium_api::{CommandResult, commands::SettingsIntent};
-use octarium_pi::{self as pi, process::RuntimeEventKind};
-use octarium_sessions::service::START_TIMEOUT;
+use morino_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use morino_api::{CommandResult, commands::SettingsIntent};
+use morino_pi::{self as pi, process::RuntimeEventKind};
+use morino_sessions::service::START_TIMEOUT;
 
 use super::*;
 
@@ -170,7 +170,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
         h.drain_runtime();
         assert_eq!(h.command_count("prompt"), before);
         assert!(
-            matches!(prompt_outcome(&mut h, prompt.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
+            matches!(prompt_outcome(&mut h, prompt.id()), morino_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
         );
     }
 }
@@ -276,7 +276,7 @@ session_id: key.session.clone(),
     h.worker.inner.pump();
     assert!(matches!(
         h.worker.state.sessions.sessions[&key.session].runtime_state(),
-        octarium_domain::RuntimeState::Crashed { .. }
+        morino_domain::RuntimeState::Crashed { .. }
     ));
     assert!(
         !h.worker
@@ -305,7 +305,7 @@ session_id: key.session.clone(),
     assert_eq!(h.command_count("prompt"), before);
     assert_eq!(h.worker.deferred_prompt_version(&key), None);
     assert!(
-        matches!(prompt_outcome(&mut h, prompt.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(prompt_outcome(&mut h, prompt.id()), morino_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
 }
 

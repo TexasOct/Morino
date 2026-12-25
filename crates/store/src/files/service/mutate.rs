@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
+use morino_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 
 #[cfg(unix)]
 use super::atomic_write::unix_file;
@@ -233,7 +233,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
-    use octarium_domain::workspace::WorkspaceFileId;
+    use morino_domain::workspace::WorkspaceFileId;
     use tempfile::tempdir;
 
     use super::*;

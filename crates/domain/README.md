@@ -1,4 +1,4 @@
-# octarium-domain
+# morino-domain
 
 Transport-independent business values: session projections, workspace identities
 and persisted appearance identities. No workspace crate depends on it in reverse
@@ -21,12 +21,12 @@ and it depends on none of them.
 
 - Pure values and invariants only: no IO, no traits, no handles, no threads.
 - Serde shapes here are persisted and cross the wire, so changing one is a data
-  change, not a refactor. Check `octarium-store` migration impact first.
+  change, not a refactor. Check `morino-store` migration impact first.
 - Agent products and UI toolkits are never named here. Rendering categories come
-  from `octarium-agent-protocol` profiles.
+  from `morino-agent-protocol` profiles.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-domain --lib
+cargo nextest run -p morino-domain --lib
 ```

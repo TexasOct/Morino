@@ -1,6 +1,6 @@
 //! Strict backend-state decoder accepting only [`BACKEND_STATE_VERSION`].
 
-use octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES;
+use morino_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES;
 use serde_json::Value;
 
 use super::{BACKEND_STATE_VERSION, BackendState, BackendStateError};

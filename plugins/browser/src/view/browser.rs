@@ -2,14 +2,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_base::ButtonElement;
-use nsh_core::{
-    element::{Composition, WebNavigation},
-    prelude::*,
-};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
+use morino_domain::workspace::{BrowserTabId, BrowserUrl};
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, button, icon_button},
     design::FeedbackLevel,
     dialog,
@@ -19,6 +14,11 @@ use octarium_ui_kit::{
         self, ColorRole, ModernStyled, dimension, shape::PICKER_SEARCH, space,
         typography::MOBILE_UI,
     },
+};
+use nsh_base::ButtonElement;
+use nsh_core::{
+    element::{Composition, WebNavigation},
+    prelude::*,
 };
 
 use super::{BrowserFeedback, links, surface::Surface, tr};
@@ -79,8 +79,9 @@ impl BrowserChrome {
         interactive: Memo<bool>,
         feedback: Rc<dyn Fn(UiText, FeedbackLevel)>,
     ) -> Self {
-        let initial = host
-            .selected_workspace()
+        let selected_workspace = host.selected_workspace();
+        let workspace_selected = selected_workspace.is_some();
+        let initial = selected_workspace
             .map(|workspace| {
                 let key = (workspace, id.clone());
                 host.browser_window().urls.with_untracked(|urls| {
@@ -90,6 +91,7 @@ impl BrowserChrome {
                 })
             })
             .unwrap_or_default();
+        let available = super::surface::available();
         Self {
             host,
             id,
@@ -100,10 +102,10 @@ impl BrowserChrome {
             edited: signal(false),
             composing: signal(false),
             nav: signal(WebNavigation::default()),
-            available: signal(None::<bool>),
+            available: signal(workspace_selected.then_some(available)),
             stopped: signal(false),
             pane_width: signal(0.0),
-            has_dev_tools: signal(false),
+            has_dev_tools: signal(workspace_selected && available),
             surface: Rc::default(),
         }
     }
@@ -423,9 +425,7 @@ impl BrowserChrome {
         let key = (workspace, self.id.clone());
         let web = Surface::new();
         *self.surface.borrow_mut() = Some(web);
-        self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
-        available.set(Some(web.available()));
         let occlusion = use_context::<Occlusion>();
         let host = self.host.clone();
         let visible = computed(move || host.is_browser_selected());
@@ -472,7 +472,7 @@ impl BrowserChrome {
         let selection = self.host.clone();
         effect(move || {
             if !visited.get() && selection.is_browser_selected() {
-                visited.set(true);
+                untracked(|| visited.set(true));
             }
         });
         let popup_host = self.host.clone();
@@ -538,7 +538,6 @@ impl BrowserChrome {
             .child(when(
                 move || visited.get() && available.get() == Some(true),
                 move || {
-                    let current_for_error = current_for_error.clone();
                     let host_save = host_save.clone();
                     let key = key.clone();
                     let notify = notify.clone();

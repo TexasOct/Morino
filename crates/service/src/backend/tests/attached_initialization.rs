@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
-use octarium_agent_protocol::ModelCatalog;
-use octarium_api::{
+use morino_agent_protocol::ModelCatalog;
+use morino_api::{
     CommandResult, ErrorCode, Query, QueryResult,
     commands::{PromptMode, SettingsIntent, ThinkingChoice},
     requests::RetainedOutcome,

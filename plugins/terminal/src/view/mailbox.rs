@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use serde::{Deserialize, Serialize};
 
 use super::protocol::Frame;

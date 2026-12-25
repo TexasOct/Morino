@@ -1,7 +1,7 @@
-use octarium_agent_protocol::{AgentRuntimeHost, ModelCatalogReader};
-use octarium_api::identity::WorkspaceKey;
-use octarium_domain::session::catalog::SessionCatalog;
-use octarium_sessions::service::RuntimeService;
+use morino_agent_protocol::{AgentRuntimeHost, ModelCatalogReader};
+use morino_api::identity::WorkspaceKey;
+use morino_domain::session::catalog::SessionCatalog;
+use morino_sessions::service::RuntimeService;
 
 use crate::{
     backend::session::reading::ReadingState, files::FileServiceAdapter,

@@ -1,9 +1,9 @@
 //! Public discovery behavior against the real durable registry.
 use std::sync::Arc;
 
-use octarium_agent_protocol::AgentKey;
-use octarium_agents::AgentDirectory;
-use octarium_sync::PoisonExt;
+use morino_agent_protocol::AgentKey;
+use morino_agents::AgentDirectory;
+use morino_sync::PoisonExt;
 
 use crate::test_support::{DiscoveryGate, Trace, fixture, registry};
 

@@ -1,15 +1,15 @@
 //! Attach the Git worker mailbox and summary projection to the surface plugin.
 use std::{cell::OnceCell, rc::Rc};
 
-use nsh_core::prelude::{Owner, Signal, batch, effect, signal};
-use octarium_ui_core::runtime::{
+use morino_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_surface::plugin::{
+use morino_ui_surface::plugin::{
     DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
     WorkspaceVcsService,
 };
+use nsh_core::prelude::{Owner, Signal, batch, effect, signal};
 
 use super::{GitPlugin, state::GitState};
 use crate::plugin::GitHandle;
@@ -71,7 +71,7 @@ impl GitPlugin {
             state: self.state.clone(),
             demands,
         };
-        assert!(!registry.register("octarium.git", worker));
+        assert!(!registry.register("morino.git", worker));
     }
 }
 

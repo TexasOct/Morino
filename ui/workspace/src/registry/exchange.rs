@@ -1,10 +1,10 @@
 //! Registry reads on the caller's authenticated connection.
 use std::path::Path;
 
-use octarium_api::{Command, ServiceId, WorkspaceKey, git::GitBranch, snapshots::RegistryVersion};
-use octarium_domain::workspace::ProjectId;
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
-use octarium_wire::{
+use morino_api::{Command, ServiceId, WorkspaceKey, git::GitBranch, snapshots::RegistryVersion};
+use morino_domain::workspace::ProjectId;
+use morino_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
         OPERATION_REGISTRY_COMMAND, OPERATION_REGISTRY_PROJECT_BRANCHES,
@@ -179,7 +179,7 @@ pub async fn snapshot_async(requests: &Requests) -> Result<WireRegistrySnapshot,
 pub fn archives(requests: &Requests) -> Result<WireWorkspaceArchives, RequestError> {
     let response: WireWorkspaceArchives =
         requests.call(OPERATION_WORKSPACE_ARCHIVES, snapshot_arguments()?)?;
-    if !octarium_wire::schema_is_supported(response.schema) {
+    if !morino_wire::schema_is_supported(response.schema) {
         return Err(RequestError::Unsupported(
             "Unsupported workspace archives response".into(),
         ));

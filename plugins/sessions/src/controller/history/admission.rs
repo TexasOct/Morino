@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use octarium_domain::session::history::SessionEntry;
+use morino_domain::session::history::SessionEntry;
 
 /// Display retention is bounded by entry count and keeps complete payloads.
 pub const MAX_WINDOW_ENTRIES: usize = 4096;
@@ -43,7 +43,7 @@ pub fn checked_entries<'a>(
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         history::{EntryMeta, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     };

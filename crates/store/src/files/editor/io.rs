@@ -12,7 +12,7 @@
 
 use std::time::Instant;
 
-use octarium_domain::{
+use morino_domain::{
     files::{
         EditableText, FileFingerprint, FileImage, FileOperationError,
         resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
@@ -20,7 +20,7 @@ use octarium_domain::{
     },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_logging::LogContext;
+use morino_logging::LogContext;
 
 use crate::files::{
     instrumentation::{SAVE_FAILED, SAVE_WRITTEN},
@@ -250,7 +250,7 @@ impl FileIoExecutor {
 mod tests {
     use std::sync::Arc;
 
-    use octarium_domain::{
+    use morino_domain::{
         files::{
             FileOperationError, LineEnding,
             resource::{
@@ -260,7 +260,7 @@ mod tests {
         },
         workspace::{WorkspaceFileId, WorkspaceId},
     };
-    use octarium_logging::{self as logging, IdentityKind, LogContext, LoggingOptions};
+    use morino_logging::{self as logging, IdentityKind, LogContext, LoggingOptions};
     use serde_json::Value;
 
     use super::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn explicit_external_file_opens_saves_and_restores_without_widening_the_tree() {
-        use octarium_domain::workspace::WorkspaceRestoreResolver as _;
+        use morino_domain::workspace::WorkspaceRestoreResolver as _;
 
         let (_directory, executor, workspace, _) = setup();
         let outside = tempfile::tempdir().unwrap();
@@ -370,13 +370,13 @@ mod tests {
         );
         assert_eq!(
             executor.service().restored_path_status(&restored).unwrap(),
-            octarium_domain::workspace::RestoredPathStatus::File
+            morino_domain::workspace::RestoredPathStatus::File
         );
-        use octarium_client_store::dock::{
+        use morino_client_store::dock::{
             PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
             WorkspaceSnapshot, WorkspaceSnapshotAdapter, encode_panel_snapshot,
         };
-        use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
+        use morino_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
         let mut snapshot = WorkspaceSnapshot::empty(executor.service()).unwrap();
         snapshot.dock.center.children.push(PanelSnapshot {
             panel_name: "TabPanel".into(),
@@ -724,7 +724,7 @@ mod tests {
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -825,7 +825,7 @@ mod tests {
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )

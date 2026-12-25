@@ -4,8 +4,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use octarium_sync::PoisonExt;
-use octarium_transport::Transport;
+use morino_sync::PoisonExt;
+use morino_transport::Transport;
 
 use crate::ipc::inbound::{Invalidation, LaneInbox};
 

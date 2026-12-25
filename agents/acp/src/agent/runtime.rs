@@ -8,7 +8,7 @@ use agent_client_protocol::{
     AcpAgentConfig,
     v1::schema::{self, ImageContent, SessionConfigOption, StopReason},
 };
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent,
     AgentLaunchRequest, AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult,
     AgentStatus, AgentStopOutcome, AgentWake, Capability, ClearedQueue, ExtensionReply,
@@ -18,7 +18,7 @@ use octarium_agent_protocol::{
     observation::{ObservationOrigin, ObservationProducer},
     process_host::ProcessHost,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         PromptImage,
@@ -31,7 +31,7 @@ use octarium_domain::{
         usage::UsageSnapshot,
     },
 };
-use octarium_logging::LogContext;
+use morino_logging::LogContext;
 use tokio::runtime::Handle;
 
 use super::{
@@ -175,7 +175,7 @@ impl Run {
             return false;
         };
         change.id == "mode"
-            || change.id == "octarium:mode"
+            || change.id == "morino:mode"
             || self
                 .controls
                 .options()
@@ -871,7 +871,7 @@ impl Run {
         text: &str,
         images: &[PromptImage],
     ) -> Result<(Vec<schema::ContentBlock>, Vec<schema::ContentBlock>), AgentCommandError> {
-        use octarium_domain::session::prompt::targeted_command;
+        use morino_domain::session::prompt::targeted_command;
         if text.trim().is_empty() && images.is_empty() {
             return Err(AgentCommandError::InvalidCommand);
         }
@@ -2101,13 +2101,13 @@ mod tests {
     };
 
     use agent_client_protocol::AcpAgentConfig;
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentLaunchRequest,
         AgentResponse, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
         HistoryAnchor, ModelIdentity, PromptDelivery, QueueCustody, Receipt, ResponsePayload,
         SessionIntent,
     };
-    use octarium_domain::{
+    use morino_domain::{
         SessionId,
         session::{
             event::SessionEvent,
@@ -2707,7 +2707,7 @@ mod tests {
                 .iter()
                 .filter(|entry| {
                     matches!(
-                        &entry.kind, octarium_domain::session::history::SessionEntryKind::Message(message)
+                        &entry.kind, morino_domain::session::history::SessionEntryKind::Message(message)
                             if message.role == MessageRole::User
                     )
                 })
@@ -3044,7 +3044,7 @@ mod tests {
     }
 
     mod usage {
-        use octarium_domain::session::usage::UsageSnapshot;
+        use morino_domain::session::usage::UsageSnapshot;
 
         use super::*;
         use crate::agent::{KEY, TEST_PRODUCT};

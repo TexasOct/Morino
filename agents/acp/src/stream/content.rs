@@ -1,5 +1,5 @@
 use agent_client_protocol::v1::schema::{self, EmbeddedResourceResource};
-use octarium_domain::session::message::ContentBlock;
+use morino_domain::session::message::ContentBlock;
 
 use super::StreamError;
 

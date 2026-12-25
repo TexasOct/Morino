@@ -9,7 +9,7 @@
 //!
 //! - the host owns the backend identity, the split store paths, the activation manifest and the
 //!   composed [`LocalBackend`] plus its worker thread;
-//! - client-owned documents and drafts stay in `octarium-client-store` and never cross through
+//! - client-owned documents and drafts stay in `morino-client-store` and never cross through
 //!   this host.
 
 use std::{
@@ -25,15 +25,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use octarium_agent_protocol::{AgentRuntimeHost, ModelCatalogReader};
-use octarium_api::{Backend as _, BackendHandle, BackendId, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_logging::{LogScope, Logger};
-use octarium_service::{
+use morino_agent_protocol::{AgentRuntimeHost, ModelCatalogReader};
+use morino_api::{Backend as _, BackendHandle, BackendId, ErrorCode, ServiceId, WorkspaceKey};
+use morino_logging::{LogScope, Logger};
+use morino_service::{
     LocalBackend, LocalBackendConfig, TerminalAgentAdmission, try_allocate_service_id,
 };
-use octarium_sessions::{WorkerSpawner, agents::SessionAgentDirectory, service::RuntimeService};
-use octarium_sync::PoisonExt;
-use octarium_telemetry::{ACTIVATION_COMPLETED, ACTIVATION_FAILED};
+use morino_sessions::{WorkerSpawner, agents::SessionAgentDirectory, service::RuntimeService};
+use morino_sync::PoisonExt;
+use morino_telemetry::{ACTIVATION_COMPLETED, ACTIVATION_FAILED};
 
 use crate::{
     files::{FileServiceAdapter, WorkspaceService},
@@ -148,7 +148,7 @@ fn runtime_poll_spawner() -> Result<WorkerSpawner, HostError> {
     }
     RUNTIME_POLL_FALLBACK
         .get_or_init(|| {
-            WorkerSpawner::serial("octarium-runtime-poll").map_err(|error| error.to_string())
+            WorkerSpawner::serial("morino-runtime-poll").map_err(|error| error.to_string())
         })
         .clone()
         .map_err(|error| HostError::Backend(format!("starting runtime poll worker: {error}")))
@@ -501,7 +501,7 @@ impl LocalBackendHost {
         let config = LocalBackendConfig {
             backend_id: adopted.backend_id.clone(),
             workspace: workspace.clone(),
-            capabilities: octarium_service::capabilities::desktop(),
+            capabilities: morino_service::capabilities::desktop(),
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
@@ -518,7 +518,7 @@ impl LocalBackendHost {
         worker.set_worker_wake(Arc::new(move || worker_wake.notify()));
         let handle_wake = wake.clone();
         let worker_handle = thread::Builder::new()
-            .name("octarium-local-backend".to_owned())
+            .name("morino-local-backend".to_owned())
             .spawn(move || {
                 // Admission, runtime events and stop raise the wake; the next
                 // internal deadline bounds the wait. An idle worker therefore

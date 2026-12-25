@@ -15,13 +15,13 @@ use std::{
     thread::JoinHandle,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentObservation, AgentStartError, AgentStartResult, NativeSessionIdentity,
     observation::ObservationProducer,
     process_host::{HostedProcess, ProcessHost},
 };
-use octarium_domain::SessionId;
-use octarium_logging::{LogContext, Logger};
+use morino_domain::SessionId;
+use morino_logging::{LogContext, Logger};
 use serde_json::Value;
 use tokio::runtime::{Builder, Handle, Runtime};
 
@@ -140,7 +140,7 @@ pub(super) struct EventSender {
 #[cfg(test)]
 #[derive(Debug)]
 struct EmissionReceipts {
-    send: SyncSender<(&'static str, LogContext, octarium_logging::EmitOutcome)>,
+    send: SyncSender<(&'static str, LogContext, morino_logging::EmitOutcome)>,
     overflow: AtomicBool,
 }
 #[cfg(test)]
@@ -149,7 +149,7 @@ impl EventSender {
         &self,
         event: &'static str,
         context: LogContext,
-        outcome: octarium_logging::EmitOutcome,
+        outcome: morino_logging::EmitOutcome,
     ) {
         if let Some(receipts) = &self.emission_receipts
             && receipts.send.try_send((event, context, outcome)).is_err()
@@ -383,10 +383,10 @@ fn standalone_runtime() -> &'static Handle {
         .get_or_init(|| {
             Builder::new_multi_thread()
                 .worker_threads(1)
-                .thread_name("octarium-pi-tasks")
+                .thread_name("morino-pi-tasks")
                 .enable_all()
                 .build()
-                .expect("octarium-pi Tokio runtime must start")
+                .expect("morino-pi Tokio runtime must start")
         })
         .handle()
 }
@@ -760,7 +760,7 @@ impl RuntimeSupervisor {
         self
     }
 
-    /// Delegate Pi subprocess custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    /// Delegate Pi subprocess custody to an external [`morino_agent_protocol::process_host::ProcessHost`].
     pub fn with_process_host(mut self, host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = ProcessHostSlot(Some(host));
         self

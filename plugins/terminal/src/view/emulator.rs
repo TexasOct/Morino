@@ -408,7 +408,7 @@ impl TerminalEmulator for AlacrittyEmulator {
         });
         for (title, body) in shown {
             self.notifications = self.notifications.wrapping_add(1);
-            let id = format!("octarium-terminal-{}", self.notifications);
+            let id = format!("morino-terminal-{}", self.notifications);
             drop(nsh_core::element::show_notification(
                 nsh_core::notifications::Notification::new(id, title, body),
             ));
@@ -568,8 +568,8 @@ impl Debug for AlacrittyEmulator {
 
 #[cfg(test)]
 mod tests {
+    use morino_ui_kit::file_links::LinkTarget;
     use nsh_base::TerminalSize;
-    use octarium_ui_kit::file_links::LinkTarget;
 
     use super::*;
 
@@ -627,7 +627,7 @@ mod tests {
         #[test]
         fn libvterm_carriage_return() {
             // Termless corpus: libvterm/11state_movecursor/0004-carriage-return.
-            // Check the upstream cursor expectation and Octarium's rendered text.
+            // Check the upstream cursor expectation and Morino's rendered text.
             replay(size(80, 25), |emulator, chunk_size| {
                 feed(emulator, b"ABC\x08\t\r", chunk_size);
                 let mut rows = [""; 25];

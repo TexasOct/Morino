@@ -14,7 +14,7 @@ use agent_client_protocol::v1::schema::ToolCallStatus;
 pub use connection::{
     AcpConnection, ConfigurationError, ConnectionError, Event, EventWake, SessionOptions,
 };
-use octarium_domain::session::activity::ActivityState;
+use morino_domain::session::activity::ActivityState;
 pub use stream::{AcpStream, StreamError, StreamEvent, StreamProjection};
 
 /// ACP output content does not imply completion. Only the explicit status does.

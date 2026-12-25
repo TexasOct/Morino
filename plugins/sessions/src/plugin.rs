@@ -4,9 +4,9 @@ use std::sync::{Arc, atomic::Ordering, mpsc};
 #[cfg(feature = "test-support")]
 use std::sync::{Mutex, atomic::AtomicUsize};
 
-use octarium_api::DraftScope;
-use octarium_logging::Logger;
-use octarium_ui_core::runtime::worker::RuntimeEnv;
+use morino_api::DraftScope;
+use morino_logging::Logger;
+use morino_ui_core::runtime::worker::RuntimeEnv;
 use tokio::runtime::Handle;
 
 use crate::{

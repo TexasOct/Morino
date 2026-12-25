@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ErrorCode, MessageKey, Query, QueryResult, RequestHandle, SessionHistoryPage};
-use octarium_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
+use morino_api::{ErrorCode, MessageKey, Query, QueryResult, RequestHandle, SessionHistoryPage};
+use morino_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
 
 use super::MAX_WINDOW_ENTRIES;
 

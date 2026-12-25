@@ -1,5 +1,5 @@
 //! Native non-chat observations with explicit identities and bounded payloads.
-use octarium_domain::session::{
+use morino_domain::session::{
     event::SessionEvent,
     plan::{PlanStep, PlanStepStatus, SessionPlan},
 };

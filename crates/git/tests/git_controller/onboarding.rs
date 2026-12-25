@@ -2,14 +2,14 @@
 //! ordinary state here: every case starts from a directory without `.git`.
 use std::{ffi::OsString, fs::Permissions, os::unix::fs::PermissionsExt, path::Path};
 
-use octarium_api::{
+use morino_api::{
     ErrorCode,
     git::{
         GitIdentity, GitInitRequest, GitMutation, GitProbe, GitRepositoryState, GitTool,
         GitUnusable,
     },
 };
-use octarium_git::{GitCancellation, GitController, GitOptions};
+use morino_git::{GitCancellation, GitController, GitOptions};
 
 use super::support::{Repository, git, key, path};
 
@@ -122,7 +122,7 @@ fn missing_tool_is_reported_without_a_repository_state() {
     let probe = probe_with(
         &root,
         GitOptions {
-            executable: OsString::from("/nonexistent/octarium-git-probe"),
+            executable: OsString::from("/nonexistent/morino-git-probe"),
             ..GitOptions::default()
         },
     );
@@ -266,7 +266,7 @@ fn commit_takes_only_the_index_and_ignores_hooks() {
     );
     let status = controller.status(&cancel).unwrap();
     assert!(status.value.paths.iter().any(|entry| {
-        entry.path == path("loose.txt") && entry.worktree == octarium_api::git::GitChange::Untracked
+        entry.path == path("loose.txt") && entry.worktree == morino_api::git::GitChange::Untracked
     }));
 }
 
@@ -316,7 +316,7 @@ fn commit_refuses_an_empty_index_and_blank_message() {
             .paths
             .iter()
             .any(|entry| entry.path == path("file.txt")
-                && entry.index == octarium_api::git::GitChange::Added)
+                && entry.index == morino_api::git::GitChange::Added)
     );
 }
 

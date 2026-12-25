@@ -9,8 +9,8 @@ use std::{
     thread::Builder,
 };
 
-use octarium_api::{WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
-use octarium_domain::{
+use morino_api::{WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
+use morino_domain::{
     files::{
         CloseDecision, ConflictDecision, DraftSourceState, FileDraft, FileImage,
         FileOperationError, FileResource, FileResourceCommand, FileResourceState, LineEnding,
@@ -98,7 +98,7 @@ fn fallback_draft_sender() -> Result<mpsc::Sender<FallbackDraftJob>, String> {
     let res = FALLBACK.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<FallbackDraftJob>();
         Builder::new()
-            .name("octarium-file-drafts".into())
+            .name("morino-file-drafts".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     job();

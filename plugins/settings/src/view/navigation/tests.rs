@@ -44,7 +44,7 @@ fn category_search_trims_and_matches_current_caption_case_insensitively() {
 
 #[test]
 fn groups_expose_only_existing_categories_with_stable_typed_titles() {
-    use octarium_i18n::message::MessageId;
+    use morino_i18n::message::MessageId;
     let pages = Page::INTERFACE
         .into_iter()
         .chain(Page::PREFERENCES)
@@ -82,6 +82,9 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
 fn mobile_settings_keeps_categories_sticky_updates_locale_and_hides_disabled_update_copy() {
     use std::{cell::RefCell, rc::Rc};
 
+    use morino_domain::settings::locale::{LocalePreference, SupportedLocale};
+    use morino_i18n::{I18n, message::UiValue};
+    use morino_ui_kit::style;
     use nsh_core::{
         ApproxTextEngine, Core, MountItem,
         element::Root,
@@ -90,9 +93,6 @@ fn mobile_settings_keeps_categories_sticky_updates_locale_and_hides_disabled_upd
             provide_context, signal, view,
         },
     };
-    use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
-    use octarium_i18n::{I18n, message::UiValue};
-    use octarium_ui_kit::style;
 
     use crate::view::panel::SettingsPanel;
 

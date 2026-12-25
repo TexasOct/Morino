@@ -1,5 +1,5 @@
 //! Exact native Pi custom-message provenance; never text/XML recognition.
-use octarium_domain::session::message::{
+use morino_domain::session::message::{
     MessageNotice, MessageRole, SupervisorNotice, SupervisorNoticeReason,
 };
 use serde_json::Value;

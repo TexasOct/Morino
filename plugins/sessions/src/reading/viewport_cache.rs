@@ -16,9 +16,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use octarium_api::{SessionKey, snapshots::ViewportSource};
-use octarium_ui_core::store::private::{PrivateBlobStore, hex_digest};
-use octarium_ui_message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
+use morino_api::{SessionKey, snapshots::ViewportSource};
+use morino_ui_core::store::private::{PrivateBlobStore, hex_digest};
+use morino_ui_message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 
@@ -306,10 +306,8 @@ fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
 }
 
 #[cfg(test)]
-fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Instant) -> Preview {
-    use octarium_ui_message::transcripts::{
-        CapturedProse, CapturedRow, ProseLocation, ProseSpeaker,
-    };
+fn fixture_preview(key: SessionKey, service: morino_api::ServiceId, since: Instant) -> Preview {
+    use morino_ui_message::transcripts::{CapturedProse, CapturedRow, ProseLocation, ProseSpeaker};
     let anchor = ProseLocation {
         entry_id: "cached-entry".into(),
         block_index: 0,
@@ -345,8 +343,8 @@ fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Ins
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendId, ServiceId, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

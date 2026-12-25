@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use octarium_api::{SessionKey, files::WorkspaceFileMatch};
+use morino_api::{SessionKey, files::WorkspaceFileMatch};
 
 use self::query::Query;
 pub use self::query::Trigger;

@@ -4,17 +4,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentObservation, AgentResponse, AgentRuntimeHost, AttachHistoryMode, Capability,
     HistoryAnchor, ResponsePayload, SessionIntent, SessionRecoverySupport, SessionSelection,
     SettingsDiscovery,
 };
-use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
-use octarium_domain::{
+use morino_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
+use morino_domain::{
     ActivityState, HistoryApplyMode, HistoryEffect, RuntimeState, SessionId,
     session::history::SessionEntryKind,
 };
-use octarium_sessions::{
+use morino_sessions::{
     SettingsFailureKind, SettingsStage,
     resource::settings::DeferredSettingsRead,
     service::{CommandAttemptError, ExecutionFeedback},
@@ -310,7 +310,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                             .is_some_and(|op| op.deadline == read.deadline)
                         && matches!(
                             resource.close_phase(),
-                            octarium_domain::session::presentation::ClosePhase::Open
+                            morino_domain::session::presentation::ClosePhase::Open
                         )
                         && !matches!(resource.runtime_state(), RuntimeState::Crashed { .. })
                         && !resource.workspace_switch_prepared()
@@ -869,13 +869,12 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                 || !resource.conversation().timeline.is_empty())
                     });
                 if preserve_without_replay {
-                    if let Some(resource) = self.state.sessions.get_mut(id) {
-                        if current
-                            && !refresh_pending
-                            && let Some(op) = resource.settings.operation.as_mut()
-                        {
-                            op.history_done = true;
-                        }
+                    if current
+                        && !refresh_pending
+                        && let Some(resource) = self.state.sessions.get_mut(id)
+                        && let Some(op) = resource.settings.operation.as_mut()
+                    {
+                        op.history_done = true;
                     }
                     self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
@@ -913,17 +912,17 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                             op.history_done = true;
                         }
                     }
-                    if mode == HistoryApplyMode::Full {
-                        if let Some(opening) = self.state.sessions.opening.sessions.get_mut(id) {
-                            opening.needs_full_reconciliation = false;
-                            if matches!(
-                                opening.reading,
-                                Some(crate::backend::lifecycle::ColdReadingState::DurableWindow(
-                                    _
-                                ))
-                            ) {
-                                opening.reading = None;
-                            }
+                    if mode == HistoryApplyMode::Full
+                        && let Some(opening) = self.state.sessions.opening.sessions.get_mut(id)
+                    {
+                        opening.needs_full_reconciliation = false;
+                        if matches!(
+                            opening.reading,
+                            Some(crate::backend::lifecycle::ColdReadingState::DurableWindow(
+                                _
+                            ))
+                        ) {
+                            opening.reading = None;
                         }
                     }
                     self.finish_settings_read(id);

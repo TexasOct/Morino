@@ -11,22 +11,22 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentLaunchRequest, AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult,
     ExtensionReply, ModelCatalogReader, NativeSessionIdentity, NativeSessionRef, QueueCustody,
     Receipt, SessionIntent,
 };
-use octarium_api::WorkspaceKey;
-use octarium_domain::{
+use morino_api::WorkspaceKey;
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_pi::{
+use morino_pi::{
     self as pi,
     process::{RuntimeEvent, RuntimeEventKind},
     protocol::{DecodedRecord, PiEvent, RpcResponse},
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use serde_json::Value;
 
 use crate::{

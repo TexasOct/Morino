@@ -2,16 +2,16 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use nsh_core::{keymap::When, prelude::*};
-use octarium_api::workspace::BrowserLinksAction;
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
+use morino_api::workspace::BrowserLinksAction;
+use morino_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{
     design::FeedbackLevel,
     dialog::{self, DialogAction},
     style::{self, ColorRole, dimension, space},
 };
-use octarium_ui_surface::plugin::{LinkPhase, PendingRpc, should_silence_background_error};
+use morino_ui_surface::plugin::{LinkPhase, PendingRpc, should_silence_background_error};
+use nsh_core::{keymap::When, prelude::*};
 
 use super::{BrowserFeedback, tr};
 use crate::{
@@ -85,7 +85,7 @@ impl Links {
                 return;
             }
             if watched.generation.get_untracked() != pending.generation || !(pending.valid)() {
-                watched.pending_reply.set(None);
+                untracked(|| watched.pending_reply.set(None));
                 return;
             }
             let reply = match reply {
@@ -94,12 +94,14 @@ impl Links {
                 Err(error) => Err(error.to_string()),
             };
             batch(|| {
-                watched.pending.set(false);
+                untracked(|| watched.pending.set(false));
                 match reply {
                     Ok(records) => {
-                        watched.records.set(records);
-                        watched.loaded.set(true);
-                        watched.error.set(false);
+                        untracked(|| {
+                            watched.records.set(records);
+                            watched.loaded.set(true);
+                            watched.error.set(false);
+                        });
                     }
                     Err(error) => {
                         if !pending.write
@@ -111,7 +113,7 @@ impl Links {
                             (pending.request_reconnect)();
                             return;
                         }
-                        watched.error.set(true);
+                        untracked(|| watched.error.set(true));
                         if let Some(feedback) = pending.feedback {
                             feedback.with(|feedback| {
                                 if let Some(feedback) = feedback {
@@ -127,7 +129,7 @@ impl Links {
                     }
                 }
             });
-            watched.pending_reply.set(None);
+            untracked(|| watched.pending_reply.set(None));
         });
         links
     }
@@ -188,8 +190,8 @@ impl Links {
             {
                 active.reply.cancel();
                 batch(|| {
-                    self.pending_reply.set(None);
-                    self.pending.set(false);
+                    untracked(|| self.pending_reply.set(None));
+                    untracked(|| self.pending.set(false));
                 });
             } else {
                 return;
@@ -199,7 +201,7 @@ impl Links {
             return;
         };
         let Some(reply) = host.request_links(&scope.inner.workspace, action) else {
-            self.error.set(true);
+            untracked(|| self.error.set(true));
             if let Some(feedback) = &feedback {
                 feedback.with(|feedback| {
                     if let Some(feedback) = feedback {
@@ -213,7 +215,7 @@ impl Links {
             return;
         };
         let generation = self.generation.get_untracked();
-        self.pending.set(true);
+        untracked(|| self.pending.set(true));
         let valid = {
             let host = host.clone();
             let scope = scope.clone();
@@ -224,16 +226,18 @@ impl Links {
             token.set(next);
             next
         });
-        self.pending_reply.set(Some(PendingReply {
-            token,
-            generation,
-            reply,
-            write: is_write,
-            feedback,
-            valid,
-            link_phase: host.link_phase,
-            request_reconnect: host.request_reconnect.clone(),
-        }));
+        untracked(|| {
+            self.pending_reply.set(Some(PendingReply {
+                token,
+                generation,
+                reply,
+                write: is_write,
+                feedback,
+                valid,
+                link_phase: host.link_phase,
+                request_reconnect: host.request_reconnect.clone(),
+            }));
+        });
     }
 
     pub fn modal(self, host: BrowserApi, copy: TabCopy) -> impl IntoElement {
@@ -275,10 +279,12 @@ impl Links {
                     .current_scope()
                     .filter(|next| next.workspace == scope.inner.workspace)
                 {
-                    self.scope.set(Some(Scope {
-                        inner: new_scope,
-                        tab: scope.tab,
-                    }));
+                    untracked(|| {
+                        self.scope.set(Some(Scope {
+                            inner: new_scope,
+                            tab: scope.tab,
+                        }));
+                    });
                     true
                 } else {
                     false
@@ -329,7 +335,7 @@ impl Links {
                     dialog::overlay(55)
                         .pointer_events(PointerEvents::Auto)
                         .label(move || SharedString::from(tr(MessageId::BrowserLinks)))
-                        .child(when(|| true, octarium_ui_kit::occlusion::modal))
+                        .child(when(|| true, morino_ui_kit::occlusion::modal))
                         .child(dialog::backdrop().on_press(move || self.close()))
                         .child(
                             dialog::card(500.0)

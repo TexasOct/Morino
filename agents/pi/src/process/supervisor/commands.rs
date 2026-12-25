@@ -4,8 +4,8 @@ use std::{
 };
 
 use anyhow::Result;
-use octarium_domain::SessionId;
-use octarium_logging::IdentityKind;
+use morino_domain::SessionId;
+use morino_logging::IdentityKind;
 use serde_json::Value;
 
 use super::{RuntimeStatus, RuntimeSupervisor};

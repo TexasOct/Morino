@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{PromptImage, queue::QueuePauseReason},
 };
@@ -47,6 +47,7 @@ impl<R> Pending<R> {
 struct Cleared<R> {
     receipt: Receipt,
     revision: R,
+    text: String,
     images: Vec<PromptImage>,
     bytes: usize,
 }
@@ -153,6 +154,7 @@ impl<R: Copy> Inputs<R> {
             .map(|p| Cleared {
                 receipt: p.receipt.clone(),
                 revision: p.revision,
+                text: p.text.clone(),
                 images: p.images.clone(),
                 bytes: p.bytes,
             })
@@ -164,7 +166,7 @@ impl<R: Copy> Inputs<R> {
     pub fn replay_revision(
         &self,
         receipt: &Receipt,
-        _text: &str,
+        text: &str,
         images: &[PromptImage],
     ) -> Option<R> {
         if self.cleared_epoch != self.epoch.load(Ordering::Acquire) {
@@ -172,7 +174,7 @@ impl<R: Copy> Inputs<R> {
         }
         self.cleared
             .iter()
-            .find(|p| &p.receipt == receipt && p.images == images)
+            .find(|p| &p.receipt == receipt && p.text == text && p.images == images)
             .map(|p| p.revision)
     }
 

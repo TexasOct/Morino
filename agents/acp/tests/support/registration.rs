@@ -2,9 +2,9 @@
 use std::sync::Arc;
 
 use agent_client_protocol::AcpAgentConfig;
-pub use octarium_acp::agent::KEY;
-use octarium_acp::agent::{AcpHost, Catalog, Product};
-use octarium_agent_protocol::{
+pub use morino_acp::agent::KEY;
+use morino_acp::agent::{AcpHost, Catalog, Product};
+use morino_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport, SettingsDiscovery,
 };

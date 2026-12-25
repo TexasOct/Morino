@@ -53,4 +53,4 @@ jobs:
           scope: contracts-dev
           save: 'true'
       - name: Check workspace architecture contracts
-        run: cargo test -p octarium-service-tests --test architecture --locked
+        run: cargo test -p morino-service-tests --test architecture --locked

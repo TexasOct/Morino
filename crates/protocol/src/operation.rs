@@ -3,7 +3,7 @@
 //! A remote client names an operation, the host answers it once, and the answer
 //! stays queryable for the epoch it belongs to. These payloads carry that
 //! lineage; they do not carry the operation's own arguments, which belong to the
-//! schema that owns the operation (see `octarium-client`).
+//! schema that owns the operation (see `morino-client`).
 
 use std::{
     error::Error,

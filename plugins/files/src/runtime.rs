@@ -10,11 +10,11 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey, files::FilesClientPersistence,
 };
-use octarium_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
-use octarium_ui_core::{
+use morino_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::scope::WorkspaceAccess,
     store::{ClientStore, FileViewState, Patch, Selector},

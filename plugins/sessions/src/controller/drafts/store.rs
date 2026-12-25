@@ -8,22 +8,22 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, DraftScope, ErrorCode, QueueRecoveryKey, SessionDraft, SessionDraftPersistence,
     SessionKey, workspace::drafts::WorkspaceDraftHandoff,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationDrafts,
     session::{PromptFile, PromptImage},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::runtime::Handle;
 #[cfg(test)]
-use {octarium_ui_core::store::private::private_directory_with_sync, std::path::Path};
+use {morino_ui_core::store::private::private_directory_with_sync, std::path::Path};
 
 mod worker;
 
-use octarium_ui_core::store::private::{
+use morino_ui_core::store::private::{
     hex_digest, lock_document, private_directory, sync_directory,
 };
 
@@ -346,7 +346,7 @@ impl Document {
                 "session draft document is too large",
             ));
         }
-        octarium_ui_core::store::private::write_atomic_private(path, &bytes)
+        morino_ui_core::store::private::write_atomic_private(path, &bytes)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))
     }
 }

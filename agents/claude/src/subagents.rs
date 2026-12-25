@@ -16,7 +16,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         history::HistoryBatch,
@@ -1187,7 +1187,7 @@ pub(crate) fn disk_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::subagents::{
+    use morino_domain::session::subagents::{
         InspectionMessageKind, observation::ObservationInspectRequest,
     };
     use serde_json::json;

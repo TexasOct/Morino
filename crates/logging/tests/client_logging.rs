@@ -1,6 +1,6 @@
 use std::{fs, path::Path, time::Duration};
 
-use octarium_logging::{
+use morino_logging::{
     DiagnosticOptions, DiagnosticScope, EmitOutcome, EventFields, EventSource, EventSpec,
     FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger, LoggingOptions, ProcessRole,
     Profile, Retention, start,
@@ -9,7 +9,7 @@ use serde_json::Value;
 use tracing_subscriber::layer::SubscriberExt as _;
 
 static COMPLETE: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.request.completed",
     "Request completed",
@@ -23,14 +23,14 @@ static COMPLETE: EventSpec = EventSpec::new(
     ],
 );
 static DETAIL: EventSpec = EventSpec::new(
-    "octarium::runtime::wire",
+    "morino::runtime::wire",
     Level::Trace,
     "runtime.event.applied",
     "Runtime event applied",
     &[],
 );
 static DEBUG: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.command.sent",
     "Command sent",
@@ -89,7 +89,7 @@ fn dual_rendering_is_correlated_private_and_ambient_tracing_cannot_spoof_it() {
     tracing::subscriber::with_default(subscriber, || {
         let span = tracing::info_span!("SECRET_SPAN", session_ref = "SECRET_SESSION");
         let _entered = span.enter();
-        tracing::error!(target: "octarium::runtime", event = "runtime.request.completed", message = "SECRET_RAW_ERROR");
+        tracing::error!(target: "morino::runtime", event = "runtime.request.completed", message = "SECRET_RAW_ERROR");
         tracing::warn!(target: "gpui", "SECRET_DEPENDENCY");
         attempts = submit(&logger, &COMPLETE, &context, |fields| {
             fields

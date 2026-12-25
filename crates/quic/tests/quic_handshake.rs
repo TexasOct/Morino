@@ -1,14 +1,14 @@
 use std::{sync::mpsc, thread, time::Duration};
 
-use octarium_protocol::{
+use morino_protocol::{
     self as protocol, ChannelId, Epoch, FrameKind, Hello, Limits, PROTOCOL_VERSION,
     WireSchemaRange, decode_payload, encode, encode_payload,
 };
-use octarium_quic::{
+use morino_quic::{
     ClientAuthority, ClientIdentity, ClientKey, QuicClient, QuicClientSession, QuicServer,
     QuicServerSession, ServerIdentity,
 };
-use octarium_transport::{Transport, accept_with, connect_with};
+use morino_transport::{Transport, accept_with, connect_with};
 
 fn protocol_hello() -> Hello {
     Hello {
@@ -16,7 +16,7 @@ fn protocol_hello() -> Hello {
         wire_schema_min: 10,
         wire_schema_max: 10,
         client: protocol::ClientIdentity {
-            name: "octarium-quic-tests".to_owned(),
+            name: "morino-quic-tests".to_owned(),
             version: "0.0.0".to_owned(),
         },
         limits: Limits::default(),
@@ -69,7 +69,7 @@ fn quic_handshake_moves_a_frame_and_exports_keying_material() {
         );
         let mut exported = [0u8; 32];
         connection
-            .export_keying_material(&mut exported, b"octarium-enroll", b"test-context")
+            .export_keying_material(&mut exported, b"morino-enroll", b"test-context")
             .expect("server exporter");
         export_tx.send(exported).expect("send exporter");
 
@@ -112,7 +112,7 @@ fn quic_handshake_moves_a_frame_and_exports_keying_material() {
     let mut exported = [0u8; 32];
     client
         .connection()
-        .export_keying_material(&mut exported, b"octarium-enroll", b"test-context")
+        .export_keying_material(&mut exported, b"morino-enroll", b"test-context")
         .expect("client exporter");
     assert_eq!(
         exported,

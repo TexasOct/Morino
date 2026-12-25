@@ -1,12 +1,12 @@
 //! Process-local native acceptance custody. No restart-durable ACK journal.
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
+use morino_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, SessionKey},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceNameProvenance};
-use octarium_sessions::resource::RetainedOwner;
-use octarium_store::persistence::{
+use morino_domain::{SessionId, workspace::WorkspaceNameProvenance};
+use morino_sessions::resource::RetainedOwner;
+use morino_store::persistence::{
     AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
     workspace_user_text_candidate,
 };

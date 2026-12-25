@@ -1,6 +1,6 @@
 //! Controller-lifetime recovery custody, separate from execution ownership.
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, QueueRecoveryOwner,
     RequestId, WorkspaceKey,
 };

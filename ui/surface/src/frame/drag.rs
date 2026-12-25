@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use octarium_ui_kit::design::dimension;
+use morino_ui_kit::design::dimension;
 
 use crate::{
     frame::{

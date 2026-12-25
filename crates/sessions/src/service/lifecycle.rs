@@ -2,9 +2,9 @@
 
 use std::{path::Path, sync::atomic::Ordering};
 
-use octarium_agent_protocol::{ExitReason, NativeSessionRef, RecordedSelection, SettingsDiscovery};
-use octarium_api::{BackendError, ErrorCode, identity::WorkspaceKey};
-use octarium_domain::{SessionId, SessionSummary};
+use morino_agent_protocol::{ExitReason, NativeSessionRef, RecordedSelection, SettingsDiscovery};
+use morino_api::{BackendError, ErrorCode, identity::WorkspaceKey};
+use morino_domain::{SessionId, SessionSummary};
 
 use super::{
     AgentRuntimeHost, FreshStart, OwnedSession, RetiringStart, RuntimeService, producer_lock_error,

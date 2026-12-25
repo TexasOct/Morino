@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-domain"
+name              = "morino-domain"
 version.workspace = true
 
 [dependencies]

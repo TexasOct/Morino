@@ -1,7 +1,7 @@
 //! The stable Surface address contains only the session key. A close also
 //! captures the authority and observation that admitted the operation.
-use octarium_api::{ServiceId, SessionKey};
-use octarium_ui_surface::plugin::ResourceKey;
+use morino_api::{ServiceId, SessionKey};
+use morino_ui_surface::plugin::ResourceKey;
 
 use crate::panel_kind::SESSION_KIND;
 
@@ -47,8 +47,8 @@ pub fn session(resource: &ResourceKey) -> Option<SessionKey> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

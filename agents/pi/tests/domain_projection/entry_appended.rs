@@ -1,8 +1,8 @@
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationSnapshot, ConversationState, HistoryApplyMode, TimelineItem,
     session::{conversation::ConversationPhase, history::HistoryRaw, message::MessageRole},
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record},
 };

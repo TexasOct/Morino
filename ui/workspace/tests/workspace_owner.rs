@@ -3,9 +3,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_ui_workspace::{
+use morino_api::{BackendId, ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceId;
+use morino_ui_workspace::{
     Acquisition, WorkspaceLease, WorkspaceOwner,
     selection::{ObservedLease, Opening, SelectionRequest},
 };

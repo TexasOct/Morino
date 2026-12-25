@@ -10,15 +10,15 @@ use std::{
     rc::Rc,
 };
 
-use octarium_api::{BackendId, WorkspaceKey, git::GitCommitTarget};
-use octarium_ui_surface::{
+use morino_api::{BackendId, WorkspaceKey, git::GitCommitTarget};
+use morino_ui_surface::{
     frame::{
         SplitEdge,
         close::{CloseJob, CloseKind},
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec,
-        DrawerWidthRange, GuardKind, HostBridge, HostCommand, LinkPhase, MountMode, OctariumPlugin,
+        DrawerWidthRange, GuardKind, HostBridge, HostCommand, LinkPhase, MorinoPlugin, MountMode,
         PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey,
         SurfaceSlot, TabPresentation, fixed_width_policy,
     },
@@ -26,10 +26,10 @@ use octarium_ui_surface::{
 mod state;
 mod worker;
 
+use morino_domain::workspace::WorkspaceId;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{design::FeedbackLevel, style};
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, Prop, computed, provide_context};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{design::FeedbackLevel, style};
 pub use state::{GitState, GitStore};
 use worker::{GitBinding, SharedState, shared_state};
 
@@ -47,7 +47,7 @@ use crate::{
 };
 
 /// The drawer id.
-pub const GIT_DRAWER_KIND: &str = "octarium.git";
+pub const GIT_DRAWER_KIND: &str = "morino.git";
 
 /// The tiling panel kind.
 pub const GIT_KIND: &str = "git";
@@ -82,7 +82,7 @@ impl GitPlugin {
     }
 }
 
-impl OctariumPlugin for GitPlugin {
+impl MorinoPlugin for GitPlugin {
     fn id(&self) -> &'static str {
         GIT_DRAWER_KIND
     }
@@ -156,6 +156,7 @@ impl PanelProvider for GitTilingProvider {
         PanelDescriptor::new(GIT_KIND, SurfaceSlot::Tiling, MountMode::Inline)
             .persisted(true)
             .listed_in_sidebar(true)
+            .with_icon("git-branch")
     }
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {

@@ -1,6 +1,6 @@
 use std::{cell::Cell, path::Path, sync::Arc};
 
-use octarium_ui_syntax::{
+use morino_ui_syntax::{
     parsing::{SourceText, parse},
     registry::{ResourceRegistry, Snapshot},
 };

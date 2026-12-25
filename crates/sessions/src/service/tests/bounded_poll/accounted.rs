@@ -5,7 +5,7 @@
 //! The local adapter scripts exact accounted batches and records the
 //! `(records, bytes)` allowance it observed; workers stay on an explicit queue.
 
-use octarium_agent_protocol::AccountedPollBatch;
+use morino_agent_protocol::AccountedPollBatch;
 
 use super::*;
 use crate::service::{EVENT_QUOTA, bounded::PollLimits};

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_domain::files::FileOperationError;
+use morino_domain::files::FileOperationError;
 
 #[cfg(not(unix))]
 use super::snapshot::same_directory;

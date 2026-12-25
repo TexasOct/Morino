@@ -1,9 +1,9 @@
-# octarium-ui-kit
+# morino-ui-kit
 
 Shared design tokens, the NSH style adapter, themed UI component primitives,
 and cross-feature file-link contracts.
 
-**Layer**: UI shared. Depends only on `octarium-domain`, `nsh-base`, and `nsh-core`.
+**Layer**: UI shared. Depends only on `morino-domain`, `nsh-base`, and `nsh-core`.
 
 ## Entry points
 
@@ -22,6 +22,9 @@ and cross-feature file-link contracts.
 
 ## Verify
 
+Targets (`ui-rust`): `L1/ui-kit/lib`, `L2/ui-kit/component_contracts`.
+
 ```sh
-cargo nextest run -p octarium-ui-kit
+cargo nextest run -p morino-ui-kit --lib --locked --offline
+cargo nextest run -p morino-ui-kit --test component_contracts --locked --offline
 ```

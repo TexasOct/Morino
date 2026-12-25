@@ -8,19 +8,19 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentLaunchRequest, CapturedHistory, CapturedHistorySource,
     HistoryIndexLimits, HistoryOpenLimits, HistoryPageError, HistoryPageSource, ModelCapabilities,
     ModelCatalog, ModelCatalogReader, ModelDefaults, NativeSessionIdentity, NativeSessionRef,
     SavedHistory, SavedOpening, SavedSession,
     catalog::{ExecutionSource, SavedSourceIdentity},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::history::{EntryMeta, HistoryBatch},
 };
-use octarium_logging::Logger;
-use octarium_paths::UserPaths;
+use morino_logging::Logger;
+use morino_paths::UserPaths;
 use serde_json::Value;
 
 use crate::{history::SessionHeaderWire, offline::OfflineSettings};
@@ -525,15 +525,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             saved.history.selection.model,
-            Some(octarium_agent_protocol::ModelIdentity::new(
+            Some(morino_agent_protocol::ModelIdentity::new(
                 "physical", "answer"
             ))
         );
         assert_eq!(
             saved.history.selection.preceding_model_change,
-            Some(octarium_agent_protocol::ModelIdentity::new(
-                "router", "auto"
-            ))
+            Some(morino_agent_protocol::ModelIdentity::new("router", "auto"))
         );
         assert!(saved.history.selection.has_messages);
         assert!(saved.history.selection.thinking.is_none());
@@ -680,7 +678,7 @@ mod tests {
 
     #[test]
     fn native_identity_requires_pi_file_and_no_external_authority_without_touching_disk() {
-        use octarium_agent_protocol::NativeSessionIdentity;
+        use morino_agent_protocol::NativeSessionIdentity;
         let dir = tempfile::tempdir().unwrap();
         let future = dir.path().join("not-yet-created.jsonl");
         let catalog = PiCatalog::default();
@@ -849,7 +847,7 @@ mod tests {
             records.push(json!({"type":"future-child-entry","id":"tail","parentId":"m3500","future":{"retained":true}}));
             std::fs::write(&path, child_bytes(dir.path(), &records)).unwrap();
             let captured = std::fs::read(&path).unwrap();
-            assert!(captured.len() > octarium_domain::session::subagents::MAX_INSPECTION_BYTES);
+            assert!(captured.len() > morino_domain::session::subagents::MAX_INSPECTION_BYTES);
             std::fs::write(&path, b"replaced after capture\n").unwrap();
             let batch = PiCatalog::default()
                 .read_child_history(
@@ -874,7 +872,7 @@ mod tests {
                 assert_eq!(entry.meta.raw, records[n + usize::from(n > 1000)]);
             }
             assert!(
-                matches!(&batch.entries[3501].kind, octarium_domain::session::history::SessionEntryKind::Unknown { entry_type } if entry_type.as_deref() == Some("future-child-entry"))
+                matches!(&batch.entries[3501].kind, morino_domain::session::history::SessionEntryKind::Unknown { entry_type } if entry_type.as_deref() == Some("future-child-entry"))
             );
             assert_eq!(std::fs::read(&path).unwrap(), b"replaced after capture\n");
         }

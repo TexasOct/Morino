@@ -1,6 +1,6 @@
 const REGISTRY = Symbol.for("@agegr/pi-web/session-liveness/v1");
-const HOST = Symbol.for("octarium.session-liveness.host/v1");
-const STATUS_KEY = "octarium-session-liveness";
+const HOST = Symbol.for("morino.session-liveness.host/v1");
+const STATUS_KEY = "morino-session-liveness";
 
 // Install before session_start, when pi-subagents registers its provider.
 export function installSessionLivenessHost(scope = globalThis) {
@@ -26,7 +26,7 @@ export function installSessionLivenessHost(scope = globalThis) {
         }
       }
       return {
-        kind: "octarium.session-liveness",
+        kind: "morino.session-liveness",
         version: 1,
         sessionId,
         active,

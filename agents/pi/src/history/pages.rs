@@ -13,8 +13,8 @@ use std::{
     time::SystemTime,
 };
 
-use octarium_agent_protocol::HistoryPageLimits;
-use octarium_domain::{
+use morino_agent_protocol::HistoryPageLimits;
+use morino_domain::{
     SessionId,
     session::history::{HistoryPageContinuity, SessionEntry, SessionEntryKind},
 };

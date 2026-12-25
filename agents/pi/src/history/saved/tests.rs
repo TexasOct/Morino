@@ -1,4 +1,4 @@
-use octarium_domain::{ConversationState, HistoryApplyMode, SessionId};
+use morino_domain::{ConversationState, HistoryApplyMode, SessionId};
 use serde_json::{Value, json};
 
 use super::read_saved_history;

@@ -1,8 +1,8 @@
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentObservation,
     response::{AgentCommand, CommandInventory},
 };
-use octarium_domain::{
+use morino_domain::{
     HistoryApplyMode, TimelineItem,
     session::{
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},

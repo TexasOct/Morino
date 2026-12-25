@@ -64,8 +64,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         tool_mode = os.environ.get("MORINO_CODEX_FIXTURE_TOOLS")
         if tool_mode in ("1", "background") and number == 1:
             # Native exec_command and its App Server item are produced by Codex,
-            # not injected as fabricated Octarium tool notifications.
-            command = "printf octarium_native_tool | tee octarium-native-write.txt"
+            # not injected as fabricated Morino tool notifications.
+            command = "printf morino_native_tool | tee morino-native-write.txt"
             if tool_mode == "background":
                 command = "sleep 2; " + command
             arguments = {"cmd": command, "yield_time_ms": 1000,
@@ -95,10 +95,10 @@ if hook_fixture:
         "matcher": "Bash", "hooks": [{"type": "command", "command": "sleep 2", "timeout": 1}]
     }]}}))
 (home / "config.toml").write_text(f'''{hook_config}model = "gpt-5.4"
-model_provider = "octarium-fixture"
+model_provider = "morino-fixture"
 model_reasoning_effort = "medium"
-[model_providers.octarium-fixture]
-name = "Octarium local transport fixture"
+[model_providers.morino-fixture]
+name = "Morino local transport fixture"
 base_url = "http://127.0.0.1:{port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
@@ -132,7 +132,7 @@ try:
             raise RuntimeError("native hook catalog closed before response")
         try:
             request({"id":1, "method":"initialize", "params":{
-                "clientInfo":{"name":"octarium-hook-fixture", "version":"1"},
+                "clientInfo":{"name":"morino-hook-fixture", "version":"1"},
                 "capabilities":{"experimentalApi":True}}})
             bootstrap.stdin.write(json.dumps({"method":"initialized", "params":{}}) + "\n")
             catalog = request({"id":2, "method":"hooks/list", "params":{"cwds":[os.getcwd()]}})

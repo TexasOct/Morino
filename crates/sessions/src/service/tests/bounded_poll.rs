@@ -16,15 +16,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentLaunchRequest, AgentObservation, AgentStartError,
     AgentStartResult, BoundedPoll, BoundedPollBatch, ExtensionReply, Receipt, SessionIntent,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, SessionKey},
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use super::{
     super::{ProducerResult, StartDelivery},
@@ -896,7 +896,7 @@ fn pending_extension_and_outcome_hooks_reactivate_a_quiet_bounded_source() {
     h.service
         .send_command(
             &id,
-            octarium_pi::agent::commands::intent_from_command(
+            morino_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),

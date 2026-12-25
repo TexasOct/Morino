@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-protocol"
+name              = "morino-protocol"
 version.workspace = true
 
 [dependencies]

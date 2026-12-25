@@ -1,10 +1,10 @@
 //! Editor and image requests bound to an acquired workspace on one control lane.
 use std::path::{Path, PathBuf};
 
-use octarium_api::{WorkspaceKey, files::SaveTarget};
-use octarium_domain::files::{FileFingerprint, FileOperationError, LineEnding};
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_api::{WorkspaceKey, files::SaveTarget};
+use morino_domain::files::{FileFingerprint, FileOperationError, LineEnding};
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     files::{
         OPERATION_FILE_ACCESS, WireFileAccess, WireFileFailure, WireFileOperation, WireFileReply,
@@ -247,7 +247,7 @@ impl<'a> FileAccess<'a> {
     }
 
     fn validate(&self, reply: WireFileReply) -> Result<WireFileValue, AccessError> {
-        if !octarium_wire::schema_is_supported(reply.schema)
+        if !morino_wire::schema_is_supported(reply.schema)
             || &reply
                 .workspace
                 .to_api()

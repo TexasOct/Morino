@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, observe::resources::GitOverview};
-use octarium_ui_core::ipc::{
+use morino_api::{ServiceId, WorkspaceKey, observe::resources::GitOverview};
+use morino_ui_core::ipc::{
     control_lane::ControlLane,
     request::{RequestError, Requests},
 };
@@ -141,7 +141,7 @@ impl OverviewCache {
 }
 
 pub(crate) fn is_recoverable_overview_error(error: &RequestError) -> bool {
-    use octarium_api::ErrorCode;
+    use morino_api::ErrorCode;
     match error {
         RequestError::Closed(_) | RequestError::Timeout | RequestError::PendingFull { .. } => true,
         RequestError::Operation(backend) => matches!(
@@ -301,11 +301,11 @@ impl Observation {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{
+    use morino_api::{
         BackendError, BackendId, ErrorCode,
         git::{GitChange, GitHead, GitPath, GitPathStatus, GitRepository, GitStatus},
     };
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::reader::GitPresence;

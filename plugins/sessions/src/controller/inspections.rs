@@ -11,19 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     session::subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget,
         observation::{ObservationInspectRequest, ObservationInspection, ObservationTarget},
     },
     settings::locale::SupportedLocale,
 };
-use octarium_ui_core::runtime::clock::AwakeDeadline;
-use octarium_ui_message::locale::SessionLocale;
+use morino_ui_core::runtime::clock::AwakeDeadline;
+use morino_ui_message::locale::SessionLocale;
 
 use super::custody::SessionHandle;
 use crate::subagents::{
@@ -554,8 +554,8 @@ fn contains(snapshot: &SessionSnapshot, target: &ObservationTarget) -> bool {
 mod tests {
     use std::time::Duration;
 
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{
         SessionId, session::subagents::observation::ObservationTarget, workspace::WorkspaceId,
     };
     use serde_json::json;
@@ -588,14 +588,14 @@ mod tests {
         let observed = &mut snapshot.conversation.subagent_observation;
         observed.connected = true;
         observed.snapshot = Some(serde_json::from_value(json!({
-        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "coverage":{"complete":true,"modes":[],"limitations":[]},
         "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
             "kind":"agent","label":"child","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
     })).unwrap());
         let reply = serde_json::from_value(json!({
-        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+        "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
         "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
         "fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -679,7 +679,7 @@ mod tests {
         let observation = &mut snapshot.conversation.subagent_observation;
         observation.connected = true;
         observation.snapshot = Some(serde_json::from_value(json!({
-        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "coverage":{"complete":true,"modes":[],"limitations":[]},
         "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
             "kind":"agent","label":"child","state":"running","children":[]}],
@@ -718,7 +718,7 @@ mod tests {
             .unwrap();
         assert!(owner.tick());
         let reply = serde_json::from_value(json!({
-        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":1,
+        "kind":"morino.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":1,
         "target":request.target,
         "fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -814,14 +814,14 @@ mod tests {
         let observed = &mut snapshot.conversation.subagent_observation;
         observed.connected = true;
         observed.snapshot = Some(serde_json::from_value(json!({
-            "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+            "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
             "coverage":{"complete":true,"modes":[],"limitations":[]},
             "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
                 "kind":"agent","label":"child","state":"running","children":[]}],
             "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
         })).unwrap());
         let reply = serde_json::from_value(json!({
-            "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+            "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
             "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
             "fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -887,7 +887,7 @@ mod tests {
         let observation = &mut snapshot.conversation.subagent_observation;
         observation.connected = true;
         observation.snapshot = Some(serde_json::from_value(json!({
-            "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+            "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
             "coverage":{"complete":true,"modes":[],"limitations":[]},
             "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
                 "kind":"agent","label":"child","state":"running","children":[]}],
@@ -941,7 +941,7 @@ mod tests {
                 .unwrap();
             assert!(owner.tick());
             let reply = serde_json::from_value(json!({
-                "kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":step + 1,
+                "kind":"morino.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":step + 1,
                 "target":request.target,
                 "fields":{"task":"absent","transcript":"available","output":"absent"},
                 "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},

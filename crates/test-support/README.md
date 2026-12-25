@@ -1,4 +1,4 @@
-# octarium-test-support
+# morino-test-support
 
 Shared test fixtures for daemon-side crates: an in-process backend, Pi fixtures and
 performance budgets. Test-only; nothing in the production graph depends on it.
@@ -21,5 +21,5 @@ performance budgets. Test-only; nothing in the production graph depends on it.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-test-support --lib
+cargo nextest run -p morino-test-support --lib
 ```

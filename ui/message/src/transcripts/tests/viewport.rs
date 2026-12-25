@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use octarium_domain::{
+use morino_domain::{
     ConversationPhase,
     session::{history::CanonicalEntryKind, projection::StreamingMessage, provenance::StreamEpoch},
 };

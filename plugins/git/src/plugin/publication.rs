@@ -5,9 +5,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::scope::{PublicationSlot, ScopeStamp, Scoped};
+use morino_api::WorkspaceKey;
+use morino_sync::PoisonExt;
+use morino_ui_core::runtime::scope::{PublicationSlot, ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::reader::{GitView, WorkspaceGitSummary};

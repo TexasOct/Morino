@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-use octarium_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
+use morino_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
 
 use super::*;
 use crate::{

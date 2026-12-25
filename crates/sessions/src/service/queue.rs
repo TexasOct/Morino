@@ -6,20 +6,20 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentResponse, PromptDelivery, QueueDispatchPolicy, Receipt, SessionIntent,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, RequestId,
     commands::PromptMode,
     identity::{QueueItemId, RuntimeLease, SessionKey},
     snapshots::QueueItemSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{DraftMode, presentation::ComposerMode},
 };
-use octarium_telemetry::CANCEL_REQUESTED;
+use morino_telemetry::CANCEL_REQUESTED;
 
 use super::{
     AgentRuntimeHost, CaptureAttemptError, DetachedQueueReceipts, ProducerState, RuntimeService,
@@ -65,11 +65,11 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     fn resume_response_is_conclusive(response: &AgentResponse) -> bool {
         !matches!(
             response.payload,
-            octarium_agent_protocol::ResponsePayload::UnknownOutcome
+            morino_agent_protocol::ResponsePayload::UnknownOutcome
         ) && (!response.success
             || matches!(
                 response.payload,
-                octarium_agent_protocol::ResponsePayload::Ack
+                morino_agent_protocol::ResponsePayload::Ack
             ))
     }
 
@@ -329,9 +329,9 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                 .find(|(_, candidate, until)| candidate == lease && *until == deadline)
                 .map(|(request, _, _)| request);
             let context = operation
-                .map(|operation| octarium_telemetry::request_context(logger, operation))
+                .map(|operation| morino_telemetry::request_context(logger, operation))
                 .unwrap_or_else(|| {
-                    octarium_telemetry::service_context(
+                    morino_telemetry::service_context(
                         logger,
                         &self.service,
                         Some(&lease.session.workspace),

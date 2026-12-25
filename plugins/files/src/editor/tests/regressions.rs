@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicUsize;
 
-use octarium_api::identity::FileKey;
-use octarium_domain::files::{DraftAdapterError, DraftSourceState, FileDraft, LineEnding};
+use morino_api::identity::FileKey;
+use morino_domain::files::{DraftAdapterError, DraftSourceState, FileDraft, LineEnding};
 
 use super::*;
 

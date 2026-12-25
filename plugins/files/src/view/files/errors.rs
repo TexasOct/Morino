@@ -1,5 +1,5 @@
 //! Copy for file resource mutations that the feature owns.
-use octarium_i18n::message::{MessageId, UiText};
+use morino_i18n::message::{MessageId, UiText};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceError {

@@ -1,8 +1,8 @@
 //! Inert output inboxes for synchronous invalidation-order tests; no child or reader.
 use std::sync::Weak;
 
-use octarium_ui_core::ipc::output::OutputStreamConnector;
-use octarium_wire::pty::WirePtyTarget;
+use morino_ui_core::ipc::output::OutputStreamConnector;
+use morino_wire::pty::WirePtyTarget;
 
 use super::{super::RemotePty, *};
 
@@ -80,7 +80,7 @@ pub struct OutputProbe {
 
 impl OutputProbe {
     pub fn from_pty(pty: &RemotePty) -> Self {
-        use octarium_sync::PoisonExt;
+        use morino_sync::PoisonExt;
         Self {
             shared: pty
                 .output

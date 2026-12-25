@@ -1,8 +1,8 @@
 //! Workspace subscription negotiation and acknowledgement validation.
 use std::future::Future;
 
-use octarium_ui_core::ipc::{control_lane::ControlLane, subscription::LocalSubscription};
-use octarium_wire::{
+use morino_ui_core::ipc::{control_lane::ControlLane, subscription::LocalSubscription};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
     ids::WireWorkspaceKey,

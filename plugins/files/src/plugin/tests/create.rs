@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, DraftScope, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     files::{
         FilesClientPersistence,
@@ -21,16 +21,16 @@ use octarium_api::{
         },
     },
 };
-use octarium_domain::workspace::WorkspaceId;
-use octarium_protocol::{OperationRequest, Outcome};
-use octarium_ui_core::{
+use morino_domain::workspace::WorkspaceId;
+use morino_protocol::{OperationRequest, Outcome};
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{
         scope::ScopeAttachment,
         worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerPlugin},
     },
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     files::create::{
         OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply, WireFileCreateRequest,

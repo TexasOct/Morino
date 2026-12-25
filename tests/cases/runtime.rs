@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     Command, CommandResult, DraftScope, ErrorCode, MessageKey, Query, QueryResult, RequestPoll,
     ServiceId, SessionKey, WorkspaceKey,
     commands::SessionOpenSource,
@@ -25,28 +25,28 @@ use octarium_api::{
     identity::FileKey,
     snapshots::ViewportSource,
 };
-use octarium_client::{
+use morino_client::{
     ClientControl, LocalDaemon, RegistryCommandObservation, RemoteError, RemoteWorkspace,
     service_tests::{
         ClientDraftPersistenceHost, ClientInstaller, Connection, LocalFileTreePreferences,
         LocalProfile, load_local_preferences, open_profile_preferences, open_remote_preferences,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     files::{DraftSourceState, FileDraft, LineEnding},
     workspace::WorkspaceFileId,
 };
-use octarium_ui_core::{
+use morino_ui_core::{
     ipc::{async_runtime, request::RequestError},
     runtime::scope::Scoped,
 };
-use octarium_ui_files::{browser::FilesView, runtime::FilesHandle};
-use octarium_ui_git::{
+use morino_ui_files::{browser::FilesView, runtime::FilesHandle};
+use morino_ui_git::{
     plugin::GitHandle,
     reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitView},
 };
-use octarium_ui_sessions::{
+use morino_ui_sessions::{
     controller::{
         SessionController,
         details::{Details, WarmReadings},
@@ -54,29 +54,29 @@ use octarium_ui_sessions::{
     reading::viewport_cache::Cache,
     runtime::{SessionsHandle, SessionsPublication, SessionsWorkspaceOwner as _},
 };
-use octarium_ui_workspace::snapshot::{RemoveProject, Snapshot, Status};
+use morino_ui_workspace::snapshot::{RemoveProject, Snapshot, Status};
 
-type WorkspaceHandle = octarium_ui_workspace::runtime::WorkspaceHandle<RegistryCommandObservation>;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+type WorkspaceHandle = morino_ui_workspace::runtime::WorkspaceHandle<RegistryCommandObservation>;
+use morino_service_tests::process::SpawnedDaemon;
+use morino_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 #[path = "runtime/native_history_pages.rs"]
 mod native_history_pages;
 
 fn install_features() -> ClientInstaller {
     Box::new(|env, owner, workers| {
-        let (handle, feature) = octarium_ui_git::plugin::install(env)?;
+        let (handle, feature) = morino_ui_git::plugin::install(env)?;
         owner.git = Some(handle);
         workers.register(feature);
         let (term_handle, term_feature) =
-            octarium_ui_terminal::binding::build::<RemoteWorkspace>(env);
+            morino_ui_terminal::binding::build::<RemoteWorkspace>(env);
         owner.terminal = Some(term_handle);
         workers.register(Box::new(term_feature));
         let (files, files_feature) =
-            octarium_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+            morino_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
         owner.files = Some(files);
         workers.register(Box::new(files_feature));
-        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+        let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
             env,
             async_runtime::runtime().clone(),
             None,
@@ -219,7 +219,7 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
 
 #[test]
 fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() {
-    use octarium_store::persistence::{
+    use morino_store::persistence::{
         ClientNavigation, ClientPreferenceCoordinator, dock::WorkspaceSnapshot,
     };
 
@@ -421,7 +421,7 @@ fn link_loss_retains_model_and_selection_for_link_recovery() {
     assert!(failed_sessions.history.is_empty());
     assert!(
         !connection
-            .feature::<octarium_ui_terminal::binding::TerminalHandle<RemoteWorkspace>>()
+            .feature::<morino_ui_terminal::binding::TerminalHandle<RemoteWorkspace>>()
             .unwrap()
             .has_current_authority_for_test(&key)
     );
@@ -624,7 +624,7 @@ fn saved_pi_title_and_bookmark_survive_daemon_restart() {
 }
 
 fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
-    use octarium_ui_message::navigation::{
+    use morino_ui_message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
     };
 
@@ -779,7 +779,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         })
         .unwrap();
     if deep_restart {
-        use octarium_api::commands::CommandResult;
+        use morino_api::commands::CommandResult;
 
         let title = "A durable user title";
         let rename = remote
@@ -1248,7 +1248,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
 
     // Graph history is a negotiated operation on the same leased daemon lane,
     // but must never populate or replace the right drawer's HEAD history.
-    use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery};
+    use morino_api::git::{GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery};
 
     std::fs::write(root.join("tracked.txt"), "  base  \n").unwrap();
     git(&["add", "tracked.txt"]);
@@ -1573,7 +1573,7 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
         SessionController::observe_workspace(reader.backend(), workspace, None).unwrap();
     let mut details = Details::default();
     let deadline = Instant::now() + Duration::from_secs(10);
-    let (_, mut inbox) = octarium_ui_sessions::controller::mailbox::channel();
+    let (_, mut inbox) = morino_ui_sessions::controller::mailbox::channel();
     let mut warm = WarmReadings::default();
     loop {
         controller.poll();
@@ -1695,7 +1695,7 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
 
 #[test]
 fn editor_recovers_file_draft_without_an_owning_session() {
-    use octarium_ui_files::editor::{EditorAction, EditorIntent};
+    use morino_ui_files::editor::{EditorAction, EditorIntent};
 
     let (connection, daemon, key, directory) = registered_workspace_fixture(|root| {
         std::fs::write(root.join("draft.txt"), "on disk").unwrap();
@@ -1803,7 +1803,7 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     let service = control.daemon_service_id().unwrap();
     let client = control.control_client().unwrap();
     let version = control.registry_snapshot().unwrap().version.unwrap();
-    octarium_ui_workspace::registry::set_workspace_archived(
+    morino_ui_workspace::registry::set_workspace_archived(
         client.requests(),
         &service,
         &archived,
@@ -1841,7 +1841,7 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     assert!(snapshot.projects.is_empty());
     assert!(snapshot.workspaces.is_empty());
     assert!(
-        octarium_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
+        morino_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
             .unwrap()
             .1
             .is_empty()
@@ -1853,7 +1853,7 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     assert_eq!(restored.projects[0].id, project);
     assert!(restored.workspaces.is_empty());
     assert!(
-        octarium_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
+        morino_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
             .unwrap()
             .1
             .is_empty()
@@ -1864,7 +1864,7 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
 
 #[test]
 fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
-    use octarium_ui_workspace::runtime::WorktreeSource;
+    use morino_ui_workspace::runtime::WorktreeSource;
 
     fn git(root: &Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
@@ -1950,10 +1950,10 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
     // Bypass draft admission: both Git checkout operations must be fenced by
     // the daemon, before allocating a managed directory or mutating Git.
     {
-        use octarium_ui_git::ipc::GitCancellation;
+        use morino_ui_git::ipc::GitCancellation;
 
         let lane = control.registry_client_at(&service).unwrap();
-        octarium_ui_workspace::registry::set_project_archived(
+        morino_ui_workspace::registry::set_project_archived(
             lane.requests(),
             &service,
             source.project.as_path(),
@@ -1991,7 +1991,7 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         assert!(!directory.path().join("data/worktrees").exists());
         let archived = control.registry_snapshot_at(&service).unwrap();
         assert!(archived.archived_projects.contains(&source.project));
-        octarium_ui_workspace::registry::set_project_archived(
+        morino_ui_workspace::registry::set_project_archived(
             lane.requests(),
             &service,
             source.project.as_path(),
@@ -2042,7 +2042,7 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
     assert!(path.join(".git").is_file());
     assert_eq!(
         git(path, &["branch", "--show-current"]),
-        format!("octarium/{name}")
+        format!("morino/{name}")
     );
     assert_eq!(git(path, &["rev-parse", "HEAD"]), trunk.oid);
     assert!(!path.join("untouched.txt").exists());
@@ -2258,7 +2258,7 @@ fn warm_workspace_switch_restores_readings_after_observation() {
 
 #[test]
 fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
-    use octarium_ui_settings::preferences::{Preferences, Update};
+    use morino_ui_settings::preferences::{Preferences, Update};
 
     let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
@@ -2464,7 +2464,7 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         .overview
         .as_ref()
         .and_then(|overview| overview.status())
-        .map(octarium_ui_git::setup::commit_paths)
+        .map(morino_ui_git::setup::commit_paths)
         .unwrap_or_default();
     assert!(!paths.is_empty());
     git.submit(intent(

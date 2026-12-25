@@ -1,6 +1,6 @@
 use std::{process::Command, time::Duration};
 
-use octarium_logging::{InitError, LoggingOptions, init_client};
+use morino_logging::{InitError, LoggingOptions, init_client};
 
 #[test]
 fn global_subscriber_installation_conflict_is_explicit_and_does_not_replace_owner() {

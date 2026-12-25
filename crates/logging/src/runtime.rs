@@ -28,14 +28,14 @@ use crate::{
 };
 
 static STARTED: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Info,
     "logging.started",
     "Logging started",
     &[],
 );
 static DIAGNOSTIC: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Info,
     "logging.diagnostic.changed",
     "Diagnostic collection changed",
@@ -60,21 +60,21 @@ static DIAGNOSTIC: EventSpec = EventSpec::new(
     ],
 );
 static INVALID_OPTIONS: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Warn,
     "logging.config.invalid",
     "Invalid logging options replaced by defaults",
     &[FieldSpec::new("count", FieldKind::Unsigned)],
 );
 static DROPPED: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Warn,
     "logging.records.dropped",
     "Log records were not retained",
     &[FieldSpec::new("count", FieldKind::Unsigned)],
 );
 static SUPPRESSED: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Warn,
     "logging.advisory.suppressed",
     "Repeated advisory observations coalesced",
@@ -86,7 +86,7 @@ static SUPPRESSED: EventSpec = EventSpec::new(
     ],
 );
 static DEPENDENCY: EventSpec = EventSpec::new(
-    "octarium::logging",
+    "morino::logging",
     Level::Warn,
     "logging.dependency.notice",
     "Dependency reported a diagnostic",
@@ -313,7 +313,7 @@ impl Shared {
             base_filter: self.filter.summary(),
             custom_filter: !matches!(
                 self.filter_text.as_str(),
-                "warn,octarium=info" | "warn,octarium=debug"
+                "warn,morino=info" | "warn,morino=debug"
             ),
             diagnostic,
             finalized,
@@ -894,7 +894,7 @@ fn start_with_stderr(
         let worker_shared = shared.clone();
         let delivery = files.clone();
         if Builder::new()
-            .name("octarium-log-files".into())
+            .name("morino-log-files".into())
             .spawn(move || file_worker(delivery, storage, worker_shared))
             .is_ok()
         {
@@ -913,7 +913,7 @@ fn start_with_stderr(
     if options.stderr {
         let delivery = stderr.clone();
         if Builder::new()
-            .name("octarium-log-stderr".into())
+            .name("morino-log-stderr".into())
             .spawn(move || stderr_worker(delivery, writer))
             .is_err()
         {
@@ -929,7 +929,7 @@ fn start_with_stderr(
     if !files_worker_started {
         let weak = Arc::downgrade(&shared);
         Builder::new()
-            .name("octarium-log-control".into())
+            .name("morino-log-control".into())
             .spawn(move || {
                 loop {
                     std::thread::sleep(Duration::from_millis(100));
@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn advisory_coalescing_is_bounded_and_flushes_a_safe_summary() {
         static ADVISORY: EventSpec = EventSpec::new(
-            "octarium::runtime",
+            "morino::runtime",
             Level::Warn,
             "runtime.input.malformed",
             "Malformed input ignored",
@@ -1166,7 +1166,7 @@ mod tests {
             }
         }
         static EVENT: EventSpec = EventSpec::new(
-            "octarium::app",
+            "morino::app",
             Level::Info,
             "color.composed",
             "Safe color route",
@@ -1312,14 +1312,14 @@ mod tests {
     #[test]
     fn enablement_probe_is_nonblocking_side_effect_free_and_honors_diagnostics_and_close() {
         static BASE: EventSpec = EventSpec::new(
-            "octarium::app",
+            "morino::app",
             Level::Info,
             "fixture.probe.base",
             "Base probe",
             &[],
         );
         static DEBUG: EventSpec = EventSpec::new(
-            "octarium::app",
+            "morino::app",
             Level::Debug,
             "fixture.probe.debug",
             "Debug probe",
@@ -1360,7 +1360,7 @@ mod tests {
     #[test]
     fn forced_diagnostic_control_contention_reports_loss_without_replaying_attempt() {
         static SNAPSHOT: EventSpec = EventSpec::new(
-            "octarium::app",
+            "morino::app",
             Level::Debug,
             "fixture.snapshot",
             "Fixture snapshot",

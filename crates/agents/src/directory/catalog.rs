@@ -10,20 +10,20 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory,
     HistoryIndexLimits, HistoryOpenLimits, HistoryPageError, HistoryPageSource, ModelCatalog,
     NativeSessionIdentity, NativeSessionRef, SavedOpening, SavedSession, SavedSessionBinding,
     catalog::{ExecutionSource, SavedSourceIdentity},
 };
-use octarium_api::ErrorCode;
-use octarium_domain::{
+use morino_api::ErrorCode;
+use morino_domain::{
     SessionId,
     session::history::{EntryMeta, HistoryBatch},
     workspace::ProjectId,
 };
-use octarium_store::persistence::SessionBinding;
-use octarium_sync::PoisonExt;
+use morino_store::persistence::SessionBinding;
+use morino_sync::PoisonExt;
 
 use super::AgentDirectory;
 
@@ -394,7 +394,7 @@ impl AgentCatalog for DirectoryCatalog {
                             .map(|(id, _)| id.clone())
                     })
                     .unwrap_or_else(SessionId::new_provisional);
-                saved.binding = Some(octarium_agent_protocol::catalog::SavedSessionBinding {
+                saved.binding = Some(morino_agent_protocol::catalog::SavedSessionBinding {
                     agent: key.clone(),
                     native,
                 });

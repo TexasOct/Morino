@@ -1,10 +1,10 @@
 //! Lossless composer presentation; action payloads use the command vocabulary.
 use std::path::Path;
 
-use octarium_api::snapshots::{
+use morino_api::snapshots::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -250,12 +250,12 @@ impl WireSettingControl {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{
+    use morino_api::{
         BackendId, ServiceId, SessionKey, WorkspaceKey,
         commands::{SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
         identity::RuntimeLease,
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

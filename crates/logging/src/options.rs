@@ -241,19 +241,19 @@ impl Filter {
     pub(crate) fn summary(&self) -> Vec<(String, Option<Level>)> {
         const TARGETS: &[&str] = &[
             "",
-            "octarium",
-            "octarium::logging",
-            "octarium::daemon",
-            "octarium::client",
-            "octarium::app",
-            "octarium::workspace",
-            "octarium::runtime",
-            "octarium::runtime::wire",
-            "octarium::persistence",
-            "octarium::files",
-            "octarium::terminal",
-            "octarium::ui",
-            "octarium::i18n",
+            "morino",
+            "morino::logging",
+            "morino::daemon",
+            "morino::client",
+            "morino::app",
+            "morino::workspace",
+            "morino::runtime",
+            "morino::runtime::wire",
+            "morino::persistence",
+            "morino::files",
+            "morino::terminal",
+            "morino::ui",
+            "morino::i18n",
         ];
         self.0
             .iter()
@@ -445,8 +445,8 @@ impl LoggingOptions {
     pub(crate) fn effective_filter(&self) -> Filter {
         self.filter.clone().unwrap_or_else(|| {
             Filter::parse(match self.profile {
-                Profile::Daily => "warn,octarium=info",
-                Profile::Development => "warn,octarium=debug",
+                Profile::Daily => "warn,morino=info",
+                Profile::Development => "warn,morino=debug",
             })
             .expect("static filter")
         })
@@ -454,8 +454,8 @@ impl LoggingOptions {
 
     pub(crate) fn effective_filter_text(&self) -> &str {
         self.filter_text.as_deref().unwrap_or(match self.profile {
-            Profile::Daily => "warn,octarium=info",
-            Profile::Development => "warn,octarium=debug",
+            Profile::Daily => "warn,morino=info",
+            Profile::Development => "warn,morino=debug",
         })
     }
 }
@@ -480,24 +480,24 @@ mod tests {
         let options = LoggingOptions::from_lookup(|key| env.get(key).map(OsString::from));
         assert_eq!(options.profile, Profile::Development);
         assert_eq!(options.invalid_options, 3);
-        assert_eq!(options.effective_filter_text(), "warn,octarium=debug");
+        assert_eq!(options.effective_filter_text(), "warn,morino=debug");
         assert!(options.directory.is_none());
     }
 
     #[test]
     fn filters_are_bounded_target_levels_not_field_or_regex_expressions() {
         let filter =
-            Filter::parse("off,octarium=info,octarium::runtime=debug,octarium::runtime::wire=off")
+            Filter::parse("off,morino=info,morino::runtime=debug,morino::runtime::wire=off")
                 .unwrap();
-        assert!(filter.enabled("octarium::runtime", Level::Debug));
-        assert!(!filter.enabled("octarium::runtime::wire", Level::Error));
+        assert!(filter.enabled("morino::runtime", Level::Debug));
+        assert!(!filter.enabled("morino::runtime::wire", Level::Error));
         assert!(!filter.enabled("third_party", Level::Error));
         for value in [
             "",
             "info,[span{key=value}]=trace",
-            "octarium=verbose",
+            "morino=verbose",
             "a==info",
-            "octarium=trace",
+            "morino=trace",
         ] {
             assert!(Filter::parse(value).is_err());
         }

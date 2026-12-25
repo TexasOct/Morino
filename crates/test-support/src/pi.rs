@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+use morino_domain::{RuntimeState, SessionId, SessionSummary};
 
 /// Identity-only local fixture; execution always belongs to the actual Backend fixture.
 pub fn session_summary(id: &str) -> SessionSummary {

@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState, DiagnosticOrigin,
     session::{hook::HookState, message::ExtensionNotificationLevel},
     settings::locale::SupportedLocale,
@@ -215,7 +215,7 @@ fn appending_raw_evidence_does_not_hide_the_tool_group() {
 
 #[test]
 fn tool_duration_preserves_explicit_timing_provenance_without_inventing_a_clock() {
-    use octarium_domain::session::activity::ActivityTiming;
+    use morino_domain::session::activity::ActivityTiming;
     for (timing, expected) in [
         (None, None),
         (
@@ -475,7 +475,7 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
 
 #[test]
 fn informational_tone_follows_severity_and_stays_out_of_activity_visual() {
-    use octarium_ui_kit::design::FeedbackLevel;
+    use morino_ui_kit::design::FeedbackLevel;
     for (kind, tone) in [
         (
             InformationKind::Notice(ExtensionNotificationLevel::Info),

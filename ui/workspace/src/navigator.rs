@@ -1,9 +1,9 @@
 //! Pure workspace/project navigator tree and activity-list projection.
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, observe::summary::Activity};
-use octarium_domain::workspace::ProjectId;
-use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
+use morino_api::{BackendId, ServiceId, WorkspaceKey, observe::summary::Activity};
+use morino_domain::workspace::ProjectId;
+use morino_ui_core::store::{ClientStore, ProjectKey, Selector};
 
 use crate::snapshot::{ProjectRow, Snapshot, WorkspaceRow};
 
@@ -545,9 +545,9 @@ mod tests {
         sync::Arc,
     };
 
-    use octarium_api::observe::summary::WorkspaceActivity;
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_core::store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
+    use morino_api::observe::summary::WorkspaceActivity;
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_core::store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
     use tokio::runtime::Builder;
 
     use super::*;
@@ -734,7 +734,7 @@ mod tests {
             }
         }
         let dir = TempDir(
-            std::env::temp_dir().join(format!("octarium-ws-nav-test-{}", std::process::id())),
+            std::env::temp_dir().join(format!("morino-ws-nav-test-{}", std::process::id())),
         );
         let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).unwrap();

@@ -3,7 +3,7 @@
 //! background worker, never in GPUI render/update. A controller is bound to one
 //! canonical workspace directory and serializes operations with Busy admission
 //! (no unbounded internal queue). It does not register workspaces.
-use octarium_api::{
+use morino_api::{
     error::{BackendError, ErrorCode},
     git::{
         GitBranch, GitChange, GitIdentity, GitInitRequest, GitLineStats, GitMutation,

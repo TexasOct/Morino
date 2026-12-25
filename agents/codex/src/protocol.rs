@@ -1,11 +1,11 @@
 //! Codex-owned normalization. Raw evidence never selects a generic projection.
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use octarium_agent_protocol::{AvailableModel, ModelIdentity, SessionSelection};
-use octarium_domain as domain;
+use morino_agent_protocol::{AvailableModel, ModelIdentity, SessionSelection};
+use morino_domain as domain;
 #[cfg(test)]
-use octarium_domain::session::message::MessageDelta;
-use octarium_domain::{
+use morino_domain::session::message::MessageDelta;
+use morino_domain::{
     DiagnosticOrigin,
     session::{
         event::SessionEvent,
@@ -25,11 +25,11 @@ use crate::tools::CompletedTool;
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_HISTORY: usize = 8 * 1024 * 1024;
 const MAX_PENDING_TOOL_PROGRESS: usize = 1024;
-/// Octarium evidence beside a native record, never a field of the native item.
-const OBSERVED_FILE_OUTPUT: &str = "octariumObservedFileOutput";
-const OBSERVED_TERMINAL: &str = "octariumObservedTerminal";
+/// Morino evidence beside a native record, never a field of the native item.
+const OBSERVED_FILE_OUTPUT: &str = "morinoObservedFileOutput";
+const OBSERVED_TERMINAL: &str = "morinoObservedTerminal";
 /// Admitted start process binding when the native completion omits it.
-const OBSERVED_COMMAND_PROCESS: &str = "octariumObservedCommandProcess";
+const OBSERVED_COMMAND_PROCESS: &str = "morinoObservedCommandProcess";
 
 pub(crate) fn token(value: &Value) -> Option<&str> {
     value

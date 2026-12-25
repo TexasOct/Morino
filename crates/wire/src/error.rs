@@ -1,6 +1,6 @@
 //! Structured backend failures on the wire.
 //!
-//! The code enum mirrors `octarium_api::ErrorCode`, with `StaleEpoch` added for a
+//! The code enum mirrors `morino_api::ErrorCode`, with `StaleEpoch` added for a
 //! request addressed to another daemon epoch; it maps to `StaleService` in the
 //! API. A client branches on the code, never on the detail string.
 
@@ -9,7 +9,7 @@ use std::{
     fmt::{Display, Formatter},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     error::{LimitExceeded, LimitUnit},
 };

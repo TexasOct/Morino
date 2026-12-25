@@ -1,13 +1,13 @@
 //! Genuine accepted-response lifecycle and public projection regressions.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     HistoryAnchor, ObservationOrigin, SessionIntent, observation::ObservationProducer,
 };
-use octarium_api::{
+use morino_api::{
     SessionKey, SubscriptionPoll, commands::SettingsIntent, snapshots::SessionSnapshot,
 };
-use octarium_domain::{RuntimeState, TimelineItem};
-use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
-use octarium_pi::agent::commands::intent_from_command;
+use morino_domain::{RuntimeState, TimelineItem};
+use morino_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
+use morino_pi::agent::commands::intent_from_command;
 use serde_json::Value;
 
 use super::*;
@@ -581,7 +581,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
     let (mut h, key, generation) = started_for_projection();
     h.settle_attached_settings(&key);
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = morino_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()

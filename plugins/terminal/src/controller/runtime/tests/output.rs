@@ -1,7 +1,7 @@
 //! Event-driven parser tests: no network or UI event loop is involved.
 use std::{collections::VecDeque, sync::Condvar};
 
-use octarium_domain::workspace::WorkspaceTerminalId;
+use morino_domain::workspace::WorkspaceTerminalId;
 
 use super::*;
 use crate::pty::{PtyRead, PtyStatus};

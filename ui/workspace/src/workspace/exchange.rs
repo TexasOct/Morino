@@ -5,9 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::ServiceId;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_api::ServiceId;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
         OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RELEASE,

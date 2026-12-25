@@ -4,8 +4,8 @@
 //! `EditAck` for its version and the observed row has caught up to it. A
 //! mailbox admission (a nonzero version) is never application proof. Adopted
 //! proofs are retried only after every captured edit has reached the worker.
-use octarium_api::SessionKey;
-use octarium_domain::session::DraftMode;
+use morino_api::SessionKey;
+use morino_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Effects, Proposal, Source},
@@ -325,8 +325,8 @@ fn capture_native_event(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

@@ -1,5 +1,5 @@
 //! Public rename capture is an admission fence, not a startup lifetime token.
-use octarium_api::{CommandResult, requests::RetainedOutcome};
+use morino_api::{CommandResult, requests::RetainedOutcome};
 
 use super::*;
 

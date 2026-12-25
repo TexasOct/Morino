@@ -2,7 +2,7 @@
 //! callers retain workspace/storage authority and captured-source identity.
 use std::path::{Path, PathBuf};
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         catalog::SessionSummary,

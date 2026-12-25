@@ -1,9 +1,9 @@
 use std::{io::Error, process::Command, time::Duration};
 
-use octarium_api::{
+use morino_api::{
     BackendId, RequestId, ServiceId, WorkspaceKey, identity::RuntimeLease, requests::RequestPoll,
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use morino_domain::{SessionId, workspace::WorkspaceId};
 use serde_json::Value;
 use tempfile::tempdir;
 use tokio::runtime::Builder;

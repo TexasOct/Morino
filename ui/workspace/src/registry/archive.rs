@@ -1,10 +1,10 @@
 //! Archive and removal use the original registry version and daemon lane.
-use octarium_api::{
+use morino_api::{
     ServiceId, WorkspaceKey,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_core::{ipc::request::Requests, store::ClientStore};
+use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
+use morino_ui_core::{ipc::request::Requests, store::ClientStore};
 
 use crate::{WorkspaceLease, WorkspaceOwner, registry};
 
@@ -155,7 +155,7 @@ impl ArchiveLane for Requests {
 }
 
 pub fn flush_before_project_removal(store: &ClientStore) -> Result<(), String> {
-    use octarium_ui_core::store::FlushOutcome;
+    use morino_ui_core::store::FlushOutcome;
     if !matches!(
         store.flush(std::time::Duration::from_secs(2)),
         FlushOutcome::Durable { .. }
@@ -170,7 +170,7 @@ pub fn sync_archived_layout(
     workspace: WorkspaceKey,
     archived: bool,
 ) -> Result<(), String> {
-    use octarium_ui_core::store::{Patch, Selector};
+    use morino_ui_core::store::{Patch, Selector};
     let epoch = store.read(&Selector::layout(workspace.clone())).value.epoch;
     let patch = if archived {
         Patch::ClearWorkspaceReferences { workspace, epoch }

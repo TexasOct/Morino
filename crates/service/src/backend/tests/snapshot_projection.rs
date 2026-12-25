@@ -1,11 +1,11 @@
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::{
     self as api, CommandResult,
     commands::{ModelChoice, SettingsIntent},
     events::{BackendEvent, Subscription, SubscriptionPoll},
     snapshots::SettingsSnapshot,
 };
-use octarium_pi::process::RuntimeEventKind;
+use morino_pi::process::RuntimeEventKind;
 use serde_json::Value;
 
 use super::*;
@@ -312,7 +312,7 @@ fn snapshot_model_levels_use_exact_capabilities_and_current_runtime_override() {
         .get_mut(&key.session)
         .unwrap()
         .settings;
-    settings.levels = vec![octarium_agent_protocol::ThinkingLevel::Low];
+    settings.levels = vec![morino_agent_protocol::ThinkingLevel::Low];
     let snapshot = h.settings_snapshot(&key);
     assert_eq!(levels(&snapshot, "a"), ["low"]);
     assert_eq!(levels(&snapshot, "b"), ["off"]);

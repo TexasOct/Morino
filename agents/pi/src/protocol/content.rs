@@ -1,4 +1,4 @@
-use octarium_domain::session::message::ContentBlock;
+use morino_domain::session::message::ContentBlock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -72,7 +72,7 @@ pub(crate) fn normalize_block(raw: Value) -> ContentBlock {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::ContentBlock;
+    use morino_domain::session::message::ContentBlock;
     use serde_json::{Value, json};
 
     use super::{ContentBlockWire, normalize_block};

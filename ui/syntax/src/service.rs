@@ -86,7 +86,7 @@ impl SyntaxService {
         let worker_output = output.clone();
         let worker_alive = alive.clone();
         thread::Builder::new()
-            .name("octarium-nsh-syntax".into())
+            .name("morino-nsh-syntax".into())
             .spawn(move || Worker::new(directory, receiver, worker_output, worker_alive).run())
             .map_err(|error| format!("syntax worker did not start: {error}"))?;
         Ok(Self {

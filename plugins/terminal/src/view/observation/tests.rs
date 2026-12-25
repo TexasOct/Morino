@@ -1,6 +1,6 @@
 use alacritty_terminal::term::TermMode;
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
+use morino_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
 
 use super::{
     input::{Operations, apply, merge_wheel},

@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::error::ErrorCode;
-use octarium_git::{GitCancellation, GitController, GitOptions};
+use morino_api::error::ErrorCode;
+use morino_git::{GitCancellation, GitController, GitOptions};
 
 use super::support::{Repository, git, key};
 
@@ -12,7 +12,7 @@ use super::support::{Repository, git, key};
 fn unavailable_nonrepository_and_cancelled_are_structured_failures() {
     let repo = Repository::committed();
     let missing = GitOptions {
-        executable: OsString::from("/no-such-octarium-git"),
+        executable: OsString::from("/no-such-morino-git"),
         ..GitOptions::default()
     };
     let error = GitController::open(key(), &repo.root, missing, &GitCancellation::default())

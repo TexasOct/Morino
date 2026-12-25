@@ -30,19 +30,19 @@ on:
         required: false
       MORINO_SELF_SIGNED_PASSWORD:
         required: false
-      OCTARIUM_CERTIFICATE_P12_BASE64:
+      MORINO_CERTIFICATE_P12_BASE64:
         required: false
-      OCTARIUM_CERTIFICATE_PASSWORD:
+      MORINO_CERTIFICATE_PASSWORD:
         required: false
-      OCTARIUM_NOTARY_KEY_P8_BASE64:
+      MORINO_NOTARY_KEY_P8_BASE64:
         required: false
-      OCTARIUM_NOTARY_KEY_ID:
+      MORINO_NOTARY_KEY_ID:
         required: false
-      OCTARIUM_NOTARY_ISSUER_ID:
+      MORINO_NOTARY_ISSUER_ID:
         required: false
-      OCTARIUM_SELF_SIGNED_P12_BASE64:
+      MORINO_SELF_SIGNED_P12_BASE64:
         required: false
-      OCTARIUM_SELF_SIGNED_PASSWORD:
+      MORINO_SELF_SIGNED_PASSWORD:
         required: false
 
 permissions:
@@ -81,7 +81,7 @@ jobs:
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test agents/pi/tests/node/*.test.mjs
-          cargo test -p octarium-pi --all-targets --locked -- --test-threads=1
+          cargo test -p morino-pi --all-targets --locked -- --test-threads=1
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
@@ -163,15 +163,15 @@ jobs:
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
           python3 -m unittest discover -s packaging -p 'test_*.py' -v
           node --test agents/pi/tests/node/*.test.mjs
-          cargo test -p octarium-pi --all-targets --locked -- --test-threads=1
+          cargo test -p morino-pi --all-targets --locked -- --test-threads=1
       - name: Provision isolated signing and notarization credentials
         if: inputs.manual_nightly != 'true'
         env:
-          MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 || secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
-          MORINO_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_CERTIFICATE_PASSWORD || secrets.OCTARIUM_CERTIFICATE_PASSWORD }}
-          MORINO_NOTARY_KEY_P8_BASE64: ${{ secrets.MORINO_NOTARY_KEY_P8_BASE64 || secrets.OCTARIUM_NOTARY_KEY_P8_BASE64 }}
-          MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID || secrets.OCTARIUM_NOTARY_KEY_ID }}
-          MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID || secrets.OCTARIUM_NOTARY_ISSUER_ID }}
+          MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 || secrets.MORINO_CERTIFICATE_P12_BASE64 }}
+          MORINO_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_CERTIFICATE_PASSWORD || secrets.MORINO_CERTIFICATE_PASSWORD }}
+          MORINO_NOTARY_KEY_P8_BASE64: ${{ secrets.MORINO_NOTARY_KEY_P8_BASE64 || secrets.MORINO_NOTARY_KEY_P8_BASE64 }}
+          MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID || secrets.MORINO_NOTARY_KEY_ID }}
+          MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID || secrets.MORINO_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
         if: inputs.manual_nightly != 'true'
@@ -190,8 +190,8 @@ jobs:
         if: inputs.manual_nightly == 'true'
         env:
           MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
-          MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
-          MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
+          MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.MORINO_SELF_SIGNED_P12_BASE64 }}
+          MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.MORINO_SELF_SIGNED_PASSWORD }}
         run: python3 .github/workflows/macos_release.py self-signed-credentials
       - name: Package self-signed Nightly
         if: inputs.manual_nightly == 'true'

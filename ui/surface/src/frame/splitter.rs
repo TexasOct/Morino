@@ -3,16 +3,11 @@
 //! The host owns admission and applies the proposed ratio to its tiling; this
 //! module only turns gestures into a clamped ratio.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
+use morino_ui_kit::style::{self, dimension};
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
-use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_kit::{
-    menu::{menu_separator, reactive_menu_item},
-    occlusion::{context_menu, modal},
-    style::{self, ModernStyled, dimension},
-};
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,70 +48,6 @@ pub struct SplitterLayout {
     pub ratio: f32,
     /// Split's parent extent along its axis, excluding the divider gap.
     pub available: f32,
-}
-
-/// Bar-free divider inside the 6pt card gutter: double-click equalizes,
-/// right-click flips split direction or swaps child subtrees.
-#[allow(clippy::too_many_arguments)]
-pub fn pane_splitter(
-    axis: Axis,
-    layout: Memo<SplitterLayout>,
-    limits: Memo<ResizeLimits>,
-    blocked: Memo<bool>,
-    locale: ReadSignal<Rc<RefCell<I18n>>>,
-    label: impl Fn() -> String + 'static,
-    reset: impl Fn() + 'static,
-    resize: impl Fn(f32) + 'static,
-    flip: impl Fn() + 'static,
-    swap: impl Fn() + 'static,
-    equalize: impl Fn() + 'static,
-) -> impl IntoElement {
-    let reset_menu = Rc::new(reset);
-    let reset_grip = reset_menu.clone();
-    let grip = build_splitter(
-        axis,
-        layout,
-        limits,
-        blocked,
-        label,
-        resize,
-        Some(move || reset_grip()),
-        true,
-    );
-    context_menu(|_| {})
-        .disabled_style(|s| s.opacity(1.0))
-        .disabled(move || blocked.get())
-        .popup_style(|s| s.modern_menu_card())
-        .trigger(grip)
-        .child(when(|| true, modal))
-        .child(
-            reactive_menu_item(Some("refresh-cw"), move || {
-                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceFlipSplit, &[]))
-            })
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || blocked.get())
-            .on_select(flip),
-        )
-        .child(
-            reactive_menu_item(Some("replace"), move || {
-                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwapPanes, &[]))
-            })
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || blocked.get())
-            .on_select(swap),
-        )
-        .child(menu_separator())
-        .child(
-            reactive_menu_item(Some("layout-dashboard"), move || {
-                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceEqualizeSplits, &[]))
-            })
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || blocked.get())
-            .on_select(move || {
-                reset_menu();
-                equalize();
-            }),
-        )
 }
 
 /// The same interactive grip with a bar-free resting gutter.
@@ -299,7 +230,7 @@ fn build_splitter(
         })
         .child(
             resize_handle()
-                .element_ref(&octarium_ui_kit::occlusion::region(move || !blocked.get()))
+                .element_ref(&morino_ui_kit::occlusion::region(move || !blocked.get()))
                 .axis(axis)
                 .map(|handle| match (gutter, axis) {
                     (false, Axis::Horizontal) => handle.left(px(0.0)).w(move || px(grip().0)),

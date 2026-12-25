@@ -1,4 +1,4 @@
-use octarium_domain::settings::{
+use morino_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,
@@ -212,7 +212,7 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::settings::{
+    use morino_domain::settings::{
         fonts::TerminalLineHeight,
         locale::{LocalePreference, SupportedLocale},
     };

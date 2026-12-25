@@ -1,13 +1,13 @@
 //! One retained session editor; bounded content and always-visible actions.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_api as api;
-use octarium_i18n::{
+use morino_api as api;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension};
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, dimension};
+use nsh_core::prelude::*;
 use serde_json::Value;
 
 #[cfg(test)]
@@ -144,7 +144,7 @@ pub fn panel<R: IntoElement>(
             let next = status.current().get().and_then(|row| {
                 // Suppress transient disconnect/settings notices while automatic recovery
                 // is actively reconnecting this session.
-                if matches!(row.state, octarium_domain::RuntimeState::Retrying) {
+                if matches!(row.state, morino_domain::RuntimeState::Retrying) {
                     return None;
                 }
                 status
@@ -157,7 +157,7 @@ pub fn panel<R: IntoElement>(
                 if let Some((_, message)) = &next
                     && !message.is_empty()
                 {
-                    use octarium_ui_kit::design::FeedbackLevel;
+                    use morino_ui_kit::design::FeedbackLevel;
                     let level = match message {
                         UiText::Message {
                             id:
@@ -210,7 +210,7 @@ pub fn panel<R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(attachment_height, bounds))
                 .child(super::attachments::tray(attachments, copy)),
         )
-        .child(octarium_ui_kit::native::clip_scope(
+        .child(morino_ui_kit::native::clip_scope(
             card_ref,
             || {
                 if style::is_mobile_layout() {
@@ -288,7 +288,7 @@ pub fn panel<R: IntoElement>(
                         view()
                             .flex_none()
                             .hint(hint_label)
-                            .tooltip(octarium_ui_kit::menu::tooltip(hint_label))
+                            .tooltip(morino_ui_kit::menu::tooltip(hint_label))
                             .child(
                                 crate::style::stop_action()
                                     .accessibility_label(move || {
@@ -456,7 +456,7 @@ fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {
 mod tests {
     //! Presentation budgets must not collapse the retained native editor.
 
-    use octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
+    use morino_ui_kit::design::breakpoint::SHORT_HEIGHT;
 
     use super::{composer_textarea_height, native_textarea_height};
     use crate::composer::protocol::EditorMeasure;
@@ -473,20 +473,20 @@ mod tests {
         //! Mount the real Agent selector inside its floating reading chip.
         use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
-        use nsh_core::{
-            ApproxTextEngine, Core, MountItem, NodeId, Points, Size, element::Root, prelude::*,
-        };
-        use octarium_api::{
+        use morino_api::{
             BackendId, ServiceId, SessionKey, WorkspaceKey,
             commands::{ModelChoice, SettingsIntent, ThinkingChoice},
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
-        use octarium_domain::{
+        use morino_domain::{
             RuntimeState, SessionId,
             workspace::{ProjectId, WorkspaceId},
         };
-        use octarium_i18n::I18n;
-        use octarium_ui_kit::style::MobileSurface;
+        use morino_i18n::I18n;
+        use morino_ui_kit::style::MobileSurface;
+        use nsh_core::{
+            ApproxTextEngine, Core, MountItem, NodeId, Points, Size, element::Root, prelude::*,
+        };
 
         use super::super::floating_anchor;
         use crate::{
@@ -956,14 +956,14 @@ mod tests {
                 .find(|node| {
                     drawings.contains_key(node)
                         && (frames[node].size.width.0
-                            - octarium_ui_kit::style::dimension::COMPOSER_AGENT_MARK)
+                            - morino_ui_kit::style::dimension::COMPOSER_AGENT_MARK)
                             .abs()
                             < 0.5
                 })
                 .expect("agent pill mounts brand SVG logo next to the trailing chevron");
             assert_eq!(
                 frames[&logo].size.width.0,
-                octarium_ui_kit::style::dimension::COMPOSER_AGENT_MARK
+                morino_ui_kit::style::dimension::COMPOSER_AGENT_MARK
             );
             assert!(
                 frames[&logo].origin.x.0 < frames[&label].origin.x.0,
@@ -1065,8 +1065,8 @@ mod tests {
 
     #[test]
     fn explicit_send_hint_has_truthful_bilingual_copy() {
-        use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::{
+        use morino_domain::settings::locale::SupportedLocale;
+        use morino_i18n::{
             I18n,
             message::{MessageId, UiValue},
         };
@@ -1132,9 +1132,8 @@ mod tests {
         for height in [220.0, 400.0, 600.0, 900.0] {
             let short = height <= SHORT_HEIGHT;
             let bare = composer_textarea_height(measured(900.0), Some(height), short, 0.0);
-            let ceiling = (height * 0.30)
-                .min(crate::style::dimension::COMPOSER_TEXTAREA_MAX)
-                .max(32.0);
+            let ceiling =
+                (height * 0.30).clamp(32.0, crate::style::dimension::COMPOSER_TEXTAREA_MAX);
             assert!(
                 bare <= ceiling + 0.01,
                 "height {height}: bare {bare} exceeded 30%/240 ceiling {ceiling}"
@@ -1152,23 +1151,23 @@ mod tests {
     mod composer_layout_metrics {
         use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
-        use nsh_core::{
-            ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
-            ViewStyle, element::Root, prelude::*,
-        };
-        use octarium_api::{
+        use morino_api::{
             BackendId, ServiceId, SessionKey, WorkspaceKey,
             commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
             identity::RuntimeLease,
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
-        use octarium_domain::{
+        use morino_domain::{
             RuntimeState, SessionId,
             session::{DraftMode, settings::SessionOptionChange},
             workspace::{ProjectId, WorkspaceId},
         };
-        use octarium_i18n::{I18n, message::MessageId};
-        use octarium_ui_kit::style::MobileSurface;
+        use morino_i18n::{I18n, message::MessageId};
+        use morino_ui_kit::style::MobileSurface;
+        use nsh_core::{
+            ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
+            ViewStyle, element::Root, prelude::*,
+        };
 
         use crate::{
             composer::{

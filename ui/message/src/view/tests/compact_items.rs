@@ -7,14 +7,14 @@ use std::{
     time::Duration,
 };
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationPhase, DiagnosticOrigin, TimelineItem,
     session::{
         hook::HookState,
         message::{ContentBlock, ExtensionNotificationLevel, MessageRole, NormalizedMessage},
     },
 };
-use octarium_ui_kit::{self as ui_kit, design::FeedbackLevel};
+use morino_ui_kit::{self as ui_kit, design::FeedbackLevel};
 
 use crate::{
     presentation::DisplayRow,
@@ -1022,7 +1022,7 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                     .find(|s| s.text.starts_with("complete detail"))
                     .unwrap();
                 let visible = if output.kind == ReadingKind::Markdown {
-                    octarium_ui_text::markdown::prepare(output.text.to_string().into())
+                    morino_ui_text::markdown::prepare(output.text.to_string().into())
                         .document()
                         .plain_text()
                 } else {

@@ -1,4 +1,4 @@
-# octarium-paths
+# morino-paths
 
 One default home for Morino-owned data, independent of UI and adapters. Pure path
 derivation: no IO, no directory creation.
@@ -27,10 +27,10 @@ directory exists is the caller's probe.
   inside the writable app sandbox container; desktop and other platforms keep
   `~/.morino/`.
 - Native agent configuration and credentials are **not** relocated here.
-- `octarium-bootstrap` performs the filesystem work for the runtime profile.
+- `morino-bootstrap` performs the filesystem work for the runtime profile.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-paths --lib
+cargo nextest run -p morino-paths --lib
 ```

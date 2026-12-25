@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// Stable selector for one agent implementation.

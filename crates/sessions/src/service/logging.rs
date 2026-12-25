@@ -1,9 +1,9 @@
 //! Diagnostic snapshots and lifecycle log emission for the scheduling authority.
 
-use octarium_agent_protocol::ExitReason;
-use octarium_domain::SessionId;
-use octarium_logging::{DiagnosticScope, EventSpec, IdentityKind};
-use octarium_telemetry::{
+use morino_agent_protocol::ExitReason;
+use morino_domain::SessionId;
+use morino_logging::{DiagnosticScope, EventSpec, IdentityKind};
+use morino_telemetry::{
     DISPOSITION, SESSION_OWNER_SNAPSHOT, SESSION_QUEUE_SNAPSHOT, START_COMPLETED, START_FAILED,
     STOP_COMPLETED, STOP_FAILED,
 };
@@ -30,7 +30,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         }
         logger.emit(
             &SESSION_OWNER_SNAPSHOT,
-            &observation.with_context(octarium_telemetry::service_context(
+            &observation.with_context(morino_telemetry::service_context(
                 logger,
                 &self.service,
                 None,
@@ -65,7 +65,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
             }
             logger.emit(
                 &SESSION_QUEUE_SNAPSHOT,
-                &observation.with_context(octarium_telemetry::service_context(
+                &observation.with_context(morino_telemetry::service_context(
                     logger,
                     &self.service,
                     None,
@@ -107,7 +107,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                         Err(StartAttemptFailure::Retired) => &DISPOSITION,
                         Err(_) => &START_FAILED,
                     };
-                    let context = octarium_telemetry::start_context(
+                    let context = morino_telemetry::start_context(
                         logger,
                         &self.service,
                         &owned.workspace,
@@ -171,7 +171,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                         } else {
                             &STOP_FAILED
                         },
-                        &octarium_telemetry::service_context(
+                        &morino_telemetry::service_context(
                             logger,
                             &self.service,
                             None,
@@ -185,7 +185,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                                 result
                                     .as_ref()
                                     .err()
-                                    .map(octarium_telemetry::reason)
+                                    .map(morino_telemetry::reason)
                                     .unwrap_or("none"),
                             );
                             f.unsigned(
@@ -201,7 +201,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
 
     pub(super) fn agent_key_label(&self, id: &SessionId) -> &'static str {
         self.session_profile(id)
-            .map(|profile| octarium_telemetry::agent_key_label(profile.identity().key.as_str()))
+            .map(|profile| morino_telemetry::agent_key_label(profile.identity().key.as_str()))
             .unwrap_or("other")
     }
 
@@ -244,7 +244,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         let agent_key = self.agent_key_label(id);
         let workspace = self.sessions.get(id).map(|owned| &owned.workspace);
         let mut context =
-            octarium_telemetry::service_context(logger, &self.service, workspace, Some(&id.0));
+            morino_telemetry::service_context(logger, &self.service, workspace, Some(&id.0));
         if let Some(gen_id) = observed_generation.or(expected_generation) {
             context = context.with_generation(gen_id);
         }

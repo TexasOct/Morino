@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost};
-use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::{
+use morino_agent_protocol::{AgentCatalog, AgentRuntimeHost};
+use morino_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent,
@@ -328,7 +328,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         }
     }
     pub(in crate::backend) fn admit_child_reply(&mut self, event: &AgentEnvelope) -> bool {
-        use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        use morino_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
         let AgentEvent::Session(pi) = &event.kind else {
             return true;
         };

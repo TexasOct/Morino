@@ -2,8 +2,8 @@
 //! arrives as physical lines; canonical rows and operation counts stay intact.
 use std::{sync::Arc, time::Instant};
 
-use octarium_domain::DiagnosticOrigin;
-use octarium_ui_text::native::ReadingKind;
+use morino_domain::DiagnosticOrigin;
+use morino_ui_text::native::ReadingKind;
 
 use super::{ActivityVisual, SectionPresentation, TranscriptRow, native_row, user_visible};
 use crate::{

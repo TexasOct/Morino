@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use morino_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 use super::service::{WorkspaceError, WorkspaceNode};
 

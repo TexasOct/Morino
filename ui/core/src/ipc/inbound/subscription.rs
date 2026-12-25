@@ -1,8 +1,8 @@
 //! Bounded subscription delivery.
 use std::{collections::VecDeque, sync::Mutex, task::Waker, thread::Thread};
 
-use octarium_sync::PoisonExt;
-use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
+use morino_sync::PoisonExt;
+use morino_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 256;
 

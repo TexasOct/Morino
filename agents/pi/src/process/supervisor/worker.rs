@@ -127,7 +127,7 @@ fn kill_now(child: &mut impl ProcessObservation) -> ExitReport {
 #[cfg(unix)]
 pub(super) enum ProcessBacking {
     Local(Child),
-    Supervised(std::sync::Arc<dyn octarium_agent_protocol::process_host::HostedProcess>),
+    Supervised(std::sync::Arc<dyn morino_agent_protocol::process_host::HostedProcess>),
 }
 
 #[cfg(unix)]

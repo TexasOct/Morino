@@ -1,14 +1,14 @@
 use std::cell::Cell;
 
-use nsh_core::{
-    element::{SubmitBehavior, input},
-    prelude::*,
-};
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     occlusion::KeyboardYield,
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
+use nsh_core::{
+    element::{SubmitBehavior, input},
+    prelude::*,
 };
 
 use super::NamingForm;

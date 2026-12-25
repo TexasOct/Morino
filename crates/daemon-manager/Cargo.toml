@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "octarium-daemon-manager"
+name              = "morino-daemon-manager"
 version.workspace = true
 
 [dependencies]
 libc.workspace               = true
-octarium-bootstrap.workspace = true
-octarium-paths.workspace     = true
+morino-bootstrap.workspace = true
+morino-paths.workspace     = true
 process-supervisor.workspace = true
 serde.workspace              = true
 serde_json.workspace         = true

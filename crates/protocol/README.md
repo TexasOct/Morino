@@ -1,4 +1,4 @@
-# octarium-protocol
+# morino-protocol
 
 Wire format: frame layout, version and ALPN identity, negotiated limits and the
 handshake envelopes. It owns bytes, not services, and depends on no other workspace
@@ -33,5 +33,5 @@ crate.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-protocol --lib
+cargo nextest run -p morino-protocol --lib
 ```

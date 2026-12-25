@@ -1,9 +1,7 @@
 //! Exterior-only material controls, using the same selection/writer as appearance.
-use nsh_base::SliderValue;
-use nsh_core::prelude::*;
-use octarium_domain::settings::material::MaterialIntensity;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_domain::settings::material::MaterialIntensity;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     badge::{BadgeTone, chip},
     control::{slider_bar, switch},
     style::{
@@ -12,6 +10,8 @@ use octarium_ui_kit::{
         weight::EMPHASIS,
     },
 };
+use nsh_base::SliderValue;
+use nsh_core::prelude::*;
 
 use super::panel::SettingsPanel;
 use crate::style::{
@@ -49,7 +49,8 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
             .child(
                 text(move || copy.text(MessageId::SettingsMaterial))
                     .modern_type(SETTINGS_TITLE)
-                    .font_weight(EMPHASIS),
+                    .font_weight(EMPHASIS)
+                    .text_color(style::color(ColorRole::Text)),
             ),
         )
         .child(
@@ -66,10 +67,12 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .child(
                     text(move || copy.text(MessageId::SettingsMaterialIntensity))
                         .modern_type(SETTINGS_ROW)
-                        .max_w(percentage(0.35)),
+                        .max_w(percentage(0.35))
+                        .text_color(style::color(ColorRole::Text)),
                 )
                 .child(
                     slider_bar()
+                        .test_id("settings-material-slider")
                         .min(0.0)
                         .max(100.0)
                         .step(1.0)
@@ -103,6 +106,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 )
                 .child(
                     chip(BadgeTone::Neutral)
+                        .test_id("settings-material-intensity-value")
                         .w(px(48.0))
                         .py(px(3.0))
                         .px(px(6.0))

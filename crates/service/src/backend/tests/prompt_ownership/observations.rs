@@ -1,8 +1,8 @@
 //! Live observation provenance is not prompt-history authority.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentObservation, HistoryAnchor, SessionIntent,
 };
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::{
         conversation::TimelineSource,
@@ -56,7 +56,7 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                         generation,
                         kind: AgentEvent::Session(observation(kind)),
                     }),
-                    octarium_sessions::resource::RoutedEvent::Applied
+                    morino_sessions::resource::RoutedEvent::Applied
                 );
                 assert!(resource.transcript_revision().sources > sources);
             };
@@ -77,7 +77,7 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                 observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+                kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
                     serde_json::json!({
                         "type":"response", "id":request, "success":true,
                         "data":{"entries":[],"leafId":null}
@@ -149,7 +149,7 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
                         observation: AgentObservation::synthetic(),
                         session_id: key.session.clone(), generation,
-                        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+                        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
                             serde_json::json!({"type":"response", "id":request, "success":true,
                                 "data":{"entries":[{"type":"message","id":"advanced","parentId":null,
                                     "message":{"role":"user","content":"real changed history"}}],

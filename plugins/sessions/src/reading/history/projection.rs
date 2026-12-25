@@ -4,9 +4,9 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use octarium_api::{ServiceId, SessionKey};
-use octarium_sync::PoisonExt;
-use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
+use morino_api::{ServiceId, SessionKey};
+use morino_sync::PoisonExt;
+use morino_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use super::HistoryStatus;
 use crate::{

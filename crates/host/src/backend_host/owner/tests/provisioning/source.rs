@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentLaunchRequest, AgentStartError, AgentStartResult, ExtensionReply, QueueCustody, Receipt,
     SessionIntent,
 };
@@ -25,7 +25,7 @@ struct Generation {
 pub(super) struct Source(Arc<Mutex<HashMap<Key, Generation>>>);
 
 impl Source {
-    pub(super) fn publish(&self, trace: &Mutex<Trace>, event: octarium_pi::process::RuntimeEvent) {
+    pub(super) fn publish(&self, trace: &Mutex<Trace>, event: morino_pi::process::RuntimeEvent) {
         let state = self.0.lock().unwrap();
         let key = (event.session_id.clone(), event.generation);
         assert!(

@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 use alacritty_terminal::Term;
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 
 use super::{State, TURN, TerminalEvents, WRITE_LIMIT};

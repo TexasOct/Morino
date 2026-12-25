@@ -3,10 +3,9 @@
 //! explicit intent owned by the reader.
 use std::path::{Path, PathBuf};
 
-use nsh_core::{element::SubmitBehavior, prelude::*};
-use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{
@@ -14,6 +13,7 @@ use octarium_ui_kit::{
         typography::AGENT_DETAIL_HEADING, weight::EMPHASIS,
     },
 };
+use nsh_core::{element::SubmitBehavior, prelude::*};
 
 use super::{GitCopy, GitView, Submit, tr};
 use crate::{
@@ -66,7 +66,7 @@ impl Drafts {
             return;
         }
         let root_text = root.to_string_lossy();
-        let (parent, leaf) = octarium_paths::remote::remote_parent_and_name(&root_text);
+        let (parent, leaf) = morino_paths::remote::remote_parent_and_name(&root_text);
         let name = leaf.as_deref().unwrap_or("worktree");
         let branch = self.worktree_branch.get_untracked().trim().to_owned();
         let suffix = if branch.is_empty() {
@@ -75,13 +75,15 @@ impl Drafts {
             branch.clone()
         };
         if let Some(parent) = parent {
-            self.worktree_path.set(octarium_paths::remote::remote_join(
-                &parent,
-                &format!("{name}-{suffix}"),
-            ));
+            untracked(|| {
+                self.worktree_path.set(morino_paths::remote::remote_join(
+                    &parent,
+                    &format!("{name}-{suffix}"),
+                ));
+            });
         }
         if branch.is_empty() {
-            self.worktree_branch.set(format!("{name}-wt"));
+            untracked(|| self.worktree_branch.set(format!("{name}-wt")));
         }
     }
 
@@ -643,7 +645,7 @@ fn created_worktree(model: &Prop<GitView>) -> String {
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
-    use octarium_ui_kit::input::{labeled_field, text_field, yield_keyboard_on_focus};
+    use morino_ui_kit::input::{labeled_field, text_field, yield_keyboard_on_focus};
 
     labeled_field(
         move || tr(copy, label),

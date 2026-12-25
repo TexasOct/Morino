@@ -3,7 +3,7 @@
 //!
 //! The preview is read-only. It grants no live session or execution authority.
 
-use octarium_api::{
+use morino_api::{
     RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource,
     commands::{ModelChoice, ThinkingChoice},
 };
@@ -131,11 +131,11 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use octarium_api::{
+    use morino_api::{
         RecordedHistorySelection, SessionHistoryPreviewSource,
         commands::{ModelChoice, ThinkingChoice},
     };
-    use octarium_domain::files::FileFingerprint;
+    use morino_domain::files::FileFingerprint;
 
     use super::*;
 

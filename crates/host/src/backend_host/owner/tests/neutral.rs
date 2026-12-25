@@ -2,7 +2,7 @@
 //! No native codec, JSON frame, provider or process is used by this fake.
 use std::collections::VecDeque;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentObservation,
     AgentProfile, AgentRegistration, AgentRegistry, AgentResponse, AgentRuntimeHost,
@@ -11,12 +11,12 @@ use octarium_agent_protocol::{
     ResponsePayload, SavedHistory, SavedOpening, SavedSession, SessionIntent, SessionSelection,
     catalog::ExecutionSource,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, RequestHandle, SessionKey,
     commands::{PromptMode, SessionOpenSource},
     identity::RuntimeLease,
 };
-use octarium_domain::{
+use morino_domain::{
     self as domain, ConversationPhase,
     session::{
         event::SessionEvent,

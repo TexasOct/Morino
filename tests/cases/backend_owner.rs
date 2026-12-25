@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use octarium_client::service_tests::{BackendOwner, LocalProfile, scripted_registry_daemon};
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_wire::ids::{WireBackendId, WireServiceId};
+use morino_client::service_tests::{BackendOwner, LocalProfile, scripted_registry_daemon};
+use morino_service_tests::process::SpawnedDaemon;
+use morino_wire::ids::{WireBackendId, WireServiceId};
 
 #[path = "backend_owner/managed.rs"]
 mod managed;

@@ -1,7 +1,7 @@
-//! Instrumented `FileResource` adapter around `octarium_domain::files::FileResource`.
+//! Instrumented `FileResource` adapter around `morino_domain::files::FileResource`.
 use std::ops::{Deref, DerefMut};
 
-use octarium_domain::{
+use morino_domain::{
     self as domain,
     files::{
         FileFingerprint, FileOperationError,
@@ -12,7 +12,7 @@ use octarium_domain::{
     },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_logging::{LogContext, Logger};
+use morino_logging::{LogContext, Logger};
 
 use super::instrumentation::{SAVE_ADOPTED, SAVE_DISCARDED, SAVE_DISPOSITION};
 
@@ -180,7 +180,7 @@ impl FileResource {
 mod tests {
     use std::cell::Cell;
     mod batch_approval {
-        use octarium_domain::files::resource::BatchApproval;
+        use morino_domain::files::resource::BatchApproval;
 
         use super::super::FileResourceState;
 
@@ -198,7 +198,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use octarium_domain::{
+    use morino_domain::{
         files::{
             EditableText, FileFingerprint, FileOperationError, LineEnding,
             resource::{FileResourceOperation, FileSaveTarget},

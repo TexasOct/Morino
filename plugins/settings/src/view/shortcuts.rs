@@ -1,18 +1,18 @@
 //! Live keyboard shortcuts with direct click-to-record and inline conflict resolution.
 use std::cell::Cell;
 
+use morino_domain::settings::shortcuts::{
+    Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
+};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
+};
 use nsh_core::{
     keyboard::{KeyCapture, KeyEvent},
     keymap::Keystroke,
     prelude::*,
-};
-use octarium_domain::settings::shortcuts::{
-    Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
-};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
-    style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
 use super::{copy::Copy, panel::SettingsPanel};

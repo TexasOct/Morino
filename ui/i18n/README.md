@@ -1,9 +1,9 @@
-# octarium-i18n
+# morino-i18n
 
 GPUI-free application localization: typed messages plus embedded Fluent catalogs. Create
 one instance per window's resolved locale.
 
-**Layer**: UI shared. Depends on `octarium-domain` and `octarium-logging`.
+**Layer**: UI shared. Depends on `morino-domain` and `morino-logging`.
 
 ## Entry points
 
@@ -25,5 +25,5 @@ one instance per window's resolved locale.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-i18n --lib
+cargo nextest run -p morino-i18n --lib
 ```

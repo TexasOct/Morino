@@ -1,7 +1,7 @@
 use std::{cell::OnceCell, rc::Rc};
 
+use morino_ui_kit::file_links::FileOpenHost;
 use nsh_core::prelude::*;
-use octarium_ui_kit::file_links::FileOpenHost;
 
 use crate::{ansi, markdown};
 

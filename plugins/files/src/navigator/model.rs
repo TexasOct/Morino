@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use octarium_domain::{
+use morino_domain::{
     settings::file_tree::{FileTreePreferences, FileTreeSortField as SortField},
     workspace::{IdentityError, WorkspaceFileId, WorkspaceId},
 };
@@ -734,7 +734,7 @@ fn is_descendant(parent: &FilesTreePath, child: &FilesTreePath) -> bool {
 mod tests {
     use std::path::PathBuf;
 
-    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+    use morino_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
     use super::{FileNodeState, FilesTreeModel, FilesTreePath};
     use crate::{
@@ -743,7 +743,7 @@ mod tests {
     };
 
     mod preferences {
-        use octarium_domain::settings::file_tree::{
+        use morino_domain::settings::file_tree::{
             FileTreePreferences, FileTreeSortDirection as SortDirection,
             FileTreeSortField as SortField,
         };

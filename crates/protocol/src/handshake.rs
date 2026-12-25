@@ -63,7 +63,7 @@ impl<'de> Deserialize<'de> for Epoch {
 /// Who is connecting. Diagnostic only; authority comes from the transport.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ClientIdentity {
-    /// Product name, e.g. `octarium-desktop`.
+    /// Product name, e.g. `morino-desktop`.
     pub name: String,
     /// Product version, for diagnostics.
     pub version: String,
@@ -301,7 +301,7 @@ mod tests {
             wire_schema_min: 8,
             wire_schema_max: 8,
             client: ClientIdentity {
-                name: "octarium-desktop".to_owned(),
+                name: "morino-desktop".to_owned(),
                 version: "0.1.0".to_owned(),
             },
             limits: Limits::default(),

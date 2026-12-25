@@ -1,6 +1,6 @@
 //! ACP backend exit-window regression tests through LocalBackendHost.
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, ErrorCode, SessionKey,
     identity::{PreparationToken, RuntimeLease},
 };
@@ -157,7 +157,7 @@ fn acp_disconnect_after_exit_observed_commits_close_on_first_attempt() {
                 query.wait_timeout(Duration::from_secs(3)).unwrap()
                 && !matches!(
                     snapshot.runtime,
-                    octarium_domain::RuntimeState::Idle | octarium_domain::RuntimeState::Running
+                    morino_domain::RuntimeState::Idle | morino_domain::RuntimeState::Running
                 )
             {
                 break;

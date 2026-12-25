@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ErrorCode, RequestHandle};
-use octarium_client::{
+use morino_api::{ErrorCode, RequestHandle};
+use morino_client::{
     ClientControl, LocalDaemon, RemoteError, RemoteWorkspace,
     daemon::{ProfileEndpoint, ProfileStore},
     service_tests::{
@@ -16,7 +16,7 @@ use octarium_client::{
         PairInput, ios_client_directory, pair_with_host,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState,
     session::{
         conversation::TimelineItem,
@@ -25,15 +25,15 @@ use octarium_domain::{
     },
     workspace::WorkspaceFileId,
 };
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core::ipc::async_runtime;
-use octarium_ui_files::{
+use morino_service_tests::process::SpawnedDaemon;
+use morino_ui_core::ipc::async_runtime;
+use morino_ui_files::{
     editor::{EditorAction, EditorIntent},
     runtime::FilesHandle,
 };
-use octarium_ui_sessions::runtime::SessionsHandle;
-use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
-use octarium_wire::{
+use morino_ui_sessions::runtime::SessionsHandle;
+use morino_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspaceDefinition,
     host_paths::{
@@ -175,7 +175,7 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
 
 #[test]
 fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocation() {
-    use octarium_api::{
+    use morino_api::{
         Command, CommandResult, ErrorCode, RequestPoll,
         commands::PromptMode,
         git::{
@@ -183,11 +183,11 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         },
         workspace::BrowserLinksAction,
     };
-    use octarium_ui_git::{
+    use morino_ui_git::{
         plugin::GitHandle,
         reader::{GitAction, GitIntent, GitView},
     };
-    use octarium_wire::pairing::{OPERATION_PAIRING_BEGIN, WirePairingServiceRequest};
+    use morino_wire::pairing::{OPERATION_PAIRING_BEGIN, WirePairingServiceRequest};
 
     let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
@@ -323,14 +323,14 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
 
     // Start production client runtime with Git, Files, and Sessions plugins.
     let installer: ClientInstaller = Box::new(|env, owner, workers| {
-        let (git, git_feature) = octarium_ui_git::plugin::install(env)?;
+        let (git, git_feature) = morino_ui_git::plugin::install(env)?;
         owner.git = Some(git);
         workers.register(git_feature);
         let (files, files_feature) =
-            octarium_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+            morino_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
         owner.files = Some(files);
         workers.register(Box::new(files_feature));
-        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+        let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
             env,
             async_runtime::runtime().clone(),
             None,
@@ -408,7 +408,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     let links = async_runtime::block_on(async {
         tokio::time::timeout(
             Duration::from_secs(5),
-            octarium_ui_browser::ipc::browser_links(
+            morino_ui_browser::ipc::browser_links(
                 lane.requests(),
                 lane.key(),
                 BrowserLinksAction::List,
@@ -421,7 +421,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     assert!(links.is_empty());
 
     assert!(
-        octarium_ui_workspace::registry::set_host_name(
+        morino_ui_workspace::registry::set_host_name(
             lane.requests(),
             &paired_service,
             registry_version,
@@ -911,7 +911,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
 
 #[test]
 fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
-    use octarium_api::{
+    use morino_api::{
         Command, CommandResult, ErrorCode, RequestPoll, commands::PromptMode,
         identity::RuntimeLease, observe::summary::Activity,
     };
@@ -1033,13 +1033,13 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
 
     let make_installer = || -> ClientInstaller {
         Box::new(|env, owner, workers| {
-            let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
+            let (files, files_feature) = morino_ui_files::plugin::build::<RemoteWorkspace, _>(
                 env,
                 ClientDraftPersistenceHost,
             );
             owner.files = Some(files);
             workers.register(Box::new(files_feature));
-            let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+            let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
                 env,
                 async_runtime::runtime().clone(),
                 None,

@@ -1,16 +1,16 @@
 //! Virtualized unified diff. The opt-in belongs to an immutable file comparison.
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
-use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     design::dimension,
     style::{
         self, ColorRole, ModernStyled, space,
         typography::{self, CODE},
     },
 };
+use nsh_core::prelude::*;
 
 use super::{
     GitCopy, Submit, changed_file_icon_for, presentation, read_button, tiled::icon_action, tr,

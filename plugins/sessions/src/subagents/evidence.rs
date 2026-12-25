@@ -3,7 +3,7 @@
 //! This is deliberately not a canonical conversation: it is the producer's
 //! bounded capture or plugin preview, labelled as such, shown beside the
 //! canonical reading or in its place when that is unavailable.
-use octarium_domain::session::subagents::observation::{InspectProducer, ObservationInspection};
+use morino_domain::session::subagents::observation::{InspectProducer, ObservationInspection};
 
 use crate::subagents::stream::ChildEvidenceCache;
 

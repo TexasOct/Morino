@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
-use octarium_domain::settings::locale::SupportedLocale;
+use morino_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
 
 use super::{
@@ -184,7 +184,7 @@ mod tests {
 
         use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
         use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
-        use octarium_domain::settings::locale::SupportedLocale;
+        use morino_domain::settings::locale::SupportedLocale;
 
         use crate::{
             catalog::{CHINESE_RESOURCE, ENGLISH_RESOURCE},
@@ -708,7 +708,7 @@ mod tests {
     mod rendering {
         //! Runtime rendering: verbatim external text and deduplicated fallback diagnostics.
 
-        use octarium_domain::settings::locale::SupportedLocale;
+        use morino_domain::settings::locale::SupportedLocale;
 
         use crate::{
             catalog::{Catalog, load},

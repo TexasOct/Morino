@@ -512,7 +512,7 @@ fn workspace_import_aliases_are_descriptive_and_keep_crate_names() {
                 ));
             }
             if let [root] = target.as_slice()
-                && let Some(expected) = root.strip_prefix("octarium_")
+                && let Some(expected) = root.strip_prefix("morino_")
                 && alias != expected
             {
                 failures.push(format!(
@@ -644,12 +644,12 @@ fn parse_imports(tokens: &[String]) -> Imports {
 #[test]
 fn grouped_self_aliases_keep_their_module_path() {
     let imports = parse_imports(&super::scanner::tokens(
-        "use octarium_api::{Command, self as api, requests::{self as req, *}};",
+        "use morino_api::{Command, self as api, requests::{self as req, *}};",
     ));
-    assert_eq!(imports.aliases[0].0, ["octarium_api"]);
+    assert_eq!(imports.aliases[0].0, ["morino_api"]);
     assert_eq!(imports.aliases[0].1, "api");
-    assert_eq!(imports.aliases[1].0, ["octarium_api", "requests"]);
-    assert_eq!(imports.globs[0], ["octarium_api", "requests", "*"]);
+    assert_eq!(imports.aliases[1].0, ["morino_api", "requests"]);
+    assert_eq!(imports.globs[0], ["morino_api", "requests", "*"]);
 }
 
 fn is_allowed_workspace_glob(glob: &[String]) -> bool {

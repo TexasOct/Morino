@@ -6,15 +6,15 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, AgentCommandError, AgentEnvelope, AgentFactory, AgentKey,
     AgentLaunchRequest, AgentRegistration, AgentRegistry, AgentRuntimeHost, AgentStartError,
     AgentStartResult, AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply,
     NativeSessionIdentity, NativeSessionRef, PromptDelivery, QueueCustody, Receipt, SessionIntent,
 };
-use octarium_agents::AgentDirectory;
-use octarium_domain::SessionId;
-use octarium_store::persistence::SessionBinding;
+use morino_agents::AgentDirectory;
+use morino_domain::SessionId;
+use morino_store::persistence::SessionBinding;
 
 use crate::test_support::{Fake, Fixture, Trace, fixture};
 

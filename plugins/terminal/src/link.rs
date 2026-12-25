@@ -4,8 +4,8 @@
 //! the identities the terminal runtime already speaks (`ServiceId`, liveness).
 //! It is terminal-owned: no client port is involved.
 
-use octarium_api::{BackendId, ServiceId};
-use octarium_ui_surface::plugin::DaemonBridge;
+use morino_api::{BackendId, ServiceId};
+use morino_ui_surface::plugin::DaemonBridge;
 
 /// The terminal runtime's link identity.
 #[derive(Clone)]
@@ -41,11 +41,11 @@ impl TerminalLink {
 mod tests {
     use std::{any::Any, cell::RefCell, rc::Rc};
 
-    use nsh_core::{element::reactive::Runtime, prelude::signal};
-    use octarium_ui_surface::plugin::{
+    use morino_ui_surface::plugin::{
         BinaryStream, DaemonBridge, DaemonTransport, LinkFacts, PendingRpc, RpcError,
         RpcSubscription,
     };
+    use nsh_core::{element::reactive::Runtime, prelude::signal};
     use serde_json::Value;
 
     use super::TerminalLink;

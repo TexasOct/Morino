@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use octarium_domain::workspace::{ClientFormFactor, WorkspaceFileId};
+use morino_domain::workspace::{ClientFormFactor, WorkspaceFileId};
 use serde::{Deserialize, Serialize};
 
 use crate::{

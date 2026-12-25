@@ -1,6 +1,6 @@
 //! Proof and publication rules for captured registry renames.
-use octarium_api::{CommandResult, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_domain::workspace::{ProjectId, WorkspaceNameProvenance, WorkspaceNaming};
+use morino_api::{CommandResult, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use morino_domain::workspace::{ProjectId, WorkspaceNameProvenance, WorkspaceNaming};
 
 pub enum Target<'a> {
     Workspace {

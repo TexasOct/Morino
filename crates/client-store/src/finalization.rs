@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use octarium_logging::{IdentityKind, LogContext, Logger};
+use morino_logging::{IdentityKind, LogContext, Logger};
 use tokio::sync::watch::Sender;
 
 use crate::{
@@ -294,7 +294,7 @@ impl ClientPreferenceFinalization {
 mod tests {
     use std::{sync::mpsc, time::Duration};
 
-    use octarium_logging::LoggingOptions;
+    use morino_logging::LoggingOptions;
     use serde_json::Value;
 
     use super::*;
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn first_finalization_outcome_including_constructor_failure_is_logged_once() {
         let root = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn transferred_writer_identity_remains_original_on_timeout_and_late_join() {
         let logs = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()

@@ -1,8 +1,8 @@
 use std::{num::NonZeroUsize, panic::AssertUnwindSafe};
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{CommandResult, SubscriptionPoll, commands::PromptMode, events::BackendEvent};
-use octarium_pi::{self as pi, process::RuntimeEventKind, protocol::DecodedRecord};
+use morino_agent_protocol::AgentObservation;
+use morino_api::{CommandResult, SubscriptionPoll, commands::PromptMode, events::BackendEvent};
+use morino_pi::{self as pi, process::RuntimeEventKind, protocol::DecodedRecord};
 use serde_json::Value;
 
 use super::*;

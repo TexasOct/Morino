@@ -11,26 +11,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, BackendId, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
     ServiceId, WorkspaceKey,
 };
-use octarium_client::{
+use morino_client::{
     LocalDaemon, RemoteClient, RemoteWorkspace,
     service_tests::{Connection, LocalProfile, SurfaceObserver, scripted_registry_daemon},
 };
-use octarium_domain::workspace::{
+use morino_domain::workspace::{
     BrowserTabId, ClientFormFactor, DesktopLayoutSnapshot, DesktopPaneSnapshot, DesktopSplitAxis,
     DesktopStageSnapshot, DesktopTilingNode, DrawerLayoutSnapshot, FormFactorWorkspaceLayout,
     MobileLayoutSnapshot, ProjectId, SidebarOrderState, SyncedTabKey, SyncedTabPayload,
     SyncedTerminalStatus, WorkspaceFileId, WorkspaceId, WorkspaceTabsState, WorkspaceTerminalId,
 };
-use octarium_protocol::ClientIdentity;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core::{ipc::async_runtime::block_on, runtime::activity::PlatformSignal};
-use octarium_ui_terminal::binding::BindingOwner as _;
-use octarium_ui_workspace::snapshot::Snapshot;
-use octarium_wire::{
+use morino_protocol::ClientIdentity;
+use morino_service_tests::process::SpawnedDaemon;
+use morino_ui_core::{ipc::async_runtime::block_on, runtime::activity::PlatformSignal};
+use morino_ui_terminal::binding::BindingOwner as _;
+use morino_ui_workspace::snapshot::Snapshot;
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspaceDefinition,
     files::{OPERATION_FILE_ACCESS, WireFileAccess, WireFileOperation, WireFileReply},
@@ -153,8 +153,8 @@ impl DaemonFixture {
     }
 
     fn connect_client(&self, name: &str) -> (Arc<RemoteClient>, ServiceId) {
-        let hello = octarium_client::hello_for_socket(&self.socket, name, "test").unwrap();
-        let transport = octarium_transport::connect_unix(&self.socket).unwrap();
+        let hello = morino_client::hello_for_socket(&self.socket, name, "test").unwrap();
+        let transport = morino_transport::connect_unix(&self.socket).unwrap();
         let (client, bootstrap) =
             RemoteClient::connect_with_output(transport, &hello, None).unwrap();
         (client, bootstrap.service.to_api().unwrap())

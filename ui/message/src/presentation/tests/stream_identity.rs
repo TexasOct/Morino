@@ -1,7 +1,7 @@
 //! Exact producer ownership is required across switched native message slots.
 use std::time::{Duration, Instant};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         event::SessionEvent,

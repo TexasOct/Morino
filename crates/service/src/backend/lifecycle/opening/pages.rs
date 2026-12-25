@@ -1,14 +1,14 @@
 //! Bounded native history jobs share original query completion/retirement custody.
 use std::{sync::Arc, time::Instant};
 
-use octarium_agent_protocol::{AgentCatalogError, AgentRuntimeHost, HistoryPageError};
-use octarium_api::{
+use morino_agent_protocol::{AgentCatalogError, AgentRuntimeHost, HistoryPageError};
+use morino_api::{
     BackendError, ErrorCode, MessageKey, QueryResult, SessionKey,
     backend::HistoryPageOwner,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_logging::LogContext;
-use octarium_telemetry::HISTORY_PAGE_READ;
+use morino_logging::LogContext;
+use morino_telemetry::HISTORY_PAGE_READ;
 
 use super::{OpeningResult, Outcome, PreviewPending};
 use crate::{

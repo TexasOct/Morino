@@ -9,14 +9,9 @@ use std::{
     rc::Rc,
 };
 
-use nsh_base::MenuEvent;
-use nsh_core::{
-    overlay::{Align, Placement},
-    prelude::*,
-};
-use octarium_api::SessionKey;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::SessionKey;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     button::toolbar_icon_button,
     design::FeedbackLevel,
     menu::{fit_menu_body, fit_menu_popup_style, tooltip},
@@ -26,12 +21,17 @@ use octarium_ui_kit::{
         weight,
     },
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::{StageId, navigation_blocked},
     plugin::{
         AddMenuService, FailureDisposition, HostBridge, HostCommand, PlacementHint, RequestKind,
-        ResourceKey, SurfaceSlot,
+        ResourceKey, SurfaceSlot, TabMenuService,
     },
+};
+use nsh_base::MenuEvent;
+use nsh_core::{
+    overlay::{Align, Placement},
+    prelude::*,
 };
 
 use crate::{style::dimension::MOBILE_SESSION_ROW, window::tab::SessionTab};
@@ -294,7 +294,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         let height = signal(None::<f32>);
         effect(move || {
             if (blocked.get() || !has_entries.get()) && open.get() {
-                open.set(false);
+                untracked(|| open.set(false));
             }
         });
         let trigger = toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
@@ -394,7 +394,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                         ) {
                             create_state.awaiting_placement.set(None);
                             let phase = create_host.snapshot.link_phase.get_untracked();
-                            match octarium_ui_surface::plugin::evaluate_error_text(
+                            match morino_ui_surface::plugin::evaluate_error_text(
                                 RequestKind::Mutation,
                                 &error,
                                 phase,
@@ -904,6 +904,8 @@ fn sidebar_open_row_button(
         Some(spec) => spec.attach(content),
         None => content,
     };
+    let copy = host.snapshot.locale;
+    let menu_service = host.service::<TabMenuService>();
     let row = nsh_base::button()
         .element_ref(&row_ref)
         .test_id(test_id)
@@ -968,14 +970,23 @@ fn sidebar_open_row_button(
             |s| s.bg(style::tint(ColorRole::Accent, 0.10)),
         )
         .accessibility_label(move || Some(a11y.get().into()))
-        .on_press(move || {
-            if blocked.get_untracked() {
-                return;
+        .on_press({
+            let host = host.clone();
+            let resource = resource.clone();
+            move || {
+                if blocked.get_untracked() {
+                    return;
+                }
+                dispatch_row_press(&host, &resource, placement.get_untracked());
             }
-            dispatch_row_press(&host, &resource, placement.get_untracked());
         })
         .child(content);
-    row.into_element()
+    let row_el = row.into_element();
+    if let Some(menu) = menu_service {
+        (menu.wrap_row)(resource, copy, blocked, row_ref, row_el)
+    } else {
+        row_el
+    }
 }
 
 fn placement_label(placement: SessionPlacement) -> Option<MessageId> {

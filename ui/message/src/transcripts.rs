@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_domain::{
+use morino_domain::{
     ConversationState, TimelineItem,
     session::{
         conversation::{HistoryApplyMode, TimelineSource},
@@ -30,7 +30,7 @@ mod history;
 mod viewport;
 
 pub use history::HistoryJoin;
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+use morino_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
 pub use viewport::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker};
 
 struct CommittedCache {

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs};
 
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
 use serde_json::{Value, json};
@@ -51,7 +51,7 @@ impl TerminalAgentAdapter for OpenCode {
         fs::create_dir(&plugin).map_err(|e| e.to_string())?;
         fs::write(
             plugin.join("package.json"),
-            r#"{"name":"octarium-terminal-observer","type":"module","exports":{"./server":"./server.js","./tui":"./tui.js"}}"#,
+            r#"{"name":"morino-terminal-observer","type":"module","exports":{"./server":"./server.js","./tui":"./tui.js"}}"#,
         )
         .map_err(|e| e.to_string())?;
         fs::write(
@@ -161,7 +161,7 @@ impl TerminalAgentAdapter for OpenCode {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::workspace::TerminalAgentKind;
+    use morino_domain::workspace::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

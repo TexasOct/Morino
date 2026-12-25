@@ -5,7 +5,7 @@
 //! escapes; the caller supplies current composition and accepted facts.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, ServiceId, SessionKey, WorkspaceKey, commands::QueueRecoverySnapshot,
     snapshots::SessionSnapshot,
 };

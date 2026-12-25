@@ -11,7 +11,7 @@
 //! policy stay outside this crate.
 use std::{error::Error, fmt, time::Duration};
 
-use octarium_protocol::{
+use morino_protocol::{
     ChannelId, CodecError, FrameKind, Hello, Limits, PROTOCOL_VERSION, Ready, Refusal,
     ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, encode_payload,
     negotiate, serialize,
@@ -249,7 +249,7 @@ pub fn prepare_accept(
 
 #[cfg(test)]
 mod tests {
-    use octarium_protocol::{
+    use morino_protocol::{
         ChannelId, ClientIdentity, CodecError, Epoch, FrameHeader, FrameKind, Hello, Limits,
         PROTOCOL_VERSION, Refusal, RefusalReason, ServerIdentity, WireSchemaRange, encode,
     };
@@ -263,7 +263,7 @@ mod tests {
             wire_schema_min: 9,
             wire_schema_max: 9,
             client: ClientIdentity {
-                name: "octarium-desktop".to_owned(),
+                name: "morino-desktop".to_owned(),
                 version: "0.1.0".to_owned(),
             },
             limits: Limits::default(),

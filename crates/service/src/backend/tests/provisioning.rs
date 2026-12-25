@@ -1,14 +1,14 @@
 //! Real durable winner -> concrete local intake -> exact positive native ACK.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload, SessionOperation};
-use octarium_api::{
+use morino_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload, SessionOperation};
+use morino_api::{
     BackendError,
     identity::{RuntimeLease, SessionKey},
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_pi::{process::RuntimeEventKind, test_support::FixtureProfile};
-use octarium_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
+use morino_pi::{process::RuntimeEventKind, test_support::FixtureProfile};
+use morino_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
 
 use super::{super::ReservedPromptAcceptance, *};
 
@@ -271,7 +271,7 @@ fn reserved_local_intake_early_ack_is_held_until_the_exact_transport_receipt_is_
         observation: AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),
         generation: lease.generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
             serde_json::json!({"type":"response","id":request,"command":"prompt","success":true,"data":{"queued":false}}),
         )),
     });
@@ -517,7 +517,7 @@ fn reserved_local_intake_close_reopen_cannot_accept_an_old_native_ack_for_a_new_
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(morino_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("actual attached preparation")
@@ -529,7 +529,7 @@ fn reserved_local_intake_close_reopen_cannot_accept_an_old_native_ack_for_a_new_
     h.worker.inner.run_once();
     h.drain_runtime();
     assert!(
-        matches!(close.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: closed })) if closed == lease)
+        matches!(close.try_poll().unwrap(), RequestPoll::Ready(Ok(morino_api::CommandResult::Released { lease: closed })) if closed == lease)
     );
     assert_eq!(
         original.try_poll().unwrap().unwrap().unwrap_err().code,

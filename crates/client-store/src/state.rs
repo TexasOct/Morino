@@ -12,8 +12,8 @@ use std::{
     hash::Hash,
 };
 
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendId, WorkspaceKey};
+use morino_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},

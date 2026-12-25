@@ -1,28 +1,28 @@
 [package]
 edition.workspace = true
-name              = "octarium-service"
+name              = "morino-service"
 version.workspace = true
 
 [features]
-test-support = ["octarium-sessions/test-support", "octarium-store/test-support"]
+test-support = ["morino-sessions/test-support", "morino-store/test-support"]
 
 [dependencies]
 notify.workspace                  = true
-octarium-agent-protocol.workspace = true
-octarium-api.workspace            = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
-octarium-sessions.workspace       = true
-octarium-store.workspace          = true
-octarium-sync.workspace           = true
-octarium-telemetry.workspace      = true
+morino-agent-protocol.workspace = true
+morino-api.workspace            = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
+morino-sessions.workspace       = true
+morino-store.workspace          = true
+morino-sync.workspace           = true
+morino-telemetry.workspace      = true
 serde_json.workspace              = true
 
 [dev-dependencies]
 anyhow.workspace   = true
-octarium-agents    = { workspace = true, features = ["test-support"] }
-octarium-pi        = { workspace = true, features = ["test-support"] }
-octarium-sessions  = { workspace = true, features = ["test-support"] }
-octarium-store     = { workspace = true, features = ["test-support"] }
+morino-agents    = { workspace = true, features = ["test-support"] }
+morino-pi        = { workspace = true, features = ["test-support"] }
+morino-sessions  = { workspace = true, features = ["test-support"] }
+morino-store     = { workspace = true, features = ["test-support"] }
 sha2.workspace     = true
 tempfile.workspace = true

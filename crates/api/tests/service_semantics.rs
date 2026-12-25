@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
+use morino_api::{
     commands::{ExtensionAnswer, ModelChoice, ThinkingChoice},
     events::EventHub,
     identity::{
@@ -20,7 +20,7 @@ use octarium_api::{
     },
     *,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
     session::event::SessionEvent, workspace::WorkspaceId,
 };
@@ -234,7 +234,7 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
         request.completion.downstream_accepted().unwrap();
         let result = QueueControlReceipt {
             kind: QueueControlKind::StopWork,
-            recovery: octarium_api::QueueControlRecovery::ControlClear,
+            recovery: morino_api::QueueControlRecovery::ControlClear,
             lease: lease.clone(),
             request: request.completion.id().clone(),
             operation: original.clone(),
@@ -263,7 +263,7 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
             assert_eq!(receipt.lease, lease);
             assert_eq!(
                 receipt.recovery,
-                octarium_api::QueueControlRecovery::ControlClear
+                morino_api::QueueControlRecovery::ControlClear
             );
             assert_eq!(receipt.clear.unwrap(), text);
             assert_eq!(

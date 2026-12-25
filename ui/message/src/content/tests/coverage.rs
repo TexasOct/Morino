@@ -1,5 +1,5 @@
 //! Consumer controls use neutral facts, deliberately unrelated source shapes.
-use octarium_domain::session::message::{
+use morino_domain::session::message::{
     ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage,
 };
 use serde_json::json;
@@ -47,7 +47,7 @@ fn neutral_coverage_controls_display_without_decoding_source_fields() {
 fn unproven_user_and_assistant_payloads_remain_inspectable() {
     use std::collections::BTreeMap;
 
-    use octarium_domain::{ConversationPhase, TimelineItem};
+    use morino_domain::{ConversationPhase, TimelineItem};
 
     use crate::{
         input::{TranscriptRead, TranscriptRevision},

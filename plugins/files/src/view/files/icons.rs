@@ -1,6 +1,6 @@
 //! Embedded Catppuccin file and folder art (shared via `ui/kit`); Tabler for link and status rows.
+use morino_ui_kit::{file_icons, icons, style::ColorRole};
 use nsh_core::element::{ImageSrc, dark};
-use octarium_ui_kit::{file_icons, icons, style::ColorRole};
 
 use crate::navigator::projection::TreeProjectionKind;
 

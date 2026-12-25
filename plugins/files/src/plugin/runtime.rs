@@ -10,10 +10,10 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::files::FileOperationError;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::{
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::files::FileOperationError;
+use morino_sync::PoisonExt;
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{
         prewarm::{PrewarmEntry, Prewarms},
@@ -409,7 +409,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 
 impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> WorkerPlugin for FilesFeature<O, H> {
     fn id(&self) -> &'static str {
-        "octarium.files"
+        "morino.files"
     }
 
     fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {
@@ -540,7 +540,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         host: &mut dyn WorkerHost,
     ) -> Result<(), String> {
         let owner = Arc::downcast::<O>(Arc::clone(scope.owner))
-            .map_err(|_| "Workspace owner type mismatch for octarium-ui-files".to_owned())?;
+            .map_err(|_| "Workspace owner type mismatch for morino-ui-files".to_owned())?;
         let files_scope = self
             .files
             .begin_observation(scope.workspace.clone(), scope.request)

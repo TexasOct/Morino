@@ -4,12 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentKey, AgentObservation, AgentRegistry, NativeSessionIdentity,
     NativeSessionRef,
 };
-use octarium_agents::AgentDirectory;
-use octarium_api::{
+use morino_agents::AgentDirectory;
+use morino_api::{
     BackendError, CommandResult, ErrorCode, MessageKey, SessionReadState, UnreadCount,
     commands::Command,
     events::{BackendEvent, SubscriptionPoll},
@@ -17,7 +17,7 @@ use octarium_api::{
     requests::RequestPoll,
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     HistoryApplyMode,
     session::{
         event::SessionEvent,
@@ -26,8 +26,8 @@ use octarium_domain::{
     },
     workspace::WorkspaceId,
 };
-use octarium_pi::{agent::catalog::PiCatalog, process::RuntimeEventKind, protocol::decode_record};
-use octarium_store::persistence::BACKEND_REGISTRY_FILE_NAME;
+use morino_pi::{agent::catalog::PiCatalog, process::RuntimeEventKind, protocol::decode_record};
+use morino_store::persistence::BACKEND_REGISTRY_FILE_NAME;
 use serde_json::{Value, json};
 
 use super::*;
@@ -58,7 +58,7 @@ fn bind_confirmed(h: &mut Harness, session: &SessionId) -> (u64, SessionId) {
     // Feed the durable identity through the real catalog -> runtime opening ->
     // retained-resource adoption path; registry facts alone are not residency.
     let mut agents = AgentRegistry::new();
-    let mut pi = octarium_pi::test_support::registration();
+    let mut pi = morino_pi::test_support::registration();
     pi.catalog = Some(Arc::new(PiCatalog::with_model_reader(Arc::new(|_| {
         Ok(local_catalog("a"))
     }))));
@@ -892,7 +892,7 @@ fn mark_read_through_latest_clears_unread_activity_and_keeps_it_cleared() {
             generation,
             kind: AgentEvent::Session(SessionEvent::AgentSettled),
         });
-    assert_eq!(settled, octarium_sessions::resource::RoutedEvent::Applied);
+    assert_eq!(settled, morino_sessions::resource::RoutedEvent::Applied);
     h.worker.publish_session(&session).unwrap();
     assert!(published(&h, &session).summary.unread_activity);
 

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use octarium_domain::session::{
+use morino_domain::session::{
     history::EntryMeta, message, projection::ConversationSnapshot, provenance::StreamEpoch,
 };
 use serde_json::Value;
@@ -13,7 +13,7 @@ mod notice;
 fn streaming_blocks_keep_schema_19_json_bytes() {
     let payload = "你好🙂\r\n\t\0\"\\".repeat(500);
     let escaped = serde_json::to_string(&payload).unwrap();
-    let mut stream = octarium_domain::session::projection::StreamingMessage::default();
+    let mut stream = morino_domain::session::projection::StreamingMessage::default();
     stream.blocks.extend([
         (2, message::ContentBlock::Text(payload.clone())),
         (5, message::ContentBlock::Thinking(payload.clone())),
@@ -51,7 +51,7 @@ fn streaming_blocks_keep_schema_19_json_bytes() {
 
 #[test]
 fn transcript_roundtrips_through_owned_types() {
-    let transcript = octarium_domain::session::provenance::TranscriptSnapshot {
+    let transcript = morino_domain::session::provenance::TranscriptSnapshot {
         sources: 2,
         stream: 1,
         active: Some(StreamEpoch {
@@ -142,7 +142,7 @@ fn canonical_entry_kind_survives_full_snapshot_roundtrip() {
         None,
         serde_json::json!({"raw": true}),
     );
-    meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
+    meta.canonical_kind = morino_domain::session::history::CanonicalEntryKind::Message;
     let snapshot = snapshot_with_history(vec![WireEntryMetadata::from(&meta)]);
     let json = serde_json::to_string(&snapshot).unwrap();
     let decoded: WireConversationSnapshot = serde_json::from_str(&json).unwrap();
@@ -153,7 +153,7 @@ fn canonical_entry_kind_survives_full_snapshot_roundtrip() {
     let domain: ConversationSnapshot = decoded.try_into().unwrap();
     assert_eq!(
         domain.history_entries[0].canonical_kind,
-        octarium_domain::session::history::CanonicalEntryKind::Message
+        morino_domain::session::history::CanonicalEntryKind::Message
     );
 }
 
@@ -183,7 +183,7 @@ fn legacy_entry_metadata_defaults_to_unknown_classification() {
     let domain: EntryMeta = legacy.into();
     assert_eq!(
         domain.canonical_kind,
-        octarium_domain::session::history::CanonicalEntryKind::Unknown
+        morino_domain::session::history::CanonicalEntryKind::Unknown
     );
     let other = WireEntryMetadata {
         id: Some("other".into()),

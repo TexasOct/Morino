@@ -36,18 +36,18 @@ function producer(temp) {
   const root = join(temp, "node_modules/pi-subagents"); fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pi-subagents", type: "module", exports: { "./required-child-extensions": "./public.mjs" } }));
   fs.writeFileSync(join(root, "public.mjs"), `export function registerRequiredChildExtensions(input) {
-    globalThis[Symbol.for("octarium.test.required")] = input;
-    return { dispose() { delete globalThis[Symbol.for("octarium.test.required")]; } };
+    globalThis[Symbol.for("morino.test.required")] = input;
+    return { dispose() { delete globalThis[Symbol.for("morino.test.required")]; } };
   }`);
   fs.writeFileSync(join(root, "extension.mjs"), "export default () => {};\n");
   return [{ name: "subagent", sourceInfo: { path: join(root, "extension.mjs") } }];
 }
 
 test("public registration loads independent child extension; exact public commit IDs and disconnect survive bridge", async () => {
-  const temp = fs.mkdtempSync(join(tmpdir(), "octarium-observer-test-"));
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-test-"));
   const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
   bridge(parent.pi, observer);
-  const required = Symbol.for("octarium.test.required");
+  const required = Symbol.for("morino.test.required");
   const pending = parent.pi.events.on("subagents:rpc:v1:request", request => {
     parent.pi.events.emit(`subagents:rpc:v1:reply:${request.requestId}`, { version: 1, requestId: request.requestId, method: request.method,
       success: true, data: request.method === "ping" ? { capabilities: {} } : {} });
@@ -111,16 +111,16 @@ test("public registration loads independent child extension; exact public commit
     assert.equal(bounded.history.truncated.earlier, true);
     assert.ok(bounded.stream.messages.some(m => m.text === latest.content[0].text));
     assert.throws(() => observer.inspect({ requestId: "foreign", target: { ...target, epoch: "old" } }));
-    await wait(() => parent.widgets.some(w => w.key === "octarium-subagents" && w.lines?.[0].includes("pi-session-observer")));
+    await wait(() => parent.widgets.some(w => w.key === "morino-subagents" && w.lines?.[0].includes("pi-session-observer")));
     const encoded = Buffer.from(JSON.stringify({ requestId: "inspect", target })).toString("base64url");
-    await parent.commands.get("octarium-subagents-inspect").handler(encoded, parent.ctx);
-    assert.ok(parent.widgets.some(w => w.key === "octarium-subagents-inspect" && w.lines?.[0].includes("latest assistant")));
-    const wired = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
+    await parent.commands.get("morino-subagents-inspect").handler(encoded, parent.ctx);
+    assert.ok(parent.widgets.some(w => w.key === "morino-subagents-inspect" && w.lines?.[0].includes("latest assistant")));
+    const wired = JSON.parse(parent.widgets.find(w => w.key === "morino-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.equal(wired.producer, "capture", "a captured reply names its producer");
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
     assert.equal(observer.snapshot().roots[0].state, "paused");
-    await assert.rejects(parent.commands.get("octarium-subagents-steer").handler("", parent.ctx));
+    await assert.rejects(parent.commands.get("morino-subagents-steer").handler("", parent.ctx));
   } finally {
     await child.emit("session_shutdown"); await parent.emit("session_shutdown"); pending();
     fs.rmSync(temp, { recursive: true, force: true });
@@ -129,12 +129,12 @@ test("public registration loads independent child extension; exact public commit
 });
 
 test("running child exposes its own prompt, distinct label and current tool before the first turn ends", async () => {
-  const temp = fs.mkdtempSync(join(tmpdir(), "octarium-observer-early-"));
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-early-"));
   const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
   const child = api("early-child");
   try {
     await parent.emit("session_start");
-    const path = globalThis[Symbol.for("octarium.test.required")].extensions[0].path;
+    const path = globalThis[Symbol.for("morino.test.required")].extensions[0].path;
     (await import(pathToFileURL(path).href)).default(child.pi);
     await child.emit("session_start");
     await wait(() => observer.snapshot().roots.length === 1);
@@ -175,7 +175,7 @@ test("running child exposes its own prompt, distinct label and current tool befo
 });
 
 test("child runtime metadata survives capture and bridge before history, updates and preserves unknown context", async () => {
-  const temp = fs.mkdtempSync(join(tmpdir(), "octarium-observer-metadata-"));
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-metadata-"));
   const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
   bridge(parent.pi, observer);
   const child = api("metadata-child");
@@ -184,7 +184,7 @@ test("child runtime metadata survives capture and bridge before history, updates
   child.setRuntime({ id: expected.model, provider: expected.provider }, expected.thinking, { tokens: expected.contextTokens, contextWindow: expected.contextWindow });
   try {
     await parent.emit("session_start");
-    const path = globalThis[Symbol.for("octarium.test.required")].extensions[0].path;
+    const path = globalThis[Symbol.for("morino.test.required")].extensions[0].path;
     (await import(pathToFileURL(path).href)).default(child.pi);
     await child.emit("session_start"); await child.emit("agent_start");
     await wait(() => observer.snapshot().roots.length === 1);
@@ -198,8 +198,8 @@ test("child runtime metadata survives capture and bridge before history, updates
     const changed = { model: "changed-model", provider: "changed-provider", thinking: "low", contextTokens: null, contextWindow: 64000 };
     assert.deepEqual(observer.inspect({ requestId: "metadata", target }).stream.metadata, changed);
     const encoded = Buffer.from(JSON.stringify({ requestId: "metadata", target })).toString("base64url");
-    await parent.commands.get("octarium-subagents-inspect").handler(encoded, parent.ctx);
-    const wire = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
+    await parent.commands.get("morino-subagents-inspect").handler(encoded, parent.ctx);
+    const wire = JSON.parse(parent.widgets.find(w => w.key === "morino-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.deepEqual(wire.stream.metadata, changed);
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
@@ -259,12 +259,12 @@ test("latest writer preserves the final snapshot through backpressure and gracef
 });
 
 test("socket frames are bounded individually, authenticated and tied to one capture connection", async () => {
-  const temp = fs.mkdtempSync(join(tmpdir(), "octarium-observer-frames-"));
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-frames-"));
   const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
   let socket;
   try {
     await parent.emit("session_start");
-    const source = fs.readFileSync(globalThis[Symbol.for("octarium.test.required")].extensions[0].path, "utf8");
+    const source = fs.readFileSync(globalThis[Symbol.for("morino.test.required")].extensions[0].path, "utf8");
     const grant = JSON.parse(source.match(/observe\(pi, (.+)\);/)[1]);
     socket = createConnection(grant.endpoint); socket.on("error", () => {}); await once(socket, "connect");
     const frame = { version: 1, token: grant.token, owner: grant.owner, capture: "capture", sessionId: "child",

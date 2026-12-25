@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentObservation;
+use morino_agent_protocol::AgentObservation;
 use serde_json::{Value, json};
 mod daily_identity;
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use super::{
     super::event_queue::EventQueue, CommandSender, ControlSender, EventSender, ExitReport,
@@ -148,7 +148,7 @@ mod fake_process {
         time::{Duration, Instant},
     };
 
-    use octarium_domain::SessionId;
+    use morino_domain::SessionId;
 
     use super::super::RuntimeWorker;
     use crate::process::RuntimeSupervisor;
@@ -541,8 +541,8 @@ fn stdout_exit_events(
     let script =
         fake_process::queued_stdout_script(directory.path(), trailing_newline, incomplete_tail);
     let logs = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = morino_logging::start(
+        morino_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),

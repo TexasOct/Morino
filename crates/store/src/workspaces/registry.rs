@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use octarium_domain::workspace::{IdentityError, ProjectId};
+use morino_domain::workspace::{IdentityError, ProjectId};
 
 // Canonicalization belongs to this service boundary; persisted decoding is lexical.
 pub trait ProjectIdExt {

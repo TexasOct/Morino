@@ -1,16 +1,16 @@
 //! Presentation adoption after a client validates its Backend cursor and scope.
 use std::time::Instant;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AvailableModel, ModelIdentity, RecordedSelection, SessionSelection, SessionSettingsFacts,
     ThinkingLevel,
 };
-use octarium_api::{
+use morino_api::{
     self as api, BackendError, ErrorCode,
     commands::ModelChoice,
     snapshots::{Selection, SessionSnapshot, SettingsSnapshot},
 };
-use octarium_domain::session::queue::QueueState;
+use morino_domain::session::queue::QueueState;
 
 use super::{HistorySource, RuntimeSlot, SessionResource};
 

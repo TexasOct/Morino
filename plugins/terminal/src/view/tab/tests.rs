@@ -1,11 +1,11 @@
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     terminal_agents::{
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentTurn,
         TerminalAgentWork,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
 };

@@ -1,0 +1,73 @@
+import { signal } from "nsh";
+
+export const addProjectDialogOpen = signal(false);
+export const archivesDialogOpen = signal(false);
+export const archiveQuery = signal("");
+export const archiveHostFilter = signal<string | null>(null);
+
+export type ProjectActionDialog =
+  | { kind: "rename-project"; projectId: string; title: string }
+  | { kind: "rename-workspace"; workspaceKey: string; title: string }
+  | { kind: "remove-project"; projectId: string; title: string }
+  | { kind: "create-workspace"; projectId: string; title: string }
+  | null;
+
+export const projectActionDialog = signal<ProjectActionDialog>(null);
+export const hostManagerOpen = signal(false);
+export const hostPairingHostKey = signal<string | null>(null);
+let hostManagerEscapeHandler: (() => boolean) | null = null;
+
+export function registerHostManagerEscapeHandler(handler: (() => boolean) | null) {
+  hostManagerEscapeHandler = handler;
+}
+
+export function dismissHostManagerViaEscape(): boolean {
+  if (!hostManagerOpen()) return false;
+  if (hostManagerEscapeHandler) return hostManagerEscapeHandler();
+  hostManagerOpen.set(false);
+  return true;
+}
+
+export function openAddProjectDialog() {
+  addProjectDialogOpen.set(true);
+}
+
+export function closeAddProjectDialog() {
+  addProjectDialogOpen.set(false);
+}
+
+export function openArchivesDialog() {
+  archiveQuery.set("");
+  archiveHostFilter.set(null);
+  archivesDialogOpen.set(true);
+}
+
+export function closeArchivesDialog() {
+  archiveQuery.set("");
+  archiveHostFilter.set(null);
+  archivesDialogOpen.set(false);
+}
+
+export function openProjectActionDialog(dialog: NonNullable<ProjectActionDialog>) {
+  projectActionDialog.set(dialog);
+}
+
+export function closeProjectActionDialog() {
+  projectActionDialog.set(null);
+}
+
+export function openHostManagerDialog() {
+  hostManagerOpen.set(true);
+}
+
+export function closeHostManagerDialog() {
+  hostManagerOpen.set(false);
+}
+
+export function openHostPairingDialog(hostKey: string) {
+  hostPairingHostKey.set(hostKey);
+}
+
+export function closeHostPairingDialog() {
+  hostPairingHostKey.set(null);
+}

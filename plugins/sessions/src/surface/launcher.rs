@@ -1,18 +1,18 @@
 //! Session selection remains available in an empty workspace.
 use std::rc::Rc;
 
-use nsh_core::{overlay::Align, prelude::*};
-use octarium_api::SessionKey;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
+use morino_api::SessionKey;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{
     design::FeedbackLevel,
     menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading},
     style::{self, StatusLight, dimension, space},
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::navigation_blocked,
     plugin::{HostBridge, HostCommand, PlacementHint, SurfaceSlot},
 };
+use nsh_core::{overlay::Align, prelude::*};
 
 use super::{SessionBinding, SessionTab, identity};
 use crate::style::dimension::SESSION_CHOOSER_POPUP;
@@ -73,18 +73,24 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                 return;
             }
             let target_placement = awaiting_placement.get_untracked();
-            awaiting.set(None);
-            awaiting_placement.set(None);
+            untracked(|| {
+                awaiting.set(None);
+                awaiting_placement.set(None);
+            });
             follow(&key, target_placement);
         } else if settled >= sequence {
-            awaiting.set(None);
-            awaiting_placement.set(None);
+            untracked(|| {
+                awaiting.set(None);
+                awaiting_placement.set(None);
+            });
         }
     });
     effect(move || {
         scope.get();
-        awaiting.set(None);
-        awaiting_placement.set(None);
+        untracked(|| {
+            awaiting.set(None);
+            awaiting_placement.set(None);
+        });
     });
     let choices = computed(move || {
         let workspace = scope.get().workspace;
@@ -103,7 +109,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
         .items_center()
         .gap(px(space::XS))
         .child(
-            octarium_ui_kit::occlusion::menu()
+            morino_ui_kit::occlusion::menu()
                 .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(Points(space::XS))

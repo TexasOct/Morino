@@ -1,5 +1,5 @@
 //! Absolute, bounded usage observations, independent of transcript capacity.
-use octarium_domain::session::{
+use morino_domain::session::{
     event::SessionEvent,
     usage::{TokenUsage, UsageObservation, UsageSnapshot},
 };

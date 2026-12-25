@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use octarium_paths::UserPaths;
+use morino_paths::UserPaths;
 
 /// Capture the shared per-user paths once before constructing backend owners.
 pub struct StartupConfig {

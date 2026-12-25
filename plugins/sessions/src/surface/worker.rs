@@ -6,23 +6,23 @@ use std::{
     rc::Rc,
 };
 
-use nsh_core::prelude::{
-    Memo, Signal, SignalEquals, Stored, batch, cleanup, computed, effect, signal, signal_with,
-    stored,
-};
-use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
-use octarium_i18n::I18n;
-use octarium_ui_core::runtime::{
+use morino_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
+use morino_i18n::I18n;
+use morino_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_kit::{brand::AgentMark, style::StatusLight};
-use octarium_ui_surface::{
+use morino_ui_kit::{brand::AgentMark, style::StatusLight};
+use morino_ui_surface::{
     frame::activity::Ledger,
     plugin::{
         DemandKey, DemandLedger, HandedOffWorker, PlacementHint, SearchEntry, Worker, WorkerCx,
         WorkerHandle, WorkerRegistry,
     },
+};
+use nsh_core::prelude::{
+    Memo, Signal, SignalEquals, Stored, batch, cleanup, computed, effect, signal, signal_with,
+    stored, untracked,
 };
 use tokio::runtime::Handle;
 
@@ -160,7 +160,7 @@ impl SessionBinding {
             next.close(&key);
         }
         if activity_sig.with_untracked(|current| *current != next) {
-            activity_sig.set(next);
+            untracked(|| activity_sig.set(next));
         }
     }
 
@@ -189,7 +189,7 @@ impl SessionBinding {
             let mut next = activity_sig.get_untracked();
             next.read(key);
             if activity_sig.with_untracked(|current| *current != next) {
-                activity_sig.set(next);
+                untracked(|| activity_sig.set(next));
             }
         }
     }
@@ -207,7 +207,7 @@ impl SessionBinding {
 
     pub(super) fn awaiting_permission(row: &SessionRow) -> bool {
         !row.permissions.is_empty()
-            || matches!(row.state, octarium_domain::RuntimeState::WaitingForInput)
+            || matches!(row.state, morino_domain::RuntimeState::WaitingForInput)
     }
 
     pub(super) fn has_unsent_draft(&self, row: &SessionRow) -> bool {
@@ -486,7 +486,7 @@ impl SessionBinding {
                         && let Some(mark) = tabs
                             .get(&row.key)
                             .and_then(|tab| tab.settings_agent.as_deref())
-                            .and_then(octarium_ui_kit::brand::agent_mark)
+                            .and_then(morino_ui_kit::brand::agent_mark)
                         && !marks.contains(&mark)
                     {
                         marks.push(mark);
@@ -522,7 +522,7 @@ impl SessionsPlugin {
             demands,
             owner: PhantomData,
         };
-        assert!(!registry.register("octarium.sessions", worker));
+        assert!(!registry.register("morino.sessions", worker));
     }
 }
 
@@ -612,8 +612,8 @@ fn reading_demand(
 mod tests {
     use std::sync::Arc;
 
-    use octarium_api::ServiceId;
-    use octarium_domain::{RuntimeState, workspace::WorkspaceId};
+    use morino_api::ServiceId;
+    use morino_domain::{RuntimeState, workspace::WorkspaceId};
 
     use super::*;
     use crate::reading::row::{RowRecord, SessionRow};
@@ -628,8 +628,8 @@ mod tests {
             },
         };
 
-        use octarium_api::{BackendHandle, BackendId, WorkspaceKey};
-        use octarium_domain::SessionId;
+        use morino_api::{BackendHandle, BackendId, WorkspaceKey};
+        use morino_domain::SessionId;
         use tokio::{runtime::Builder, sync::Notify};
 
         use crate::{
@@ -684,7 +684,7 @@ mod tests {
             workspace: Some(key.clone()),
         };
         binding.poll(&scope);
-        let session = octarium_api::SessionKey {
+        let session = morino_api::SessionKey {
             workspace: key,
             session: SessionId::new("drop-test"),
         };

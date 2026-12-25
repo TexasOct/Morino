@@ -1,4 +1,4 @@
-use octarium_api::{
+use morino_api::{
     BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
     files::DirectoryEntry,
     git::{GitChange, GitPath, GitPathStatus, GitRepository, GitStatus},
@@ -12,7 +12,7 @@ use octarium_api::{
     },
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState, SessionId, SessionSummary, TimelineItem,
     session::{
         history::{EntryMeta, SessionEntry, SessionEntryKind},
@@ -592,7 +592,7 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
 
 #[test]
 fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
-    use octarium_api::snapshots::ReadingWindow;
+    use morino_api::snapshots::ReadingWindow;
 
     let session = SessionKey {
         workspace: workspace(),

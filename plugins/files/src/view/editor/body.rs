@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity)]
 //! PaneHeader-free file content; retained native input custody stays in `editor`.
 use std::{
     cell::{Cell, RefCell},
@@ -5,21 +6,21 @@ use std::{
     time::Duration,
 };
 
-use nsh_base::{ButtonElement, editor::EditorApi};
-use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::{
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, motion, space, typography},
 };
-use octarium_ui_surface::frame::PanelFocus;
-use octarium_ui_syntax::service::SyntaxService;
+use morino_ui_surface::frame::PanelFocus;
+use morino_ui_syntax::service::SyntaxService;
+use nsh_base::{ButtonElement, editor::EditorApi};
+use nsh_core::prelude::*;
 
 use crate::{
     browser::FilesScope,
@@ -191,7 +192,7 @@ impl FileHeaderState {
                                 if completions != last_saved.get() {
                                     last_saved.set(completions);
                                     if completions > 0 {
-                                        saved_flash.set(true);
+                                        untracked(|| saved_flash.set(true));
                                         if let Some(handle) = effect_task.borrow_mut().take() {
                                             handle.cancel();
                                         }
@@ -205,7 +206,7 @@ impl FileHeaderState {
                                     if let Some(handle) = effect_task.borrow_mut().take() {
                                         handle.cancel();
                                     }
-                                    saved_flash.set(false);
+                                    untracked(|| saved_flash.set(false));
                                 }
                             });
                             let icon_size = dimension::COMPACT_ICON;

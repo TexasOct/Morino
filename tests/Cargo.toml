@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-service-tests"
+name              = "morino-service-tests"
 publish           = false
 version.workspace = true
 
@@ -73,36 +73,36 @@ name    = "window_reentry"
 path    = "cases/window_reentry.rs"
 
 [dependencies]
-octarium-client = { path = "../apps/octarium-client", features = ["service-tests"] }
+morino-client = { path = "../apps/morino-client", features = ["service-tests"] }
 
 [dev-dependencies]
 libc.workspace                  = true
-octarium-api.workspace          = true
-octarium-bootstrap.workspace    = true
-octarium-domain.workspace       = true
-octarium-protocol.workspace     = true
-octarium-store                  = { workspace = true, features = ["test-support"] }
-octarium-transport.workspace    = true
-octarium-ui-browser.workspace   = true
-octarium-ui-core.workspace      = true
-octarium-ui-files.workspace     = true
-octarium-ui-git.workspace       = true
-octarium-ui-kit.workspace       = true
-octarium-ui-message.workspace   = true
-octarium-ui-sessions           = { workspace = true, features = ["test-support"] }
-octarium-ui-settings.workspace  = true
-octarium-ui-terminal            = { workspace = true, features = ["test-support"] }
-octarium-ui-workspace.workspace = true
-octarium-wire.workspace         = true
+morino-api.workspace          = true
+morino-bootstrap.workspace    = true
+morino-domain.workspace       = true
+morino-protocol.workspace     = true
+morino-store                  = { workspace = true, features = ["test-support"] }
+morino-transport.workspace    = true
+morino-ui-browser.workspace   = true
+morino-ui-core.workspace      = true
+morino-ui-files.workspace     = true
+morino-ui-git.workspace       = true
+morino-ui-kit.workspace       = true
+morino-ui-message.workspace   = true
+morino-ui-sessions            = { workspace = true, features = ["test-support"] }
+morino-ui-settings.workspace  = true
+morino-ui-terminal            = { workspace = true, features = ["test-support"] }
+morino-ui-workspace.workspace = true
+morino-wire.workspace         = true
 serde_json.workspace            = true
 tempfile.workspace              = true
 tokio.workspace                 = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 alacritty_terminal.workspace = true
-nsh-core.workspace           = true
-objc2              = "0.6.5"
-objc2-app-kit      = { version = "=0.3.2", default-features = false, features = [
+nsh-core.workspace = true
+objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSApplication",
     "NSAttributedString",
@@ -128,7 +128,7 @@ objc2-app-kit      = { version = "=0.3.2", default-features = false, features = 
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-objc2-foundation   = { version = "=0.3.2", default-features = false, features = [
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSAttributedString",

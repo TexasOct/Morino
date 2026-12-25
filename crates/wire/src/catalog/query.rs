@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use octarium_api::{
+use morino_api::{
     commands::ReleasePreparation,
     files::{EditableText, MAX_WORKSPACE_FILE_SEARCH_LIMIT, MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES},
     queries::{Query, QueryResult},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     session::history::HistoryBatch,
     workspace::{ProjectId, WorkspaceFileId},
 };
@@ -382,7 +382,7 @@ impl<'a> BorrowedQueryResult<'a> {
         Self(BorrowedQueryResultKind::History(batch.into()))
     }
 
-    pub fn session_history_page(page: &'a octarium_api::SessionHistoryPage) -> Self {
+    pub fn session_history_page(page: &'a morino_api::SessionHistoryPage) -> Self {
         Self(BorrowedQueryResultKind::SessionHistoryPage(page.into()))
     }
 }
@@ -529,7 +529,7 @@ impl TryFrom<WireQueryResult> for QueryResult {
                 QueryResult::ReleaseValidated(ReleasePreparation::try_from(preparation)?)
             }
             WireQueryResult::ReleaseProgress(progress) => QueryResult::ReleaseProgress(
-                octarium_api::snapshots::ReleaseProgress::try_from(progress)?,
+                morino_api::snapshots::ReleaseProgress::try_from(progress)?,
             ),
             WireQueryResult::RequestOutcome(outcome) => {
                 QueryResult::RequestOutcome(outcome.to_api()?)

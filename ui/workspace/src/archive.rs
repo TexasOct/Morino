@@ -1,7 +1,7 @@
 //! Multi-host archived workspace projection and filtering.
 
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_domain::workspace::ProjectId;
+use morino_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use morino_domain::workspace::ProjectId;
 
 use crate::snapshot::Snapshot;
 
@@ -245,8 +245,8 @@ impl ArchiveProjection {
 mod tests {
     use std::path::Path;
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+    use morino_api::BackendId;
+    use morino_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
 
     use super::*;
     use crate::snapshot::{

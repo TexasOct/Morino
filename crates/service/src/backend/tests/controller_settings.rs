@@ -1,18 +1,18 @@
 //! Complete authority cases from the former controller, driven by its real owner.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{self as agent_protocol, AgentObservation, ThinkingLevel};
-use octarium_api::{
+use morino_agent_protocol::{self as agent_protocol, AgentObservation, ThinkingLevel};
+use morino_api::{
     ErrorCode, SessionKey,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
 };
-use octarium_domain::{self as domain, workspace::WorkspaceId};
-use octarium_pi::{
+use morino_domain::{self as domain, workspace::WorkspaceId};
+use morino_pi::{
     self as pi,
     process::RuntimeEventKind,
     protocol::{DecodedRecord, PiEvent, RpcResponse},
 };
-use octarium_sessions::{SettingsFailureKind, SettingsStage};
+use morino_sessions::{SettingsFailureKind, SettingsStage};
 use serde_json::{Value, json};
 
 use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
@@ -1345,7 +1345,7 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
 
 #[test]
 fn model_and_thinking_changes_during_active_work_remain_single_flight_and_confirmed() {
-    use octarium_domain::{ConversationPhase, RuntimeState};
+    use morino_domain::{ConversationPhase, RuntimeState};
     for phase in [
         ConversationPhase::Streaming,
         ConversationPhase::Retrying,

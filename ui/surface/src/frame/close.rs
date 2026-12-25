@@ -1,6 +1,6 @@
 //! What closing one panel means, and the job that carries it out.
 
-use octarium_i18n::message::UiText;
+use morino_i18n::message::UiText;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosePromptItem {

@@ -1,8 +1,8 @@
 //! Link only the rendered reading document. Copy and source identity stay exact.
 use std::ops::Range;
 
+use morino_ui_kit::file_links::{LinkTarget, classify_link, file_token};
 use nsh_base::text_view::{Block, Document, Inline};
-use octarium_ui_kit::file_links::{LinkTarget, classify_link, file_token};
 
 fn link(url: &str, label: Inline) -> Inline {
     Inline::Link {

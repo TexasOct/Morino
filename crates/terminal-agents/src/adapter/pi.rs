@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs, path::Path};
 
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
 
@@ -56,7 +56,7 @@ impl TerminalAgentAdapter for Pi {
         launch.environment().extend([
             ("MORINO_PI_OBSERVER_SOCKET".into(), socket),
             ("MORINO_PI_OBSERVER_TOKEN".into(), token.into()),
-            // The Octarium terminal supports OSC 8 even when Pi cannot infer
+            // The Morino terminal supports OSC 8 even when Pi cannot infer
             // that from TERM. Respect an explicit disable in the launch env.
             (
                 "PI_HYPERLINKS".into(),
@@ -142,7 +142,7 @@ impl TerminalAgentAdapter for Pi {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::workspace::TerminalAgentKind;
+    use morino_domain::workspace::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

@@ -9,18 +9,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{WorkspaceKey, observe::resources::GitOverview};
-use octarium_client::{
+use morino_api::{WorkspaceKey, observe::resources::GitOverview};
+use morino_client::{
     MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteSubscription, RemoteWorkspace, SubscriptionFrame,
 };
-use octarium_protocol::ClientIdentity;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core as ui_core;
-use octarium_ui_files::{
+use morino_protocol::ClientIdentity;
+use morino_service_tests::process::SpawnedDaemon;
+use morino_ui_core as ui_core;
+use morino_ui_files::{
     DirectoryReplica, browser::DirectoryLane, runtime::FilesWorkspaceOwner as _,
 };
-use octarium_ui_git::ipc::overview::Overview;
-use octarium_wire::{
+use morino_ui_git::ipc::overview::Overview;
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspaceDefinition,
     files::{
@@ -209,7 +209,7 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
     files_a.client().release_workspace(&a.key().into()).unwrap();
     let stale = set_root(files_a, stream_a.id(), 8);
     assert!(
-        matches!(stale, Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::NotOpen)
+        matches!(stale, Err(RemoteError::Operation(error)) if error.code == morino_api::ErrorCode::NotOpen)
     );
 
     fs::write(fixture.root.join("after-release.txt"), "new").unwrap();
@@ -335,7 +335,7 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
 
 #[test]
 fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
-    use octarium_wire::registry::{
+    use morino_wire::registry::{
         OPERATION_SET_WORKSPACE_ARCHIVED, OPERATION_WORKSPACE_ARCHIVES, WireSetWorkspaceArchived,
         WireWorkspaceArchives,
     };
@@ -378,7 +378,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     assert_eq!(archived[0].id, a.key().workspace.as_str());
     assert!(
         matches!(set_root(files_a, a_tree.id(), 8), Err(RemoteError::Operation(error))
-        if error.code == octarium_api::ErrorCode::NotOpen)
+        if error.code == morino_api::ErrorCode::NotOpen)
     );
     assert!(lane.acquire_workspace(&a.key().into()).is_err());
 

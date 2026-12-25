@@ -49,7 +49,7 @@ for (const scenario of ["foreground", "detached", "nested"]) {
   test(`public observer accepts real stock ${scenario} sessions without inferred execution authority`, { skip: reason, timeout: 45000 }, async () => {
     // Short private Unix-socket paths. Never use the caller's HOME, credentials,
     // settings, Node options or ambient package/extension discovery.
-    const root = fs.realpathSync(fs.mkdtempSync("/tmp/octarium-public-"));
+    const root = fs.realpathSync(fs.mkdtempSync("/tmp/morino-public-"));
     const processes = join(root, "processes"), privateDir = join(root, "assets");
     for (const directory of [processes, privateDir, join(root, "tmp"), join(root, "agents")]) fs.mkdirSync(directory, { mode: 0o700 });
     for (const name of assetNames) fs.copyFileSync(new URL(`../../../assets/${name}`, import.meta.url), join(privateDir, name));

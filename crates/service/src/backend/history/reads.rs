@@ -1,10 +1,10 @@
 //! Deferred history admission owns its lease/deadline independently of settings.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentRuntimeHost, HistoryAnchor, SessionIntent};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::SessionId;
-use octarium_sessions::service::{CommandAttemptError, ExecutionFeedback};
+use morino_agent_protocol::{AgentRuntimeHost, HistoryAnchor, SessionIntent};
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::SessionId;
+use morino_sessions::service::{CommandAttemptError, ExecutionFeedback};
 
 use super::source::HistoryReadSource;
 use crate::LocalBackendWorker;

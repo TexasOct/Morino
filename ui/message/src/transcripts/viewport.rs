@@ -1,8 +1,8 @@
 //! Select a small, display-only excerpt from an already projected reading.
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use octarium_api::{MessageKey, snapshots::SessionSnapshot};
-use octarium_domain::{
+use morino_api::{MessageKey, snapshots::SessionSnapshot};
+use morino_domain::{
     TimelineItem,
     session::{
         history::{CanonicalEntryKind, SessionEntry},

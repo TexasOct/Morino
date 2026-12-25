@@ -1,12 +1,12 @@
 use std::{sync::Arc, time::Duration};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, AgentKey, AgentRegistration, AgentRegistry, ModelCatalog, NativeSessionRef,
 };
-use octarium_agents::AgentDirectory;
-use octarium_domain::SessionId;
-use octarium_pi::agent::catalog::PiCatalog;
-use octarium_store::persistence::SessionBinding;
+use morino_agents::AgentDirectory;
+use morino_domain::SessionId;
+use morino_pi::agent::catalog::PiCatalog;
+use morino_store::persistence::SessionBinding;
 
 use crate::test_support::{Fake, Fixture, Trace, fixture};
 

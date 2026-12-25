@@ -1,0 +1,154 @@
+import { test } from "nsh/test";
+import { asIconName, materialEnabled, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { collectLeaves } from "@/surface/model";
+import { confirmDialog, dismissConfirmation, hasConfirmation, resetFeedbackForTest } from "@/surface/close/feedback";
+import { acquireOcclusion, isDialogModalOpen, occlusionCount, releaseOcclusion, resetOcclusionForTest } from "@/surface/guards/occlusion";
+import { resolveEscape } from "@/surface/guards/escape";
+import { isSurfaceBlocked } from "@/surface/guards/gates";
+import {
+  activePanel,
+  finalizeClosePanel,
+  getActiveStageId,
+  getOpenPanels,
+  getStages,
+  closeMainPage,
+  openMainPage,
+  resetFrameForTest,
+  splitRootWithPanel,
+} from "@/surface/store";
+import { getHostContext } from "@/host/context";
+import { resetWindowForTest, setWindowFocused } from "@/host/window";
+import { installBuiltinPlugins } from "@/plugins/catalog";
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+test("content focus requires foreground, visible pane, no modal and no main page", async () => {
+  installBuiltinPlugins();
+  resetFeedbackForTest();
+  resetWindowForTest();
+  resetFrameForTest();
+  const { actions, surface } = getHostContext();
+  const first = surface.snapshot().activePanelId!;
+  check(await actions.dispatch({ type: "OpenPanel", kind: "session", placement: "splitRight", resource: "second" }), "open second");
+  const second = getOpenPanels().find((panel) => panel.resourceKey === "second")!.id;
+  check(await actions.dispatch({ type: "FocusPanel", resource: first }), "focus first");
+  check(activePanel()?.id === first, "first active");
+
+  setWindowFocused(false);
+  check(!(await actions.dispatch({ type: "ContentFocus", resource: second })), "background content focus accepted");
+  check(activePanel()?.id === first, "background focus did not activate");
+  setWindowFocused(true);
+
+  check(await actions.dispatch({ type: "ContentFocus", resource: second }), "foreground content focus");
+  check(activePanel()?.id === second, "foreground focus activated");
+
+  check(await actions.dispatch({ type: "FocusPanel", resource: first }), "focus first again");
+  const pendingModal = actions.dispatch({ type: "RequestModal", title: "Confirm" });
+  await Promise.resolve();
+  await Promise.resolve();
+  check(hasConfirmation() && isSurfaceBlocked(), "modal blocks surface");
+  check(!(await actions.dispatch({ type: "ContentFocus", resource: second })), "content focus bypassed modal");
+  check(!(await actions.dispatch({ type: "SplitLeaf", leaf: getStages()[0]!.activeLeafId, axis: "horizontal" })), "split bypassed modal");
+  check(await actions.dispatch({ type: "ShowToast", message: "Still available", level: "info" }), "toast blocked by modal");
+  dismissConfirmation();
+  await pendingModal;
+  check(!isSurfaceBlocked(), "modal settled");
+
+  openMainPage("settings");
+  check(!(await actions.dispatch({ type: "ContentFocus", resource: second })), "content focus bypassed main page");
+  closeMainPage();
+  check(await actions.dispatch({ type: "ContentFocus", resource: second }), "content focus after main page");
+  resetFeedbackForTest();
+  resetWindowForTest();
+});
+
+test("global split preserves a single-leaf active source stage", async () => {
+  installBuiltinPlugins();
+  resetFrameForTest();
+  const { actions, surface } = getHostContext();
+  check(await actions.dispatch({ type: "OpenPanel", kind: "session", placement: "newStage", resource: "other" }), "second stage");
+  const stagesBefore = getStages().length;
+  check(stagesBefore === 2, "expected two stages");
+  const activeStage = getActiveStageId();
+  const activeId = activePanel()!.id;
+  check(splitRootWithPanel(activeId, "right"), "global split applied");
+  const stagesAfter = getStages();
+  check(stagesAfter.length === 2, "active source stage was lost or merged into neighbor");
+  check(getActiveStageId() === activeStage, "active stage changed unexpectedly");
+  const splitStage = getStages().find((stage) => stage.id === activeStage)!;
+  check(collectLeaves(splitStage.root).some((leaf) => leaf.tabIds.includes(activeId)), "active panel left its stage");
+  check(getStages().filter((stage) => stage.id !== activeStage).every((stage) => collectLeaves(stage.root).length === 1), "neighboring stage was split instead");
+});
+
+test("closing a stage selects the adjacent remaining stage", async () => {
+  installBuiltinPlugins();
+  resetFrameForTest();
+  const { actions } = getHostContext();
+  check(await actions.dispatch({ type: "OpenPanel", kind: "session", placement: "newStage", resource: "middle" }), "middle stage");
+  const middleStage = getActiveStageId();
+  const middlePanel = activePanel()!.id;
+  check(await actions.dispatch({ type: "OpenPanel", kind: "session", placement: "newStage", resource: "last" }), "last stage");
+  const lastStage = getActiveStageId();
+  check(await actions.dispatch({ type: "ActivateStage", stage: middleStage }), "activate middle");
+  check(await actions.dispatch({ type: "FocusPanel", resource: middlePanel }), "focus middle panel");
+  check(finalizeClosePanel(middlePanel), "closed middle panel");
+  check(getStages().length === 2, "middle stage removed");
+  check(getActiveStageId() === lastStage, "fallback should select the following adjacent stage");
+});
+
+
+test("occlusion leases ref-count overlapping modal reasons", () => {
+  resetOcclusionForTest();
+  acquireOcclusion("modal:a");
+  acquireOcclusion("modal:b");
+  check(occlusionCount() === 2 && isDialogModalOpen(), "two modal leases must remain active");
+  releaseOcclusion("modal:a");
+  check(occlusionCount("modal:b") === 1 && isDialogModalOpen(), "closing one modal must not clear the other");
+  releaseOcclusion("modal:b");
+  check(occlusionCount() === 0 && !isDialogModalOpen(), "all leases cleared");
+  resetOcclusionForTest();
+});
+
+test("material policy matches Rust floors and gating", () => {
+  check(materialEnabled(true, false, "normal", "appkit"), "windowed material enabled");
+  check(materialEnabled(true, false, "maximized", "gpui"), "maximized material enabled");
+  check(!materialEnabled(true, false, "fullScreen", "appkit"), "fullscreen must be solid");
+  check(!materialEnabled(true, true, "normal", "appkit"), "reduced transparency must be solid");
+  check(!materialEnabled(true, false, "normal", "other"), "unsupported host must be solid");
+  check(!materialEnabled(false, false, "normal", "appkit"), "disabled material must be solid");
+  check(Math.abs(shellOpacity(0, "appkit", false) - (1 - 0.42 / 0.52)) < 1e-6, "appkit light floor");
+  check(Math.abs(shellOpacity(0, "appkit", true) - (1 - 0.42 / 0.6)) < 1e-6, "appkit dark floor");
+  check(Math.abs(shellOpacity(100, "gpui", false) - 1) < 1e-6, "full tint opaque");
+  check(Math.abs(shellOpacity(0, "gpui", false) - 0.58) < 1e-6, "gpui floor");
+  check(Math.abs(skyOpacity(50) - 0.79) < 1e-6, "sky opacity formula");
+});
+
+test("kit typography classes, presets, and icons stay aligned with Rust exports", () => {
+  check(THEME_PRESETS.length === 7, "expected 7 theme presets from Rust ui/kit");
+  for (const key of Object.keys(TYPE) as Array<keyof typeof TYPE>) {
+    const metric = TYPO[key];
+    const fmt = (n: number) => String(Number(n.toFixed(4)));
+    const expected = `text-[${fmt(metric.size)}px] leading-[${fmt(metric.lineHeight)}px]`;
+    check(TYPE[key] === expected, `TYPE.${key} drifted: ${TYPE[key]} !== ${expected}`);
+  }
+  check(asIconName("stack") === "stack", "stack alias resolves");
+  check(asIconName("terminal") === "terminal", "terminal alias resolves");
+  check(asIconName("nonexistent-icon-key") === "stack", "unknown icon falls back to stack");
+});
+
+test("Escape resolution prioritizes overlays and main page deterministically", () => {
+  installBuiltinPlugins();
+  resetFrameForTest();
+  resetFeedbackForTest();
+  check(resolveEscape() === "ignored", "idle escape ignored");
+  openMainPage("settings");
+  check(resolveEscape() === "close-main-page", "main page closes on escape");
+  const pending = confirmDialog("Confirm", "body");
+  check(hasConfirmation() && resolveEscape() === "dismiss-modal", "modal confirm wins over main page");
+  dismissConfirmation();
+  void pending;
+  closeMainPage();
+  resetFeedbackForTest();
+});

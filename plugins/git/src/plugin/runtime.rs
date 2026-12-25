@@ -10,9 +10,9 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_sync::PoisonExt;
-use octarium_ui_core::{
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_sync::PoisonExt;
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{
         activity::ClientActivityMode,
@@ -277,7 +277,7 @@ impl GitFeature {
 
 impl WorkerPlugin for GitFeature {
     fn id(&self) -> &'static str {
-        "octarium.git"
+        "morino.git"
     }
 
     fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {

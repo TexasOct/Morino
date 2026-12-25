@@ -9,15 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, ErrorCode, ServiceId,
     files::operations::{
         FileCreateKind, FileCreateObservation, FileOperationAuthority, FileOperationId,
         FileOperationIntent, FileOperationKey,
     },
 };
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{async_runtime::spawn_blocking, request::RequestError};
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{async_runtime::spawn_blocking, request::RequestError};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1096,12 +1096,12 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_api::{
+    use morino_api::{
         BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey,
         files::operations::{FileCreateObservation, FileOperationId, FileOperationStatus},
     };
-    use octarium_protocol::{OperationRequest, Outcome};
-    use octarium_wire::files::create::{
+    use morino_protocol::{OperationRequest, Outcome};
+    use morino_wire::files::create::{
         OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateRequest,
     };
 

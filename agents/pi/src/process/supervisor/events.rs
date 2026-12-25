@@ -1,4 +1,4 @@
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use super::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor};
 use crate::protocol::DecodedRecord;

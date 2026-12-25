@@ -1,5 +1,5 @@
-use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-use octarium_domain::{
+use morino_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use morino_domain::{
     SessionId, TimelineItem,
     session::{
         event::SessionEvent,

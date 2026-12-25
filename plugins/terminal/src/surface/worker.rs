@@ -7,22 +7,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::prelude::{
-    Memo, Signal, SignalEquals, Stored, computed, effect, signal, signal_with, stored,
-};
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
-use octarium_ui_core::runtime::{
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use morino_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_kit::style::StatusLight;
-use octarium_ui_surface::{
+use morino_ui_kit::style::StatusLight;
+use morino_ui_surface::{
     frame::{activity::Ledger, close::CloseJob},
     plugin::{
         HandedOffWorker, HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot, Worker,
         WorkerCx, WorkerHandle, WorkerRegistry,
     },
+};
+use nsh_core::prelude::{
+    Memo, Signal, SignalEquals, Stored, computed, effect, signal, signal_with, stored, untracked,
 };
 use tokio::runtime::Handle;
 
@@ -222,7 +222,7 @@ impl TerminalBinding {
             }
         }
         if activity_sig.with_untracked(|current| *current != next) {
-            activity_sig.set(next);
+            untracked(|| activity_sig.set(next));
         }
     }
 
@@ -280,7 +280,7 @@ impl TerminalBinding {
         }
 
         if activity_sig.with_untracked(|current| *current != next) {
-            activity_sig.set(next);
+            untracked(|| activity_sig.set(next));
         }
     }
 
@@ -297,7 +297,7 @@ impl TerminalBinding {
             let mut next = activity_sig.get_untracked();
             next.ledger.read(&request);
             if activity_sig.with_untracked(|current| *current != next) {
-                activity_sig.set(next);
+                untracked(|| activity_sig.set(next));
             }
         }
     }
@@ -311,7 +311,7 @@ impl TerminalBinding {
         next.ledger.close(&request);
         next.workspaces.remove(&request);
         if activity_sig.with_untracked(|current| *current != next) {
-            activity_sig.set(next);
+            untracked(|| activity_sig.set(next));
         }
     }
 
@@ -384,7 +384,7 @@ impl TerminalPlugin {
             state: self.state.clone(),
             owner: PhantomData,
         };
-        assert!(!registry.register("octarium.terminal", worker));
+        assert!(!registry.register("morino.terminal", worker));
     }
 }
 

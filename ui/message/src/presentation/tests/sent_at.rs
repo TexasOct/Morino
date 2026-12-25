@@ -1,5 +1,5 @@
-use octarium_domain::session::{history::EntryMeta, message::MessageTimestamp};
-use octarium_i18n::format::SentAt;
+use morino_domain::session::{history::EntryMeta, message::MessageTimestamp};
+use morino_i18n::format::SentAt;
 
 use super::*;
 

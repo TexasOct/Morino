@@ -1,7 +1,14 @@
 [workspace]
-default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
-members         = ["apps/*", "crates/*", "ui/*", "agents/*", "tests"]
-resolver        = "3"
+default-members = ["apps/morino-client", "apps/morino-daemon", "apps/morino-supervisor"]
+members = [
+    "apps/*",
+    "crates/*",
+    "plugins/**/Cargo.toml",
+    "ui/*",
+    "agents/*",
+    "tests",
+]
+resolver = "3"
 
 [workspace.package]
 edition = "2024"
@@ -9,52 +16,55 @@ version = "0.1.0"
 
 [workspace.dependencies]
 # General crates
-octarium-api          = { path = "crates/api" }
-octarium-bootstrap    = { path = "crates/bootstrap" }
-octarium-client-store = { path = "crates/client-store" }
-octarium-domain       = { path = "crates/domain" }
-octarium-logging      = { path = "crates/logging" }
-octarium-protocol     = { path = "crates/protocol" }
-octarium-store        = { path = "crates/store" }
-octarium-sync         = { path = "crates/sync" }
-octarium-test-support = { path = "crates/test-support" }
-octarium-transport    = { path = "crates/transport" }
-octarium-wire         = { path = "crates/wire" }
+morino-api          = { path = "crates/api" }
+morino-bootstrap    = { path = "crates/bootstrap" }
+morino-client-store = { path = "crates/client-store" }
+morino-domain       = { path = "crates/domain" }
+morino-logging      = { path = "crates/logging" }
+morino-protocol     = { path = "crates/protocol" }
+morino-store        = { path = "crates/store" }
+morino-sync         = { path = "crates/sync" }
+morino-test-support = { path = "crates/test-support" }
+morino-transport    = { path = "crates/transport" }
+morino-wire         = { path = "crates/wire" }
 process-supervisor    = { path = "crates/process-supervisor" }
 
 # Daemon crates
-octarium-agents          = { path = "crates/agents" }
-octarium-daemon-manager  = { path = "crates/daemon-manager" }
-octarium-git             = { path = "crates/git" }
-octarium-host            = { path = "crates/host" }
-octarium-paths           = { path = "crates/paths" }
-octarium-service         = { path = "crates/service" }
-octarium-sessions        = { path = "crates/sessions" }
-octarium-telemetry       = { path = "crates/telemetry" }
-octarium-terminal-agents = { path = "crates/terminal-agents" }
+morino-agents          = { path = "crates/agents" }
+morino-daemon-manager  = { path = "crates/daemon-manager" }
+morino-git             = { path = "crates/git" }
+morino-host            = { path = "crates/host" }
+morino-paths           = { path = "crates/paths" }
+morino-service         = { path = "crates/service" }
+morino-sessions        = { path = "crates/sessions" }
+morino-telemetry       = { path = "crates/telemetry" }
+morino-terminal-agents = { path = "crates/terminal-agents" }
 
-# Client UI crates
-octarium-i18n           = { path = "ui/i18n" }
-octarium-ui-browser     = { path = "ui/browser" }
-octarium-ui-core        = { path = "ui/core" }
-octarium-ui-files       = { path = "ui/files" }
-octarium-ui-git         = { path = "ui/git" }
-octarium-ui-kit         = { path = "ui/kit" }
-octarium-ui-message     = { path = "ui/message" }
-octarium-ui-sessions    = { path = "ui/sessions" }
-octarium-ui-settings    = { path = "ui/settings" }
-octarium-ui-surface     = { path = "ui/surface" }
-octarium-ui-syntax      = { path = "ui/syntax" }
-octarium-ui-terminal    = { path = "ui/terminal" }
-octarium-ui-text        = { path = "ui/text" }
-octarium-ui-workspace   = { path = "ui/workspace" }
+# Client UI
+morino-i18n         = { path = "ui/i18n" }
+morino-ui-core      = { path = "ui/core" }
+morino-ui-kit       = { path = "ui/kit" }
+morino-ui-message   = { path = "ui/message" }
+morino-ui-surface   = { path = "ui/surface" }
+morino-ui-syntax    = { path = "ui/syntax" }
+morino-ui-text      = { path = "ui/text" }
+morino-ui-workspace = { path = "ui/workspace" }
+# Client Plugins
+morino-plugin-sdk   = { path = "plugins/plugin-sdk" }
+morino-ui-browser   = { path = "plugins/browser" }
+morino-ui-files     = { path = "plugins/files" }
+morino-ui-git       = { path = "plugins/git" }
+morino-ui-rust-demo = { path = "plugins/rust-demo" }
+morino-ui-sessions  = { path = "plugins/sessions" }
+morino-ui-settings  = { path = "plugins/settings" }
+morino-ui-terminal  = { path = "plugins/terminal" }
 
 # Agent adapter
-octarium-acp            = { path = "agents/acp" }
-octarium-agent-protocol = { path = "agents/protocol" }
-octarium-claude         = { path = "agents/claude" }
-octarium-codex          = { path = "agents/codex" }
-octarium-pi             = { path = "agents/pi" }
+morino-acp            = { path = "agents/acp" }
+morino-agent-protocol = { path = "agents/protocol" }
+morino-claude         = { path = "agents/claude" }
+morino-codex          = { path = "agents/codex" }
+morino-pi             = { path = "agents/pi" }
 
 
 alacritty_terminal = "=0.26.0"
@@ -78,13 +88,13 @@ libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.32", features = ["fs", "user"] }
 notify = "=9.0.0"
-nsh-base = { version = "0.10.1", default-features = false, features = ["editor"] }
-nsh-core = { version = "0.10.1" }
-nsh-ios-app = { version = "0.10.1", default-features = false }
-nsh-platform-gpui = { version = "0.10.1", default-features = false }
-nsh-platform-ios = { version = "0.10.1", default-features = false }
-nsh-platform-macos = { version = "0.10.1", default-features = false }
-nsh-updater = "0.10.1"
+nsh-base = { version = "0.11", default-features = false, features = ["editor"] }
+nsh-core = { version = "0.11" }
+nsh-ios-app = { version = "0.11", default-features = false }
+nsh-platform-gpui = { version = "0.11", default-features = false }
+nsh-platform-ios = { version = "0.11", default-features = false }
+nsh-platform-macos = { version = "0.11", default-features = false }
+nsh-updater = "0.11"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-ring",
@@ -149,7 +159,7 @@ strip           = "none"
 # -O3 相对 -Os 的实测代价：三件套体积 +19%，.app +18%，.dmg +24%，构建 +69%。
 #
 # fat LTO + 1 codegen unit 把整个客户端收成一次单线程代码生成：本机 macOS arm64
-# AppKit 客户端冷构建里 octarium-client 的 bin 单元 241s、lib 单元 133s，占满总时长。
+# AppKit 客户端冷构建里 morino-client 的 bin 单元 241s、lib 单元 133s，占满总时长。
 # 同一提交实测，thin LTO 的 4/8/16 codegen unit 分别把总构建压到 125s/111s/108s，
 # 其中 4 单元已接近上限，且 .app 可执行文件压缩后只从 24.3MB 长到 26.7MB。CI 只有
 # 3 个核，4 单元足以吃满，故取 4。改回 fat LTO 前先复测这里的耗时与体积。

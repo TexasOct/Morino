@@ -1,11 +1,11 @@
 //! Typed workspace backend queries and commands on the request queue's lane.
 use std::{future::poll_fn, task::Waker, time::Instant};
 
-use octarium_api::{
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, WorkspaceKey,
 };
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
-use octarium_wire::{
+use morino_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use morino_wire::{
     catalog::{
         OPERATION_COMMAND, OPERATION_QUERY, WireCommand, WireCommandRequest, WireCommandResult,
         WireQuery, WireQueryRequest, WireQueryResult,

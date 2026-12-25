@@ -11,9 +11,9 @@ use super::{
 };
 use crate::session::history::HistoryBatch;
 
-pub const OBSERVATION_KIND: &str = "octarium.subagents.snapshot";
-pub const OBSERVATION_INSPECTION_KIND: &str = "octarium.subagents.inspect-reply";
-pub const OBSERVATION_CONTROL_KIND: &str = "octarium.subagents.control-reply";
+pub const OBSERVATION_KIND: &str = "morino.subagents.snapshot";
+pub const OBSERVATION_INSPECTION_KIND: &str = "morino.subagents.inspect-reply";
+pub const OBSERVATION_CONTROL_KIND: &str = "morino.subagents.control-reply";
 pub const MAX_STEER_TEXT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -244,7 +244,7 @@ pub struct ObservationStreamMessage {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InspectProducer {
-    /// Octarium's own capture of the child session: typed raw messages only.
+    /// Morino's own capture of the child session: typed raw messages only.
     Capture,
     /// The subagents plugin's preview-only inspection: status metadata without
     /// typed child evidence.
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn unmarked_replies_classify_by_the_typed_evidence_only_capture_can_send() {
         let raw = serde_json::json!({
-            "kind": "octarium.subagents.inspect-reply", "version": 1, "requestId": "request",
+            "kind": "morino.subagents.inspect-reply", "version": 1, "requestId": "request",
             "target": {"ownerSessionUuid": "owner", "providerId": "pi-subagents",
                 "runId": "run", "nodeId": "node", "epoch": "epoch"},
             "revision": 1, "messages": [],

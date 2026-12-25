@@ -1,6 +1,6 @@
 //! Semantic values shared with the catalog migration without moving wire codecs.
 
-use octarium_agent_protocol::{self as agent_protocol, SessionSelection};
+use morino_agent_protocol::{self as agent_protocol, SessionSelection};
 
 use crate::protocol::{self, SelectionSnapshot};
 impl From<protocol::ModelIdentity> for agent_protocol::ModelIdentity {

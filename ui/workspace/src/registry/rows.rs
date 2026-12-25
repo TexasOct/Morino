@@ -1,11 +1,11 @@
 //! Registry rows projected for the consuming client.
 use std::path::{Path, PathBuf};
 
-use octarium_api::{
+use morino_api::{
     BackendId, WorkspaceKey,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceNaming};
+use morino_domain::workspace::{ProjectId, WorkspaceNaming};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkspaceRow {
@@ -95,7 +95,7 @@ pub fn active_projects(projects: &[ProjectRow]) -> &[ProjectRow] {
 mod tests {
     use std::path::Path;
 
-    use octarium_domain::workspace::{
+    use morino_domain::workspace::{
         ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
     };
 

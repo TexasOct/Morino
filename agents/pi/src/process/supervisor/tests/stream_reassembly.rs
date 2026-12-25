@@ -156,7 +156,7 @@ fn inherited_streams_cannot_reserve_a_reaped_session() {
     supervisor
         .event_tx
         .try_send(RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: morino_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Stderr("late old output".into()),

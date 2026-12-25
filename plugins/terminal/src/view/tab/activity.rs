@@ -1,10 +1,10 @@
 //! Activity facts from the admitted Terminal agent run or a program report.
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentSnapshot, TerminalAgentTurn,
     TerminalAgentWork,
 };
-use octarium_domain::workspace::TerminalAgentKind;
-use octarium_ui_surface::frame::activity::{Observation, Outcome};
+use morino_domain::workspace::TerminalAgentKind;
+use morino_ui_surface::frame::activity::{Observation, Outcome};
 
 use crate::pty::{ProgramState, ProgramStatus};
 

@@ -1,7 +1,7 @@
 //! Source-owned tool adaptation. No native item keys escape into generic UI logic.
 use std::time::Duration;
 
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDuration, MessageRole, NormalizedMessage, PayloadCoverage},

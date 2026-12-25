@@ -1,0 +1,62 @@
+import { TYPE } from "./tokens";
+import type { JSX } from "nsh";
+import { effect, platform, Text, View } from "nsh";
+import { Dialog as BaseDialog } from "nsh/base";
+
+type ModalOcclusionHandler = (active: boolean, reason: string) => void;
+let modalOcclusionHandler: ModalOcclusionHandler | null = null;
+let nextModalId = 1;
+
+/** Registers a host callback notified when a modal dialog opens or closes. */
+export function registerModalOcclusionHandler(handler: ModalOcclusionHandler) {
+  modalOcclusionHandler = handler;
+}
+
+/** Titled modal dialog that coordinates occlusion custody with native views. */
+export function Dialog(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: string;
+  testID?: string;
+  occlusionReason?: string;
+  children: JSX.Element;
+  footer?: JSX.Element;
+}) {
+  const reason = props.occlusionReason ?? `dialog:${nextModalId++}`;
+  effect(() => {
+    const active = props.open;
+    let cancelled = false;
+    if (active) queueMicrotask(() => { if (!cancelled) modalOcclusionHandler?.(true, reason); });
+    return () => {
+      cancelled = true;
+      if (active) queueMicrotask(() => modalOcclusionHandler?.(false, reason));
+    };
+  });
+
+  return (
+    <BaseDialog
+      testID={props.testID}
+      open={props.open}
+      onOpenChange={(e) => props.onOpenChange(e.open)}
+      accessibilityLabel={props.title}
+      accessibilityDescription={props.description}
+      animation="fade"
+      backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
+      class="m-auto w-[420px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg transition duration-200 ease-out"
+    >
+      <View class="gap-1">
+        <Text role="header" class={`${TYPE.heading} font-semibold text-popover-foreground`}>
+          {props.title}
+        </Text>
+        <If when={props.description}>
+          <Text class={`${TYPE.bodySmall} text-muted-foreground`}>{props.description}</Text>
+        </If>
+      </View>
+      <View class="gap-3">{props.children}</View>
+      <If when={props.footer}>
+        <View class="flex-row justify-end gap-2">{props.footer}</View>
+      </If>
+    </BaseDialog>
+  );
+}

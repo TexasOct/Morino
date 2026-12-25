@@ -13,8 +13,8 @@ use std::{
 };
 
 use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_sync::PoisonExt;
+use morino_domain::workspace::WorkspaceTerminalId;
+use morino_sync::PoisonExt;
 use tokio::sync::mpsc::{
     self, Sender,
     error::{TryRecvError, TrySendError},

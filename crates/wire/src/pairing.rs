@@ -167,7 +167,7 @@ pub struct PairingDiscoveryBeacon {
     pub pin: String,
 }
 
-/// First JSON message sent by the pairing client over `octarium-pair/1`.
+/// First JSON message sent by the pairing client over `morino-pair/1`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairWireRequest {
@@ -179,7 +179,7 @@ pub struct PairWireRequest {
     pub csr_der_b64: String,
 }
 
-/// Reply JSON message sent by the host over `octarium-pair/1`.
+/// Reply JSON message sent by the host over `morino-pair/1`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PairWireResponse {

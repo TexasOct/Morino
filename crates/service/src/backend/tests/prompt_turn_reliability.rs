@@ -5,14 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey, AgentLaunchRequest,
     AgentObservation, AgentProfile, AgentResponse, Capability, ClearedQueue, ResponsePayload,
     SessionOperation, SessionRecoverySupport,
 };
-use octarium_api::{CommandResult, ErrorCode, commands::PromptMode, identity::SessionKey};
-use octarium_domain::session::queue::{QueuePauseReason, QueueState};
-use octarium_pi::process::RuntimeEventKind;
+use morino_api::{CommandResult, ErrorCode, commands::PromptMode, identity::SessionKey};
+use morino_domain::session::queue::{QueuePauseReason, QueueState};
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 

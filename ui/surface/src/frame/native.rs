@@ -5,8 +5,8 @@
 
 use std::rc::Rc;
 
+use morino_ui_kit::design::dimension;
 use nsh_core::prelude::*;
-use octarium_ui_kit::design::dimension;
 
 /// The body rect under a pane header.
 pub fn body_bounds([x, y, width, height]: [f32; 4]) -> [f32; 4] {
@@ -60,7 +60,7 @@ pub fn retained_tile_body_with_header(
 
 #[cfg(test)]
 mod tests {
-    use octarium_ui_kit::design::dimension;
+    use morino_ui_kit::design::dimension;
 
     use super::body_bounds;
 

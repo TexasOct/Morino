@@ -8,20 +8,20 @@ use std::{
     time::Duration,
 };
 
-use nsh_base::{
-    ButtonElement,
-    editor::{EditorApi, EditorEvent, editor},
-};
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
-use octarium_ui_text::image::{ImageLabels, ImageRequest};
+use morino_ui_text::image::{ImageLabels, ImageRequest};
+use nsh_base::{
+    ButtonElement,
+    editor::{EditorApi, EditorEvent, editor},
+};
 
 use crate::{
     editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
@@ -31,8 +31,8 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+use morino_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 use nsh_core::prelude::*;
-use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 
 mod body;
 mod dock;
@@ -47,7 +47,7 @@ use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
 };
-use octarium_ui_core::store::{FileViewMode, ScrollOffset};
+use morino_ui_core::store::{FileViewMode, ScrollOffset};
 use preview::PreviewKind;
 
 /// The retained editor of the workspace the App currently shows, if any.
@@ -70,7 +70,7 @@ fn follow_syntax(syntax: Option<SyntaxService>) -> Signal<Option<CatalogSnapshot
         if registered.get() == Some(next.generation()) {
             return;
         }
-        registered.set(Some(octarium_ui_syntax::editor::register(
+        registered.set(Some(morino_ui_syntax::editor::register(
             &syntax,
             &next,
             registered.get(),
@@ -389,7 +389,8 @@ fn loaded_document_surface(
     let pending = signal(None::<u64>);
     if let Surface::Independent(_, retained) = surface {
         effect(move || {
-            retained.try_set(pending.get().is_some());
+            let pending = pending.get().is_some();
+            untracked(|| retained.try_set(pending));
         });
     }
     let error = signal(None::<UiText>);
@@ -425,7 +426,7 @@ fn loaded_document_surface(
         computed(move || preview_available.get() && preview_open.get() && !composing.get());
     effect(move || {
         if !preview_available.get() && !composing.get() && preview_open.get_untracked() {
-            preview_open.set(false);
+            untracked(|| preview_open.set(false));
         }
     });
     let mode_state = view_state.clone();
@@ -453,10 +454,12 @@ fn loaded_document_surface(
                 .get_untracked()
                 .is_none_or(|version| document.edit_version >= version)
         {
-            pending.set(None);
+            untracked(|| pending.set(None));
             if local.get_untracked() != document.text {
-                local.set(document.text.clone());
-                controlled.set(Some(document.text));
+                untracked(|| {
+                    local.set(document.text.clone());
+                    controlled.set(Some(document.text));
+                });
             }
         }
     });
@@ -478,7 +481,7 @@ fn loaded_document_surface(
             // complete the jump once the native editor has a viewport.
             let laid_out = source_laid_out.get();
             if preview_open.get() {
-                preview_open.set(false);
+                untracked(|| preview_open.set(false));
             }
             if !laid_out {
                 return;
@@ -489,7 +492,7 @@ fn loaded_document_surface(
             // NSH takes a zero-based line and rejects locations past EOF.
             let last = api.offset_to_position(u32::MAX).line;
             let line = u32::try_from(jump.line.saturating_sub(1)).unwrap_or(u32::MAX);
-            request.set(None);
+            untracked(|| request.set(None));
             handled.set(true);
             api.go_to_line(line.min(last));
         });
@@ -574,22 +577,24 @@ fn loaded_document_surface(
             let document = row.get();
             let language = detected.get();
             let previewing = showing_preview.get();
+            let current = current();
+            let preview_available = preview_available.get();
             let metadata =
                 body::format_mode_metadata(&document, language.as_deref(), previewing, copy);
-            let _ = sync_header.metadata.try_set(metadata);
-            let _ = sync_header.is_image.try_set(false);
-            let _ = sync_header.editable.try_set(document.editable);
-            let _ = sync_header.dirty.try_set(document.dirty);
-            let _ = sync_header.saving.try_set(document.saving);
-            let _ = sync_header
-                .save_completions
-                .try_set(document.save_completions);
-            let _ = sync_header.current.try_set(current());
-            let _ = sync_header
-                .preview_available
-                .try_set(preview_available.get());
-            let _ = sync_header.showing_preview.try_set(previewing);
-            let _ = sync_header.has_document.try_set(true);
+            untracked(|| {
+                let _ = sync_header.metadata.try_set(metadata);
+                let _ = sync_header.is_image.try_set(false);
+                let _ = sync_header.editable.try_set(document.editable);
+                let _ = sync_header.dirty.try_set(document.dirty);
+                let _ = sync_header.saving.try_set(document.saving);
+                let _ = sync_header
+                    .save_completions
+                    .try_set(document.save_completions);
+                let _ = sync_header.current.try_set(current);
+                let _ = sync_header.preview_available.try_set(preview_available);
+                let _ = sync_header.showing_preview.try_set(previewing);
+                let _ = sync_header.has_document.try_set(true);
+            });
         });
         cleanup(move || header.clear());
     }
@@ -1117,16 +1122,19 @@ fn image_document_surface(
         let sync_header = header.clone();
         effect(move || {
             let document = row.get();
+            let current = current();
             let metadata = body::format_mode_metadata(&document, None, false, copy);
-            let _ = sync_header.metadata.try_set(metadata);
-            let _ = sync_header.is_image.try_set(true);
-            let _ = sync_header.editable.try_set(document.editable);
-            let _ = sync_header.dirty.try_set(false);
-            let _ = sync_header.saving.try_set(document.saving);
-            let _ = sync_header.current.try_set(current());
-            let _ = sync_header.preview_available.try_set(false);
-            let _ = sync_header.showing_preview.try_set(false);
-            let _ = sync_header.has_document.try_set(true);
+            untracked(|| {
+                let _ = sync_header.metadata.try_set(metadata);
+                let _ = sync_header.is_image.try_set(true);
+                let _ = sync_header.editable.try_set(document.editable);
+                let _ = sync_header.dirty.try_set(false);
+                let _ = sync_header.saving.try_set(document.saving);
+                let _ = sync_header.current.try_set(current);
+                let _ = sync_header.preview_available.try_set(false);
+                let _ = sync_header.showing_preview.try_set(false);
+                let _ = sync_header.has_document.try_set(true);
+            });
         });
         cleanup(move || header.clear());
     }
@@ -1242,7 +1250,7 @@ fn image_document_surface(
                     .unwrap_or_else(|| path.to_str().unwrap_or("image"));
                 let mime = image_mime_for_path(path);
                 let request = ImageRequest::new(image.0.bytes(), mime, label);
-                octarium_ui_text::image::mount_tab_image(
+                morino_ui_text::image::mount_tab_image(
                     format!(
                         "file-image-{}-{incarnation}-{revision}",
                         file.as_path().display()

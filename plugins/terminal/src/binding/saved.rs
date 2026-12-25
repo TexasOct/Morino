@@ -1,7 +1,5 @@
 //! Logical terminal identity in the shared layout document.
-use octarium_domain::workspace::{
-    TerminalAgentRestore, WorkspacePanelPayload, WorkspaceTerminalId,
-};
+use morino_domain::workspace::{TerminalAgentRestore, WorkspacePanelPayload, WorkspaceTerminalId};
 
 #[derive(Clone)]
 pub enum SavedTerminal {

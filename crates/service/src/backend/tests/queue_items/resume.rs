@@ -1,13 +1,13 @@
 //! Resume uses the original item transaction, not an unowned runtime send.
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentEnvelope, AgentEvent, AgentIdentity, AgentObservation, AgentProfile,
     AgentResponse, Capability, ResponsePayload, SessionOperation, SessionRecoverySupport,
 };
-use octarium_api::RequestHandle;
-use octarium_domain::session::queue::{QueuePauseReason, QueueState};
-use octarium_pi::test_support::FixtureProfile;
+use morino_api::RequestHandle;
+use morino_domain::session::queue::{QueuePauseReason, QueueState};
+use morino_pi::test_support::FixtureProfile;
 
 use super::*;
 

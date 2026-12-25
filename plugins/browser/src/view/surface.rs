@@ -1,7 +1,7 @@
 //! Chromium-backed browser surface: the native component, its commands and events.
 
+use morino_domain::workspace::BrowserUrl;
 use nsh_core::{element::WebNavigation, prelude::*};
-use octarium_domain::workspace::BrowserUrl;
 use serde_json::{Value, json};
 
 use crate::component;
@@ -9,29 +9,23 @@ use crate::component;
 #[derive(Clone, Copy)]
 pub(super) struct Surface {
     element: ElementRef,
-    available: bool,
+}
+
+pub(super) fn available() -> bool {
+    #[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
+    let available = crate::chromium::available();
+    #[cfg(not(all(feature = "chromium", target_os = "macos", target_arch = "aarch64")))]
+    let available = false;
+    #[cfg(test)]
+    let available = use_context::<super::TestChromiumAvailable>().is_some() || available;
+    available
 }
 
 impl Surface {
     pub(super) fn new() -> Self {
-        #[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
-        let available = crate::chromium::available();
-        #[cfg(not(all(feature = "chromium", target_os = "macos", target_arch = "aarch64")))]
-        let available = false;
-        #[cfg(test)]
-        let available = use_context::<super::TestChromiumAvailable>().is_some() || available;
         Self {
             element: element_ref(),
-            available,
         }
-    }
-
-    pub(super) fn has_dev_tools(self) -> bool {
-        self.available
-    }
-
-    pub(super) fn available(self) -> bool {
-        self.available
     }
 
     pub(super) fn load(self, url: &BrowserUrl) {
@@ -112,7 +106,7 @@ impl Surface {
                     _ => {}
                 }
             });
-        octarium_ui_kit::native::present(
+        morino_ui_kit::native::present(
             native,
             view()
                 .flex_1()

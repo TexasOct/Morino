@@ -1,10 +1,9 @@
 //! Exact-target inspector facts, producer steps and retained child evidence.
 use std::{cell::RefCell, collections::HashSet};
 
-use nsh_core::prelude::*;
-use octarium_domain::session::subagents::{SubagentActivity, SubagentNodeKind, SubagentState};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_domain::session::subagents::{SubagentActivity, SubagentNodeKind, SubagentState};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     design::FeedbackLevel,
@@ -16,7 +15,8 @@ use octarium_ui_kit::{
         weight::MEDIUM,
     },
 };
-use octarium_ui_message::style::typography::TOOL_COMMAND;
+use morino_ui_message::style::typography::TOOL_COMMAND;
+use nsh_core::prelude::*;
 
 use super::{
     SubagentsFeedback,

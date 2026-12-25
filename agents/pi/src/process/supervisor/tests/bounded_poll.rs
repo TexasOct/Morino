@@ -3,7 +3,7 @@
 
 use std::{path::Path, sync::atomic::Ordering};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     self as agent_protocol, AgentObservation, NativeSessionIdentity, QueueCustody as _,
 };
 

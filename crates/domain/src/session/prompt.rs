@@ -56,7 +56,7 @@ pub fn prompt_delivery_text(caption: &str, files: &[PromptFile]) -> String {
     )
 }
 
-const FILE_FRAME_V1: &str = "\n\nAttached UTF-8 files (Octarium v1 JSON):\n";
+const FILE_FRAME_V1: &str = "\n\nAttached UTF-8 files (Morino v1 JSON):\n";
 
 /// Recognize the versioned delivery frame on a user message. Legacy and
 /// malformed frames remain prose. This is a display format, not authority:

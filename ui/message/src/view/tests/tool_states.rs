@@ -1,11 +1,11 @@
 //! Typed tool-state controls and the actual shared session/child renderer.
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
+use morino_domain::ActivityState;
+use morino_ui_kit as ui_kit;
 use nsh_core::{
     ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, ViewStyle, element::Root,
 };
-use octarium_domain::ActivityState;
-use octarium_ui_kit as ui_kit;
 
 use super::*;
 use crate::{locale, rows::ActivityVisual};

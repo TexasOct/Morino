@@ -1,9 +1,9 @@
 //! Backend-owned evidence. No raw result/error formatting crosses this seam.
-use octarium_api::{
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, RequestId, ServiceId, WorkspaceKey,
     commands::DeliveryReceipt, identity::RuntimeLease,
 };
-use octarium_domain::RuntimeState;
+use morino_domain::RuntimeState;
 const STATES: &[&str] = &[
     "dormant",
     "starting",
@@ -16,7 +16,7 @@ const STATES: &[&str] = &[
     "crashed",
     "unknown",
 ];
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use morino_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 pub fn service_context(
     logger: &Logger,
     service: &ServiceId,
@@ -199,7 +199,7 @@ pub const OPERATIONS: &[&str] = &[
     "unknown",
 ];
 pub fn operation(command: &Command) -> &'static str {
-    use octarium_api::Command::*;
+    use morino_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
         CreateSession { .. }
@@ -265,7 +265,7 @@ pub fn command_failure(result: &Result<CommandResult, BackendError>) -> Option<&
     }
 }
 pub fn result_kind(result: &Result<CommandResult, BackendError>) -> &'static str {
-    use octarium_api::CommandResult::*;
+    use morino_api::CommandResult::*;
     match result {
         Err(_) => "failed",
         Ok(value) => match value {
@@ -303,7 +303,7 @@ pub fn reason(error: &BackendError) -> &'static str {
     }
 }
 pub fn state(state: &RuntimeState) -> &'static str {
-    use octarium_domain::RuntimeState::*;
+    use morino_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",
         Starting => "starting",
@@ -389,63 +389,63 @@ const RESULT_FIELDS: &[FieldSpec] = &[
     ),
 ];
 pub static PROMPT_DELIVERED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.prompt.delivered",
     "Prompt admitted to downstream transport",
     RESULT_FIELDS,
 );
 pub static PROMPT_FAILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Error,
     "runtime.prompt.delivery_failed",
     "Prompt delivery failed",
     RESULT_FIELDS,
 );
 pub static PROMPT_CANCELLED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.prompt.delivery_cancelled",
     "Prompt delivery cancelled",
     RESULT_FIELDS,
 );
 pub static PROMPT_SUPERSEDED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.prompt.superseded",
     "Prompt delivery superseded",
     RESULT_FIELDS,
 );
 pub static OP_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.operation.completed",
     "Original command completed",
     RESULT_FIELDS,
 );
 pub static RESTORE_OPENED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.session.restored",
     "Restored session opened",
     RESULT_FIELDS,
 );
 pub static OP_FAILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Error,
     "runtime.operation.failed",
     "Original command failed",
     RESULT_FIELDS,
 );
 pub static DISPOSITION: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.request.disposition",
     "Original request disposition observed",
     RESULT_FIELDS,
 );
 pub static CANCEL_REQUESTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.cancel.requested",
     "Runtime cancellation intent admitted",
@@ -465,49 +465,49 @@ const STATE_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("after", FieldKind::Label(STATES)),
 ];
 pub static STATE_CHANGED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.state.changed",
     "Canonical runtime state changed",
     STATE_FIELDS,
 );
 pub static PARENT_SETTLED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.parent.settled",
     "Parent activity settlement observed",
     STATE_FIELDS,
 );
 pub static RETRY_SCHEDULED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.retry.scheduled",
     "Runtime retry scheduled",
     STATE_FIELDS,
 );
 pub static RETRY_RECOVERED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.retry.recovered",
     "Runtime retry recovered",
     STATE_FIELDS,
 );
 pub static COMPACTION_STARTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.compaction.started",
     "Runtime compaction started",
     STATE_FIELDS,
 );
 pub static COMPACTION_FINISHED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.compaction.finished",
     "Runtime compaction finished",
     STATE_FIELDS,
 );
 pub static WORK_INTERRUPTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.work.interrupted",
     "Parent activity interrupted with unknown cause",
@@ -549,42 +549,42 @@ const START_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
 pub static START_REQUESTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.start.requested",
     "Runtime start operation registered",
     START_FIELDS,
 );
 pub static START_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.start.completed",
     "Runtime start adopted by service",
     START_FIELDS,
 );
 pub static START_FAILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Error,
     "runtime.start.failed",
     "Runtime start operation failed",
     START_FIELDS,
 );
 pub static STOP_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.stop.completed",
     "Exact generation stop completed",
     RESULT_FIELDS,
 );
 pub static STOP_FAILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Error,
     "runtime.stop.failed",
     "Exact generation stop failed",
     RESULT_FIELDS,
 );
 pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::workspace",
+    "morino::workspace",
     Level::Info,
     "persistence.activation.completed",
     "Persistence activation completed",
@@ -613,7 +613,7 @@ pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
     ],
 );
 pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
-    "octarium::workspace",
+    "morino::workspace",
     Level::Error,
     "persistence.activation.failed",
     "Persistence activation failed",
@@ -642,7 +642,7 @@ pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
     ],
 );
 pub static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "diagnostic.runtime_owner.snapshot",
     "Runtime owner at next pump before routing",
@@ -658,7 +658,7 @@ pub static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
     ],
 );
 pub static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "diagnostic.runtime_queue.snapshot",
     "Current runtime queue custody",
@@ -673,7 +673,7 @@ pub static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
     ],
 );
 pub static HISTORY_PAGE_READ: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "history.page.read",
     "Bounded native history read completed",
@@ -807,105 +807,105 @@ const LIFECYCLE_EVENT_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("queued_bytes", FieldKind::Unsigned),
 ];
 pub static RUNTIME_CONNECTION_STARTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.connection.started",
     "Runtime connection startup initiated",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_CONNECTION_READY: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.connection.ready",
     "Runtime connection attached and ready",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_CONNECTION_LOST: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.connection.lost",
     "Runtime connection lost or terminated",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_EXIT_OBSERVED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.exit.observed",
     "Runtime adapter exit observed in service intake",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_EXIT_PROJECTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.exit.projected",
     "Runtime exit projected to session ownership",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_DRAIN_STARTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.drain.started",
     "Runtime exit drain reconciliation started",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_DRAIN_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Debug,
     "runtime.drain.completed",
     "Runtime exit drain completed",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_DRAIN_TIMEOUT: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.drain.timeout",
     "Runtime exit drain timed out",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_OWNERSHIP_RECONCILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.ownership.reconciled",
     "Retained runtime ownership reconciled with adapter state",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_OWNERSHIP_REPLACED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.ownership.replaced",
     "Retained runtime generation replaced by another generation",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_RECOVERY_STARTED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.recovery.started",
     "Bounded session runtime recovery started",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_RECOVERY_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Info,
     "runtime.recovery.completed",
     "Session runtime recovery completed",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_RECOVERY_FAILED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Error,
     "runtime.recovery.failed",
     "Session runtime recovery failed",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_BACKPRESSURE_EXCEEDED: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.backpressure.exceeded",
     "Runtime adapter closed after exceeding event backpressure budget",
     LIFECYCLE_EVENT_FIELDS,
 );
 pub static RUNTIME_OPERATION_UNKNOWN_OUTCOME: EventSpec = EventSpec::new(
-    "octarium::runtime",
+    "morino::runtime",
     Level::Warn,
     "runtime.operation.unknown_outcome",
     "Session operation ended with unconfirmed side-effect outcome",

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
+use morino_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::{
@@ -500,7 +500,7 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_paths::private::DeploymentLock;
+    use morino_paths::private::DeploymentLock;
 
     use super::{diagnostic_file, read_json};
     use crate::{

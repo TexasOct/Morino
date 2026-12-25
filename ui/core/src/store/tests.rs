@@ -1,7 +1,7 @@
 use std::{num::NonZeroU64, path::Path, sync::OnceLock, time::Duration};
 
-use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendId, ErrorCode, WorkspaceKey};
+use morino_domain::{
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };

@@ -1,5 +1,5 @@
 //! Captured launch policy and independently returned native authority.
-use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
+use morino_domain::session::settings::{SessionOption, SessionOptionChoice};
 use serde_json::{Value, json};
 
 use super::Worker;

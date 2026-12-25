@@ -4,13 +4,13 @@
 //! custody and the rename dialog.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
-use octarium_i18n::{
+use morino_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use morino_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use nsh_core::prelude::*;
 
 use crate::{editor::EditorView, view::editor::FileTabLabel};
 
@@ -212,9 +212,9 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::I18n;
     use nsh_core::element::reactive::Runtime;
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::I18n;
 
     use super::*;
 

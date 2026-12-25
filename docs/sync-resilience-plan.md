@@ -37,7 +37,7 @@
 
 ### 3.2 统一时钟契约（`SyncClock`）
 
-`octarium-ui-core::runtime::clock` 封装跨五端的 `ClockSample { awake, continuous }`、`SleepGapDetector`、`AwakeDeadline` 与 `ContinuousDeadline`：
+`morino-ui-core::runtime::clock` 封装跨五端的 `ClockSample { awake, continuous }`、`SleepGapDetector`、`AwakeDeadline` 与 `ContinuousDeadline`：
 
 | 平台 | `awake()`（休眠停表） | `continuous()`（含休眠走表） | 休眠检测 |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@
 
 ### 3.3 统一平台信号与策略（`PlatformSignal` / `PlatformSyncPolicy`）
 
-平台差异收口在 `apps/octarium-client/src/nsh/framework/` 与 `octarium-ui-core::runtime::activity`，上层 `ui/*` 功能 crate 不出现平台分支：
+平台差异收口在 `apps/morino-client/src/platform/` 与 `morino-ui-core::runtime::activity`，上层 `ui/*` 功能 crate 不出现平台分支：
 
 | 平台 | 休眠 / 息屏 / 锁屏信号 | 前后台与聚焦 | 网络切换 (`NetworkChanged`) | 内存告警 (`MemoryWarning`) |
 | --- | --- | --- | --- | --- |
@@ -88,9 +88,9 @@
 
 ### P0：底层时钟、Keepalive、断流自愈与退避修复（本次落地）
 
-- `octarium-ui-core`：`SyncClock`（`ClockSample` / `SleepGapDetector` / `AwakeDeadline` / `ContinuousDeadline`）、`ClientActivityMode` / `PlatformSignal` / `PlatformSyncPolicy`、`ReconnectState` 休眠冻结与重置。
+- `morino-ui-core`：`SyncClock`（`ClockSample` / `SleepGapDetector` / `AwakeDeadline` / `ContinuousDeadline`）、`ClientActivityMode` / `PlatformSignal` / `PlatformSyncPolicy`、`ReconnectState` 休眠冻结与重置。
 - `Heartbeat`：连续时钟休眠检测、`WakeFast` 快探（2.5s × 2 次）、`wake_verified_seq` 回执通知。
-- `octarium-transport`：补齐 Android 与 Windows TCP Keepalive、`notify_network_changed()` 重置 `sticky` 端点。
+- `morino-transport`：补齐 Android 与 Windows TCP Keepalive、`notify_network_changed()` 重置 `sticky` 端点。
 - 移动端 `cfg` 对齐（`ios` + `android`）与 daemon Windows `\\?\` 路径前缀归一化。
 - Workspace `resnapshot` 重试、Git Overview 自动重开、Files Replica 自动重订阅、Subagents `AwakeDeadline` 修复。
 
@@ -108,4 +108,4 @@
 - 已随会话读取重构落地：`LiveStreamCoalescer`（50–60ms 合批）、`{ epoch, seq }` 三向分页与 `After` 增量追平；后台合批放宽至 250–500ms 待接入。
 - `LiveBaseline` 独立恢复；新增 `ClientPresence`（`Active / Background / Parked`）控制提示与可合批状态流 Latest-Wins 覆盖策略。
 - 移动端冷启动阅读检查点与跨连接写操作幂等 `client_intent_id`。
-- 接通 Windows / Linux / iOS / Android 原生宿主信号源并向 `PlatformSignal` 通道投递；接入 `octarium-telemetry` 同步韧性指标。
+- 接通 Windows / Linux / iOS / Android 原生宿主信号源并向 `PlatformSignal` 通道投递；接入 `morino-telemetry` 同步韧性指标。

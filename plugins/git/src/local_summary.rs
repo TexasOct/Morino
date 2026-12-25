@@ -7,12 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendId, ErrorCode, WorkspaceKey};
-use octarium_ui_core::{
+use morino_api::{BackendId, ErrorCode, WorkspaceKey};
+use morino_ui_core::{
     ipc::request::{RequestError, Requests},
     runtime::scope::BackendRequests,
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     git::{
         MAX_GIT_SUMMARY_WORKSPACES, OPERATION_GIT_SUMMARIES, WireGitSummariesReply,
@@ -175,7 +175,7 @@ impl Scan {
                         Err(_) => continue,
                     };
                     match requests.call::<WireGitSummariesReply>(OPERATION_GIT_SUMMARIES, payload) {
-                        Ok(reply) if octarium_wire::schema_is_supported(reply.schema) => {
+                        Ok(reply) if morino_wire::schema_is_supported(reply.schema) => {
                             for entry in reply.summaries {
                                 let Ok(key) = entry.workspace.to_api() else {
                                     continue;
@@ -227,7 +227,7 @@ impl Scan {
     }
 }
 
-fn probe_path(path: &Path) -> Option<WorkspaceGitSummary> {
+pub fn probe_path(path: &Path) -> Option<WorkspaceGitSummary> {
     let rev = Command::new("git")
         .arg("-C")
         .arg(path)
@@ -267,11 +267,11 @@ fn probe_path(path: &Path) -> Option<WorkspaceGitSummary> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_protocol::{Epoch, Limits, ServerIdentity};
-    use octarium_transport::{Transport, TransportError};
-    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound};
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
+    use morino_protocol::{Epoch, Limits, ServerIdentity};
+    use morino_transport::{Transport, TransportError};
+    use morino_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound};
 
     use super::*;
 

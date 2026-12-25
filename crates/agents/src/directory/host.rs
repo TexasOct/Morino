@@ -5,21 +5,21 @@
 //! by `start` so a reader can fence on it.
 use std::{collections::HashMap, time::Duration};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPoll, AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentKey,
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, AgentWake, BoundedPoll, BoundedPollBatch, Capability, ExtensionReply,
     PreparedStart, QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy,
     Receipt, SessionIntent, SubagentAction, SubagentObserver,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         permission::PermissionConsumer,
         subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
     },
 };
-use octarium_logging::{LogContext, Logger};
+use morino_logging::{LogContext, Logger};
 
 use super::AgentDirectory;
 

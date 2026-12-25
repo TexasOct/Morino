@@ -2,8 +2,8 @@
 
 use std::{fs, path::Path};
 
-use octarium_api::{BackendId, DraftScope, WorkspaceKey, identity::FileKey};
-use octarium_domain::{
+use morino_api::{BackendId, DraftScope, WorkspaceKey, identity::FileKey};
+use morino_domain::{
     SessionId,
     files::{DraftAdapterError, DraftSourceState, FileDraft, LineEnding},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceFileId, WorkspaceId},
@@ -57,7 +57,7 @@ fn workspace_reference_names_are_bounded_and_control_free() {
 
 #[test]
 fn native_bindings_are_unique_immutable_owned_and_deleted_atomically() {
-    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+    use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
 
     use crate::persistence::SessionBinding;
 
@@ -158,7 +158,7 @@ fn backend_state_mutation_is_validated_before_it_replaces_the_document() {
 
 #[test]
 fn file_draft_adapter_enforces_scoped_keys() {
-    use octarium_api::files::FilesClientPersistence;
+    use morino_api::files::FilesClientPersistence;
 
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());

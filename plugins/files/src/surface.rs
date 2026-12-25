@@ -5,18 +5,18 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
 
-use octarium_ui_kit::{
+use morino_ui_kit::{
     design::{FeedbackLevel, dimension::FILE_TREE_ICON},
     file_links::{FileOpenHost, FileTarget},
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::{
         close::{CloseJob, CloseKind, ClosePromptItem},
         navigation_blocked,
     },
     plugin::{
         ClientPreferencesService, DrawerSpec, DrawerWidthRange, FailureDisposition, GuardKind,
-        GuardLease, GuardSnapshot, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        GuardLease, GuardSnapshot, HostBridge, HostCommand, MorinoPlugin, MountMode,
         PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
         ResourceKey, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
         fixed_width_policy,
@@ -36,22 +36,22 @@ use crate::{
 };
 mod worker;
 
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_syntax::service::SyntaxService;
+use morino_ui_text::markdown::ImageSourceHost;
 use nsh_core::prelude::{
     AnyElement, IntoElement, Memo, ParentElement, Prop, SharedString, Styled, computed, effect,
     provide_context, px, signal, spawn, view,
 };
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_text::markdown::ImageSourceHost;
 use worker::{FilesBinding, SharedState, shared_state, start_create};
 
 /// The editor panel kind.
 pub const FILE_KIND: &str = "file";
 
 /// The Files drawer kind.
-pub const FILES_DRAWER_KIND: &str = "octarium.files";
+pub const FILES_DRAWER_KIND: &str = "morino.files";
 
 /// File-tree disclosure preferences registered in `FrameServices` by the host.
 #[derive(Clone)]
@@ -137,14 +137,14 @@ fn resolve_link_file_id(
 ) -> Option<WorkspaceFileId> {
     let target_text = target.path.to_str()?;
     let root_text = workspace_root.and_then(|root| root.to_str());
-    let raw = if octarium_paths::remote::is_remote_absolute(target_text) {
+    let raw = if morino_paths::remote::is_remote_absolute(target_text) {
         target_text.to_owned()
     } else {
-        octarium_paths::remote::remote_join(root_text?, target_text)
+        morino_paths::remote::remote_join(root_text?, target_text)
     };
-    let normalized = octarium_paths::remote::remote_normalize(&raw)?;
+    let normalized = morino_paths::remote::remote_normalize(&raw)?;
     if let Some(root) = root_text
-        && let Some(relative) = octarium_paths::remote::remote_strip_prefix(&normalized, root)
+        && let Some(relative) = morino_paths::remote::remote_strip_prefix(&normalized, root)
         && !relative.is_empty()
         && let Ok(file) = WorkspaceFileId::new(relative)
     {
@@ -201,7 +201,7 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
     };
     if let Err(err) = editor.open(files_scope.clone(), file.clone()) {
         let phase = host.snapshot.link_phase.get_untracked();
-        match octarium_ui_surface::plugin::evaluate_error_text(
+        match morino_ui_surface::plugin::evaluate_error_text(
             RequestKind::InteractiveRead,
             &err,
             phase,
@@ -268,7 +268,7 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
     true
 }
 
-impl OctariumPlugin for FilesPlugin {
+impl MorinoPlugin for FilesPlugin {
     fn id(&self) -> &'static str {
         FILE_KIND
     }
@@ -345,6 +345,7 @@ impl PanelProvider for FileProvider {
             .persisted(true)
             .close_order_weight(30)
             .listed_in_sidebar(true)
+            .with_icon("files")
     }
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
@@ -624,79 +625,125 @@ impl PanelInstance for FileInstance {
         let guards = self.host.guards().snapshot();
         let select_state = self.state.clone();
         let select_host = self.host.clone();
-        vec![TabMenuEntry {
-            id: "rename",
-            icon: "pencil",
-            label: UiText::message(MessageId::NavigatorRenameOpen),
-            disabled: Rc::new(move || {
-                let scope = disabled_state.scope.get();
-                let view_scope = disabled_state.view.get().scope;
-                let guard_snapshot = guards.get();
-                let blocked = guard_snapshot.is_active(GuardKind::NavigationBlock)
-                    || guard_snapshot.is_active(GuardKind::ModalConfirm)
-                    || guard_snapshot.is_active(GuardKind::ImeComposition);
-                !disabled_host.snapshot.connected.get()
-                    || blocked
-                    || disabled_state.mutations.active().with(|m| {
-                        m.as_ref()
-                            .is_some_and(crate::view::files::form::FileMutation::is_pending)
-                    })
-                    || scope.service.is_none()
-                    || scope.workspace.as_ref() != Some(&disabled_workspace)
-                    || view_scope.as_ref().is_none_or(|view_scope| {
-                        view_scope.workspace != disabled_workspace
-                            || view_scope.request != disabled_host.snapshot.connection_epoch.get()
-                    })
-            }),
-            on_select: Rc::new(move |trigger| {
-                let guards = select_host.guards().snapshot();
-                let blocked = !select_host.snapshot.connected.get_untracked()
-                    || guards.with_untracked(|g| {
-                        g.is_active(GuardKind::ImeComposition)
-                            || g.is_active(GuardKind::NavigationBlock)
-                            || g.is_active(GuardKind::ModalConfirm)
+        let copy_rel_file = file.clone();
+        let copy_abs_state = self.state.clone();
+        let copy_abs_file = file.clone();
+        let copy_abs_disabled_state = self.state.clone();
+        vec![
+            TabMenuEntry {
+                id: "rename",
+                icon: "pencil",
+                label: UiText::message(MessageId::NavigatorRenameOpen),
+                disabled: Rc::new(move || {
+                    let scope = disabled_state.scope.get();
+                    let view_scope = disabled_state.view.get().scope;
+                    let guard_snapshot = guards.get();
+                    let blocked = guard_snapshot.is_active(GuardKind::NavigationBlock)
+                        || guard_snapshot.is_active(GuardKind::ModalConfirm)
+                        || guard_snapshot.is_active(GuardKind::ImeComposition);
+                    !disabled_host.snapshot.connected.get()
+                        || blocked
+                        || disabled_state.mutations.active().with(|m| {
+                            m.as_ref()
+                                .is_some_and(crate::view::files::form::FileMutation::is_pending)
+                        })
+                        || scope.service.is_none()
+                        || scope.workspace.as_ref() != Some(&disabled_workspace)
+                        || view_scope.as_ref().is_none_or(|view_scope| {
+                            view_scope.workspace != disabled_workspace
+                                || view_scope.request
+                                    != disabled_host.snapshot.connection_epoch.get()
+                        })
+                }),
+                on_select: Rc::new(move |trigger| {
+                    let guards = select_host.guards();
+                    let blocked = !select_host.snapshot.connected.get_untracked()
+                        || guards.is_active(GuardKind::ImeComposition)
+                        || guards.is_active(GuardKind::NavigationBlock)
+                        || guards.is_active(GuardKind::ModalConfirm);
+                    let Some(scope) = select_state
+                        .view
+                        .with_untracked(|v| v.scope.clone())
+                        .filter(|s| {
+                            s.workspace == workspace
+                                && s.request
+                                    == select_host.snapshot.connection_epoch.get_untracked()
+                        })
+                    else {
+                        select_host.dispatch(HostCommand::ShowToast {
+                            message: crate::view::files::ResourceError::Stale.message(),
+                            level: FeedbackLevel::Warning,
+                        });
+                        return;
+                    };
+                    let guard_state = select_state.clone();
+                    let guard_host = select_host.clone();
+                    let guard_scope = scope.clone();
+                    let guard = Rc::new(move || {
+                        let current_scope = guard_state.scope.get_untracked();
+                        let current_view = guard_state.view.with_untracked(|v| v.scope.clone());
+                        guard_host.snapshot.connected.get_untracked()
+                            && current_scope.service.is_some()
+                            && current_scope.workspace.as_ref() == Some(&guard_scope.workspace)
+                            && current_view.as_ref() == Some(&guard_scope)
                     });
-                let Some(scope) = select_state
-                    .view
-                    .with_untracked(|v| v.scope.clone())
-                    .filter(|s| {
-                        s.workspace == workspace
-                            && s.request == select_host.snapshot.connection_epoch.get_untracked()
-                    })
-                else {
-                    select_host.dispatch(HostCommand::ShowToast {
-                        message: crate::view::files::ResourceError::Stale.message(),
-                        level: FeedbackLevel::Warning,
-                    });
-                    return;
-                };
-                let guard_state = select_state.clone();
-                let guard_host = select_host.clone();
-                let guard_scope = scope.clone();
-                let guard = Rc::new(move || {
-                    let current_scope = guard_state.scope.get_untracked();
-                    let current_view = guard_state.view.with_untracked(|v| v.scope.clone());
-                    guard_host.snapshot.connected.get_untracked()
-                        && current_scope.service.is_some()
-                        && current_scope.workspace.as_ref() == Some(&guard_scope.workspace)
-                        && current_view.as_ref() == Some(&guard_scope)
-                });
-                if let Err(message) = select_state.open_mutation(
-                    crate::view::files::form::MutationStart::RenameTab {
-                        scope,
-                        file: file.clone(),
-                        guard,
-                    },
-                    trigger,
-                    blocked,
-                ) {
-                    select_host.dispatch(HostCommand::ShowToast {
-                        message,
-                        level: FeedbackLevel::Warning,
-                    });
-                }
-            }),
-        }]
+                    if let Err(message) = select_state.open_mutation(
+                        crate::view::files::form::MutationStart::RenameTab {
+                            scope,
+                            file: file.clone(),
+                            guard,
+                        },
+                        trigger,
+                        blocked,
+                    ) {
+                        select_host.dispatch(HostCommand::ShowToast {
+                            message,
+                            level: FeedbackLevel::Warning,
+                        });
+                    }
+                }),
+            },
+            TabMenuEntry {
+                id: "copy-absolute-path",
+                icon: "copy",
+                label: UiText::message(MessageId::FileCopyAbsolutePath),
+                disabled: Rc::new(move || {
+                    copy_abs_disabled_state
+                        .view
+                        .with(|v| v.workspace_root.is_none())
+                }),
+                on_select: Rc::new(move |_| {
+                    let Some(root) = copy_abs_state
+                        .view
+                        .with_untracked(|v| v.workspace_root.clone())
+                    else {
+                        return;
+                    };
+                    let Some(root_text) = root.to_str() else {
+                        return;
+                    };
+                    let relative = copy_abs_file.to_string();
+                    let sep = morino_paths::remote::separator_for(root_text);
+                    let joined = if root_text.ends_with('/') || root_text.ends_with('\\') {
+                        format!("{root_text}{relative}")
+                    } else {
+                        format!("{root_text}{sep}{relative}")
+                    };
+                    drop(nsh_core::element::set_clipboard_text(joined));
+                }),
+            },
+            TabMenuEntry {
+                id: "copy-relative-path",
+                icon: "copy",
+                label: UiText::message(MessageId::FileCopyRelativePath),
+                disabled: Rc::new(|| false),
+                on_select: Rc::new(move |_| {
+                    drop(nsh_core::element::set_clipboard_text(
+                        copy_rel_file.to_string(),
+                    ));
+                }),
+            },
+        ]
     }
 
     fn tab_inline_editor(&self) -> Option<TabInlineEditor> {

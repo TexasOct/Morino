@@ -1,8 +1,8 @@
 //! Registry authority and captured removal, independent of a selected workspace.
 use std::{collections::HashMap, path::Path};
 
-use octarium_api::commands::CapturedRegistryAuthority;
-use octarium_domain::{
+use morino_api::commands::CapturedRegistryAuthority;
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };

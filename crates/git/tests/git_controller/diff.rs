@@ -1,11 +1,11 @@
-use octarium_api::{
+use morino_api::{
     ErrorCode,
     git::{
         GitChange, GitCommitTarget, GitDiffContent, GitDiffSide, GitLineStats, GitRepository,
         GitWorktreeDiffRequest,
     },
 };
-use octarium_git::{GitCancellation, GitController};
+use morino_git::{GitCancellation, GitController};
 
 use super::support::{Repository, git, path};
 fn target(controller: &GitController) -> GitCommitTarget {
@@ -371,7 +371,7 @@ fn worktree_diff_refuses_stale_status_and_wrong_sides_and_ignores_whitespace() {
 fn worktree_diff_reports_unsupported_links_and_unborn_staged_files() {
     use std::os::unix::fs::symlink;
 
-    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
+    use morino_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
     let repo = Repository::new();
     repo.write("first.txt", "hello\n");
     git(&repo.root, &["add", "first.txt"]);

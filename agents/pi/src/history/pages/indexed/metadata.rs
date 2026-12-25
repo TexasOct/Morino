@@ -1,6 +1,6 @@
 //! Opening facts derived during the index scan. Selection markers are folded
 //! only on the active ancestry; the title and name follow physical order.
-use octarium_domain::session::{
+use morino_domain::session::{
     catalog::{explicit_name, first_user_display_title},
     history::CanonicalEntryKind,
 };

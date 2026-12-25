@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use octarium_api::terminal_agents::TerminalAgentRunId;
+use morino_api::terminal_agents::TerminalAgentRunId;
 
 use crate::backend::terminal::Run;
 

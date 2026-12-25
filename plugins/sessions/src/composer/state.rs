@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity)]
 //! The composer's retained UI-thread state: the native binding, the local edit
 //! FIFO, Adopted proofs, completion, composition pin and pending submissions.
 //!
@@ -13,15 +14,15 @@ use std::{
     time::Duration,
 };
 
-use nsh_core::prelude::*;
-use octarium_api::{
+use morino_api::{
     self as api, ServiceId, SessionKey, WorkspaceKey,
     commands::{ExtensionAnswer, QueueItemAction},
     files::WorkspaceFileMatch,
     identity::QueueItemId,
 };
-use octarium_domain::{session::DraftMode, settings::locale::SupportedLocale};
-use octarium_i18n::message::UiText;
+use morino_domain::{session::DraftMode, settings::locale::SupportedLocale};
+use morino_i18n::message::UiText;
+use nsh_core::prelude::*;
 
 use super::{
     binding::{Binding, Proposal, Source},
@@ -240,14 +241,14 @@ pub struct Composer {
 }
 
 thread_local! {
-    static FALLBACK_COPY: std::cell::RefCell<Option<octarium_i18n::I18n>> =
+    static FALLBACK_COPY: std::cell::RefCell<Option<morino_i18n::I18n>> =
         const { std::cell::RefCell::new(None) };
 }
 
 fn fallback_render(text: &UiText) -> String {
     FALLBACK_COPY.with(|slot| {
         slot.borrow_mut()
-            .get_or_insert_with(|| octarium_i18n::I18n::new(SupportedLocale::default()))
+            .get_or_insert_with(|| morino_i18n::I18n::new(SupportedLocale::default()))
             .render(text)
     })
 }
@@ -393,7 +394,7 @@ impl Composer {
                     )
                 })
             });
-            queued.flush_send();
+            untracked(|| queued.flush_send());
         });
     }
 
@@ -653,8 +654,10 @@ impl Composer {
                     .propose(proposal, coordination_pending(&completion, &edits, &acks))
                     .is_ok()
             {
-                self.native_request.set(next.output.clone());
-                self.binding.set(next);
+                untracked(|| {
+                    self.native_request.set(next.output.clone());
+                    self.binding.set(next);
+                });
             }
             return;
         };
@@ -699,20 +702,22 @@ impl Composer {
                 .model
                 .with_untracked(|model| model.error() != Some(error.as_str()))
             {
-                self.model.update(|model| model.set_error(error));
+                untracked(|| self.model.update(|model| model.set_error(error)));
             }
             return;
         }
         if next.output != self.native_request.get_untracked() {
-            self.editor_rows.update(|rows| {
-                rows.push((next.output.request_id, row));
-                if rows.len() > 32 {
-                    rows.remove(0);
-                }
+            untracked(|| {
+                self.editor_rows.update(|rows| {
+                    rows.push((next.output.request_id, row));
+                    if rows.len() > 32 {
+                        rows.remove(0);
+                    }
+                });
+                self.native_request.set(next.output.clone());
             });
-            self.native_request.set(next.output.clone());
         }
-        self.binding.set(next);
+        untracked(|| self.binding.set(next));
     }
 
     pub fn editor_request(&self) -> EditorRequest {
@@ -1028,7 +1033,7 @@ impl Composer {
                         previous.cancel();
                     }
                     let seq = self.file_search_seq.get().wrapping_add(1);
-                    self.file_search_seq.set(seq);
+                    untracked(|| self.file_search_seq.set(seq));
                     *self.file_search_dispatched.borrow_mut() =
                         Some((scope.request, workspace.clone(), query.clone(), seq));
                     match port.search_workspace_files(
@@ -1045,7 +1050,7 @@ impl Composer {
                                     query,
                                     result,
                                 );
-                                self.file_search.set(next_state.clone());
+                                untracked(|| self.file_search.set(next_state.clone()));
                                 let _ = completion.sync_with_files(
                                     Some(scope),
                                     &view,
@@ -1085,7 +1090,7 @@ impl Composer {
                             }
                         }
                         Err(error) => {
-                            self.file_search.set(FileSearchState {
+                            let next_state = FileSearchState {
                                 request: scope.request,
                                 workspace: Some(workspace),
                                 view: FileSearchView {
@@ -1093,7 +1098,8 @@ impl Composer {
                                     matches: Default::default(),
                                     error: Some(error),
                                 },
-                            });
+                            };
+                            untracked(|| self.file_search.set(next_state));
                         }
                     }
                 }
@@ -1104,11 +1110,11 @@ impl Composer {
                 previous.cancel();
             }
             if file_state != FileSearchState::default() {
-                self.file_search.set(FileSearchState::default());
+                untracked(|| self.file_search.set(FileSearchState::default()));
             }
         }
         if completion != self.completion.get_untracked() {
-            self.completion.set(completion);
+            untracked(|| self.completion.set(completion));
         }
     }
 
@@ -1820,10 +1826,10 @@ fn retry_binding_acks(
 mod tests {
     use std::panic::AssertUnwindSafe;
 
+    use morino_api::BackendId;
+    use morino_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+    use morino_i18n::I18n;
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
-    use octarium_api::BackendId;
-    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
-    use octarium_i18n::I18n;
 
     use super::{
         super::{NATIVE_COMPONENT, view::ComposerOptions},
@@ -1844,12 +1850,12 @@ mod tests {
             sync::Arc,
         };
 
-        use octarium_api::{
+        use morino_api::{
             commands::{ModelChoice, PromptMode, QueueItemAction, SettingsIntent},
             identity::{QueueItemId, RuntimeLease},
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
-        use octarium_domain::{RuntimeState, workspace::ProjectId};
+        use morino_domain::{RuntimeState, workspace::ProjectId};
 
         use super::{
             super::super::protocol::{EditorSnapshot, EventKind},
@@ -2964,7 +2970,7 @@ mod tests {
             time::{Duration, Instant},
         };
 
-        use octarium_api::files::WorkspaceFileMatch;
+        use morino_api::files::WorkspaceFileMatch;
 
         use super::super::{
             completion::Trigger,

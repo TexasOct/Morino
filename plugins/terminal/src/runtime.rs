@@ -2,9 +2,9 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
-use octarium_logging::{LogContext, Logger};
+use morino_api::terminal_agents::TerminalAgentSnapshot;
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use morino_logging::{LogContext, Logger};
 mod absent;
 pub use absent::{NoTerminalEvents, NoTerminalRuntime};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

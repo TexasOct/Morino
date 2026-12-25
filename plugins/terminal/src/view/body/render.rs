@@ -5,13 +5,13 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     occlusion::Occlusion,
     style::{ModernStyled, shape::DRAWER_GROUP, space, typography},
 };
+use nsh_core::prelude::*;
 use serde_json::Value;
 
 use super::{
@@ -246,7 +246,7 @@ pub fn terminal_body(
                         return;
                     }
                     if event.name.as_ref() == FILE_OPEN_EVENT {
-                        use octarium_ui_kit::file_links::LinkTarget;
+                        use morino_ui_kit::file_links::LinkTarget;
 
                         use super::super::{links, mailbox};
                         if file_visible.as_ref().is_none_or(|visible| visible())
@@ -398,7 +398,7 @@ pub fn terminal_body(
     effect({
         let copy = copy.clone();
         move || {
-            use octarium_ui_kit::design::FeedbackLevel;
+            use morino_ui_kit::design::FeedbackLevel;
             let mut messages = Vec::new();
             if !(external_input_recovery && failure_id.get().is_some())
                 && let Some(error) = failure.get()

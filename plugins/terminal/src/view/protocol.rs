@@ -11,7 +11,7 @@ use alacritty_terminal::{
     term::{cell::Flags, color::COUNT},
     vte::ansi::{Color, CursorShape},
 };
-use octarium_domain::settings::fonts::TerminalLineHeight;
+use morino_domain::settings::fonts::TerminalLineHeight;
 use serde::{Deserialize, Serialize};
 
 use super::links::OscLink;

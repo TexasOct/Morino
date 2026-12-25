@@ -1,15 +1,15 @@
 use std::{sync::atomic::Ordering, time::Instant};
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::{
     CommandResult, RequestHandle, RequestId, SubscriptionPoll,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
     events::BackendEvent,
     identity::{QueueItemId, RuntimeLease, SessionKey},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::session::PromptImage;
-use octarium_pi::{process::RuntimeEventKind, protocol::PiEvent};
+use morino_domain::session::PromptImage;
+use morino_pi::{process::RuntimeEventKind, protocol::PiEvent};
 use serde_json::Value;
 
 use super::*;
@@ -54,8 +54,8 @@ fn queue_control_waits_for_poll_contention(delete: bool) {
         assert_eq!(h.command_count("clear_queue"), 0);
         assert!(matches!(
             h.worker.inner.pending_queue_outcome(command.id()),
-            Some(octarium_api::requests::RetainedOutcome::Pending(
-                octarium_api::requests::RequestPhase::Executing
+            Some(morino_api::requests::RetainedOutcome::Pending(
+                morino_api::requests::RequestPhase::Executing
             ))
         ));
         drop(held);
@@ -232,7 +232,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
         .1
         .clone();
     assert_eq!(retained.text, " accepted prefix \n");
-    assert_eq!(retained.slot, octarium_domain::session::DraftMode::FollowUp);
+    assert_eq!(retained.slot, morino_domain::session::DraftMode::FollowUp);
     assert_eq!(retained.images, vec![image_a_payload("YWJj")]);
     let prompt_count = h.command_count("prompt");
     let trace_before = h.trace.lock().unwrap().commands.len();
@@ -312,7 +312,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
     let error = result.error.as_ref().unwrap();
     assert_eq!(
         error.resource.as_deref(),
-        Some(&octarium_api::identity::ResourceKey::Session(key.clone()))
+        Some(&morino_api::identity::ResourceKey::Session(key.clone()))
     );
     let actual = serde_json::json!({"action":format!("{:?}",result.action),"disposition":format!("{:?}",result.disposition),"error":{"code":format!("{:?}",error.code),"detail":error.detail,"conflict":error.conflict,"limit":error.limit},"recovery":result.recovery.iter().map(|p| serde_json::json!({"text":p.text,"mode":format!("{:?}",p.mode),"images":images(&p.images)})).collect::<Vec<_>>(),"flight":flight_oracle});
     assert_eq!(actual, oracle);
@@ -712,7 +712,7 @@ fn d6_late_clear_publishes_original_payload_once_and_acknowledges_exact_owner() 
         assert_eq!(payload.images, source.images);
         assert_eq!(
             payload.mode,
-            if source.slot == octarium_domain::session::DraftMode::Steer {
+            if source.slot == morino_domain::session::DraftMode::Steer {
                 PromptMode::Steer
             } else {
                 PromptMode::FollowUp
@@ -1131,7 +1131,7 @@ fn update(h: &mut Harness, key: &SessionKey, generation: u64, raw: Value) {
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -1294,7 +1294,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
                 .unwrap();
             h.worker.inner.run_once();
             let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                octarium_api::requests::RetainedOutcome::Command(Ok(terminal)),
+                morino_api::requests::RetainedOutcome::Command(Ok(terminal)),
             ))) = query.try_poll().unwrap()
             else {
                 panic!("retained terminal item outcome");
@@ -1425,7 +1425,7 @@ fn typed_item_stop_takes_pending_clear_once_and_returns_exact_whitespace_and_ima
     let returned = queue_receipt(&stop);
     assert_eq!(
         returned.recovery,
-        octarium_api::QueueControlRecovery::QueueItem
+        morino_api::QueueControlRecovery::QueueItem
     );
     let exact = returned.clear.unwrap();
     assert_eq!(exact.steering, vec![" \nsame\n\t"]);

@@ -10,7 +10,7 @@ use std::{
 };
 
 use alacritty_terminal::{Term, event::EventListener, grid::Dimensions, term::cell::Cell};
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();

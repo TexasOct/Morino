@@ -1,0 +1,6 @@
+{
+  "name": "@morino/plugin-files",
+  "exports": {
+    "@morino/plugin-files": "tsx/index.tsx"
+  }
+}

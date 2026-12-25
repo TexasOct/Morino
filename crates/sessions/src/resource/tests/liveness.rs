@@ -2,10 +2,10 @@ use super::*;
 
 fn observation(id: &str, active: bool) -> PiEvent {
     let raw = json!({"type":"extension_ui_request","method":"setStatus",
-        "statusKey":"octarium-session-liveness",
-        "statusText":json!({"kind":"octarium.session-liveness","version":1,
+        "statusKey":"morino-session-liveness",
+        "statusText":json!({"kind":"morino.session-liveness","version":1,
             "sessionId":id,"active":active,"subagentsRegistered":true}).to_string()});
-    let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(raw) else {
+    let DecodedRecord::Event(event) = morino_pi::protocol::decode_record(raw) else {
         panic!("expected typed provider observation")
     };
     *event

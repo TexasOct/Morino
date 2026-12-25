@@ -1,7 +1,7 @@
 //! Deterministic sibling ordering. Unavailable mtimes remain last in either direction.
 use std::{cmp::Ordering, path::Path};
 
-use octarium_domain::settings::file_tree::{
+use morino_domain::settings::file_tree::{
     FileTreePreferences, FileTreeSortDirection as SortDirection, FileTreeSortField as SortField,
 };
 

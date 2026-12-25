@@ -5,18 +5,18 @@
 
 use std::{num::NonZeroU64, path::PathBuf, sync::Arc};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentRuntimeHost, AvailableModel, RecordedSelection, SessionSelection, SettingsDiscovery,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     commands::{CommandResult, SessionInitialState, SessionOpenSource},
     events::BackendEvent,
     identity::{SessionKey, WorkspaceKey},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-use octarium_sessions::resource::SessionResource;
+use morino_domain::{RuntimeState, SessionId, SessionSummary};
+use morino_sessions::resource::SessionResource;
 
 use super::{AgentAdmission, reading::ResidentReadSource};
 use crate::backend::{LocalBackendWorker, handle::DetailSource};
@@ -139,7 +139,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             summary = resource.summary().clone();
         }
         if let Some(logger) = self.state.services.runtime.logger() {
-            resource = resource.with_session_identity(&octarium_telemetry::service_context(
+            resource = resource.with_session_identity(&morino_telemetry::service_context(
                 logger,
                 &self.inner.identity.service,
                 Some(&key.workspace),
@@ -416,7 +416,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
         if matches!(
             snapshot.read_state.unread,
-            octarium_api::UnreadCount::Count(0)
+            morino_api::UnreadCount::Count(0)
         ) {
             snapshot.summary.unread_activity = false;
         }

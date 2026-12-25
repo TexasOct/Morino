@@ -1,13 +1,13 @@
 //! Real request custody and append observations through the composed Backend.
-use octarium_api::{SessionKey, snapshots::SessionSnapshot};
-use octarium_domain::{
+use morino_api::{SessionKey, snapshots::SessionSnapshot};
+use morino_domain::{
     TimelineItem,
     session::{
         history::{CanonicalEntryKind, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
 };
-use octarium_pi as pi;
+use morino_pi as pi;
 
 use super::*;
 

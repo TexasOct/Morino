@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::{
+use morino_domain::{
     ActivityKind, ActivityState,
     session::{
         activity::{ActivityTiming, ObservedToolTiming},

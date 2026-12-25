@@ -8,16 +8,16 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
-use octarium_api::{
+use morino_api::{
     error::{BackendError, ErrorCode},
     files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch},
     identity::{FileKey, ResourceKey, WorkspaceKey},
 };
-use octarium_domain::{
+use morino_domain::{
     files::{FileFingerprint, FileOperationError},
     workspace::WorkspaceFileId,
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::service::{PreviewState, WorkspaceError, WorkspaceService};
 
@@ -256,7 +256,7 @@ pub fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> B
 }
 
 pub fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> BackendError {
-    use octarium_api::error::{FileConflict, LimitExceeded, LimitUnit};
+    use morino_api::error::{FileConflict, LimitExceeded, LimitUnit};
     let mut mapped = match error {
         FileOperationError::Denied => BackendError::new(ErrorCode::Denied, "workspace file denied"),
         FileOperationError::Missing => {
@@ -318,13 +318,13 @@ mod tests {
 
     use std::{fs, path::Path};
 
-    use octarium_api::{
+    use morino_api::{
         BackendId,
         error::ErrorCode,
         files::{Preview, SaveTarget},
         identity::{FileKey, WorkspaceKey},
     };
-    use octarium_domain::{
+    use morino_domain::{
         files::{LineEnding, MAX_PREVIEW_BYTES},
         workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
     };

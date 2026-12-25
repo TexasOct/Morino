@@ -1,5 +1,5 @@
-use octarium_acp::agent::AutoApproveSpec;
-use octarium_domain::{
+use morino_acp::agent::AutoApproveSpec;
+use morino_domain::{
     ConversationState, SessionId,
     session::{
         PromptImage,
@@ -25,7 +25,7 @@ use std::{
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentKey, AgentLaunchRequest,
     AgentResponse, AgentRuntimeHost, AgentStartError, AgentStatus, Capability, HistoryAnchor,
     ModelIdentity, NativeSessionRef, PromptDelivery, Receipt, RecordedSelection, ResponsePayload,

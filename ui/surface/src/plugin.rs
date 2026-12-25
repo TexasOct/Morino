@@ -21,7 +21,7 @@ mod workspace;
 
 pub use bridge::{
     AddMenuService, FontTokens, HostBridge, HostDependencies, HostSnapshot, InstanceKey,
-    OpenPanelSummary, fixed_width_policy, width_context,
+    OpenPanelSummary, TabMenuService, fixed_width_policy, width_context,
 };
 pub use command::{HostCommand, ModalRequest, PlacementHint};
 pub use daemon::{
@@ -50,7 +50,7 @@ pub use resource::ResourceKey;
 pub use service::ServiceContainer;
 pub use r#trait::{
     AddMenuEntry, AddMenuIcon, AddMenuSection, ContentFocus, DragPolicy, LifecycleEvent,
-    OctariumPlugin, PaneHeaderDivider, PanelInstance, PanelProvider, SearchEntry, TabInlineEditor,
+    MorinoPlugin, PaneHeaderDivider, PanelInstance, PanelProvider, SearchEntry, TabInlineEditor,
     TabMenuEntry, TabPresentation, WindowFocusHook, WorkspaceResourceSummary,
 };
 pub use worker::{
@@ -65,6 +65,4 @@ pub use workspace::{
 mod tests;
 
 #[cfg(test)]
-pub(crate) use bridge::{
-    test_snapshot, test_snapshot_with_breakpoints, test_snapshot_with_compact,
-};
+pub(crate) use bridge::{test_snapshot, test_snapshot_with_compact};

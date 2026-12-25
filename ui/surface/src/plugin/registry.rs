@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, error::Error, fmt, rc::Rc};
 use crate::plugin::{
     HostBridge,
     descriptor::{DrawerSpec, PanelDescriptor, SurfaceSlot},
-    r#trait::{OctariumPlugin, PanelProvider},
+    r#trait::{MorinoPlugin, PanelProvider},
 };
 
 /// Why a registration was refused.
@@ -54,7 +54,7 @@ impl PluginRegistry {
     }
 
     /// Install one plugin and everything it registers.
-    pub fn install(&mut self, plugin: &dyn OctariumPlugin) -> Result<(), RegistryError> {
+    pub fn install(&mut self, plugin: &dyn MorinoPlugin) -> Result<(), RegistryError> {
         let id = plugin.id();
         if self.plugins.contains(&id) {
             return Err(RegistryError::DuplicatePlugin(id));

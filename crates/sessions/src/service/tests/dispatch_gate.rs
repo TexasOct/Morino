@@ -1,6 +1,6 @@
 //! Automatic dispatch authority is independent of UI/prompt admission.
-use octarium_agent_protocol::{QueueDispatchGate, Receipt};
-use octarium_domain::session::{DraftMode, presentation::ComposerMode};
+use morino_agent_protocol::{QueueDispatchGate, Receipt};
+use morino_domain::session::{DraftMode, presentation::ComposerMode};
 
 use super::*;
 
@@ -125,7 +125,7 @@ fn exact_dispatch_receipt_retires_only_its_occurrence_before_ack_and_during_clos
     host.retain_prompt(
         "ordinary".into(),
         "identical".into(),
-        vec![octarium_domain::session::PromptImage {
+        vec![morino_domain::session::PromptImage {
             mime_type: "image/png".into(),
             data: "YQ==".into(),
             display_name: None,

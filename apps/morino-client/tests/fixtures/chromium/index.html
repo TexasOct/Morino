@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Morino Chromium smoke</title>
+<style>
+  body { font: 18px system-ui; }
+  section { width: min(100%, 500px); container-type: inline-size; }
+  #container-check { --query: off; }
+  @container (min-width: 250px) { #container-check { --query: on; } }
+</style>
+<h1>Morino Chromium smoke</h1>
+<section><p id="container-check">Checking browser features…</p></section>
+<label>Keyboard and IME <input placeholder="输入测试"></label>
+<p><a href="?second">Second navigation</a></p>
+<script type="module">
+  import { moduleReady } from './module.mjs';
+  const target = document.getElementById('container-check');
+  const wasm = await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+  const results = {
+    module: moduleReady,
+    wasm: wasm instanceof WebAssembly.Module,
+    container: getComputedStyle(target).getPropertyValue('--query').trim() === 'on',
+  };
+  target.textContent = JSON.stringify(results);
+  console.info('morino-cef-smoke', results);
+  await fetch('./module.mjs?' + new URLSearchParams(results), { cache: 'no-store' });
+</script>

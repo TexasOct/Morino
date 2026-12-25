@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use octarium_api::{ServiceId, snapshots::ProjectAgentSettings};
-use octarium_ui_core::runtime::draft::DraftOrigin;
+use morino_api::{ServiceId, snapshots::ProjectAgentSettings};
+use morino_ui_core::runtime::draft::DraftOrigin;
 
 use crate::{runtime::DraftSettingsResult, snapshot::Snapshot};
 
@@ -65,8 +65,8 @@ pub fn poll_settings_receipt(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use morino_api::{BackendId, ServiceId, WorkspaceKey};
+    use morino_domain::workspace::{ProjectId, WorkspaceId};
 
     use super::*;
     use crate::snapshot::{ProjectRow, WorkspaceRow};

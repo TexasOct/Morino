@@ -1,7 +1,7 @@
 //! Known control-plane facts are bounded source evidence, not chat messages.
 use std::{collections::VecDeque, path::Path};
 
-use octarium_domain::{
+use morino_domain::{
     DiagnosticOrigin,
     session::event::{RetryInfo, SessionEvent},
 };

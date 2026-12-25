@@ -12,15 +12,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
+use morino_api::{
     BackendError, ErrorCode,
     identity::RuntimeLease,
     workspace::provisioning::{WorkspaceDispatchArmed, WorkspaceNativeAckReceipt},
 };
-use octarium_domain::SessionId;
-use octarium_sessions::{resource::RetainedOwner, service::ReservedPromptDispatch};
-use octarium_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
+use morino_domain::SessionId;
+use morino_sessions::{resource::RetainedOwner, service::ReservedPromptDispatch};
+use morino_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
 
 use super::{LocalBackend, LocalBackendWorker, lifecycle};
 

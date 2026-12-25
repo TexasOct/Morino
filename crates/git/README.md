@@ -1,4 +1,4 @@
-# octarium-git
+# morino-git
 
 Headless Git controller over the installed `git`. Owns repository observation and a
 minimal mutation set; does not implement Git and does not register workspaces.
@@ -10,7 +10,7 @@ minimal mutation set; does not implement Git and does not register workspaces.
 | Module | Owns |
 | --- | --- |
 | `process.rs` | spawning installed Git, bounded output, environment isolation |
-| `parse.rs` | machine-readable parsing into `octarium_api::git` values |
+| `parse.rs` | machine-readable parsing into `morino_api::git` values |
 | `diff.rs` | commit manifests, per-file sides, patches |
 | `mutation.rs` | stage, unstage, commit, identity, branch, worktree |
 | `lib.rs` | `GitController`: one canonical directory, Busy admission |
@@ -30,6 +30,6 @@ Behavior detail: [headless controller](docs/git-controller.md). Business view:
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-git --lib
-cargo nextest run -p octarium-git --test git_controller
+cargo nextest run -p morino-git --lib
+cargo nextest run -p morino-git --test git_controller
 ```

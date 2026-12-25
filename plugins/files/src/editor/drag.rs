@@ -1,6 +1,6 @@
 //! Authority for moving a mounted editor document between Dock leaves.
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
 
 use super::{ActivationTicket, Editor, EditorAction, EditorIntent, EditorView};
 use crate::browser::FilesScope;

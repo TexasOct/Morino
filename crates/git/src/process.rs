@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::error::{BackendError, ErrorCode};
+use morino_api::error::{BackendError, ErrorCode};
 
 #[derive(Clone, Debug)]
 pub struct GitOptions {

@@ -1,28 +1,30 @@
 # 窗口抽象、事件路由与 UI 模块接入
 
-本文描述 Morino 目前使用的 NSH 窗口和 Surface Frame 事件机制，以及在主窗口中接入功能模块的方法。**NSH 创建窗口、执行布局并分发宿主事件；Morino 决定窗口何时打开、内容挂在哪里，以及用户意图由谁处理。** 当前主窗由 [`AppHost`](../../apps/octarium-client/src/nsh/app_host.rs) 安装 Surface 插件并挂载 [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs)；旧 `ui/window` 组合层不再是客户端入口。
+本文描述 Morino 目前使用的 NSH 窗口和 Surface Frame 事件机制，以及在主窗口中接入功能模块的方法。**NSH 创建窗口、执行布局并分发宿主事件；Morino 决定窗口何时打开、内容挂在哪里，以及用户意图由谁处理。** 当前主窗由 [`ClientCore`](../../apps/morino-client/src/core/client.rs) 安装 Surface 插件并挂载 [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs)；旧 `ui/window` 组合层不再是客户端入口。
 
 ## 实现与职责
 
 | 层 | 负责什么 | 从哪里读 |
 | --- | --- | --- |
-| NSH Core、Engine 与平台宿主 | 声明式 `Window`、`WindowRef`、布局、命中和焦点路由；AppKit / GPUI 执行原生窗口请求并回报实际状态 | [NSH 版本与宿主入口](../../apps/octarium-client/src/nsh/README.md)，实际版本以 [`Cargo.lock`](../../Cargo.lock) 为准 |
-| Morino Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；在窗口内容中提供标题栏、工作区侧栏、Surface Frame 和 Drawer 层级，并由 `SurfaceLayoutStore` 恢复/保存 Schema V2 布局 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app_host.rs`](../../apps/octarium-client/src/nsh/app_host.rs)、[`shell.rs`](../../apps/octarium-client/src/nsh/shell.rs)、[`persistence/layout.rs`](../../apps/octarium-client/src/persistence/layout.rs)、[`ui/surface`](../../ui/surface/src/lib.rs) |
+| NSH Core、Engine 与平台宿主 | 声明式 `Window`、`WindowRef`、布局、命中和焦点路由；AppKit / GPUI 执行原生窗口请求并回报实际状态 | [NSH 版本与宿主入口](../../apps/morino-client/src/platform/README.md)，实际版本以 [`Cargo.lock`](../../Cargo.lock) 为准 |
+| Morino Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；在窗口内容中提供标题栏、工作区侧栏、Surface Frame 和 Drawer 层级，并由 `SurfaceLayoutStore` 恢复/保存 Schema V2 布局 | [`app.rs`](../../apps/morino-client/src/platform/app.rs)、[`core/client.rs`](../../apps/morino-client/src/core/client.rs)、[`core/surface.rs`](../../apps/morino-client/src/core/surface.rs)、[`persistence/layout.rs`](../../apps/morino-client/src/persistence/layout.rs)、[`ui/surface`](../../ui/surface/src/lib.rs) |
 | 功能模块与共享 UI | 功能状态、局部交互与视图；通过 Surface 插件合同、窄端口和主题 token 接入，不持有客户端组合根或原生窗口对象 | [`ui/surface`](../../ui/surface/src/lib.rs)、[`ui/kit`](../../ui/kit/README.md)、[设计规范](../../DESIGN.md) |
+
+客户端业务状态只有一个 Rust `ClientCore`（`apps/morino-client/src/core/client.rs`）：连接、插件注册/worker、服务容器、HostBridge、demand/guard/event/request、偏好与语言以及 headless `SurfaceCore`（`core/surface.rs`）中的布局文档、panel 实例生命周期、可见性/焦点事实、关闭队列与 HostCommand 队列都由它持有。前端视图层（`views/state/registry.ts` 的展示状态根 Store、通用 `CorePanelHost` / `CoreSidebarSections`）只投影同一份 Core 状态；共享枚举与对象在 Rust 定义后通过 `morino-client/native` 生成 TypeScript 声明给视图与 SDK 使用。Rust、TSX 与混合插件都在这一分层内运行，不各自建立 Core 或 runtime。
 
 ## 窗口：声明、状态与生命周期
 
-[`main_window`](../../apps/octarium-client/src/nsh/app.rs) 声明 `desktop::window().id("main")`、标题栏、响应式 `open` 和内容工厂。桌面宿主在 `open` 时创建实际窗口，内容在该窗口对应的 NSH owner 下挂载，并能取得自己的 `WindowRef`。主窗可以在连接完成前显示加载状态。GPUI Fast 另有后台宿主窗。
+[`main_window`](../../apps/morino-client/src/platform/app.rs) 声明 `desktop::window().id("main")`、标题栏、响应式 `open` 和内容工厂。桌面宿主在 `open` 时创建实际窗口，内容在该窗口对应的 NSH owner 下挂载，并能取得自己的 `WindowRef`。主窗可以在连接完成前显示加载状态。GPUI Fast 另有后台宿主窗。
 
 窗口属性和命令由 NSH 提交给平台；平台再通过 `WindowEvent::State` 等通知回报实际结果。`WindowRef::set_bounds`、`set_placement`、`set_mode` 是请求，不是对信号直接赋值。需要跟随宿主状态的代码读取 `WindowRef::state()` 或注册相应的变化回调，不把请求值当作结果。
 
 | 需要判断什么 | 用哪个信息 | 不应从哪里猜 |
 | --- | --- | --- |
 | OS 外框、内容区、最大化/全屏、显示器与缩放 | NSH `WindowState`（`bounds`、`content_bounds`、`placement`、`mode` 等）。桌面窗口矩形使用以主显示器左上角为原点的屏幕 points | 某个页面元素的 `on_layout` 报告 |
-| 紧凑布局与可用尺寸 | [Shell](../../apps/octarium-client/src/nsh/app.rs) 根据内容宽度切换紧凑模式。[ShellState](../../apps/octarium-client/src/nsh/shell.rs) 报告中央视口，Frame 为停靠抽屉预留宽度。 | 屏幕尺寸或窗口外框 |
+| 紧凑布局与可用尺寸 | TSX Shell 根据内容宽度切换紧凑模式，并向 [`SurfaceCore`](../../apps/morino-client/src/core/surface.rs) 报告中央视口，Frame 为停靠抽屉预留宽度。 | 屏幕尺寸或窗口外框 |
 | 分栏、标签与抽屉 | [V2 布局](../../ui/surface/src/frame/persistence.rs) 按工作区标识恢复，保留可持久化的资源键 | OS 窗口位置 |
 
-`app_view` 持有应用状态和主窗的 `open` 信号。`on_open_change` 记录宿主回报，`on_reopen` 请求重新打开。面板的关闭确认归 Frame；窗口关闭与退出保护由 [`shell/closing.rs`](../../apps/octarium-client/src/nsh/shell/closing.rs) 与 [`shell/desktop.rs`](../../apps/octarium-client/src/nsh/shell/desktop.rs) 拥有。
+主窗关闭、隐藏、托盘与退出保护现由 TSX 桌面层配合 [`framework/quit.rs`](../../apps/morino-client/src/platform/quit.rs) 与 [`SurfaceCore`](../../apps/morino-client/src/core/surface.rs) 拥有；面板关闭确认归 Frame。
 
 ### 页面、弹层与原生窗口怎么选
 
@@ -47,20 +49,20 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 **Escape 只由当前可取消的交互拥有。** [Frame 仲裁](../../ui/surface/src/frame/arbitration.rs) 定义关闭确认、输入法、模态框和浮层的顺序。调用方负责接入作用域绑定、取消和焦点归还。原生编辑器、终端和弹层相交时要同时检查[遮挡范围](../../ui/kit/src/occlusion.rs)与实际命中。
 
-**业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`octarium_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
+**业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`morino_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
 
 ## 通用行为契约与代码归属
 
 | 行为 | 归属 |
 | --- | --- |
-| 安装插件、创建面板 | [AppHost](../../apps/octarium-client/src/nsh/app_host.rs) 安装内置目录。各插件实现 [OctariumPlugin、PanelProvider 与 PanelInstance](../../ui/surface/src/plugin/trait.rs)。 |
+| 安装插件、创建面板 | [ClientCore](../../apps/morino-client/src/core/client.rs) 安装内置目录。各插件实现 [MorinoPlugin、PanelProvider 与 PanelInstance](../../ui/surface/src/plugin/trait.rs)。 |
 | 资源、放置与生命周期 | [FrameState](../../ui/surface/src/frame/state.rs) 持有平铺树、实例、主页面和抽屉。功能包定义资源键、复用策略、标签内容、后端需求和关闭准入。 |
-| 条件渲染与原生视图 | [WorkspaceFrame](../../ui/surface/src/frame/workspace.rs) 渲染标题区、内联内容和抽屉；平铺栏头按 `pane_identity → header_leading → header_drag_zone → header_badge → 原生分栏控制组` 组合，功能包只在 `header_leading`/`header_badge` 贡献自己的控件。[驻留层](../../ui/surface/src/frame/retained_layer.rs) 按工作区与资源标识持有原生内容，移动和缩放只更新投影。 |
+| 条件渲染与原生视图 | [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs) 现已精简为 headless 包装层与共享侧栏菜单服务注册；标题区、分栏渲染与面板挂载由 TSX Shell 与 `CorePanelHost` 承担，功能包只在 `header_leading`/`header_badge` 贡献自己的控件。 |
 | 读取与发起操作 | [HostBridge](../../ui/surface/src/plugin/bridge.rs) 提供只读快照、命令、守卫和需求声明。命令进入 Frame 队列，由 Workspace 唤醒和消费。 |
 | 工作线程与发布 | [worker](../../ui/surface/src/plugin/worker.rs) 与 `SurfaceUpdates` 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
 | 关闭与失效 | [CloseQueue](../../ui/surface/src/frame/closing.rs) 汇总提示、驱动确认或保存决策并轮询任务。插件核对原操作身份，失败时保留面板。 |
-| 布局存储 | [SurfaceLayoutStore](../../apps/octarium-client/src/persistence/layout.rs) 只读写有大小限制的 V2 文档。进程内按工作区缓存，磁盘只保留最近一次写入。 |
-| 跨端标签与焦点同步 | [surface_sync.rs](../../apps/octarium-client/src/nsh/shell/surface_sync.rs) 订阅 daemon 的 `observe.surface` 并通过 `surface.mutate.v1` FIFO 上报 `File`/`Git`/`Browser` 开闭、Browser URL/标题、焦点及 300ms 防抖端型布局；仅在冷启动、切换工作区、重连/唤醒（`revalidate_seq`）或当前聚焦标签被对端关闭时对齐 daemon `active_tab`，前台双端活跃时不互相抢焦点。后台退休走 `RetirePanels` / `retire_resources_without_primary`，不触发用户导航的 Drawer/侧栏收起；`ClientFormFactor` 仅由编译期目标平台决定（`ios`/`android` 为 `Mobile`，其余为 `Desktop`），与窗口 `compact` 宽度无关。 |
+| 布局存储 | [SurfaceLayoutStore](../../apps/morino-client/src/persistence/layout.rs) 只读写有大小限制的 V2 文档。进程内按工作区缓存，磁盘只保留最近一次写入。 |
+| 跨端标签与焦点同步 | 旧 Rust `shell/surface_sync.rs` 与 `composition/surface_sync.rs` 已随 Rust 壳 UI 退休；daemon 侧 `observe.surface` / `surface.mutate.v1` 协议仍保留在 IPC 与 runtime 中，`ClientFormFactor` 仅由编译期目标平台决定（`ios`/`android` 为 `Mobile`，其余为 `Desktop`），与窗口 `compact` 宽度无关。 |
 | 内部组件继承 | 窗口根安装 [`UiScope`](../../ui/kit/src/scope.rs)；panel boundary 等内部包装层用 `UiScope::with` 扩展值并在自己的 owner 上提供。`when` / `each` / `dynamic` 等延迟区域创建的子 owner 会继承同一 scope；组件通过 `current_scope()` / `from_scope::<T>()` 读取，不依赖 mount 期 thread-local 或 feature 专用 hook。 |
 
 ## 如何构建一个功能模块
@@ -71,10 +73,10 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 4. 需要窗口或面板级、跨延迟 region 共享的事实放进 `UiScope` 并通过内部包装层继承；不要在 feature 内新增 mount 期 thread-local 或专用 hook。
 5. 按资源是否能在下次启动时重新取得来决定持久化策略。为恢复失败、切换作用域、取消和重复打开写测试。
 
-[设置](../../ui/settings/src/surface.rs) 展示主页面和分类导航。[会话](../../ui/sessions/src/surface.rs) 展示驻留正文、选择和创建入口、共享状态的子代理抽屉以及[作用域发布](../../ui/sessions/src/surface/worker.rs)。
+[设置](../../plugins/settings/src/surface.rs) 展示主页面和分类导航。[会话](../../plugins/sessions/src/surface.rs) 展示驻留正文、选择和创建入口、共享状态的子代理抽屉以及[作用域发布](../../plugins/sessions/src/surface/worker.rs)。
 
 ## 验证入口
 
 - 架构测试见 [客户端边界](../../tests/cases/architecture.rs) 与 [Surface 边界](../../ui/surface/tests/architecture.rs)。执行方式见[工程约定](../engineering.md)。
-- [Frame 测试](../../ui/surface/src/frame/tests.rs) 覆盖面板移动、最大化、分栏、抽屉和布局恢复。[会话测试](../../ui/sessions/src/surface/tests.rs) 在 NSH Core 中检查缩放后的原生编辑器身份。[Shell 测试](../../apps/octarium-client/src/nsh/app.rs) 检查标题栏、设置导航与紧凑布局。
-- 按 [NSH 运行与验证入口](../../apps/octarium-client/src/nsh/README.md#验证) 在 AppKit 与 GPUI 上重放键盘、IME、遮挡、关闭和重开。原生视觉验收遵循 [DESIGN.md](../../DESIGN.md)。
+- [Frame 测试](../../ui/surface/src/frame/tests.rs) 覆盖面板移动、最大化、分栏、抽屉和布局恢复。[会话测试](../../plugins/sessions/src/surface/tests.rs) 在 NSH Core 中检查缩放后的原生编辑器身份。[Shell 测试](../../apps/morino-client/src/platform/app.rs) 检查标题栏、设置导航与紧凑布局。
+- 按 [NSH 运行与验证入口](../../apps/morino-client/src/platform/README.md#验证) 在 AppKit 与 GPUI 上重放键盘、IME、遮挡、关闭和重开。原生视觉验收遵循 [DESIGN.md](../../DESIGN.md)。

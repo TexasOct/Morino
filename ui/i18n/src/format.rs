@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use jiff::{Timestamp, tz::TimeZone};
-use octarium_domain::settings::locale::SupportedLocale;
+use morino_domain::settings::locale::SupportedLocale;
 
 use super::{
     catalog::Catalog,
@@ -203,7 +203,7 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use jiff::tz::TimeZone;
-    use octarium_domain::settings::locale::SupportedLocale::{EnUs, ZhCn};
+    use morino_domain::settings::locale::SupportedLocale::{EnUs, ZhCn};
 
     use crate::{
         catalog::Catalog,

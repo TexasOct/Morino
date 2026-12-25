@@ -2,8 +2,8 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
-use octarium_agent_protocol::ToolDisplayProfile;
-use octarium_domain::session::{
+use morino_agent_protocol::ToolDisplayProfile;
+use morino_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
@@ -486,7 +486,7 @@ fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, Range<usize>)> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::projection::{ConversationState, StreamingBlock};
+    use morino_domain::session::projection::{ConversationState, StreamingBlock};
     use serde_json::json;
 
     use super::*;
@@ -556,8 +556,8 @@ mod tests {
             "",
         );
         assert_eq!(facts.preview, "python · print(1)\nprint(2)");
-        let facts = presentation("bash", &json!({"command":"cargo ck -p octarium-pi"}), "");
-        assert_eq!(facts.preview, "cargo ck -p octarium-pi");
+        let facts = presentation("bash", &json!({"command":"cargo ck -p morino-pi"}), "");
+        assert_eq!(facts.preview, "cargo ck -p morino-pi");
     }
 
     #[test]
@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn child_tool_evidence_uses_the_same_typed_output_and_invocation_facts() {
-        use octarium_domain::session::subagents::InspectionMessage;
+        use morino_domain::session::subagents::InspectionMessage;
         let mut start: InspectionMessage = serde_json::from_value(json!({"role":"assistant","kind":"toolCall","text":"",
             "toolEvent":{"type":"tool_execution_start","toolCallId":"child-call","toolName":"read","args":{"path":"child.rs"}}})).unwrap();
         crate::agent::child::normalize_child_message(&mut start);

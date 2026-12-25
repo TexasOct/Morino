@@ -5,14 +5,14 @@
 
 use std::time::Instant;
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode,
     commands::CommandResult,
     events::BackendEvent,
     identity::{PreparationToken, RuntimeLease, SessionKey},
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use crate::{
     OUTCOME_CAPACITY,

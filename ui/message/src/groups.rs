@@ -5,7 +5,7 @@ use std::{
     ops::Range,
 };
 
-use octarium_domain::session::message::MessageRole;
+use morino_domain::session::message::MessageRole;
 
 use super::{
     locale::SessionLocale,
@@ -44,7 +44,7 @@ impl Group {
     }
 
     pub fn operations_label(&self, locale: &SessionLocale) -> String {
-        use octarium_i18n::message::{MessageId, UiValue};
+        use morino_i18n::message::{MessageId, UiValue};
         locale.tr(
             MessageId::SessionOperationsCount,
             &[(
@@ -117,7 +117,7 @@ impl ActivityGroups {
                 InformationKind::Compaction
                     | InformationKind::MessageError
                     | InformationKind::Notice(
-                        octarium_domain::session::message::ExtensionNotificationLevel::Error)
+                        morino_domain::session::message::ExtensionNotificationLevel::Error)
                     | InformationKind::Message(
                         MessageRole::User | MessageRole::Assistant | MessageRole::CompactionSummary)))
         };
@@ -242,7 +242,7 @@ impl ActivityGroups {
 
 fn failed(row: &DisplayRow) -> bool {
     matches!(&row.body, DisplayBody::Information(info)
-        if info.error || info.state == Some(octarium_domain::ActivityState::Failed))
+        if info.error || info.state == Some(morino_domain::ActivityState::Failed))
 }
 
 /// Reading identity passed to and from the native scroll adapter, not a

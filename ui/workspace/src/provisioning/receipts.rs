@@ -1,7 +1,7 @@
 //! Correlation and settlement for the durable provisioning receipts.
 use std::fmt::{Display, Formatter};
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, ErrorCode, ServiceId, SessionKey,
     workspace::{
         drafts::{
@@ -13,9 +13,9 @@ use octarium_api::{
         },
     },
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_protocol::RequestId;
-use octarium_wire::workspace::provisioning::{
+use morino_domain::{SessionId, workspace::WorkspaceId};
+use morino_protocol::RequestId;
+use morino_wire::workspace::provisioning::{
     WireWorkspaceExecutionReply, WireWorkspaceExecutionState, WireWorkspaceProvisioningReply,
     WireWorkspaceReservationOriginal, WireWorkspaceReservationRecord,
 };
@@ -337,15 +337,15 @@ pub fn draft_execution(id: &RequestId) -> Result<WorkspaceDraftExecution, Backen
 mod tests {
     use std::path::Path;
 
-    use octarium_api::{
+    use morino_api::{
         WorkspaceKey,
         workspace::drafts::{
             WorkspaceDraftAgent, WorkspaceDraftId, WorkspaceDraftModel, WorkspaceDraftPayload,
             WorkspaceDraftTarget, WorkspaceProvisioningId,
         },
     };
-    use octarium_domain::workspace::ProjectId;
-    use octarium_wire::{
+    use morino_domain::workspace::ProjectId;
+    use morino_wire::{
         WIRE_SCHEMA_VERSION,
         error::{WireBackendError, WireErrorCode},
         workspace::provisioning::{WireWorkspaceDraftAgent, WireWorkspaceDraftAttachment},

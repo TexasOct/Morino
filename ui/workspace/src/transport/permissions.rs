@@ -9,12 +9,12 @@ use tokio::sync::mpsc::UnboundedSender;
 
 mod exchange;
 pub use exchange::{acquire, release, release_without_wait};
-use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
-use octarium_domain::session::permission::{
+use morino_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
+use morino_domain::session::permission::{
     PermissionConsumer, PermissionConsumerGuard, PermissionConsumerLease,
 };
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::ids::WireWorkspaceKey;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::ids::WireWorkspaceKey;
 
 enum Registration {
     Pending,
@@ -49,7 +49,7 @@ impl Permissions {
         let task_sender = sender.clone();
         let task_active = active.clone();
         let task_stop = stop.clone();
-        octarium_ui_core::ipc::async_runtime::spawn(async move {
+        morino_ui_core::ipc::async_runtime::spawn(async move {
             while let Some(operation) = receiver.recv().await {
                 flush_releases_async(&client, &releases).await;
                 if matches!(operation, Operation::Stop) {

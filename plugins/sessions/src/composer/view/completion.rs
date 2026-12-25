@@ -4,11 +4,11 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     style::{self, ColorRole, ModernStyled, space, typography, weight::MEDIUM},
 };
+use nsh_core::prelude::*;
 
 use crate::{
     composer::{completion::Intent, state::Composer},
@@ -31,7 +31,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
         (
             current.get().map(|row| row.key.clone()),
             vec![(
-                octarium_i18n::message::UiText::verbatim(warning.get()),
+                morino_i18n::message::UiText::verbatim(warning.get()),
                 ui_kit::design::FeedbackLevel::Warning,
             )],
         )

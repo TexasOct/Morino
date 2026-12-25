@@ -8,8 +8,8 @@ use std::{
     sync::Arc,
 };
 
-use octarium_agent_protocol::{HistoryIndexLimits, HistoryPageLimits};
-use octarium_domain::{
+use morino_agent_protocol::{HistoryIndexLimits, HistoryPageLimits};
+use morino_domain::{
     SessionId,
     session::history::{CanonicalEntryKind, HistoryBatch, HistoryPageContinuity, SessionEntry},
 };

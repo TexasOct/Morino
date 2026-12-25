@@ -1,8 +1,8 @@
 //! Lifecycle logging fields and terminal-outcome retention.
 
-use octarium_agent_protocol::{ModelIdentity, ThinkingLevel};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_logging::{self as logging, DiagnosticOptions, DiagnosticScope, LoggingOptions};
+use morino_agent_protocol::{ModelIdentity, ThinkingLevel};
+use morino_api::{BackendError, ErrorCode};
+use morino_logging::{self as logging, DiagnosticOptions, DiagnosticScope, LoggingOptions};
 use serde_json::Value;
 
 use super::{super::StopDelivery, *};
@@ -88,7 +88,7 @@ fn logging_owner_queue_attempt() -> bool {
     h.service
         .send_command(
             &id,
-            octarium_pi::agent::commands::intent_from_command(
+            morino_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),
@@ -109,7 +109,7 @@ fn logging_owner_queue_attempt() -> bool {
         .start_diagnostic(DiagnosticOptions::new(&[DiagnosticScope::Sessions]).unwrap())
         .unwrap();
     let expected = serde_json::to_value(logger.diagnostic_observation().with_context(
-        octarium_telemetry::service_context(&logger, &h.service.service, None, None),
+        morino_telemetry::service_context(&logger, &h.service.service, None, None),
     ))
     .unwrap();
     for _ in 0..5 {
@@ -253,7 +253,7 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -297,7 +297,7 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
     assert_eq!(starts[0]["fields"]["saved_session_present"], false);
     assert_eq!(
         starts[0]["context"],
-        serde_json::to_value(octarium_telemetry::start_context(
+        serde_json::to_value(morino_telemetry::start_context(
             &logger,
             &h.service.service,
             &h.service.sessions[&id].workspace,
@@ -319,7 +319,7 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
             LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("octarium=debug")
+                .with_filter("morino=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -358,7 +358,7 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
         assert_eq!(own.len(), 1);
         assert_eq!(
             own[0]["context"],
-            serde_json::to_value(octarium_telemetry::start_context(
+            serde_json::to_value(morino_telemetry::start_context(
                 &logger,
                 &h.service.service,
                 &h.service.sessions[&id].workspace,

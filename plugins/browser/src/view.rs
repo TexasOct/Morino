@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::design::FeedbackLevel;
 
 use crate::tab::TabCopy;
 

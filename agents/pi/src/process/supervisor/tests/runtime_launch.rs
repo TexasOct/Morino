@@ -131,11 +131,11 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
             )
             .unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let guard = octarium_logging::start(
-                octarium_logging::LoggingOptions::new()
+            let guard = morino_logging::start(
+                morino_logging::LoggingOptions::new()
                     .with_directory(logs.path())
                     .unwrap()
-                    .with_filter("octarium=debug")
+                    .with_filter("morino=debug")
                     .unwrap()
                     .with_stderr(false),
             )
@@ -216,7 +216,7 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
                 }
             }
             let artifacts = std::path::Path::new(
-                "/tmp/octarium-logging-instrumentation-dispatch/rework-r5-B/wire-attempts",
+                "/tmp/morino-logging-instrumentation-dispatch/rework-r5-B/wire-attempts",
             );
             let artifact_run = artifacts.join(logger.run_id());
             let artifacts = artifact_run.as_path();

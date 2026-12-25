@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use octarium_domain::workspace::{
+use morino_domain::workspace::{
     ClientFormFactor, FormFactorBucket, FormFactorWorkspaceLayout, SidebarOrderState, SyncedTabKey,
     SyncedTabPayload, WorkspaceFocusState, WorkspaceId, WorkspaceTabsState,
 };
@@ -91,7 +91,7 @@ pub struct WireSurfaceMutateReply {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey};
+    use morino_api::{BackendId, WorkspaceKey};
 
     use super::*;
     use crate::WIRE_SCHEMA_VERSION;

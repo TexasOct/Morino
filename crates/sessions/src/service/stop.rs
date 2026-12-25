@@ -7,12 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{ExitReason, SessionRecoverySupport};
+use morino_agent_protocol::{ExitReason, SessionRecoverySupport};
 #[cfg(any(test, feature = "test-support"))]
-use octarium_api::identity::RuntimeLease;
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::SessionId;
-use octarium_telemetry::{
+use morino_api::identity::RuntimeLease;
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::SessionId;
+use morino_telemetry::{
     RUNTIME_CONNECTION_LOST, RUNTIME_DRAIN_COMPLETED, RUNTIME_DRAIN_STARTED, RUNTIME_DRAIN_TIMEOUT,
     RUNTIME_EXIT_PROJECTED, RUNTIME_OWNERSHIP_RECONCILED, RUNTIME_OWNERSHIP_REPLACED,
     RUNTIME_RECOVERY_FAILED, RUNTIME_RECOVERY_STARTED,

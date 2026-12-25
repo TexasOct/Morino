@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
 };
 
-use octarium_api::{
+use morino_api::{
     error::{BackendError, ErrorCode},
     git::{
         GitBranch, GitChange, GitCommit, GitIdentity, GitLineStats, GitPath, GitPathStatus,
@@ -361,7 +361,7 @@ pub(super) fn numstat(bytes: &[u8]) -> Result<HashMap<Vec<u8>, GitLineStats>, Ba
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::error::ErrorCode;
+    use morino_api::error::ErrorCode;
 
     #[test]
     fn log_preserves_delimiters_subject_and_empty_history() {

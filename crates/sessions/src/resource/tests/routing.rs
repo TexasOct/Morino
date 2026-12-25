@@ -1,5 +1,5 @@
-use octarium_agent_protocol::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation};
-use octarium_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
+use morino_agent_protocol::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation};
+use morino_domain::{ConversationPhase, DiagnosticOrigin, TimelineItem};
 use serde_json::Value;
 
 use super::{
@@ -100,7 +100,7 @@ fn failed_generation_exit_requires_actual_parent_settlement() {
                 "failed-generation",
                 1,
                 PiEvent::MessageEnd {
-                    message: octarium_pi::protocol::normalize_message(
+                    message: morino_pi::protocol::normalize_message(
                         json!({"role":"assistant","content":[],
                 "stopReason":"error","errorMessage":"stream failed"}),
                     ),
@@ -537,7 +537,7 @@ fn backward_or_reused_attach_generations_are_rejected() {
 
 #[test]
 fn observed_compaction_preserves_the_parent_until_settlement() {
-    use octarium_domain::{ActivityState, session::event::SessionEvent};
+    use morino_domain::{ActivityState, session::event::SessionEvent};
     let mut r = resource("compact");
     r.attach_runtime(1).unwrap();
     let observed = |state| SessionEvent::CompactionObserved {

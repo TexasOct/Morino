@@ -1,7 +1,7 @@
 //! Prepare one cancellable Git operation without doing I/O.
 use std::sync::Arc;
 
-use octarium_api::{
+use morino_api::{
     BackendError,
     git::{GitMutationReceipt, GitObservation, GitOperation, GitOperationResult, GitSnapshot},
 };

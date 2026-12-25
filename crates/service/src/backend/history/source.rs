@@ -4,10 +4,10 @@
 //! retained resource owner, and the history-source marker. It synthesizes no
 //! IDs, serializes nothing, and holds no runtime authority.
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::SessionId;
-use octarium_sessions::resource::{HistorySource, RetainedOwner};
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use morino_domain::SessionId;
+use morino_sessions::resource::{HistorySource, RetainedOwner};
 
 use crate::LocalBackendWorker;
 

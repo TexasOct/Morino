@@ -7,6 +7,15 @@
 
 use std::rc::Rc;
 
+use morino_api::git::GitHead;
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
+    badge,
+    button::{ButtonSize, ButtonTone, button},
+    design::motion,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+};
+use morino_ui_surface::plugin::LinkPhase;
 use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::{
     LayoutCurve, LayoutTransition,
@@ -14,15 +23,6 @@ use nsh_core::{
     keymap::{Key, Keystroke, Modifiers},
     prelude::*,
 };
-use octarium_api::git::GitHead;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
-    badge,
-    button::{ButtonSize, ButtonTone, button},
-    design::motion,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
-};
-use octarium_ui_surface::plugin::LinkPhase;
 
 use super::{GitCopy, tr};
 use crate::{

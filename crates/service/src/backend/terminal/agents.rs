@@ -8,8 +8,8 @@ use std::{
     },
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode, WorkspaceKey,
     events::BackendEvent,
     terminal_agents::{
@@ -17,7 +17,7 @@ use octarium_api::{
         TerminalAgentRunId, TerminalAgentSnapshot, TerminalAgentTurn, TerminalAgentWork,
     },
 };
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
 use crate::backend::{LocalBackend, LocalBackendWorker, handle::Inner};
 
@@ -509,8 +509,8 @@ impl Run {
 mod tests {
     use std::{num::NonZeroUsize, sync::atomic::AtomicBool};
 
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId};
+    use morino_api::{BackendId, ServiceId, WorkspaceKey};
+    use morino_domain::workspace::{TerminalAgentKind, WorkspaceId};
 
     use super::*;
 
@@ -549,7 +549,7 @@ mod tests {
     fn latest_metadata_survives_a_full_ingress_and_name_updates_after_exit() {
         use std::collections::VecDeque;
 
-        use octarium_sessions::service::{RuntimeService, WorkerSpawner};
+        use morino_sessions::service::{RuntimeService, WorkerSpawner};
 
         use crate::{
             backend::LocalBackendConfig,
@@ -686,7 +686,7 @@ mod tests {
             );
             assert!(matches!(
                 bootstrap.subscription.try_poll().unwrap(),
-                octarium_api::events::SubscriptionPoll::Empty
+                morino_api::events::SubscriptionPoll::Empty
             ));
             // Physical exit must survive a full activity queue, including an
             // earlier Stopping and a later stale lifecycle observation.

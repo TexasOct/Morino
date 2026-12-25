@@ -4,9 +4,9 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::{INPUT_DATA_BYTES, InputResult};
-use octarium_sync::PoisonExt;
+use morino_api::{BackendError, ErrorCode};
+use morino_protocol::{INPUT_DATA_BYTES, InputResult};
+use morino_sync::PoisonExt;
 use tokio::sync::oneshot;
 
 use super::Shared;
@@ -132,7 +132,7 @@ impl InputWriter {
         Self { shared }
     }
     pub(in crate::daemon) fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
-        octarium_ui_core::ipc::async_runtime::block_on(self.write_async(bytes))
+        morino_ui_core::ipc::async_runtime::block_on(self.write_async(bytes))
     }
     pub(in crate::daemon) async fn write_async(&self, bytes: &[u8]) -> Result<(), BackendError> {
         let result = self.shared.input.submit(bytes)?;

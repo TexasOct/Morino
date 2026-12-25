@@ -5,13 +5,13 @@ use std::{
     cell::RefCell,
     fmt::{Debug, Formatter},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
-use octarium_api::{BackendError, BackendHandle, BackendId, ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
-use octarium_wire::catalog::WireBootstrap;
+use morino_api::{BackendError, BackendHandle, BackendId, ServiceId, SessionKey, WorkspaceKey};
+use morino_domain::workspace::ProjectId;
+use morino_sync::PoisonExt;
+use morino_wire::catalog::WireBootstrap;
 use tokio::sync::Notify;
 
 use crate::{
@@ -220,10 +220,34 @@ pub fn shared_client_resource<T: Clone + Send + Sync + 'static>(
         .clone()
 }
 
+/// Host-installed lookup returning the live acquired workspace handle for a
+/// serialized `WorkspaceKey` (or the selected workspace when omitted).
+pub type WorkspaceResolver = fn(Option<&str>) -> Result<Arc<dyn WorkspaceAccess>, String>;
+
+static HYBRID_WORKSPACE_RESOLVER: OnceLock<WorkspaceResolver> = OnceLock::new();
+
+/// Installs the process-global resolver used by hybrid plugin backends.
+/// Repeated calls after the first registration are ignored safely.
+pub fn install_workspace_resolver(resolver: WorkspaceResolver) {
+    let _ = HYBRID_WORKSPACE_RESOLVER.set(resolver);
+}
+
+/// Resolves the active live workspace handle through the host-installed resolver.
+/// Must be called synchronously before any `.await` when the host stores its
+/// active connection in thread-local storage.
+pub fn resolve_hybrid_workspace(
+    workspace_key: Option<&str>,
+) -> Result<Arc<dyn WorkspaceAccess>, String> {
+    let resolver = HYBRID_WORKSPACE_RESOLVER
+        .get()
+        .ok_or_else(|| "Workspace resolver has not been installed by host".to_owned())?;
+    resolver(workspace_key)
+}
+
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
     use tokio::runtime::Builder;
 
     use super::*;

@@ -1,4 +1,4 @@
-use octarium_domain::{ConversationState, TimelineItem, session::message::MessageRole};
+use morino_domain::{ConversationState, TimelineItem, session::message::MessageRole};
 
 use super::*;
 

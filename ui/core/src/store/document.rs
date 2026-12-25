@@ -3,8 +3,8 @@ use std::{
     num::NonZeroU64,
 };
 
-use octarium_api::{BackendError, BackendId, ErrorCode, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendError, BackendId, ErrorCode, WorkspaceKey};
+use morino_domain::{
     settings::{
         appearance::{AppearancePreference, ThemePreset},
         file_tree::{FileTreePreferenceChange, FileTreePreferences},
@@ -759,10 +759,11 @@ impl Document {
                 if value.files.get(&file) == Some(&state) {
                     return Ok(Vec::new());
                 }
-                if !value.files.contains_key(&file) && value.files.len() >= MAX_FILE_VIEWS {
-                    if let Some(first) = value.files.keys().next().cloned() {
-                        value.files.remove(&first);
-                    }
+                if !value.files.contains_key(&file)
+                    && value.files.len() >= MAX_FILE_VIEWS
+                    && let Some(first) = value.files.keys().next().cloned()
+                {
+                    value.files.remove(&first);
                 }
                 value.files.insert(file, state);
                 value.validate()?;
@@ -872,7 +873,7 @@ pub(super) fn invalid(message: &str) -> BackendError {
 mod entries {
     use std::{cmp::Ordering, collections::HashMap, hash::Hash};
 
-    use octarium_api::{BackendId, WorkspaceKey};
+    use morino_api::{BackendId, WorkspaceKey};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     use super::{ProjectKey, WindowId};

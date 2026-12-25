@@ -4,11 +4,11 @@
 //! it. Scoped directories keep the confirmation in the workspace registry binding;
 //! an injected legacy host keeps it in memory so a later reader can reject a stale
 //! source.
-use octarium_agent_protocol::{AgentCatalogError, AgentKey, NativeSessionIdentity};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::SessionId;
-use octarium_store::persistence::SessionBinding;
-use octarium_sync::PoisonExt;
+use morino_agent_protocol::{AgentCatalogError, AgentKey, NativeSessionIdentity};
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::SessionId;
+use morino_store::persistence::SessionBinding;
+use morino_sync::PoisonExt;
 
 use super::AgentDirectory;
 

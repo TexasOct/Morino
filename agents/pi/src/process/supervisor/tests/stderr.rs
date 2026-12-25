@@ -114,7 +114,7 @@ fn lifecycle_does_not_emit_retired_runtime_json() {
     let mut bytes = String::new();
     capture.read_to_string(&mut bytes).unwrap();
     assert!(
-        !bytes.contains("octarium.runtime"),
+        !bytes.contains("morino.runtime"),
         "retired logger still emitted: {bytes}"
     );
     assert!(

@@ -155,8 +155,10 @@ mod tests {
     #[test]
     fn retry_now_clears_exhausted_and_schedules_immediately() {
         let start = Instant::now();
-        let mut state = ReconnectState::default();
-        state.exhausted = true;
+        let mut state = ReconnectState {
+            exhausted: true,
+            ..ReconnectState::default()
+        };
         state.retry_now(start);
         assert!(!state.exhausted);
         assert_eq!(state.next_at, Some(start));

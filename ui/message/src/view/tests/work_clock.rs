@@ -231,7 +231,7 @@ fn reduced_motion_keeps_a_primary_colored_readable_clock_without_spin() {
     m.collect(&mut core);
     core.run_component_tasks();
     assert!(m.spinners.is_empty());
-    let primary = octarium_ui_kit::design::color(ColorRole::Accent).light;
+    let primary = morino_ui_kit::design::color(ColorRole::Accent).light;
     let primary = nsh_core::Color::rgba(
         (primary >> 16) as u8,
         (primary >> 8) as u8,

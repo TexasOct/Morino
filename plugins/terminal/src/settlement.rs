@@ -7,8 +7,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
-use octarium_sync::PoisonExt;
+use morino_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
+use morino_sync::PoisonExt;
 
 use crate::runtime::{TerminalFactory, TerminalRuntime, TerminalStartError};
 
@@ -220,21 +220,21 @@ const FIELDS: &[FieldSpec] = &[
     FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
 static START_COMPLETED: EventSpec = EventSpec::new(
-    "octarium::terminal",
+    "morino::terminal",
     Level::Debug,
     "terminal.start.completed",
     "Original terminal launch completed",
     FIELDS,
 );
 static START_FAILED: EventSpec = EventSpec::new(
-    "octarium::terminal",
+    "morino::terminal",
     Level::Error,
     "terminal.start.failed",
     "Original terminal launch failed",
     FIELDS,
 );
 static START_CANCELLED: EventSpec = EventSpec::new(
-    "octarium::terminal",
+    "morino::terminal",
     Level::Info,
     "terminal.start.cancelled",
     "Original terminal launch retired before adoption",
@@ -243,20 +243,20 @@ static START_CANCELLED: EventSpec = EventSpec::new(
 pub static INVENTORY: &[&EventSpec] = &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
 #[cfg(test)]
 mod tests {
-    use octarium_logging::LoggingOptions;
+    use morino_logging::LoggingOptions;
     use serde_json::Value;
 
     use super::{INVENTORY, StartSettlement};
     use crate::test_support::Fixture;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(INVENTORY).unwrap();
+        morino_logging::validate_inventory(INVENTORY).unwrap();
     }
 
     #[test]
     fn cancelled_start_and_duplicate_completion_are_not_generic_errors() {
         let root = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()

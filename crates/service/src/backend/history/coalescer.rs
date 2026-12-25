@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 pub(in crate::backend) const LIVE_COALESCE_WINDOW: Duration = Duration::from_millis(50);
 

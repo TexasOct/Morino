@@ -4,8 +4,8 @@
 //! error. Stop is initiated once by the blocking startup worker, never by poll.
 use std::time::Duration;
 
-use octarium_agent_protocol::{AgentKey, AgentStatus};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{AgentKey, AgentStatus};
+use morino_domain::SessionId;
 
 use super::DirectoryHost;
 

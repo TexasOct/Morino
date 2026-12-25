@@ -26,7 +26,7 @@ use crate::{
     transport::{Transport, TransportError},
 };
 
-const ALPN: &[u8] = b"octarium-local-tls/1";
+const ALPN: &[u8] = b"morino-local-tls/1";
 const SERVER_NAME: &str = "localhost";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_CSR_BYTES: usize = 2048;

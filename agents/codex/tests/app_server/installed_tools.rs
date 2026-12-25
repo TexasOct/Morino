@@ -1,7 +1,7 @@
 //! Real native execution and canonical tool recovery with a local scripted model peer.
 use std::{fs::Permissions, panic::AssertUnwindSafe, path::Path};
 
-use octarium_domain::{self as domain, ConversationState};
+use morino_domain::{self as domain, ConversationState};
 
 use super::*;
 
@@ -41,7 +41,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
         host.send(&session, prompt()).unwrap();
         let events = super::installed::native_wait(&mut host, &wake, settled);
         assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolStart { tool_name, .. }) if tool_name=="shell")), "native command start missing: {events:?}");
-        assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolEnd { result, is_error:false, .. }) if result["content"][0]["text"].as_str().is_some_and(|text|text.contains("octarium_native_tool")))), "native command completion missing: {events:?}");
+        assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolEnd { result, is_error:false, .. }) if result["content"][0]["text"].as_str().is_some_and(|text|text.contains("morino_native_tool")))), "native command completion missing: {events:?}");
         assert!(
             !events.iter().any(|event| matches!(
                 &event.kind,
@@ -50,8 +50,8 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
             "untranslated native tool notification: {events:?}"
         );
         assert_eq!(
-            std::fs::read_to_string(root.path().join("octarium-native-write.txt")).unwrap(),
-            "octarium_native_tool",
+            std::fs::read_to_string(root.path().join("morino-native-write.txt")).unwrap(),
+            "morino_native_tool",
             "the default policy must permit an actual workspace write"
         );
         let mut conversation = ConversationState::default();
@@ -60,7 +60,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
                 conversation.apply(event.clone());
             }
         }
-        assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,domain::TimelineItem::HistoryMessage(message) if message.role==domain::session::message::MessageRole::ToolResult && message.plain_text().contains("octarium_native_tool"))).count(),1);
+        assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,domain::TimelineItem::HistoryMessage(message) if message.role==domain::session::message::MessageRole::ToolResult && message.plain_text().contains("morino_native_tool"))).count(),1);
         assert!(!root.path().join(".morino").exists());
         assert!(host.stop(&session, Duration::from_secs(3)).is_terminal());
         host.start(
@@ -88,7 +88,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
                 _ => None,
             })
             .unwrap();
-        assert_eq!(batch.entries.iter().filter(|entry|matches!(&entry.kind, SessionEntryKind::Message(message) if message.role==domain::session::message::MessageRole::ToolResult && message.plain_text().contains("octarium_native_tool"))).count(),1,"native public history must retain the exact tool result: {batch:?}");
+        assert_eq!(batch.entries.iter().filter(|entry|matches!(&entry.kind, SessionEntryKind::Message(message) if message.role==domain::session::message::MessageRole::ToolResult && message.plain_text().contains("morino_native_tool"))).count(),1,"native public history must retain the exact tool result: {batch:?}");
         assert_eq!(
             std::fs::read_to_string(evidence).unwrap().lines().count(),
             2,
@@ -208,8 +208,8 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
             domain::TimelineItem::Hook(_) | domain::TimelineItem::HookRetention(_)
         )));
         assert_eq!(
-            std::fs::read_to_string(root.path().join("octarium-native-write.txt")).unwrap(),
-            "octarium_native_tool"
+            std::fs::read_to_string(root.path().join("morino-native-write.txt")).unwrap(),
+            "morino_native_tool"
         );
         assert!(!events.iter().any(|event| matches!(
             &event.kind,

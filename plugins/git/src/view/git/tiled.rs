@@ -8,15 +8,15 @@ use std::{
     time::Duration,
 };
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_api::git::{
+use morino_api::git::{
     GitChange, GitCommitFile, GitCommitTarget, GitDiffSide, GitGraphCursor, GitGraphFilter,
     GitGraphQuery, GitPath, GitRepository, GitWorktreeDiffRequest,
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{design::FeedbackLevel, style};
-use octarium_ui_surface::plugin::{FailureDisposition, LinkPhase};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{design::FeedbackLevel, style};
+use morino_ui_surface::plugin::{FailureDisposition, LinkPhase};
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 use super::{GitCopy, Submit, head, labels, read_button, tr};
 use crate::{
@@ -156,8 +156,7 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
                 let phase = link_state
                     .map(|state| state.0.get_untracked())
                     .unwrap_or(LinkPhase::Connected);
-                match octarium_ui_surface::plugin::evaluate_error_text(request_kind, &error, phase)
-                {
+                match morino_ui_surface::plugin::evaluate_error_text(request_kind, &error, phase) {
                     FailureDisposition::Silent => {}
                     FailureDisposition::WakeSilently => {
                         if let Some(reconnect) = &reconnect {
@@ -192,6 +191,7 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
     // value after a short pause, and clearing the filter clears both.
     let settled_search = signal(pane.state().graph_filter.search.clone().unwrap_or_default());
     let search_revision = signal(0u64);
+    let last_raw = signal(pane.state().graph_filter.search.clone().unwrap_or_default());
     let pane_search = pane.clone();
     effect(move || {
         let raw = pane_search
@@ -200,8 +200,12 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
             .search
             .clone()
             .unwrap_or_default();
+        if raw == last_raw.get_untracked() {
+            return;
+        }
+        untracked(|| last_raw.set(raw.clone()));
         let revision = search_revision.get_untracked().wrapping_add(1);
-        search_revision.set(revision);
+        untracked(|| search_revision.set(revision));
         if raw == settled_search.get_untracked() {
             return;
         }
@@ -255,20 +259,20 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
         let pane_effect = pane.clone();
         move || {
             let Some(tile) = scoped.get() else {
-                graph_asked.set(None);
-                topology_asked.set(None);
-                changes_asked.set(None);
-                diff_asked.set(None);
-                worktree_asked.set(None);
+                untracked(|| graph_asked.set(None));
+                untracked(|| topology_asked.set(None));
+                untracked(|| changes_asked.set(None));
+                untracked(|| diff_asked.set(None));
+                untracked(|| worktree_asked.set(None));
                 worktree.clear();
                 return;
             };
             let view = pane_effect.state().view;
             let reload_now = reload.get();
             if last_view.get_untracked() != Some(view) {
-                last_view.set(Some(view));
+                untracked(|| last_view.set(Some(view)));
                 worktree.clear();
-                reload.update(|n| *n = n.wrapping_add(1));
+                untracked(|| reload.update(|n| *n = n.wrapping_add(1)));
                 return;
             }
             let snapshot = model.with(|m| m.clone());
@@ -280,13 +284,13 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
                     if let Some(repo) = repository_of(&snapshot) {
                         let identity = (tile.scope.clone(), repo, reload_now);
                         if topology_asked.get_untracked().as_ref() != Some(&identity) {
-                            topology_asked.set(Some(identity));
+                            untracked(|| topology_asked.set(Some(identity)));
                             read(topology::query());
                             return;
                         }
                     }
                 } else {
-                    topology_asked.set(None);
+                    untracked(|| topology_asked.set(None));
                     return;
                 }
                 return;
@@ -365,7 +369,7 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
                     reload_now,
                 );
                 if worktree_asked.get_untracked().as_ref() != Some(&identity) {
-                    worktree_asked.set(Some(identity));
+                    untracked(|| worktree_asked.set(Some(identity)));
                     read(GitAction::WorktreeDiff(GitWorktreeDiffRequest {
                         workspace: tile.scope.workspace.clone(),
                         repository: repo,
@@ -399,7 +403,7 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
                         let identity = (tile.scope.clone(), target.clone(), reload_now);
                         let asked = changes_asked.get_untracked().as_ref() == Some(&identity);
                         if needs && !asked {
-                            changes_asked.set(Some(identity));
+                            untracked(|| changes_asked.set(Some(identity)));
                             read(GitAction::Changes(target));
                             return;
                         }
@@ -415,13 +419,13 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
 
             // 2. The graph page behind the list reads next.
             let Some(repo) = repository_of(&snapshot) else {
-                graph_asked.set(None);
+                untracked(|| graph_asked.set(None));
                 return;
             };
             let filter = desired_filter.get();
             let graph_identity = (tile.scope.clone(), repo, filter.clone(), reload_now);
             if graph_asked.get_untracked().as_ref() != Some(&graph_identity) {
-                graph_asked.set(Some(graph_identity));
+                untracked(|| graph_asked.set(Some(graph_identity)));
                 read(graph_query(filter.clone(), None));
                 return;
             }
@@ -523,7 +527,7 @@ pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
                 reload_now,
             );
             if diff_asked.get_untracked().as_ref() != Some(&identity) {
-                diff_asked.set(Some(identity));
+                untracked(|| diff_asked.set(Some(identity)));
                 read(GitAction::Diff(target, history.file, ignore));
             }
         }

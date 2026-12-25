@@ -8,12 +8,12 @@
 
 use std::{future::Future, path::PathBuf, pin::Pin, time::SystemTime};
 
+use morino_api::{BackendError, ErrorCode};
 use nsh_core::{
     access::file_url_path,
     element::{ClipboardImage, clipboard_files, clipboard_image, clipboard_text},
     platform::clipboard::decode_data_uri,
 };
-use octarium_api::{BackendError, ErrorCode};
 
 use crate::{image_paste, view::protocol::MAX_PASTE};
 
@@ -164,7 +164,7 @@ mod tests {
     fn an_image_file_stages_remotely_and_falls_back_only_when_unsupported() {
         let rt = Builder::new_current_thread().build().unwrap();
         rt.block_on(async {
-            let source_directory = std::env::temp_dir().join("octarium paste source");
+            let source_directory = std::env::temp_dir().join("morino paste source");
             std::fs::create_dir_all(&source_directory).unwrap();
             let source = source_directory.join("source image.png");
             std::fs::write(&source, b"png bytes").unwrap();

@@ -4,11 +4,11 @@ use std::{
     path::Path,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, ErrorCode, Query, QueryResult, SessionHistoryPage,
     commands::SessionOpenSource,
 };
-use octarium_domain::{SessionId, session::history::SessionEntry};
+use morino_domain::{SessionId, session::history::SessionEntry};
 
 use super::*;
 

@@ -4,14 +4,14 @@ use std::{
     sync::Arc,
 };
 
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
-use octarium_ui_kit::occlusion::Occlusion;
+use morino_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use morino_ui_kit::occlusion::Occlusion;
 
 use super::{super::FilesFeedback, *};
 mod modern_tests;
 
+use morino_api::{BackendId, WorkspaceKey};
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_api::{BackendId, WorkspaceKey};
 
 use crate::{DirectoryEntry, FilesTreeModel, FilesTreePath, browser::FilesView};
 
@@ -27,9 +27,9 @@ thread_local! {
     static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static INTENTS: RefCell<Vec<FilesIntent>> = const { RefCell::new(Vec::new()) };
-    static OPENED: RefCell<Vec<(FilesScope, octarium_domain::workspace::WorkspaceFileId)>> = const { RefCell::new(Vec::new()) };
+    static OPENED: RefCell<Vec<(FilesScope, morino_domain::workspace::WorkspaceFileId)>> = const { RefCell::new(Vec::new()) };
     static CREATED: RefCell<Vec<CreateTarget>> = const { RefCell::new(Vec::new()) };
-    static COPY: RefCell<Option<Signal<Rc<RefCell<octarium_i18n::I18n>>>>> = const { RefCell::new(None) };
+    static COPY: RefCell<Option<Signal<Rc<RefCell<morino_i18n::I18n>>>>> = const { RefCell::new(None) };
     static FEEDBACK: RefCell<Vec<UiText>> = const { RefCell::new(Vec::new()) };
     static OPEN_REFUSAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -77,9 +77,7 @@ fn Fixture() -> impl IntoElement {
     let model = signal(model());
     MODEL.with(|slot| *slot.borrow_mut() = Some(model));
     let copy = signal_with(
-        Rc::new(RefCell::new(octarium_i18n::I18n::new(
-            SupportedLocale::EnUs,
-        ))),
+        Rc::new(RefCell::new(morino_i18n::I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
     COPY.with(|slot| *slot.borrow_mut() = Some(copy));
@@ -365,7 +363,7 @@ fn root_refresh_button_stays_borderless_and_keeps_keyboard_feedback_in_both_them
         assert!(ui.accessibility[&root].state.disabled);
         assert_eq!(
             ui.styles[&root].opacity,
-            octarium_ui_kit::design::state::DISABLED_OPACITY
+            morino_ui_kit::design::state::DISABLED_OPACITY
         );
     }
 }

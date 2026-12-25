@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, BackendHandle, BackendId, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
-use octarium_transport::{Transport, TransportError};
-use octarium_ui_core::{
+use morino_api::{BackendError, BackendHandle, BackendId, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
+use morino_transport::{Transport, TransportError};
+use morino_ui_core::{
     ipc::{
         control_lane::ControlLane,
         outbound::Outbound,
@@ -215,7 +215,7 @@ impl Transport for DummyTransport {
 }
 
 fn dummy_requests() -> Arc<Requests> {
-    use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use morino_protocol::{Epoch, Limits, ServerIdentity};
 
     let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
     let outbound = Arc::new(Outbound::new(
@@ -269,7 +269,7 @@ fn noop_error_map(_error: RequestError) -> BackendError {
 
 #[test]
 fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
-    use octarium_api::Backend;
+    use morino_api::Backend;
 
     use crate::controller::{
         naming::{RenamePhase, SessionCapture},
@@ -401,7 +401,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
 
 #[test]
 fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() {
-    use octarium_api::{Backend, Command, CommandResult};
+    use morino_api::{Backend, Command, CommandResult};
 
     use crate::controller::{
         naming::{RenamePhase, SessionCapture},
@@ -516,9 +516,7 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
 
 #[test]
 fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
-    use octarium_api::{
-        Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount,
-    };
+    use morino_api::{Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount};
 
     use crate::controller::workspace::client::tests::CommandBackend;
 

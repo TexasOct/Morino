@@ -10,12 +10,12 @@ use std::{
 use agent_client_protocol::{
     AcpAgentConfig, ByteStreams, Client, Error, schema::ProtocolVersion, v1::schema::*,
 };
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentLaunchRequest, AutoApproveMode, AvailableModel,
     CapturedHistory, ModelCapabilities, ModelCatalog, ModelDefaults, NativeSessionIdentity,
     NativeSessionRef, SavedOpening, SavedSession, ThinkingLevel, catalog::ExecutionSource,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         catalog::{RuntimeState, SessionSummary},
@@ -521,7 +521,7 @@ fn probe(
     mut publish: impl FnMut(ModelCatalog, bool) + Send,
 ) -> Result<ModelCatalog, AgentCatalogError> {
     let cwd = tempfile::Builder::new()
-        .prefix("octarium-acp-catalog-")
+        .prefix("morino-acp-catalog-")
         .tempdir()
         .map_err(|e| AgentCatalogError::Io {
             detail: e.to_string(),
@@ -558,7 +558,7 @@ fn probe(
                             // Names the probe for agents and fixtures that log
                             // clients: it is not a conversation.
                             .client_info(Implementation::new(
-                                "octarium-settings-probe",
+                                "morino-settings-probe",
                                 env!("CARGO_PKG_VERSION"),
                             ))
                             .client_capabilities(
@@ -988,7 +988,7 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::ModelIdentity;
+    use morino_agent_protocol::ModelIdentity;
 
     use super::*;
     use crate::agent::TEST_PRODUCT;

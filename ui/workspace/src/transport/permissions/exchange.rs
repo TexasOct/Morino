@@ -1,6 +1,6 @@
 //! Permission interest exchanges on the lane that owns the grant.
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     lifecycle::{

@@ -40,10 +40,10 @@ impl SharedRuntime {
                 .get_or_init(|| {
                     Builder::new_multi_thread()
                         .worker_threads(1)
-                        .thread_name("octarium-async")
+                        .thread_name("morino-async")
                         .enable_all()
                         .build()
-                        .expect("octarium-client shared tokio runtime")
+                        .expect("morino-client shared tokio runtime")
                 })
                 .handle()
                 .clone()
@@ -60,7 +60,7 @@ pub fn io_runtime() -> &'static Handle {
     IO.get_or_init(|| {
         Builder::new_multi_thread()
             .worker_threads(1)
-            .thread_name("octarium-client-io")
+            .thread_name("morino-client-io")
             .enable_all()
             .build()
             .expect("client socket runtime")

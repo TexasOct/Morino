@@ -2,16 +2,16 @@
 //! a replacement control lane. Neither missing nor unknown permits a replay.
 use std::sync::Arc;
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileOperationAuthority, FileOperationId, FileOperationIntent,
         FileOperationKey, FileOperationRecord,
     },
 };
-use octarium_protocol::RequestId;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_protocol::RequestId;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
     error::WireBackendError,

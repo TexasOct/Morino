@@ -8,13 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{
+use morino_protocol::{
     ChannelId, ClientIdentity, FrameKind, Hello, Limits, OperationName, OperationRequest,
     OperationResult, Outcome, PROTOCOL_VERSION, Ready, RequestId, decode_payload, deserialize,
     encode, encode_payload,
 };
-use octarium_transport::{Transport, UnixTransport};
-use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
+use morino_transport::{Transport, UnixTransport};
+use morino_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -48,13 +48,13 @@ fn connect(socket: &Path, daemon: &mut Daemon) -> UnixStream {
 
 fn isolated_daemon() -> (tempfile::TempDir, PathBuf, Daemon) {
     let dir = tempfile::Builder::new()
-        .prefix("octarium-unix-")
+        .prefix("morino-unix-")
         .tempdir_in("/tmp")
         .unwrap();
     let socket = dir.path().join("run/d.sock");
     let data = dir.path().join("data");
     let daemon = Daemon(
-        Command::new(octarium_service_tests::daemon_binary())
+        Command::new(morino_service_tests::daemon_binary())
             .arg("--unix-only")
             .arg("--listen")
             .arg(&socket)
@@ -83,7 +83,7 @@ fn hello_frame(socket: &Path, limits: Limits) -> Vec<u8> {
                 version: "1".into(),
             },
             limits,
-            credential: Some(octarium_bootstrap::read_token(socket).unwrap()),
+            credential: Some(morino_bootstrap::read_token(socket).unwrap()),
         },
         &limits,
     )
@@ -95,14 +95,14 @@ fn health_requires_authenticated_ready_and_unix_only_refuses_tcp_flags() {
     let (_dir, socket, mut daemon) = isolated_daemon();
     drop(connect(&socket, &mut daemon));
     let probe = || {
-        Command::new(octarium_service_tests::daemon_binary())
+        Command::new(morino_service_tests::daemon_binary())
             .args(["health", "--socket"])
             .arg(&socket)
             .output()
             .unwrap()
     };
     assert!(probe().status.success());
-    let token_path = octarium_bootstrap::token_path(&socket);
+    let token_path = morino_bootstrap::token_path(&socket);
     let wrong_token = if std::fs::read_to_string(&token_path).unwrap().trim() == "deadbeef" {
         "baadf00d"
     } else {
@@ -116,7 +116,7 @@ fn health_requires_authenticated_ready_and_unix_only_refuses_tcp_flags() {
     assert!(!probe().status.success());
 
     for flag in ["--listen", "--listen-remote"] {
-        let result = Command::new(octarium_service_tests::daemon_binary())
+        let result = Command::new(morino_service_tests::daemon_binary())
             .args(["--unix-only", flag, "tcp://127.0.0.1:0"])
             .output()
             .unwrap();
@@ -196,7 +196,7 @@ fn stop(daemon: &mut Daemon, socket: &Path) {
 
 #[test]
 fn member_observers_send_baselines_without_one_thread_per_stream() {
-    use octarium_wire::{
+    use morino_wire::{
         lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
         observe::{OPERATION_OBSERVE_MEMBERS, WireDelivery},
     };

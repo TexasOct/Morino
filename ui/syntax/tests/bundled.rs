@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use octarium_ui_syntax::{parsing::parse, registry::ResourceRegistry};
+use morino_ui_syntax::{parsing::parse, registry::ResourceRegistry};
 use syntect::highlighting::Highlighter;
 
 // Each public language is detected from a real filename and produces actual

@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

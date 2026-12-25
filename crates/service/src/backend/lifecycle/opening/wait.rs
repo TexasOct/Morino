@@ -2,13 +2,13 @@
 //!
 //! A retained opening is gated here before any prompt, read or workspace transition observes it.
 
-use octarium_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
+use morino_api::{
     BackendError, ErrorCode,
     identity::{ResourceKey, SessionKey, WorkspaceKey},
 };
-use octarium_domain::SessionId;
-use octarium_sessions::SettingsFailureKind;
+use morino_domain::SessionId;
+use morino_sessions::SettingsFailureKind;
 
 use super::{Pending, session_error};
 use crate::backend::LocalBackendWorker;
@@ -21,7 +21,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     ) -> R {
         use std::sync::Arc;
 
-        use octarium_sync::PoisonExt;
+        use morino_sync::PoisonExt;
 
         let producers = Arc::clone(&self.state.sessions.opening.producers);
         let _guard = producers.lock_or_recover();

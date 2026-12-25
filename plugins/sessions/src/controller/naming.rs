@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
     ServiceId, SessionKey, WorkspaceKey,
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use tokio::runtime::Handle;
 
 use crate::reading::row::SessionRow;
@@ -198,8 +198,8 @@ fn session_phase(result: Result<RequestPoll<CommandResult>, BackendError>) -> Re
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendError, BackendId};
-    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendError, BackendId};
+    use morino_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
     use tokio::runtime::Handle;
 
     use super::*;

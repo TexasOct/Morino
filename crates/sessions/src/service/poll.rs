@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentDiagnostic, ExitReason};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_telemetry::{RUNTIME_BACKPRESSURE_EXCEEDED, RUNTIME_EXIT_OBSERVED};
+use morino_agent_protocol::{AgentDiagnostic, ExitReason};
+use morino_api::{BackendError, ErrorCode};
+use morino_telemetry::{RUNTIME_BACKPRESSURE_EXCEEDED, RUNTIME_EXIT_OBSERVED};
 
 use super::{
     AgentRuntimeHost, DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult,
@@ -273,10 +273,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         events.iter().chain(poll_batch.iter()).any(|event| {
             event.session_id == *id
                 && event.generation == generation
-                && matches!(
-                    event.kind,
-                    octarium_agent_protocol::AgentEvent::Exited { .. }
-                )
+                && matches!(event.kind, morino_agent_protocol::AgentEvent::Exited { .. })
         })
     }
 
@@ -624,7 +621,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
     /// No ordinary polling or additional batch is admitted under pressure.
     pub fn probe_independent_history_response(
         &mut self,
-        session: &octarium_domain::SessionId,
+        session: &morino_domain::SessionId,
         generation: u64,
         request: &str,
         now: Instant,

@@ -1,8 +1,8 @@
-//! Poison-tolerant lock access: the one place Octarium's lock policy lives.
+//! Poison-tolerant lock access: the one place Morino's lock policy lives.
 //!
 //! A `std::sync::Mutex` fails to lock only after a thread panicked while holding
 //! it. The guard is gone, but the value is still owned by the mutex, and every
-//! Octarium caller rewrites or revalidates that state on the next mutation
+//! Morino caller rewrites or revalidates that state on the next mutation
 //! (terminal bookkeeping, daemon tables, session queues, host bindings). A panic
 //! in an unrelated call must not cascade into a second panic on every later
 //! access, so the workspace policy is recover: take the value back and carry on.

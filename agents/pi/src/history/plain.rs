@@ -1,4 +1,4 @@
-use octarium_domain::session::{
+use morino_domain::session::{
     history::{EntryMeta, HistoryRaw, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };

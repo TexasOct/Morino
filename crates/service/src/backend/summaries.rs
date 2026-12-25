@@ -5,14 +5,14 @@ use std::{
     num::{NonZeroU64, NonZeroUsize},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, Wake,
     events::EventHub,
     identity::{ServiceId, SessionKey},
     observe::summary::{Attention, MemberSummary, ResidentChange, ResidentSubscription},
 };
-use octarium_domain::RuntimeState;
-use octarium_sessions::resource::SessionResource;
+use morino_domain::RuntimeState;
+use morino_sessions::resource::SessionResource;
 
 use crate::SUBSCRIPTION_CAPACITY;
 

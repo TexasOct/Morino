@@ -4,8 +4,8 @@
 //! the protocol handshake it carries `Ping`/`Pong`, cancellation and outcome
 //! lookups. Requests and subscriptions open independent bidirectional streams so
 //! a slow lane cannot block control.
-use octarium_protocol::{Hello, Limits, Refusal, ServerIdentity, WireSchemaRange};
-use octarium_transport::{Session, accept_with, connect_with};
+use morino_protocol::{Hello, Limits, Refusal, ServerIdentity, WireSchemaRange};
+use morino_transport::{Session, accept_with, connect_with};
 
 use crate::{
     endpoint::{QuicClient, QuicConnection, QuicServer},

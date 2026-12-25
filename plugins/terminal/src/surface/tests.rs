@@ -8,25 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::{
-    ApproxTextEngine, Core, Size,
-    element::{Root, reactive::Runtime},
-    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
-};
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     terminal_agents::{
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId, TerminalAgentSnapshot,
         TerminalAgentTurn, TerminalAgentWork,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
 };
-use octarium_i18n::I18n;
-use octarium_ui_core::runtime::scope::ScopeStamp;
-use octarium_ui_surface::{
+use morino_i18n::I18n;
+use morino_ui_core::runtime::scope::ScopeStamp;
+use morino_ui_surface::{
     frame::{
         FramePhase, Task, TaskCx, TaskPoll,
         close::{CloseJob, CloseKind, CloseProgress},
@@ -35,6 +30,11 @@ use octarium_ui_surface::{
         FontTokens, GuardKind, HostBridge, HostCommand, HostDependencies, HostSnapshot, LinkPhase,
         MountMode, PaneHeaderDivider, PluginRegistry, ResourceKey, SurfaceSlot,
     },
+};
+use nsh_core::{
+    ApproxTextEngine, Core, Size,
+    element::{Root, reactive::Runtime},
+    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
 };
 
 use super::{
@@ -316,7 +316,7 @@ fn a_close_job_is_polled_once_per_frame_as_a_task() {
 
 #[test]
 fn terminal_file_links_delegate_through_file_open_service() {
-    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
+    use morino_ui_kit::file_links::{FileOpenHost, FileTarget};
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -362,8 +362,8 @@ fn terminal_file_links_delegate_through_file_open_service() {
 
 #[test]
 fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollup() {
+    use morino_ui_kit::style::StatusLight;
     use nsh_core::prelude::signal;
-    use octarium_ui_kit::style::StatusLight;
 
     use crate::pty::{ProgramState, ProgramStatus};
 
@@ -953,7 +953,7 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
         view()
             .flex_col()
             .size_full()
-            .child(octarium_ui_kit::style::tab().child(text(move || title.get())))
+            .child(morino_ui_kit::style::tab().child(text(move || title.get())))
             .child(body)
     }
 

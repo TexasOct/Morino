@@ -1,5 +1,5 @@
 //! Tagged reasoning is display-only; original blocks and stream indexes stay intact.
-use octarium_domain::session::{
+use morino_domain::session::{
     projection::StreamingMessage,
     provenance::{BlockIdentity, CompletionHandoff, StreamEpoch},
 };

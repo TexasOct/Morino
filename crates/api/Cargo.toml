@@ -1,11 +1,11 @@
 [package]
 edition.workspace = true
-name              = "octarium-api"
+name              = "morino-api"
 version.workspace = true
 
 [dependencies]
 base64.workspace          = true
 getrandom.workspace       = true
-octarium-domain.workspace = true
-octarium-sync.workspace   = true
+morino-domain.workspace = true
+morino-sync.workspace   = true
 serde.workspace           = true

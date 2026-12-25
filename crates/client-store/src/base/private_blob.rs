@@ -1,7 +1,7 @@
 //! One bounded, replaceable client-preview document. No workspace access.
 use std::{io::Read, path::PathBuf};
 
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 
 use super::private_directory::Directory;
 

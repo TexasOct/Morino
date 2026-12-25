@@ -1,13 +1,13 @@
 //! P1 tests: ConnectionLifecycle, ExitReason, centralized operation admission,
 //! structured contention retry, and P1.5 runtime retention / reuse invariants.
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ExitReason,
 };
-use octarium_api::CommandResult;
-use octarium_domain::session::event::SessionEvent;
-use octarium_pi::process::RuntimeEventKind;
-use octarium_sessions::service::ConnectionLifecycle;
+use morino_api::CommandResult;
+use morino_domain::session::event::SessionEvent;
+use morino_pi::process::RuntimeEventKind;
+use morino_sessions::service::ConnectionLifecycle;
 
 use super::*;
 use crate::backend::lifecycle::admission::{AdmissionPolicyDecision, SessionOperationKind};
@@ -168,18 +168,15 @@ fn p1_exit_reason_tracks_diagnostics_explicit_stop_and_intentional_close() {
     let g1 = h.worker.attached_generation(&key).unwrap();
 
     // Pre-exit diagnostic classifies exit reason accurately even when process exits later.
-    h.worker.state.services.runtime.route_event(
-        AgentEnvelope {
-            session_id: key.session.clone(),
-            generation: g1,
-            observation: AgentObservation::synthetic(),
-            kind: AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
-                code: "acp_backpressure_exceeded".into(),
-                detail: "sustained overflow".into(),
-            }),
-        }
-        .into(),
-    );
+    h.worker.state.services.runtime.route_event(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation: g1,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+            code: "acp_backpressure_exceeded".into(),
+            detail: "sustained overflow".into(),
+        }),
+    });
     h.worker
         .state
         .services

@@ -1,5 +1,5 @@
 //! Typed API request production uses the canonical Pi allocator and validation.
-use octarium_domain::session::subagents::{
+use morino_domain::session::subagents::{
     SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationIdentity, ObservationTarget},
 };

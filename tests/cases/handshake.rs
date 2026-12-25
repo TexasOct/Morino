@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_client::{LinkHealth, RemoteClient, hello_for_socket};
-use octarium_service_tests::process::SpawnedDaemon;
+use morino_client::{LinkHealth, RemoteClient, hello_for_socket};
+use morino_service_tests::process::SpawnedDaemon;
 
 #[test]
 fn a_real_daemon_echoes_the_probe_and_monitor_does_not_keep_its_owner_alive() {
@@ -29,7 +29,7 @@ fn a_real_daemon_echoes_the_probe_and_monitor_does_not_keep_its_owner_alive() {
     .unwrap();
     let hello = hello_for_socket(&socket, "heartbeat-tests", "test").unwrap();
     let (client, _) =
-        RemoteClient::connect(octarium_transport::connect_unix(&socket).unwrap(), &hello).unwrap();
+        RemoteClient::connect(morino_transport::connect_unix(&socket).unwrap(), &hello).unwrap();
     let admitted = Instant::now();
     let deadline = admitted + Duration::from_secs(36);
     loop {

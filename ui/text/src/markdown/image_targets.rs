@@ -200,8 +200,8 @@ impl ImageCache {
 
 pub fn is_external_image_url(src: &str) -> bool {
     matches!(
-        octarium_ui_kit::file_links::classify_link(src.trim()),
-        octarium_ui_kit::file_links::LinkTarget::External(_)
+        morino_ui_kit::file_links::classify_link(src.trim()),
+        morino_ui_kit::file_links::LinkTarget::External(_)
     )
 }
 

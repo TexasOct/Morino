@@ -1,9 +1,7 @@
 //! A first input may adopt only its own one-shot attachment history.
-use octarium_agent_protocol::{
-    HistoryAnchor, SessionIntent, SessionOperation, SessionSettingsFacts,
-};
-use octarium_api::{CommandResult, RequestHandle, SessionKey, commands::PromptMode};
-use octarium_domain::session::{
+use morino_agent_protocol::{HistoryAnchor, SessionIntent, SessionOperation, SessionSettingsFacts};
+use morino_api::{CommandResult, RequestHandle, SessionKey, commands::PromptMode};
+use morino_domain::session::{
     conversation::HistoryApplyMode,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -205,7 +203,7 @@ fn ordinary_source_changes_and_unsent_replacements_cannot_borrow_bootstrap_autho
                     ));
                 assert!(matches!(
                     routed,
-                    octarium_sessions::resource::RoutedEvent::Applied
+                    morino_sessions::resource::RoutedEvent::Applied
                 ));
             }
             let latest =

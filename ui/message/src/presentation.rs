@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_domain::{
+use morino_domain::{
     ActivityKind, ActivityState, ConversationPhase, DiagnosticOrigin, MarkerKind, TimelineItem,
     session::{
         PromptFile,
@@ -23,7 +23,7 @@ use octarium_domain::{
         tool::{TerminalOrigin, ToolCategory, ToolPresentation},
     },
 };
-use octarium_i18n::format::SentAt;
+use morino_i18n::format::SentAt;
 use serde_json::Value;
 
 use super::{
@@ -103,8 +103,8 @@ pub enum InformationKind {
     },
     Terminal,
     Notice(ExtensionNotificationLevel),
-    SupervisorNotice(octarium_domain::session::message::SupervisorNotice),
-    MessageNotice(octarium_domain::session::message::MessageNotice),
+    SupervisorNotice(morino_domain::session::message::SupervisorNotice),
+    MessageNotice(morino_domain::session::message::MessageNotice),
     /// A failure record with its typed origin. The origin, not the message
     /// text, decides whether the row can offer a retry.
     Diagnostic(DiagnosticOrigin),

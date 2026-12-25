@@ -5,17 +5,17 @@
 
 use std::time::Instant;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentRuntimeHost, Capability, ModelIdentity, SessionIntent, SessionSelection,
     SettingsDiscovery, ThinkingLevel,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     commands::{CommandResult, SettingsChange, SettingsIntent, ThinkingChoice},
     identity::{ResourceKey, SessionKey},
 };
-use octarium_domain::{SessionId, session::presentation::ClosePhase};
-use octarium_sessions::{
+use morino_domain::{SessionId, session::presentation::ClosePhase};
+use morino_sessions::{
     SessionSettings, SettingsFailureKind, SettingsStage,
     service::{ExecutionFeedback, ExecutionReady},
 };

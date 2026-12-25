@@ -1,5 +1,5 @@
 //! Deterministic process-level cross-turn write_stdin ownership.
-use octarium_domain::{ActivityState, ConversationState, session::message::ContentBlock};
+use morino_domain::{ActivityState, ConversationState, session::message::ContentBlock};
 
 use super::*;
 

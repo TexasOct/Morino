@@ -1,6 +1,6 @@
 //! Native content decomposition; remote URLs and filesystem paths are evidence,
 //! never an instruction to fetch or read outside the admitted input boundary.
-use octarium_domain::session::message::ContentBlock;
+use morino_domain::session::message::ContentBlock;
 use serde_json::Value;
 
 /// Remove only fields actually represented by a normalized content block.

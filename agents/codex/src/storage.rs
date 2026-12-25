@@ -1,12 +1,12 @@
 //! Native authority/thread locators and process-lifetime claims. No transcript
-//! descriptors or snapshots are written by Octarium.
+//! descriptors or snapshots are written by Morino.
 use std::{
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
 };
 
-use octarium_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
+use morino_domain::SessionId;
 use sha2::{Digest, Sha256};
 
 pub(crate) const NAMESPACE: &str = "codex-app-server";
@@ -59,7 +59,7 @@ impl Claim {
     pub(crate) fn acquire(identity: &[u8]) -> Result<Self, String> {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
         let root = Path::new("/tmp").join(format!(
-            "octarium-codex-claims-{}",
+            "morino-codex-claims-{}",
             nix::unistd::geteuid().as_raw()
         ));
         match std::fs::DirBuilder::new().mode(0o700).create(&root) {

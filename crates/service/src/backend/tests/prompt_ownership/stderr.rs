@@ -1,6 +1,6 @@
 //! Stderr is presentation evidence, not authority to replace prompt history.
-use octarium_agent_protocol::{AgentObservation, HistoryAnchor, SessionIntent};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{AgentObservation, HistoryAnchor, SessionIntent};
+use morino_domain::SessionId;
 
 use super::*;
 
@@ -40,7 +40,7 @@ fn applied_stderr_preserves_unsent_prompt_and_duplicate_diagnostics_without_repl
             "stderr rejected prompt: {outcome:?}"
         );
         assert_eq!(h.command_count("prompt"), before + 1);
-        let diagnostics = h.worker.state.sessions.sessions[&key.session].conversation().timeline.iter().filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == "startup stderr evidence")).count();
+        let diagnostics = h.worker.state.sessions.sessions[&key.session].conversation().timeline.iter().filter(|item| matches!(item, morino_domain::TimelineItem::Diagnostic { message, .. } if message == "startup stderr evidence")).count();
         assert_eq!(
             diagnostics,
             if owner && generation_offset == 0 {
@@ -77,7 +77,7 @@ fn stderr_cannot_launder_an_earlier_real_history_change() {
                 observation: AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({
+                kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({
                     "type":"response", "id":request, "success":true,
                     "data":{"entries":[{"type":"message","id":"new-history","parentId":null,"message":{"role":"user","content":"new authoritative history"}}],"leafId":"new-history"}
                 }))),

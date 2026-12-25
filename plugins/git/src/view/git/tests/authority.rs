@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 
 use super::*;
 
@@ -163,7 +163,7 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
     FEEDBACK.with(|slot| {
         assert!(
             slot.borrow()
-                .contains(&octarium_i18n::message::UiText::verbatim(
+                .contains(&morino_i18n::message::UiText::verbatim(
                     "Workspace root is unavailable"
                 ))
         )

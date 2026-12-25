@@ -16,7 +16,7 @@ use std::{
 use agent_client_protocol::AcpAgentConfig;
 use async_process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use futures_lite::io::{AsyncRead, AsyncWrite};
-use octarium_agent_protocol::process_host::{
+use morino_agent_protocol::process_host::{
     AdoptedPipes, AgentHandoffMeta, HostedProcess, PipesSpawnSpec, ProcessHost,
 };
 

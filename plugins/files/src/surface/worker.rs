@@ -7,21 +7,21 @@ use std::{
     sync::Arc,
 };
 
-use nsh_core::prelude::*;
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-use octarium_i18n::message::UiText;
-use octarium_ui_core::{
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use morino_i18n::message::UiText;
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{
         scope::{ScopeStamp, SurfaceUpdates},
         worker::{RuntimeEnv, WorkerPlugin},
     },
 };
-use octarium_ui_surface::plugin::{
+use morino_ui_surface::plugin::{
     GuardKind, GuardSnapshot, HandedOffWorker, TabInlineEditor, Worker, WorkerCx, WorkerHandle,
     WorkerRegistry,
 };
+use nsh_core::prelude::*;
 use tokio::task::JoinHandle;
 
 use super::{FileTreePreferencesService, FilesPlugin};
@@ -698,7 +698,7 @@ impl FilesPlugin {
             host,
             owner: PhantomData,
         };
-        assert!(!registry.register("octarium.files", worker));
+        assert!(!registry.register("morino.files", worker));
     }
 }
 

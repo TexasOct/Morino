@@ -1,13 +1,13 @@
 //! Dialog incarnation authority; request details and deadlines stay in domain.
 use std::{collections::HashMap, num::NonZeroU64, time::Instant};
 
-use octarium_agent_protocol::{AgentRuntimeHost, ExtensionReply, intent};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, ExtensionReply, intent};
+use morino_api::{
     BackendError, CommandResult, ErrorCode,
     commands::ExtensionAnswer,
     identity::{ExtensionRequestVersion, RuntimeLease},
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationPhase, RuntimeState, SessionId, session::message::ExtensionMethod,
 };
 
@@ -145,7 +145,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 "close or workspace release is prepared",
             ));
         }
-        let payload = match (pending.method.clone(), answer) {
+        let payload = match (pending.method, answer) {
             (_, ExtensionAnswer::Cancel) => intent::ExtensionAnswer::Cancelled,
             (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(confirmed)) => {
                 intent::ExtensionAnswer::Confirmed(confirmed)

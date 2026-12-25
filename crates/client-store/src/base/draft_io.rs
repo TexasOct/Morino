@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 
 pub fn private_directory(path: &Path) -> std::io::Result<()> {
     private_directory_with_sync(path, &mut sync_directory)?;
@@ -44,7 +44,7 @@ pub fn private_directory_with_sync(
     sync: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     #[cfg(target_os = "ios")]
-    let sandbox_root = octarium_paths::private::ios_sandbox_root(path);
+    let sandbox_root = morino_paths::private::ios_sandbox_root(path);
     #[cfg(not(target_os = "ios"))]
     let sandbox_root: Option<std::path::PathBuf> = None;
     private_directory_with_sandbox_and_sync(path, sandbox_root.as_deref(), sync)
@@ -147,7 +147,7 @@ mod tests {
         fs::create_dir_all(&app_support).unwrap();
         fs::set_permissions(&home, fs::Permissions::from_mode(0o555)).unwrap();
 
-        let sandbox_root = octarium_paths::private::ios_sandbox_root_for(
+        let sandbox_root = morino_paths::private::ios_sandbox_root_for(
             &app_support.join("Morino/client/client-presentation"),
             Some(&home),
         );

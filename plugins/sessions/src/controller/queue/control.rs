@@ -1,16 +1,16 @@
 //! Original high-level Stop observers. Backend alone owns clear → abort.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_api::{
+use morino_api::{
     self as api, BackendError, BackendHandle, Command, CommandResult, ErrorCode, QueuedText,
     RequestHandle, RequestId, RequestPoll, ServiceId, SessionKey,
     commands::{PromptMode, QueueControlKind, QueueControlReceipt, QueuePayload, QueueRecoveryKey},
     identity::RuntimeLease,
     snapshots::SessionSnapshot,
 };
-use octarium_domain::RuntimeState;
-use octarium_i18n::message::UiText;
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_domain::RuntimeState;
+use morino_i18n::message::UiText;
+use morino_ui_kit::design::FeedbackLevel;
 
 use crate::controller::drafts::composer::Composers;
 
@@ -446,7 +446,7 @@ pub(super) fn uncertain(code: ErrorCode) -> bool {
 mod tests {
     use std::{num::NonZeroUsize, sync::atomic::AtomicUsize};
 
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendId, Cancellation, Capabilities, Query, QueryResult,
         QueueControlRecovery, RequestId, SessionDraft, SessionDraftPersistence, SessionKey,
         SnapshotSubscription, Wake, WorkspaceKey,
@@ -454,7 +454,7 @@ mod tests {
         identity::ResourceKey,
         requests::RequestQueue,
     };
-    use octarium_domain::{ConversationDrafts, SessionId, workspace::WorkspaceId};
+    use morino_domain::{ConversationDrafts, SessionId, workspace::WorkspaceId};
 
     use super::*;
     fn original(
@@ -588,7 +588,7 @@ mod tests {
     fn stop_restoration_preserves_draft_without_publishing_success_feedback() {
         use std::time::{Duration, Instant};
 
-        use octarium_api::DraftScope;
+        use morino_api::DraftScope;
 
         use crate::controller::SessionDraftStore;
 

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         hook::{HookEntry, HookEntryKind, HookObservation, HookState},
@@ -145,7 +145,7 @@ fn thinking_status_follows_only_source_state_including_metadata_only_updates() {
 
 #[test]
 fn live_hook_updates_and_background_output_refresh_without_restarting_or_duplicating_rows() {
-    use octarium_domain::{ConversationState, session::event::SessionEvent};
+    use morino_domain::{ConversationState, session::event::SessionEvent};
     fn sync(p: &mut Presentation, state: &ConversationState, revision: u64) -> bool {
         let mut input = read(&state.timeline, &state.activities);
         input.phase = &state.phase;

@@ -4,12 +4,12 @@ use std::{
     rc::Rc,
 };
 
-use nsh_core::prelude::*;
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_i18n::{
+use morino_domain::settings::locale::SupportedLocale;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
+use nsh_core::prelude::*;
 
 /// The callback reads the window's resolved locale reactively. Arguments are
 /// backend diagnostics or values; MessageId remains the only copy authority.

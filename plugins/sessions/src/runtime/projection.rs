@@ -1,7 +1,7 @@
 //! Pure source-to-view merge helpers and incremental dirty-key tracking for sessions.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_api::{ServiceId, SessionKey, snapshots::SessionSnapshot};
+use morino_api::{ServiceId, SessionKey, snapshots::SessionSnapshot};
 
 use crate::{reading::row::SessionRow, window::tab::SessionTabSnapshot};
 
@@ -178,18 +178,18 @@ pub(crate) fn removed_session_keys(
 mod tests {
     use std::{collections::HashSet, num::NonZeroU64, sync::Arc};
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, SessionKey, UnreadCount, WorkspaceKey,
         identity::ExtensionRequestVersion,
         snapshots::{
             InputCapabilities, OpeningSnapshot, SessionCommandInventory, SettingsSnapshot,
         },
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationPhase, ConversationSnapshot, ConversationState, RuntimeState, SessionId,
         SessionSummary, session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
     };
-    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_core::runtime::scope::ScopeStamp;
     use tokio::sync::Notify;
 
     use super::*;
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn model_switch_reprojects_the_picker_without_a_transcript_change() {
-        use octarium_api::{
+        use morino_api::{
             commands::{ModelChoice, SettingsIntent},
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };

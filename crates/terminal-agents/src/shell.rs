@@ -12,8 +12,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::TerminalAgentKind;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_domain::workspace::TerminalAgentKind;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
@@ -85,7 +85,7 @@ impl ShellIntegration {
             return Err("shell helper path is not UTF-8".into());
         }
         let directory = tempfile::Builder::new()
-            .prefix("octarium-shell-")
+            .prefix("morino-shell-")
             .tempdir_in("/tmp")
             .map_err(|e| e.to_string())?;
         let socket = directory.path().join("launch");
@@ -99,7 +99,7 @@ impl ShellIntegration {
             fs::write(
                 &path,
                 format!(
-                    "#!/bin/sh\nexec {} --octarium-terminal-launch {} {} {} {} \"$@\"\n",
+                    "#!/bin/sh\nexec {} --morino-terminal-launch {} {} {} {} \"$@\"\n",
                     quote(helper.as_os_str()),
                     quote(socket.as_os_str()),
                     quote(token.as_ref()),
@@ -158,7 +158,7 @@ impl ShellIntegration {
         if dir
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("octarium-shell-"))
+            .is_some_and(|name| name.starts_with("morino-shell-"))
         {
             let _ = fs::remove_dir_all(dir);
         }
@@ -200,7 +200,7 @@ impl ShellIntegration {
                 // by an earlier file. Only shell lookup uses the private overlay.
                 let restore = if file == ".zshenv" {
                     format!(
-                        "typeset -g _octarium_zdot_set={} _octarium_zdot={}\n",
+                        "typeset -g _morino_zdot_set={} _morino_zdot={}\n",
                         u8::from(original.is_some()),
                         quote(source)
                     )
@@ -208,10 +208,10 @@ impl ShellIntegration {
                     String::new()
                 };
                 let route = if file == ".zlogin" {
-                    "unset _octarium_zdot _octarium_zdot_set\n".into()
+                    "unset _morino_zdot _morino_zdot_set\n".into()
                 } else {
                     format!(
-                        "_octarium_zdot_set=${{+ZDOTDIR}}\n_octarium_zdot=${{ZDOTDIR-$HOME}}\nexport ZDOTDIR={overlay}\n"
+                        "_morino_zdot_set=${{+ZDOTDIR}}\n_morino_zdot=${{ZDOTDIR-$HOME}}\nexport ZDOTDIR={overlay}\n"
                     )
                 };
                 let prefix = if file == ".zshrc" || file == ".zlogin" {
@@ -219,7 +219,7 @@ impl ShellIntegration {
                 } else {
                     String::new()
                 };
-                fs::write(self.directory.path().join(file), format!("{restore}if (( _octarium_zdot_set )); then export ZDOTDIR=\"$_octarium_zdot\"; else unset ZDOTDIR; fi\n[[ -r \"${{ZDOTDIR-$HOME}}/{file}\" ]] && source \"${{ZDOTDIR-$HOME}}/{file}\"\n{prefix}{route}"))
+                fs::write(self.directory.path().join(file), format!("{restore}if (( _morino_zdot_set )); then export ZDOTDIR=\"$_morino_zdot\"; else unset ZDOTDIR; fi\n[[ -r \"${{ZDOTDIR-$HOME}}/{file}\" ]] && source \"${{ZDOTDIR-$HOME}}/{file}\"\n{prefix}{route}"))
                     .map_err(|e| e.to_string())?;
             }
             env.push((
@@ -330,7 +330,7 @@ impl ShellIntegration {
         }
         let started = process_start(request.pid)?;
         let directory = tempfile::Builder::new()
-            .prefix("octarium-invoke-")
+            .prefix("morino-invoke-")
             .tempdir_in("/tmp")
             .ok()?;
         let socket = directory.path().join("events");
@@ -473,7 +473,7 @@ fn quote(value: &OsStr) -> String {
 /// launcher adds no prompt or tool payload to the observation channel.
 pub fn run_shell_helper() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(OsStr::new("--octarium-terminal-launch")) {
+    if args.next().as_deref() != Some(OsStr::new("--morino-terminal-launch")) {
         return false;
     }
     let Some(socket) = args.next() else {
@@ -496,7 +496,7 @@ pub fn run_shell_helper() -> bool {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("octarium terminal: {error}");
+            eprintln!("morino terminal: {error}");
             std::process::exit(127);
         }
     }
@@ -542,7 +542,7 @@ fn launch(
     if interactive(kind, &arguments) {
         let prepared = (|| {
             let directory = tempfile::Builder::new()
-                .prefix("octarium-cli-")
+                .prefix("morino-cli-")
                 .tempdir_in("/tmp")
                 .map_err(|e| e.to_string())?;
             // Keep probes inside the owned foreground job: Ctrl-C and PTY

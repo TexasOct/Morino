@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-pub use octarium_client_store::{
+pub use morino_client_store::{
     PrivateBlobStore,
     base::{
         Directory, atomic::write_atomic_private, lock_document, private_directory,
@@ -10,7 +10,7 @@ pub use octarium_client_store::{
     },
     hex_digest,
 };
-use octarium_domain::{
+use morino_domain::{
     files::{FileFingerprint, FileImage, FileOperationError},
     workspace::WorkspaceFileId,
 };

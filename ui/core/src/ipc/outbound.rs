@@ -4,12 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{
+use morino_protocol::{
     ChannelId, ChunkError, ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, encode,
     serialize, split_borrowed,
 };
-use octarium_sync::PoisonExt;
-use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
+use morino_sync::PoisonExt;
+use morino_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 use tokio::sync::Notify;
 
 mod heartbeat;
@@ -205,7 +205,7 @@ fn request_frames(request: &OperationRequest, limits: &Limits) -> Result<Vec<Vec
             chunks
                 .into_iter()
                 .map(|chunk| {
-                    octarium_protocol::encode_chunk(&chunk, limits).map_err(WriteError::Protocol)
+                    morino_protocol::encode_chunk(&chunk, limits).map_err(WriteError::Protocol)
                 })
                 .collect()
         }

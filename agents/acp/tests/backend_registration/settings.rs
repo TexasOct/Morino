@@ -1,9 +1,9 @@
 //! What the composer offers for settings ACP only names on a live session.
-use octarium_api::{
+use morino_api::{
     commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
     snapshots::SettingAction,
 };
-use octarium_domain::session::settings::SessionOptionChange;
+use morino_domain::session::settings::SessionOptionChange;
 
 use super::*;
 

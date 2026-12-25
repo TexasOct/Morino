@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 use serde_json::Value;
 
 #[cfg(not(unix))]
@@ -112,7 +112,7 @@ impl RuntimeSupervisor {
         let adopted_stdio = if let Some(host) = &self.process_host.0
             && let Some(native_id) = &resume_native_id
         {
-            let key = octarium_agent_protocol::process_host::AdoptionKey {
+            let key = morino_agent_protocol::process_host::AdoptionKey {
                 agent_key: crate::agent::KEY.to_owned(),
                 workspace: canonical_workspace.clone(),
                 native_session_id: native_id.0.clone(),
@@ -140,7 +140,7 @@ impl RuntimeSupervisor {
                 .get("bridge_dir")
                 .and_then(Value::as_str)
                 .map(std::path::PathBuf::from);
-            let hosted: Arc<dyn octarium_agent_protocol::process_host::HostedProcess> =
+            let hosted: Arc<dyn morino_agent_protocol::process_host::HostedProcess> =
                 Arc::from(adopted.stdio.process);
             let pid = hosted.pid();
             (
@@ -185,9 +185,9 @@ impl RuntimeSupervisor {
                     )
                 })?;
                 cached_versions = Some((
-                    octarium_logging::is_valid_version(&resolved.node_version)
+                    morino_logging::is_valid_version(&resolved.node_version)
                         .then_some(resolved.node_version.clone()),
-                    octarium_logging::is_valid_version(&resolved.pi_version)
+                    morino_logging::is_valid_version(&resolved.pi_version)
                         .then_some(resolved.pi_version.clone()),
                 ));
                 argv.push(resolved.entrypoint.to_string_lossy().into_owned());
@@ -224,14 +224,14 @@ impl RuntimeSupervisor {
                 let mut full_argv = Vec::with_capacity(1 + argv.len());
                 full_argv.push(program.to_string_lossy().into_owned());
                 full_argv.extend(argv);
-                let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                let spec = morino_agent_protocol::process_host::PipesSpawnSpec {
                     id: format!("pi-{}-{seq}", std::process::id()),
                     label: format!("agent:pi:{}", session_id.0),
                     argv: full_argv,
                     cwd: workspace.to_path_buf(),
                     env: Vec::new(),
-                    meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
-                        schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                    meta: morino_agent_protocol::process_host::AgentHandoffMeta {
+                        schema: morino_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
                         agent_key: crate::agent::KEY.to_owned(),
                         session_id: session_id.0.clone(),
                         workspace: canonical_workspace.clone(),
@@ -256,7 +256,7 @@ impl RuntimeSupervisor {
                     .map_err(|error| {
                         super::super::lifecycle::RuntimeStartPhaseError::wrap(error, "spawn", "io")
                     })?;
-                let hosted: Arc<dyn octarium_agent_protocol::process_host::HostedProcess> =
+                let hosted: Arc<dyn morino_agent_protocol::process_host::HostedProcess> =
                     Arc::from(stdio.process);
                 let pid = hosted.pid();
                 (
@@ -368,9 +368,9 @@ impl RuntimeSupervisor {
                     )
                 })?;
                 cached_versions = Some((
-                    octarium_logging::is_valid_version(&resolved.node_version)
+                    morino_logging::is_valid_version(&resolved.node_version)
                         .then_some(resolved.node_version.clone()),
-                    octarium_logging::is_valid_version(&resolved.pi_version)
+                    morino_logging::is_valid_version(&resolved.pi_version)
                         .then_some(resolved.pi_version.clone()),
                 ));
                 let mut command = Command::new(&resolved.node);

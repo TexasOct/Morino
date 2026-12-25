@@ -8,7 +8,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use octarium_paths::UserPaths;
+use morino_paths::UserPaths;
 use serde::Deserialize;
 
 use crate::assets::OFFLINE_SETTINGS;
@@ -58,7 +58,7 @@ pub struct RuntimeOptions {
     /// Extra directories to search for a bare command name.
     ///
     /// A packaged app inherits a minimal `PATH`, so the caller supplies the
-    /// home-relative install directories derived by `octarium-paths`.
+    /// home-relative install directories derived by `morino-paths`.
     pub search: Vec<PathBuf>,
 }
 impl RuntimeOptions {

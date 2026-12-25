@@ -150,7 +150,7 @@ def is_internal_release(tag):
     names = {asset["name"] for asset in release["assets"]}
     legacy_internal = any(
         re.fullmatch(
-            r"(?:Morino|Octarium)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg",
+            r"(?:Morino|Morino)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg",
             name,
         )
         is not None

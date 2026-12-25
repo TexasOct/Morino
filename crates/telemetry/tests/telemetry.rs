@@ -1,20 +1,20 @@
 use std::time::Duration;
 
-use octarium_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_logging::{IdentityKind, LogContext, LoggingOptions};
-use octarium_telemetry::{INVENTORY, agent_key_label, service_context};
+use morino_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use morino_api::{BackendId, ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceId;
+use morino_logging::{IdentityKind, LogContext, LoggingOptions};
+use morino_telemetry::{INVENTORY, agent_key_label, service_context};
 
 #[test]
 fn inventory_valid() {
-    octarium_logging::validate_inventory(INVENTORY).unwrap();
+    morino_logging::validate_inventory(INVENTORY).unwrap();
 }
 
 #[test]
 fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebinding() {
     let root = tempfile::tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = morino_logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()

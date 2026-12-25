@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, atomic::AtomicBool};
 
-use octarium_ui_core::runtime::worker::RuntimeEnv;
+use morino_ui_core::runtime::worker::RuntimeEnv;
 
 use crate::binding::{BindingOwner, Retained};
 

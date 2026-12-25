@@ -1,15 +1,15 @@
 //! Original release completions, captured authority and committed progress.
 use std::{collections::HashMap, time::Instant};
 
-use octarium_agent_protocol::{AgentRuntimeHost, ExitReason};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, ExitReason};
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, SessionCloseOwner,
     events::BackendEvent,
     identity::{PreparationToken, RequestId, ResourceKey, RuntimeLease, SessionKey},
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{SessionId, SessionSummary, session::presentation::ClosePhase};
-use octarium_sessions::{
+use morino_domain::{SessionId, SessionSummary, session::presentation::ClosePhase};
+use morino_sessions::{
     resource::settings::SettingsStage,
     service::{CaptureAttemptError, ReleaseCapture, ReleaseOwnership, STOP_TIMEOUT},
 };

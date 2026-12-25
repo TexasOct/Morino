@@ -2,9 +2,9 @@
 //! Pure projections of facts the reader already observed; nothing here reads Git.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use morino_api::git::{GitHead, GitStatus};
+use morino_i18n::{format::SystemTimeZone, message::MessageId};
 use nsh_core::prelude::*;
-use octarium_api::git::{GitHead, GitStatus};
-use octarium_i18n::{format::SystemTimeZone, message::MessageId};
 
 use super::{GitCopy, GitView, tr};
 

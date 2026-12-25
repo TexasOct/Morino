@@ -1,6 +1,6 @@
 //! Terminal styling and geometry shared by the grid renderers.
 use alacritty_terminal::vte::ansi::Rgb;
-use octarium_ui_kit::design::{self, ColorRole, space::SM};
+use morino_ui_kit::design::{self, ColorRole, space::SM};
 use serde::{Deserialize, Serialize};
 
 use crate::palette;
@@ -21,7 +21,7 @@ impl Theme {
     }
 
     pub fn for_current_preset(dark: bool) -> Self {
-        Self::from_resolver(dark, octarium_ui_kit::style::resolved_rgb)
+        Self::from_resolver(dark, morino_ui_kit::style::resolved_rgb)
     }
 
     fn from_resolver(dark: bool, resolver: fn(ColorRole) -> design::ColorPair) -> Self {

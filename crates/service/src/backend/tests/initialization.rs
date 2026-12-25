@@ -1,5 +1,5 @@
 //! Cached client state enters the real dormant-opening authority before reads.
-use octarium_api::{
+use morino_api::{
     SessionKey,
     commands::{
         InitialModel, ModelChoice, PromptMode, SessionInitialState, SessionOpenSource,
@@ -125,7 +125,7 @@ fn open_initialized(
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(open.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(ref opened))) if opened == key)
+        matches!(open.try_poll().unwrap(), RequestPoll::Ready(Ok(morino_api::CommandResult::SessionOpened(ref opened))) if opened == key)
     );
 }
 
@@ -443,7 +443,7 @@ fn initialized_opening_obeys_actual_workspace_preparation_and_cancellation() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
+    let RequestPoll::Ready(Ok(morino_api::CommandResult::Prepared(preparation))) =
         prepare.try_poll().unwrap()
     else {
         panic!("actual workspace preparation");

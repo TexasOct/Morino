@@ -1,13 +1,13 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         message::{MessageDelta, MessageRole, NormalizedMessage},
         projection::StreamingBlock,
     },
 };
-use octarium_pi::process::{RuntimeEvent, RuntimeEventKind};
+use morino_pi::process::{RuntimeEvent, RuntimeEventKind};
 use serde_json::Value;
 
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
@@ -36,7 +36,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
             assert!(matches!(
                 resource.route_runtime_event(
                     (RuntimeEvent {
-                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                        observation: morino_agent_protocol::AgentObservation::synthetic(),
                         session_id: ids[index].clone(),
                         generation: 1,
                         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -51,7 +51,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
         assert!(matches!(
             resource.route_runtime_event(
                 (RuntimeEvent {
-                    observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                    observation: morino_agent_protocol::AgentObservation::synthetic(),
                     session_id: ids[index].clone(),
                     generation: 1,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(

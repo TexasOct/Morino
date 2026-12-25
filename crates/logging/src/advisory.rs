@@ -107,7 +107,7 @@ mod tests {
     };
 
     static WARN: EventSpec = EventSpec::new(
-        "octarium::runtime",
+        "morino::runtime",
         Level::Warn,
         "runtime.input.invalid",
         "Invalid input ignored",

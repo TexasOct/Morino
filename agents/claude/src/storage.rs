@@ -8,8 +8,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use octarium_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
+use morino_domain::SessionId;
 use sha2::{Digest, Sha256};
 
 use crate::ClaudeConfig;
@@ -65,7 +65,7 @@ pub(crate) fn sessions_directory(home: &Path, workspace: &Path) -> PathBuf {
 }
 
 /// Native transcript path for one exact session. Absence is not an error here;
-/// readers report it as [`octarium_agent_protocol::AgentCatalogError::SourceMissing`].
+/// readers report it as [`morino_agent_protocol::AgentCatalogError::SourceMissing`].
 pub(crate) fn session_path(home: &Path, workspace: &Path, session: &str) -> PathBuf {
     sessions_directory(home, workspace).join(format!("{session}.jsonl"))
 }
@@ -143,7 +143,7 @@ pub(crate) fn claim_key(identity: &NativeSessionIdentity) -> &[u8] {
     value.as_bytes()
 }
 
-/// Native `(home, session)` exclusion between Octarium runtimes.
+/// Native `(home, session)` exclusion between Morino runtimes.
 pub(crate) struct Claim(File);
 
 impl Claim {
@@ -152,7 +152,7 @@ impl Claim {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
         let root = Path::new("/tmp").join(format!(
-            "octarium-claude-claims-{}",
+            "morino-claude-claims-{}",
             nix::unistd::geteuid().as_raw()
         ));
         match fs::DirBuilder::new().mode(0o700).create(&root) {

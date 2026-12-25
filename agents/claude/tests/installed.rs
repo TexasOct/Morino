@@ -2,12 +2,12 @@
 //! Explicit installed-binary control. Not model-quality acceptance, not CI.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor, ModelIdentity,
     RecordedSelection, ResponsePayload, SessionIntent, intent::PromptDelivery,
 };
-use octarium_claude::{ClaudeConfig, ClaudeHost};
-use octarium_domain::{
+use morino_claude::{ClaudeConfig, ClaudeHost};
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent,
@@ -152,7 +152,7 @@ fn installed_claude_streams_a_turn_and_reads_its_own_transcript() {
 #[test]
 #[ignore = "explicit installed Claude Code; consumes one short turn and asks for Bash"]
 fn installed_claude_delegates_a_permission_request_to_its_host() {
-    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
+    use morino_domain::session::permission::{PermissionConsumer, PermissionDecision};
 
     let root = tempfile::tempdir().expect("root");
     let workspace = root.path().join("workspace");
@@ -325,7 +325,7 @@ fn installed_claude_publishes_a_native_subagent_snapshot_and_its_child_transcrip
         identity: node.identity.clone(),
         epoch: snapshot.epoch.clone(),
     };
-    let request = octarium_claude::new_subagent_inspection(target, 50).expect("request");
+    let request = morino_claude::new_subagent_inspection(target, 50).expect("request");
     let expected = request.request_id.clone();
     {
         let port = host.subagents().expect("observation port");
@@ -426,7 +426,7 @@ fn installed_claude_delivers_a_steer_at_the_childs_tool_boundary() {
         identity: node.identity.clone(),
         epoch: snapshot.epoch.clone(),
     };
-    let request = octarium_claude::new_subagent_steering(
+    let request = morino_claude::new_subagent_steering(
         target,
         "Before running that command, also print the word steered.".into(),
     )

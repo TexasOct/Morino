@@ -12,11 +12,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use nsh_core::prelude::{Owner, Signal, signal};
-use octarium_api::{
+use morino_api::{
     WorkspaceKey,
     git::{GitCommitFile, GitCommitTarget, GitGraphFilter, GitPath, GitRepository},
 };
+use nsh_core::prelude::{Owner, Signal, signal, untracked};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GitPaneView {
@@ -123,10 +123,19 @@ impl GitPaneStore {
     }
 
     pub fn update(&self, workspace: &WorkspaceKey, update: impl FnOnce(&mut GitPaneState)) {
-        self.panes.update(|panes| {
-            let entry = panes.entry(workspace.clone()).or_default();
-            update(entry);
+        let next = self.panes.with_untracked(|panes| {
+            let current = panes.get(workspace).cloned().unwrap_or_default();
+            let mut next = current.clone();
+            update(&mut next);
+            (next != current).then_some(next)
         });
+        if let Some(next) = next {
+            untracked(|| {
+                self.panes.update(|panes| {
+                    panes.insert(workspace.clone(), next);
+                });
+            });
+        }
     }
 }
 
@@ -200,5 +209,60 @@ impl GitPaneBinding {
                 pane.files.history = None;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
+    use nsh_core::{
+        element::{Runtime, create_root},
+        prelude::{Owner, effect},
+    };
+
+    use super::{GitPaneStore, GitPaneView};
+
+    #[test]
+    fn noop_update_does_not_notify_subscribers() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let runs = Rc::new(Cell::new(0usize));
+        let ws = WorkspaceKey {
+            backend: BackendId::parse("local").expect("backend id"),
+            workspace: WorkspaceId::new(),
+        };
+        let (owner, store) = create_root(|| {
+            let store = GitPaneStore::new(&Owner::current());
+            let effect_store = store.clone();
+            let effect_ws = ws.clone();
+            let effect_runs = Rc::clone(&runs);
+            effect(move || {
+                let _ = effect_store.state(&effect_ws);
+                effect_runs.set(effect_runs.get() + 1);
+            });
+            store
+        });
+        assert_eq!(runs.get(), 1);
+
+        // No-op writes (including leaving a missing entry at default) must not re-run effects.
+        store.update(&ws, |pane| {
+            if pane.diff_wrap {
+                pane.diff_wrap = true;
+            }
+        });
+        assert_eq!(runs.get(), 1);
+
+        // Real change notifies once.
+        store.update(&ws, |pane| pane.view = GitPaneView::Worktree);
+        assert_eq!(runs.get(), 2);
+
+        // Repeated identical write must not re-run effects again.
+        store.update(&ws, |pane| pane.view = GitPaneView::Worktree);
+        assert_eq!(runs.get(), 2);
+        owner.dispose();
     }
 }

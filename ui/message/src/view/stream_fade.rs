@@ -1,12 +1,12 @@
 //! Continuous buffer-backed character reveal and fade-in for streaming assistant Markdown.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use morino_ui_kit::style::{self, ColorRole};
 use nsh_base::text_view::{Block, Document, Inline};
 use nsh_core::{
     prelude::*,
     time::{self, Instant},
 };
-use octarium_ui_kit::style::{self, ColorRole};
 
 use crate::style::motion::STREAM_FADE_MS;
 
@@ -213,7 +213,7 @@ impl StreamFade {
             allow_initial_fade,
             base_role,
             time::now(),
-            !streaming || !octarium_ui_kit::style::animations_active(),
+            !streaming || !morino_ui_kit::style::animations_active(),
         );
         if active {
             // Subscribe only while buffered or fading characters are active.
@@ -491,8 +491,8 @@ fn apply_blocks(
             }
             Block::Custom(node) => {
                 let child_role = match node.name.as_str() {
-                    "octarium-modern-h2" => ColorRole::Text,
-                    "octarium-modern-quote" => ColorRole::Muted,
+                    "morino-modern-h2" => ColorRole::Text,
+                    "morino-modern-quote" => ColorRole::Muted,
                     _ => role,
                 };
                 if !node.children.is_empty() {

@@ -1,5 +1,5 @@
 use agent_client_protocol::v1::schema::{self, ToolCallUpdate, ToolKind};
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Package and launch the Octarium client on an iOS Simulator for UI checks.
+"""Package and launch the Morino client on an iOS Simulator for UI checks.
 
 The mobile client is client-only: `Morino.app` links the app crate and NSH's
-UIKit runtime, never `octarium-daemon-manager`, the daemon or the supervisor.
+UIKit runtime, never `morino-daemon-manager`, the daemon or the supervisor.
 It starts into the style preview (shell, sidebar, pages, composer) with no
 endpoint configured; a daemon can be attached later.
 
@@ -30,7 +30,7 @@ import apple_icons
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-client-ios-sim"
 APP = OUT / "Morino.app"
-PACKAGE = "octarium-client"
+PACKAGE = "morino-client"
 BIN = "morino"
 TRIPLE = "aarch64-apple-ios-sim"
 BUNDLE_ID = "app.morino.client"

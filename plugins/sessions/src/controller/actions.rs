@@ -2,8 +2,8 @@
 //! Records cross the view seam; only the weak [`SessionHandle`] escapes.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_api::{BackendHandle, ServiceId, SessionKey, snapshots::SessionSnapshot};
-use octarium_domain::workspace::ProjectId;
+use morino_api::{BackendHandle, ServiceId, SessionKey, snapshots::SessionSnapshot};
+use morino_domain::workspace::ProjectId;
 
 use super::custody::SessionHandle;
 

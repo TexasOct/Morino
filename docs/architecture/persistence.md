@@ -28,10 +28,10 @@ $HOME/.morino/
   logs/                     成对的文本/JSONL 日志段
 ```
 
-路径只由 `octarium-paths` 计算：`MORINO_UI_DATA_DIR`、`MORINO_SESSION_DIR`、
+路径只由 `morino-paths` 计算：`MORINO_UI_DATA_DIR`、`MORINO_SESSION_DIR`、
 `MORINO_CLIENT_DATA_DIR` 保留原语义，未设置时全部落在 `~/.morino` 之下。
 
-管理目录与文件的判定只写在 `octarium-paths`，各进程不各写一套：目录必须是绝对路径且
+管理目录与文件的判定只写在 `morino-paths`，各进程不各写一套：目录必须是绝对路径且
 不含 `..`，每一级祖先只能是本人或 root 拥有、且不能被组/他人写（root 的 sticky 临时
 根除外，用户 symlink 不能重定向）；管理文件必须是本人拥有的单链接普通文件，且组/他人
 不可写。部署锁是 `flock` 的长期 inode，永不 unlink，锁身份不会变。
@@ -65,8 +65,8 @@ daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各�
 | `run/` | daemon + supervisor | socket、token、部署状态；不持久业务数据 |
 
 客户端从不打开后端 store，daemon 从不打开客户端文档。客户端侧的文档与草稿读写收口在
-`octarium-client-store`（不含后端 store、文件 watcher 与 agent 协议），后端注册表、文件与
-历史缓存则在 `octarium-store`；二者通过 `octarium-wire` 交换值，而不是共享文件。
+`morino-client-store`（不含后端 store、文件 watcher 与 agent 协议），后端注册表、文件与
+历史缓存则在 `morino-store`；二者通过 `morino-wire` 交换值，而不是共享文件。
 
 ## 身份语义
 
@@ -101,7 +101,7 @@ daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各�
 
 ## 日志
 
-`octarium-logging` 每个进程独立启动，写入 `<root>/logs` 下成对的文本段与 JSONL 段，
+`morino-logging` 每个进程独立启动，写入 `<root>/logs` 下成对的文本段与 JSONL 段，
 用 owner 标记文件界定归属，只清理自己创建的段。
 
 - 记录字段必须来自静态 `EventSpec`；tracing 的环境消息不能绕过安全字段模式。

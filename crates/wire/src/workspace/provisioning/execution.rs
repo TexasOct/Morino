@@ -1,6 +1,6 @@
 //! One-attempt execution observation. Accepted carries historical native evidence,
 //! never a current lease, durable draft handoff or permission to repeat an operation.
-use octarium_api::workspace::drafts;
+use morino_api::workspace::drafts;
 use serde::{Deserialize, Serialize};
 
 use super::WireWorkspaceReservationRecord;

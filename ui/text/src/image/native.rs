@@ -9,16 +9,16 @@ use std::{
 
 use base64::Engine as _;
 use image::ImageEncoder as _;
+use morino_ui_kit::{
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, surface, typography},
+};
 use nsh_base::{
     ButtonElement, button,
     text_view::{Image, ImageLength},
     theme,
 };
 use nsh_core::prelude::*;
-use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone},
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, surface, typography},
-};
 
 use super::{
     Decoded, DecoderPermit, ImageRequest, Reservation, Resolution, decode_admitted, metadata,
@@ -498,7 +498,7 @@ pub fn mount_document_image(
         decoding_started.set(true);
         match result {
             Err(error) => {
-                raster_state.try_set(Some(Err(error)));
+                untracked(|| raster_state.try_set(Some(Err(error))));
             }
             Ok(request) => {
                 let cache_host = cache_host.clone();
@@ -762,7 +762,7 @@ fn transcript_tile_size(edge: f32, width: f32, raster_w: u32, raster_h: u32) -> 
 // Local image controls have one presentation owner, with semantic NSH button
 // behavior and theme-derived pointer, keyboard-focus and pressed feedback.
 fn action() -> ButtonElement {
-    octarium_ui_kit::button::button(ButtonTone::Secondary, ButtonSize::Default)
+    morino_ui_kit::button::button(ButtonTone::Secondary, ButtonSize::Default)
 }
 
 #[cfg(test)]

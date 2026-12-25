@@ -2,11 +2,11 @@
 
 use std::sync::TryLockError;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentResponse, PromptDelivery, Receipt, SessionIntent, SettingsDiscovery,
 };
-use octarium_api::{QueuedText, identity::RuntimeLease};
-use octarium_domain::{
+use morino_api::{QueuedText, identity::RuntimeLease};
+use morino_domain::{
     SessionId,
     session::{
         DraftMode, PromptImage, message::NormalizedMessage, presentation::ComposerMode,

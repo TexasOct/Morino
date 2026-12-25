@@ -3,7 +3,7 @@
 //! Drafts live here; the displayed step is derived from observed facts on every
 //! render (see `GitView::setup_step`). Nothing records "the user has seen this
 //! before", so a refreshed probe always states the current truth.
-use octarium_api::git::{GitIdentity, GitPath, GitStatus};
+use morino_api::git::{GitIdentity, GitPath, GitStatus};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

@@ -1,18 +1,18 @@
 //! Session panels share a scoped store and mailbox.
-use octarium_ui_kit::{
+use morino_ui_kit::{
     brand::AgentMark,
     design::FeedbackLevel,
     style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, DemandHandle,
         DemandKey, FailureDisposition, GuardKind, GuardLease, HostBridge, HostCommand,
-        LifecycleEvent, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
-        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind, ResourceKey,
-        SearchEntry, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
-        WorkspaceResourceSummary, WorkspaceVcsService,
+        LifecycleEvent, MorinoPlugin, MountMode, PaneHeaderDivider, PanelDescriptor, PanelInstance,
+        PanelProvider, PlacementHint, PluginRegistry, RequestKind, ResourceKey, SearchEntry,
+        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
+        WorkspaceVcsService,
     },
 };
 
@@ -37,10 +37,10 @@ use std::{
 };
 
 pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
+use morino_api::{SessionKey, WorkspaceKey};
+use morino_domain::workspace::SessionTabLabel;
+use morino_i18n::message::{MessageId, UiText};
 use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_domain::workspace::SessionTabLabel;
-use octarium_i18n::message::{MessageId, UiText};
 use worker::{SessionBinding, SharedState, shared_state};
 
 pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
@@ -48,7 +48,7 @@ pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
 const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
 
 fn session_priority_tier(row: &SessionRow, preferred: Option<&SessionKey>) -> u8 {
-    use octarium_domain::RuntimeState;
+    use morino_domain::RuntimeState;
     if preferred == Some(&row.key) {
         0
     } else if SessionBinding::awaiting_permission(row) || row.extension.is_some() {
@@ -128,9 +128,39 @@ impl SessionsPlugin {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Seeds the workspace-scoped session projection for integration tests.
+    #[cfg(feature = "test-support")]
+    pub fn seed_test_sessions(
+        &self,
+        scope: morino_ui_core::runtime::scope::ScopeStamp,
+        sessions: Vec<(SessionKey, String, morino_domain::RuntimeState)>,
+        snapshot_ready: bool,
+    ) {
+        let state = shared_state(&self.state);
+        state.scope.set(scope);
+        state.window.store.update(|store| {
+            store.rows.clear();
+            for (key, title, runtime) in sessions {
+                let mut snapshot = crate::controller::test_snapshot(&key);
+                snapshot.summary.name = Some(title.clone());
+                snapshot.summary.name_display = Some(title.clone().into());
+                snapshot.runtime = runtime;
+                let mut row = SessionRow::from_snapshot(&snapshot, Default::default(), 0);
+                row.title = snapshot
+                    .summary
+                    .display_name_or("Untitled session")
+                    .to_owned();
+                row.state = snapshot.runtime.clone();
+                row.incarnation = Some(1);
+                store.rows.push(row);
+            }
+            store.snapshot_ready = snapshot_ready;
+        });
+    }
 }
 
-impl OctariumPlugin for SessionsPlugin {
+impl MorinoPlugin for SessionsPlugin {
     fn id(&self) -> &'static str {
         SESSION_KIND
     }
@@ -163,6 +193,7 @@ impl PanelProvider for SessionProvider {
             .close_order_weight(10)
             .primary_candidate(true)
             .listed_in_sidebar(true)
+            .with_icon("message")
     }
 
     fn mount_launcher(&self, host: HostBridge) -> Option<AnyElement> {
@@ -187,7 +218,7 @@ impl PanelProvider for SessionProvider {
     fn persisted_title(&self, _resource: &ResourceKey, label: Option<&str>) -> Option<String> {
         let label = serde_json::from_str::<SessionTabLabel>(label?).ok()?;
         let trimmed = label.title.trim();
-        (!trimmed.is_empty() && trimmed != "Untitled session").then(|| label.title)
+        (!trimmed.is_empty() && trimmed != "Untitled session").then_some(label.title)
     }
 
     fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
@@ -245,7 +276,7 @@ impl PanelProvider for SessionProvider {
         {
             state.awaiting_placement.set(None);
             let phase = host.snapshot.link_phase.get_untracked();
-            match octarium_ui_surface::plugin::evaluate_error_text(
+            match morino_ui_surface::plugin::evaluate_error_text(
                 RequestKind::Mutation,
                 &error,
                 phase,
@@ -573,7 +604,7 @@ impl PanelInstance for SessionInstance {
         provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {
             let copy = self.host.snapshot.locale;
-            return octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
+            return morino_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                 copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[]))
             })
             .into_element();

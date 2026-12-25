@@ -1,13 +1,13 @@
 //! Confirmed runtime selection is independent of recorded history markers.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults, ModelIdentity,
     RecordedSelection, SessionIntent, SessionSelection, ThinkingLevel,
 };
-use octarium_api::identity::RuntimeLease;
-use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
-use octarium_store::persistence::SessionComposerSettings;
+use morino_api::identity::RuntimeLease;
+use morino_domain::session::settings::{SessionOption, SessionOptionChange};
+use morino_store::persistence::SessionComposerSettings;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsIntent {
@@ -374,7 +374,7 @@ impl SessionSettings {
 mod tests {
     use std::time::Instant;
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AvailableModel, ModelIdentity, RecordedSelection, SessionSelection, SessionSettingsFacts,
         ThinkingLevel,
     };
@@ -487,8 +487,8 @@ mod tests {
 
     #[test]
     fn only_matching_setter_readback_retains_an_option_after_runtime_exit() {
-        use octarium_agent_protocol::SessionIntent;
-        use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
+        use morino_agent_protocol::SessionIntent;
+        use morino_domain::session::settings::{SessionOption, SessionOptionChange};
 
         let mut settings = SessionSettings::default();
         let change = SessionOptionChange::new("fast", "true");

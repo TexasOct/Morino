@@ -2,19 +2,19 @@
 
 use std::path::PathBuf;
 
-use octarium_api::{
+use morino_api::{
     commands::CommandResult,
     error::{BackendError, ErrorCode},
     identity::WorkspaceKey,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{
         BrowserTabId, BrowserUrl, ProjectId, ProjectMetadata, SharedBrowserLink,
         WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
     },
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::WorkspaceRegistryAdapter;
 use crate::persistence::{

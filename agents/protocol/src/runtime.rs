@@ -28,8 +28,8 @@
 
 use std::{any::Any, sync::Arc, time::Duration};
 
-use octarium_domain::{SessionId, session::permission::PermissionConsumer};
-use octarium_logging::{LogContext, Logger};
+use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_logging::{LogContext, Logger};
 
 use crate::{
     AgentEnvelope, AgentKey, AgentLaunchRequest, AgentStartError, AgentStopOutcome, ExtensionReply,
@@ -491,7 +491,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use octarium_domain::SessionId;
+    use morino_domain::SessionId;
 
     use crate::{AgentEnvelope, AgentEvent, AgentObservation, BoundedPoll};
 

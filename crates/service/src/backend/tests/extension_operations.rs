@@ -1,14 +1,14 @@
 use std::{num::NonZeroU64, time::Instant};
 
-use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
-use octarium_api::{
+use morino_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use morino_api::{
     self as api,
     commands::ExtensionAnswer,
     events::{BackendEvent, SubscriptionPoll},
     identity::RuntimeLease,
 };
-use octarium_domain::{ConversationPhase, RuntimeState, TimelineItem};
-use octarium_pi::process::RuntimeEventKind;
+use morino_domain::{ConversationPhase, RuntimeState, TimelineItem};
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 use crate::SUBSCRIPTION_CAPACITY;
@@ -407,7 +407,7 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
     });
     h.drain_runtime();
     let current = public_snapshot(&mut h, &key);
@@ -517,7 +517,7 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation + 500,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":"guarded","method":"confirm"}),
         )),
     });

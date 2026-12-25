@@ -123,7 +123,7 @@ fn tempfile_name(destination: &Path) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     destination.with_extension(format!(
-        "octarium-import-{}-{}",
+        "morino-import-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ))

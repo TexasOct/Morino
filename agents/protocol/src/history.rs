@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_domain::session::{
+use morino_domain::session::{
     history::{HistoryBatch, HistoryPageContinuity, SessionEntry},
     subagents::observation::RetainedObservation,
 };
@@ -472,7 +472,7 @@ mod tests {
     fn catalogs_without_bounded_support_refuse_without_hydration() {
         use std::path::{Path, PathBuf};
 
-        use octarium_domain::SessionId;
+        use morino_domain::SessionId;
 
         use crate::{
             AgentCatalog, CapturedHistory, ModelCatalog, NativeSessionIdentity, NativeSessionRef,

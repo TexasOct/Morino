@@ -1,8 +1,8 @@
 use std::{cell::RefCell, rc::Rc};
 
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::design::FeedbackLevel;
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::view::{Kind, TerminalInputFailure, TerminalInputRecovery};
 

@@ -10,8 +10,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use octarium_api::{DraftScope, WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
-use octarium_domain::{
+use morino_api::{DraftScope, WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
+use morino_domain::{
     SessionId,
     files::{DraftAdapterError, FileDraft},
     workspace::WorkspaceFileId,
@@ -22,8 +22,8 @@ use crate::paths::SplitStorePaths;
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey, identity::FileKey, snapshots::RegistrySnapshot};
-    use octarium_domain::{
+    use morino_api::{BackendId, WorkspaceKey, identity::FileKey, snapshots::RegistrySnapshot};
+    use morino_domain::{
         SessionId,
         files::{DraftSourceState, LineEnding},
         workspace::WorkspaceId,

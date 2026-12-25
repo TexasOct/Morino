@@ -20,7 +20,7 @@ pub(crate) const MAX_ENCODED: usize = 8 << 20;
 const KEEP: usize = 16;
 
 fn directory() -> PathBuf {
-    std::env::temp_dir().join("octarium-terminal-images")
+    std::env::temp_dir().join("morino-terminal-images")
 }
 
 /// The extension for an encoded image MIME type this path can hand on.
@@ -164,7 +164,7 @@ pub fn quote(path: &Path) -> String {
 
 /// Quote a remote daemon path for shell-like readers (POSIX or Windows).
 pub fn quote_remote(path: &str) -> String {
-    octarium_paths::remote::quote_for_shell(path)
+    morino_paths::remote::quote_for_shell(path)
 }
 
 #[cfg(test)]
@@ -227,7 +227,7 @@ mod tests {
     fn a_copied_image_gets_a_path_no_program_has_to_quote() {
         // The source lives under a directory with spaces, like an image app's
         // clipboard cache ("Application Support/<app>/clipboard/file.png").
-        let source_directory = std::env::temp_dir().join("octarium paste source dir");
+        let source_directory = std::env::temp_dir().join("morino paste source dir");
         fs::create_dir_all(&source_directory).unwrap();
         let source = source_directory.join("file copied by an app.png");
         fs::write(&source, b"png bytes").unwrap();
@@ -244,8 +244,8 @@ mod tests {
 
     #[test]
     fn the_bound_copy_refuses_a_missing_or_oversized_source() {
-        assert!(copy_from(Path::new("/nonexistent/octarium.png"), stamp(9)).is_none());
-        let big = std::env::temp_dir().join("octarium-paste-oversized.png");
+        assert!(copy_from(Path::new("/nonexistent/morino.png"), stamp(9)).is_none());
+        let big = std::env::temp_dir().join("morino-paste-oversized.png");
         fs::write(&big, vec![0u8; MAX_ENCODED + 1]).unwrap();
         assert!(copy_from(&big, stamp(10)).is_none());
         let _ = fs::remove_file(&big);

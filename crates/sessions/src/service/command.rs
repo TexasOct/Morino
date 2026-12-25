@@ -5,9 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{HistoryAnchor, SessionIntent};
-use octarium_domain::SessionId;
-use octarium_telemetry::CANCEL_REQUESTED;
+use morino_agent_protocol::{HistoryAnchor, SessionIntent};
+use morino_domain::SessionId;
+use morino_telemetry::CANCEL_REQUESTED;
 
 use super::{
     AgentRuntimeHost, CommandAttemptError, ExecutionFeedback, PendingCommand, RuntimeService,
@@ -184,7 +184,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                 {
                     logger.emit(
                         &CANCEL_REQUESTED,
-                        &octarium_telemetry::service_context(
+                        &morino_telemetry::service_context(
                             logger,
                             &self.service,
                             Some(&owned.workspace),

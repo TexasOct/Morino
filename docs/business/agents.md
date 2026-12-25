@@ -4,12 +4,12 @@ Morino 不实现 agent，它通过一个中性端口驱动外部 agent 产品。
 目录、模型与设置、子代理观察，以及现有适配器的差异。新增或扩展适配器见
 [会话 Agent 接入指南](../agent-adapters.md#会话-agent)。
 
-相关 crate：`octarium-agent-protocol`、`octarium-agents`、`octarium-pi`、
-`octarium-codex`、`octarium-claude`、`octarium-acp`。
+相关 crate：`morino-agent-protocol`、`morino-agents`、`morino-pi`、
+`morino-codex`、`morino-claude`、`morino-acp`。
 
 ## 中性端口
 
-`octarium-agent-protocol` 只回答"Morino 需要 agent 提供什么"，不命名任何产品的
+`morino-agent-protocol` 只回答"Morino 需要 agent 提供什么"，不命名任何产品的
 命令、事件、JSONL 形状、CLI 参数、文件布局或版本号。
 
 | 端口 | 必需 | 调用方 | 职责 |
@@ -33,13 +33,13 @@ Morino 不实现 agent，它通过一个中性端口驱动外部 agent 产品。
 
 ## 目录与绑定
 
-`octarium-agents::AgentDirectory` 是一个可克隆的句柄，回答三件事：
+`morino-agents::AgentDirectory` 是一个可克隆的句柄，回答三件事：
 
 1. 这次构建里有哪些 agent（注册表，按 `AgentKey`）；
 2. 某次持久会话由哪个 agent 拥有（不可变绑定）；
 3. 某个所在范围的设置可以读哪些值（项目默认 / 会话）。
 
-- 注册由组合根注入：daemon 当前在 [`products.rs`](../../apps/octarium-daemon/src/agents/products.rs) 组装 **Pi、Native Codex、Claude Code 与 Antigravity ACP（`agy acp`）**，业务库只看得到描述符。
+- 注册由组合根注入：daemon 当前在 [`products.rs`](../../apps/morino-daemon/src/agents/products.rs) 组装 **Pi、Native Codex、Claude Code 与 Antigravity ACP（`agy acp`）**，业务库只看得到描述符。
 - 宿主（host）按会话创建，不跨会话共享。
 - 原生身份采纳在 `native`，候选选择与持久绑定在 `binding`，分页历史目录在 `catalog`，
   运行时宿主适配在 `host`。
@@ -68,23 +68,23 @@ Morino 不实现 agent，它通过一个中性端口驱动外部 agent 产品。
 
 | crate | 进程与协议 | 备注 |
 | --- | --- | --- |
-| `octarium-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
-| `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期、并发权限队列、`skills/list` 与 `skills/changed` 斜杠技能发现） | 不依赖 Pi 或 GPUI |
-| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `MORINO_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
-| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`MORINO_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
+| `morino-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
+| `morino-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期、并发权限队列、`skills/list` 与 `skills/changed` 斜杠技能发现） | 不依赖 Pi 或 GPUI |
+| `morino-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `MORINO_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
+| `morino-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`MORINO_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
-四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
+四者都把已接受的更新映射到同一套 `morino_domain::session::event::SessionEvent`，
 因此会话运行时、投影和 UI 不为产品分支。
 
 ### 会话恢复能力矩阵（代码声明与夹具现状）
 
 | 适配器 / 产品 | 精确原生恢复 (`exact_native_load`) | 历史回放 (`history_replay`) | 存活重附着 (`live_reattach`) | 取消语义与降级策略 |
 | --- | --- | --- | --- | --- |
-| Pi (`octarium-pi`) | 是（原生 session locator） | 否（磁盘只读目录与分页） | 否 | 原生 `abort`；文件缺失或校验失败拒绝加载，不新建替代会话 |
-| Native Codex (`octarium-codex`) | 是（原生 thread/store locator） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | 原生中断；不支持跨身份重连 |
-| Claude Code (`octarium-claude`) | 是（`<home>/projects/...` 原生 JSONL） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | `control_request` 中断；`--test installed` 另有实装控制测试 |
+| Pi (`morino-pi`) | 是（原生 session locator） | 否（磁盘只读目录与分页） | 否 | 原生 `abort`；文件缺失或校验失败拒绝加载，不新建替代会话 |
+| Native Codex (`morino-codex`) | 是（原生 thread/store locator） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | 原生中断；不支持跨身份重连 |
+| Claude Code (`morino-claude`) | 是（`<home>/projects/...` 原生 JSONL） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | `control_request` 中断；`--test installed` 另有实装控制测试 |
 | Antigravity ACP (`agy acp`) | 是（静态声明，以每次 `initialize` 的 `loadSession` 或 `sessionCapabilities.resume` 为准） | 是（支持 `session/load` 回放；若仅协商 `session/resume` 则无回放并保留本地已确认历史） | 否 | `session/cancel` 通知 + `PromptFinished` 确认回合终态；支持 `sessionCapabilities.close` 时在受控停止时发送有界 `session/close`；`loadSession=false` 且无 `sessionCapabilities.resume` 时拒绝 `InvalidResume`（`agent_text` / UI 提示只读历史，绝不回退 `session/new`）；**真实 `agy` 登录与桌面恢复尚未实装验证** |
-| 通用 ACP (`octarium-acp`) | 动态协商（`loadSession` 或 `sessionCapabilities.resume`） | 仅当 `loadSession=true` 且未回落 `session/resume` 时回放；否则保留本地历史 | 否 | `initialize`/`session/new`/`session/load`/`session/resume` 统一分类 `AUTH_REQUIRED`；不支持恢复或身份不匹配时保留历史并明确失败 |
+| 通用 ACP (`morino-acp`) | 动态协商（`loadSession` 或 `sessionCapabilities.resume`） | 仅当 `loadSession=true` 且未回落 `session/resume` 时回放；否则保留本地历史 | 否 | `initialize`/`session/new`/`session/load`/`session/resume` 统一分类 `AUTH_REQUIRED`；不支持恢复或身份不匹配时保留历史并明确失败 |
 
 Claude Code 的模型目录来自一次有界握手：启动 `--print` 子进程、只发送 `initialize`
 控制请求、读到应答即回收，不会开始或恢复任何会话。会话历史由 agent 自己写入
@@ -174,21 +174,21 @@ bundle 文件名：
 
 ## 新增一个 agent
 
-1. 在 `octarium-agent-protocol` 之上实现 `AgentProfile` + `AgentFactory`，需要历史/模型
+1. 在 `morino-agent-protocol` 之上实现 `AgentProfile` + `AgentFactory`，需要历史/模型
    再实现 `AgentCatalog`；无论 ACP 还是 Custom，均对照
    [会话 Agent 业务功能适配规则](../agent-adapters.md#会话-agent-业务功能适配规则) 逐项落实七大业务维度（含按当前 Agent 适配 slash command；`@` 文件寻找复用 daemon 通用工作区搜索）。
 2. 把产品语义映射为 `SessionEvent`、`SessionIntent`、`ModelCatalog`；不要向上暴露原生
    类型。
-3. 在 daemon 的组合根注册；不要修改 `octarium-service` / `octarium-sessions` 去识别产品。
+3. 在 daemon 的组合根注册；不要修改 `morino-service` / `morino-sessions` 去识别产品。
 4. 明确声明能力：用户可见的功能必须以能力位和拒绝原因为准，不能靠宿主"试试看"。
 5. 提供 fixture 级测试与 [适配结果维度报表](../agent-adapters.md#适配结果维度报表)；真实 provider 对照需要单独记录，不写进 crate 契约。
 
 ## 验证入口
 
 ```sh
-cargo nextest run -p octarium-agent-protocol --lib
-cargo nextest run -p octarium-agents --lib
-cargo nextest run -p octarium-pi --lib
-cargo nextest run -p octarium-claude --lib
+cargo nextest run -p morino-agent-protocol --lib
+cargo nextest run -p morino-agents --lib
+cargo nextest run -p morino-pi --lib
+cargo nextest run -p morino-claude --lib
 node --test agents/pi/tests/node/installed/*.test.mjs   # 安装态观察器对照
 ```

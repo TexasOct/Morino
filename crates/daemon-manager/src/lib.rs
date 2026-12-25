@@ -12,11 +12,11 @@ pub use model::{
     ChangeIntent, ChangePlan, FailureKind, LocalLaunch, LocalProfile, ManagementError,
     ManagementSnapshot, RuntimeState,
 };
-pub use octarium_paths::private::{
+pub use morino_paths::private::{
     DeploymentLock, ensure_private_directory, validate_private_directory,
 };
 
-/// The `octarium-daemon` that ships inside this installation.
+/// The `morino-daemon` that ships inside this installation.
 ///
 /// Companions are part of the bundle, not user configuration: they are resolved
 /// beside the running executable, so a packaged app never starts a binary from a
@@ -25,7 +25,7 @@ pub fn bundled_daemon() -> PathBuf {
     local::companion(local::DAEMON)
 }
 
-/// The `octarium-supervisor` that ships inside this installation.
+/// The `morino-supervisor` that ships inside this installation.
 pub fn bundled_supervisor() -> PathBuf {
     local::companion(local::SUPERVISOR)
 }

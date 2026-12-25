@@ -403,7 +403,7 @@ fn sample(file: &mut File, offset: u64, length: usize) -> std::io::Result<Vec<u8
 mod tests {
     use std::io::Write as _;
 
-    use octarium_domain::workspace::TerminalAgentKind;
+    use morino_domain::workspace::TerminalAgentKind;
     use serde_json::{Value, json};
 
     use super::*;

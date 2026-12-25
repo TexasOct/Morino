@@ -1,8 +1,8 @@
-# octarium-ui-syntax
+# morino-ui-syntax
 
 Syntax resources, incremental parsing, the parser service and the NSH editor highlighter.
 
-**Layer**: UI shared. Depends on `octarium-sync`.
+**Layer**: UI shared. Depends on `morino-sync`.
 
 ## Entry points
 
@@ -26,7 +26,7 @@ Syntax resources, incremental parsing, the parser service and the NSH editor hig
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-syntax --lib
-cargo nextest run -p octarium-ui-syntax --test bundled
-cargo nextest run -p octarium-ui-syntax --test resources
+cargo nextest run -p morino-ui-syntax --lib
+cargo nextest run -p morino-ui-syntax --test bundled
+cargo nextest run -p morino-ui-syntax --test resources
 ```

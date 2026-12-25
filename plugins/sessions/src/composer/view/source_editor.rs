@@ -5,8 +5,8 @@
 //! owner must still correlate every observation through the adoption binding.
 use std::rc::Rc;
 
+use morino_ui_kit::style::ColorRole;
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::ColorRole;
 
 use super::{ComposerOptions, Translations};
 use crate::{
@@ -67,7 +67,7 @@ pub(super) fn source_editor_with_ref(
     )
 }
 
-/// The AppKit editor (`octarium_client::nsh::native::composer`): the one
+/// The AppKit editor (`morino_client::platform::native::composer`): the one
 /// native input that owns the
 /// text, selection, IME composition and attachment paste of a session.
 #[cfg(target_os = "macos")]
@@ -83,12 +83,12 @@ fn source_editor_inner(
         ui_font_family,
         focus,
     } = options;
-    let composer_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
-    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
+    let composer_type = morino_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
+    let occlusion = use_context::<morino_ui_kit::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
     if let Some(focus) = focus
-        && let Some(target) = octarium_ui_surface::frame::PanelFocus::current()
+        && let Some(target) = morino_ui_surface::frame::PanelFocus::current()
     {
         target.register(
             move || focus.ready.get(),
@@ -116,7 +116,7 @@ fn source_editor_inner(
         .w_full()
         .h(move || px(height.get()))
         .pt(px(COMPOSER_NATIVE_TOP))
-        .child(octarium_ui_kit::native::present(
+        .child(morino_ui_kit::native::present(
             native(crate::composer::NATIVE_COMPONENT)
                 .prop("occluded", move || {
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
@@ -133,8 +133,8 @@ fn source_editor_inner(
                         keys.0
                             .get()
                             .stroke(
-                                octarium_domain::settings::shortcuts::Shortcut::ComposerSend,
-                                octarium_domain::settings::shortcuts::Platform::current(),
+                                morino_domain::settings::shortcuts::Shortcut::ComposerSend,
+                                morino_domain::settings::shortcuts::Platform::current(),
                             )
                             .map(str::to_owned)
                     }))
@@ -216,17 +216,17 @@ fn source_editor_inner(
         ui_font_family,
     } = options;
     let _ = height;
-    let desktop_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
-    let mobile_type = octarium_ui_kit::style::ui_type(crate::style::typography::MOBILE_COMPOSER);
+    let desktop_type = morino_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
+    let mobile_type = morino_ui_kit::style::ui_type(crate::style::typography::MOBILE_COMPOSER);
     let composer_type = move || {
-        if octarium_ui_kit::style::is_mobile_layout() {
+        if morino_ui_kit::style::is_mobile_layout() {
             mobile_type()
         } else {
             desktop_type()
         }
     };
     let ios_max_height = move || {
-        if keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD {
+        if keyboard_height().0 > morino_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD {
             crate::style::dimension::MOBILE_COMPOSER_TYPING_MAX
         } else {
             crate::style::dimension::MOBILE_COMPOSER_MAX_HEIGHT
@@ -278,13 +278,15 @@ fn source_editor_inner(
         let same_text = text.with_untracked(|current| current == &request.text);
         let write = ios_selection_write(same_source, same_text, &request);
         let caret = write.unwrap_or_else(|| selection.get_untracked());
-        if !same_text {
-            text.set(request.text.clone());
-        }
-        if write.is_some() {
-            selection.set(caret);
-        }
-        editable.set(request.editable);
+        untracked(|| {
+            if !same_text {
+                text.set(request.text.clone());
+            }
+            if write.is_some() {
+                selection.set(caret);
+            }
+            editable.set(request.editable);
+        });
         *adopting.borrow_mut() = Some((
             request.request_id,
             next.source.clone(),
@@ -351,7 +353,7 @@ fn source_editor_inner(
                         .unwrap_or_default()
                 })
                 .placeholder_color(move || input_color(ColorRole::Quiet))
-                .text_color(octarium_ui_kit::style::color(ColorRole::Text))
+                .text_color(morino_ui_kit::style::color(ColorRole::Text))
                 .element_ref(&field)
                 .test_id(test_id)
                 .w_full()
@@ -404,17 +406,17 @@ fn source_editor_inner(
 /// adaptive pair against the current preset first.
 #[cfg(target_os = "ios")]
 fn input_color(role: ColorRole) -> Hsla {
-    let color: AdaptiveColor = octarium_ui_kit::style::color(role).into();
+    let color: AdaptiveColor = morino_ui_kit::style::color(role).into();
     if dark() { color.dark } else { color.light }
 }
 
 #[cfg(target_os = "macos")]
 fn native_color(role: ColorRole) -> serde_json::Value {
     let dark = dark();
-    let pair = octarium_ui_kit::style::resolved_rgb(role);
+    let pair = morino_ui_kit::style::resolved_rgb(role);
     serde_json::json!({
         "rgb": if dark { pair.dark } else { pair.light },
-        "alpha": octarium_ui_kit::design::opacity(role)[usize::from(dark)],
+        "alpha": morino_ui_kit::design::opacity(role)[usize::from(dark)],
     })
 }
 
@@ -423,7 +425,7 @@ pub(super) fn editor_placeholder(
     copy: Translations,
     queue: impl Fn() -> bool + 'static,
 ) -> impl Fn() -> String {
-    use octarium_i18n::message::MessageId;
+    use morino_i18n::message::MessageId;
     move || {
         super::tr(
             copy,

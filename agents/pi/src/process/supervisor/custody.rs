@@ -1,5 +1,5 @@
-use octarium_agent_protocol::QueueCustody;
-use octarium_domain::SessionId;
+use morino_agent_protocol::QueueCustody;
+use morino_domain::SessionId;
 
 use super::{MAX_RUNTIME_SLOTS, RuntimeSupervisor};
 

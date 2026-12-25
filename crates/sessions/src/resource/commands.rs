@@ -9,8 +9,8 @@
 //! Only names Pi reported with source `prompt` are labelled. Extension commands
 //! execute without a user message and unknown commands pass through literally,
 //! so neither can borrow a stale label.
-use octarium_agent_protocol::response::CommandInventory;
-use octarium_domain::session::{
+use morino_agent_protocol::response::CommandInventory;
+use morino_domain::session::{
     conversation::{HistoryApplyMode, HistoryEffect},
     history::{HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
@@ -128,7 +128,7 @@ impl SessionResource {
             && batch.leaf_id.is_none()
             && batch.usage.is_none()
             && self.conversation.timeline.iter().all(|item| {
-                use octarium_domain::session::conversation::{TimelineItem, TimelineSource};
+                use morino_domain::session::conversation::{TimelineItem, TimelineSource};
                 match item {
                     TimelineItem::Diagnostic { .. } | TimelineItem::Notification { .. } => true,
                     TimelineItem::Unknown(item) => item.source == TimelineSource::Live,

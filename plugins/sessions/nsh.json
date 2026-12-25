@@ -1,0 +1,6 @@
+{
+  "name": "@morino/plugin-sessions",
+  "exports": {
+    "@morino/plugin-sessions": "tsx/index.tsx"
+  }
+}

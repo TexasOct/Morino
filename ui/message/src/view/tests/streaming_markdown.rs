@@ -8,7 +8,7 @@ use super::*;
 thread_local! {
     static SOURCES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static STEP: Cell<usize> = const { Cell::new(0) };
-    static PREPARED: RefCell<Vec<(TextDocument, octarium_ui_text::markdown::StreamingStats)>> =
+    static PREPARED: RefCell<Vec<(TextDocument, morino_ui_text::markdown::StreamingStats)>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -94,7 +94,7 @@ fn streaming_sections_match_full_preparation_and_reuse_closed_blocks() {
             .collect::<Vec<_>>()
     );
     for ((document, _), source) in prepared.iter().zip(&sources) {
-        let full = octarium_ui_text::markdown::prepare(source.clone().into());
+        let full = morino_ui_text::markdown::prepare(source.clone().into());
         assert_eq!(document.source().as_ref(), source);
         assert_eq!(document.prepared_markdown().document(), full.document());
     }

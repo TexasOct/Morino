@@ -1,11 +1,11 @@
 use std::{collections::VecDeque, fs::File, io::Write, sync::Mutex};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef, SavedOpening,
     SavedSession,
 };
-use octarium_domain::workspace::WorkspaceId;
-use octarium_pi as pi;
+use morino_domain::workspace::WorkspaceId;
+use morino_pi as pi;
 use serde_json::{Value, json};
 
 use super::*;
@@ -183,7 +183,7 @@ fn child_history_refuses_outside_and_symlink_sources() {
 }
 
 fn pending(path: PathBuf) -> Pending {
-    use octarium_api::identity::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use morino_api::identity::{BackendId, ServiceId, SessionKey, WorkspaceKey};
     let backend = BackendId::parse("child-history-test").unwrap();
     let owner = SessionId("owner".into());
     Pending {

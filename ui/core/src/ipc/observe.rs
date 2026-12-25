@@ -1,13 +1,13 @@
 //! Open a resource stream and correlate its acknowledgement on the original lane.
 use std::{num::NonZeroU64, task::Waker, thread::Thread};
 
-use octarium_api::{
+use morino_api::{
     RequestId, ServiceId,
     observe::{
         ConnectionGeneration, Control, Interest, InterestGeneration, Open, StreamId, SubscriptionId,
     },
 };
-use octarium_wire::observe::{Receiver, WireControl};
+use morino_wire::observe::{Receiver, WireControl};
 use serde_json::Value;
 
 use crate::ipc::request::{Receipt, RequestError, Requests};

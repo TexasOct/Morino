@@ -5,8 +5,8 @@ use std::{
     sync::Barrier,
 };
 
-use octarium_api::{MessageKey, SessionKey, WorkspaceKey};
-use octarium_domain::workspace::ProjectMetadata;
+use morino_api::{MessageKey, SessionKey, WorkspaceKey};
+use morino_domain::workspace::ProjectMetadata;
 use serde_json::Value;
 
 use super::{super::super::REGISTRY_WRITE_FAULT, *};
@@ -26,7 +26,7 @@ fn reserve(
 }
 
 fn seed_cursor(adapter: &WorkspaceRegistryAdapter, native_path: PathBuf) -> MessageKey {
-    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+    use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
     let workspace = adapter.snapshot().workspaces[0].id.clone();
     let session = SessionId::new("cursor-session");
     let (_, epoch) = adapter
@@ -549,7 +549,7 @@ fn callback_error_consumes_the_winner_without_granting_a_second_attempt() {
         winner
             .with_current_member::<()>(|_| {
                 calls.set(calls.get() + 1);
-                Err(octarium_api::BackendError::new(
+                Err(morino_api::BackendError::new(
                     ErrorCode::Backpressure,
                     "native send refused",
                 ))

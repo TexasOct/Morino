@@ -1,7 +1,7 @@
 //! Wire-schema range carried by the handshake.
 //!
 //! The protocol version covers framing and frame kinds. This range covers the
-//! payload schema owned by `octarium-wire`. Both fields are part of the current
+//! payload schema owned by `morino-wire`. Both fields are part of the current
 //! handshake; there is no legacy peer to infer a range for.
 use serde::{Deserialize, Serialize};
 

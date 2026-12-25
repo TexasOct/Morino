@@ -1,5 +1,5 @@
 //! Serializes native item previews into the product's single stream slot.
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, NormalizedMessage},

@@ -1,0 +1,2225 @@
+# Single machine-readable source of truth for Morino's test taxonomy,
+# change-surface routing, runners, and explicit full gates.
+#
+# Rules:
+# - No free shell strings. Every target references a whitelisted `runner`.
+# - Unique IDs follow `<layer>/<owner>/<target-or-suite>`.
+# - Every workspace Cargo package, `[[test]]` target, and root suite in
+#   `tests/Cargo.toml` must be registered here (`test_harness.py lint` enforces it).
+# - Unknown/untracked paths fail closed in `plan`.
+# - Default `plan` never invokes a `full` profile or an unmarked compound runner.
+
+schema_version = 1
+
+[meta]
+workspace_manifest = "Cargo.toml"
+service_manifest = "tests/Cargo.toml"
+engineering_doc = "docs/engineering.md"
+# Pure documentation edits matching these globs only trigger rules whose globs
+# explicitly target docs/markdown/README files, avoiding Rust/TSX rebuilds for
+# prose-only edits under a package directory.
+doc_only_globs = [
+    "**/*.md",
+    "**/*.mdx",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "DESIGN.md",
+    "GLOSSARY.md",
+    "README.md",
+]
+# Known top-level directories owned by the repo that have no runtime test
+# surface on their own, or are routed explicitly below.
+ignored_prefixes = [
+    ".git/",
+    "target/",
+    ".archify/",
+    ".pi/",
+    "__pycache__/",
+]
+
+# ---------------------------------------------------------------------------
+# Surfaces
+# ---------------------------------------------------------------------------
+
+[surfaces.docs-agent]
+description = "Documentation, agent instructions, skills, design/glossary prose"
+default_targets = [
+    "L0/workspace/agent-text-audit",
+    "L0/workspace/harness-lint",
+]
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = []
+platforms = ["any"]
+
+[surfaces.shared-contracts]
+description = "Shared domain, API, wire, protocol, transport, and sync contracts"
+default_targets = [
+    "L0/workspace/architecture",
+]
+never = [
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Cross-process contract change (api/wire/protocol/handshake/schema): run matching L3 service suite(s) explicitly",
+    "Consider running `full/service` before merging breaking wire/protocol changes",
+]
+platforms = ["any"]
+
+[surfaces.daemon-backend]
+description = "Daemon, supervisor, service, sessions, store, host, bootstrap, paths, git, quic, logging, telemetry"
+default_targets = []
+never = [
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Changes to daemon dispatch, IPC, session lifecycle, or PTY streams should run the matching L3 suite explicitly",
+]
+platforms = ["any"]
+
+[surfaces.client-rust]
+description = "Client Rust IPC, persistence, daemon-manager, client-store, updates, and shell"
+default_targets = []
+never = [
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Changes to client/daemon handshake, multi-daemon pool, or surface sync should run the matching L3 suite explicitly",
+    "Changes to macOS host features should run `L0/client/check-macos-hosts` on macOS",
+]
+platforms = ["any"]
+
+[surfaces.client-tsx]
+description = "Client TSX shell, plugin TSX entries, packages/kit, packages/sdk, and ui/surface/tsx"
+default_targets = [
+    "L0/client-tsx/sync-aliases",
+    "L0/client-tsx/tsc",
+]
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "NSH `nsh test` executes `cargo test` for the Rust crates listed in `apps/morino-client/nsh.json` (`morino-client`, `morino-ui-kit`, `morino-plugin-sdk`); run `L1/client-tsx/nsh-test-compound` explicitly when exercising TSX runtime or native bindings",
+    "Changes to `packages/sdk/src/actions.ts`, `packages/sdk/src/services.ts`, or `apps/morino-client/views/host/defaults.ts` should run `L0/workspace/architecture`",
+]
+platforms = ["any"]
+
+[surfaces.ui-rust]
+description = "Shared Rust UI crates under ui/* and feature plugins under plugins/*"
+default_targets = []
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Changes crossing plugin/surface/client boundaries should run `L0/workspace/architecture`",
+]
+platforms = ["any"]
+
+[surfaces.client-native]
+description = "Client NSH/AppKit/GPUI bridge, native controls, composer/terminal native views, and GPUI probes"
+default_targets = [
+    "L0/workspace/architecture",
+]
+never = [
+    "full/*",
+]
+escalate = [
+    "Native AppKit/GPUI changes require explicit L4 probe runs on macOS (`L4/client/gpui_native_edit`, `L4/client/gpui_composition_input`, `L4/client/gpui_native_navigation`, `L4/service/composer_metrics`, `L4/service/window_reentry`)",
+    "Visual and IME acceptance requires manual verification per DESIGN.md",
+]
+platforms = ["macos"]
+
+[surfaces.agent-adapters]
+description = "Agent protocol and adapters under agents/*, crates/agents, and crates/terminal-agents"
+default_targets = []
+never = [
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Adapter contract or runtime changes should run `docs/agent-adapters.md` checks; live installed-CLI tests remain explicit L4 manual runs",
+]
+platforms = ["any"]
+
+[surfaces.platform-packaging]
+description = "Packaging, macOS distribution, iOS simulator/device packaging, CEF/Chromium, standalone daemon packaging"
+default_targets = []
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "iOS simulator sandbox verification (`L4/platform/ios-sim`) and native DMG/AppImage builds are explicit platform runs",
+]
+platforms = ["any"]
+
+[surfaces.ci-scripts]
+description = "GitHub workflows, actions, and repository scripts outside test_harness itself"
+default_targets = [
+    "L0/workspace/harness-lint",
+]
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = [
+    "Workflow changes affecting release or packaging should run `L1/ci/workflow-tests` explicitly if not already selected",
+]
+platforms = ["any"]
+
+[surfaces.build-config]
+description = "Root Cargo.toml/lock, workspace features, toolchain, nextest, rustqual, tsconfig, taplo, rustfmt"
+default_targets = [
+    "L0/workspace/agent-text-audit",
+    "L0/workspace/harness-lint",
+    "L0/workspace/architecture",
+]
+never = [
+    "L4/*",
+]
+escalate = [
+    "Shared Cargo/toolchain/feature/config change: consider explicit `full/workspace` (and `full/macos` on macOS) before merge",
+]
+platforms = ["any"]
+
+[surfaces.test-infra]
+description = "Root service-test harness, crates/test-support, package tests/support helpers, and test_harness itself"
+default_targets = [
+    "L0/workspace/harness-lint",
+]
+never = [
+    "L4/*",
+]
+escalate = [
+    "Shared test-support or architecture-guard changes: consider explicit `full/contracts` or the affected L3 suite(s)",
+]
+platforms = ["any"]
+
+[surfaces.experiments]
+description = "Experimental labs excluded from workspace gates by default"
+default_targets = []
+never = [
+    "L3/*",
+    "L4/*",
+    "full/*",
+]
+escalate = []
+platforms = ["any"]
+
+# ---------------------------------------------------------------------------
+# Targets (unique ID = <layer>/<owner>/<target-or-suite>)
+# ---------------------------------------------------------------------------
+
+# --- L0: Static checks, audits, and architecture guards ---
+
+[[targets]]
+id = "L0/workspace/agent-text-audit"
+layer = "L0"
+surface = "docs-agent"
+runner = "agent_text_audit"
+description = "Markdown links, skill frontmatter, NSH version pinning, dependency boundaries, raw tracing, .mjs rule"
+
+[[targets]]
+id = "L0/workspace/harness-lint"
+layer = "L0"
+surface = "test-infra"
+runner = "harness_lint"
+description = "Validate tests/harness.toml against workspace Cargo metadata, suites, and docs"
+
+[[targets]]
+id = "L0/client-tsx/sync-aliases"
+layer = "L0"
+surface = "client-tsx"
+runner = "sync_tsx_aliases"
+description = "Verify apps/morino-client/nsh.json resolve.alias matches tsconfig.base.json"
+
+[[targets]]
+id = "L0/client-tsx/tsc"
+layer = "L0"
+surface = "client-tsx"
+runner = "tsx_tsc"
+tsconfig = "apps/morino-client/tsconfig.json"
+description = "Pure TSX typecheck via standalone TypeScript 7 (no cargo check)"
+
+[[targets]]
+id = "L0/workspace/architecture"
+layer = "L0"
+surface = "shared-contracts"
+runner = "architecture"
+package = "morino-service-tests"
+target = "architecture"
+description = "Source-level workspace, client, UI, and TSX alias architecture guards"
+
+[[targets]]
+id = "L0/client/check-macos-hosts"
+layer = "L0"
+surface = "client-rust"
+runner = "check_macos_hosts"
+platform = "macos"
+description = "Verify AppKit and GPUI macOS hosts resolve only their own NSH backend"
+
+[[targets]]
+id = "L0/workspace/fmt-check"
+layer = "L0"
+surface = "build-config"
+runner = "cargo_fmt_check"
+description = "Check rustfmt formatting across the workspace"
+
+[[targets]]
+id = "L0/workspace/rustqual"
+layer = "L0"
+surface = "build-config"
+runner = "rustqual"
+requires_tools = ["rustqual"]
+description = "Structural quality regression check against rustqual-baseline.json"
+
+[[targets]]
+id = "L0/workspace/cargo-check-all"
+layer = "L0"
+surface = "build-config"
+runner = "cargo_check_workspace"
+full_only = true
+description = "Workspace-wide cargo check --all-targets (full gate only)"
+
+[[targets]]
+id = "L0/workspace/cargo-clippy-all"
+layer = "L0"
+surface = "build-config"
+runner = "cargo_clippy_workspace"
+full_only = true
+description = "Workspace-wide cargo clippy --all-targets --all-features -D warnings (full gate only)"
+
+# --- L1: Unit / module tests (Rust lib/bin, Node, Python) ---
+
+# shared-contracts
+[[targets]]
+id = "L1/domain/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-domain"
+
+[[targets]]
+id = "L1/api/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-api"
+
+[[targets]]
+id = "L1/wire/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-wire"
+
+[[targets]]
+id = "L1/protocol/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-protocol"
+
+[[targets]]
+id = "L1/transport/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-transport"
+
+[[targets]]
+id = "L1/sync/lib"
+layer = "L1"
+surface = "shared-contracts"
+runner = "cargo_nextest_lib"
+package = "morino-sync"
+
+# daemon-backend
+[[targets]]
+id = "L1/daemon/bin"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_bin"
+package = "morino-daemon"
+target = "morino-daemon"
+
+[[targets]]
+id = "L1/supervisor/bin"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_bin"
+package = "morino-supervisor"
+target = "morino-supervisor"
+
+[[targets]]
+id = "L1/process-supervisor/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "process-supervisor"
+
+[[targets]]
+id = "L1/process-supervisor/lib-all-features"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "process-supervisor"
+all_features = true
+
+[[targets]]
+id = "L1/service/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-service"
+
+[[targets]]
+id = "L1/sessions/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-sessions"
+
+[[targets]]
+id = "L1/sessions/lib-test-support"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-sessions"
+features = ["test-support"]
+
+[[targets]]
+id = "L1/store/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-store"
+
+[[targets]]
+id = "L1/host/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-host"
+
+[[targets]]
+id = "L1/bootstrap/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-bootstrap"
+
+[[targets]]
+id = "L1/paths/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-paths"
+
+[[targets]]
+id = "L1/git/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-git"
+
+[[targets]]
+id = "L1/quic/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-quic"
+
+[[targets]]
+id = "L1/logging/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-logging"
+
+[[targets]]
+id = "L1/telemetry/lib"
+layer = "L1"
+surface = "daemon-backend"
+runner = "cargo_nextest_lib"
+package = "morino-telemetry"
+
+# client-rust
+[[targets]]
+id = "L1/client/lib"
+layer = "L1"
+surface = "client-rust"
+runner = "cargo_nextest_lib"
+package = "morino-client"
+
+[[targets]]
+id = "L1/client-store/lib"
+layer = "L1"
+surface = "client-rust"
+runner = "cargo_nextest_lib"
+package = "morino-client-store"
+
+[[targets]]
+id = "L1/daemon-manager/lib"
+layer = "L1"
+surface = "client-rust"
+runner = "cargo_nextest_lib"
+package = "morino-daemon-manager"
+
+# ui-rust (ui/* and plugins/*)
+[[targets]]
+id = "L1/ui-core/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-core"
+
+[[targets]]
+id = "L1/i18n/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-i18n"
+
+[[targets]]
+id = "L1/ui-kit/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-kit"
+
+[[targets]]
+id = "L1/ui-message/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-message"
+
+[[targets]]
+id = "L1/ui-surface/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-surface"
+
+[[targets]]
+id = "L1/ui-syntax/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-syntax"
+
+[[targets]]
+id = "L1/ui-text/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-text"
+
+[[targets]]
+id = "L1/ui-workspace/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-workspace"
+
+[[targets]]
+id = "L1/plugin-sdk/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-plugin-sdk"
+
+[[targets]]
+id = "L1/ui-browser/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-browser"
+
+[[targets]]
+id = "L1/ui-files/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-files"
+
+[[targets]]
+id = "L1/ui-git/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-git"
+
+[[targets]]
+id = "L1/ui-rust-demo/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-rust-demo"
+
+[[targets]]
+id = "L1/ui-sessions/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-sessions"
+
+[[targets]]
+id = "L1/ui-settings/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-settings"
+
+[[targets]]
+id = "L1/ui-terminal/lib"
+layer = "L1"
+surface = "ui-rust"
+runner = "cargo_nextest_lib"
+package = "morino-ui-terminal"
+
+# agent-adapters
+[[targets]]
+id = "L1/agents/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-agents"
+
+[[targets]]
+id = "L1/terminal-agents/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-terminal-agents"
+
+[[targets]]
+id = "L1/agent-protocol/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-agent-protocol"
+
+[[targets]]
+id = "L1/acp/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-acp"
+
+[[targets]]
+id = "L1/claude/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-claude"
+
+[[targets]]
+id = "L1/codex/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-codex"
+
+[[targets]]
+id = "L1/pi/lib"
+layer = "L1"
+surface = "agent-adapters"
+runner = "cargo_nextest_lib"
+package = "morino-pi"
+
+# Node unit suites
+[[targets]]
+id = "L1/pi/node"
+layer = "L1"
+surface = "agent-adapters"
+runner = "node_test"
+requires_tools = ["node"]
+paths = [
+    "agents/pi/tests/node/liveness.test.mjs",
+    "agents/pi/tests/node/observer-extension.test.mjs",
+    "agents/pi/tests/node/offline-settings.test.mjs",
+    "agents/pi/tests/node/process-safety.test.mjs",
+    "agents/pi/tests/node/source-layout.test.mjs",
+    "agents/pi/tests/node/subagents_bridge.test.mjs",
+]
+
+[[targets]]
+id = "L1/terminal-agents/node"
+layer = "L1"
+surface = "agent-adapters"
+runner = "node_test"
+requires_tools = ["node"]
+paths = [
+    "crates/terminal-agents/tests/node/observers.test.mjs",
+]
+
+# Python unit suites
+[[targets]]
+id = "L1/test-infra/harness-tests"
+layer = "L1"
+surface = "test-infra"
+runner = "python_unittest"
+cwd = "scripts"
+pattern = "test_test_harness.py"
+
+[[targets]]
+id = "L1/ci/daemon-gc-tests"
+layer = "L1"
+surface = "ci-scripts"
+runner = "python_unittest"
+cwd = "scripts"
+pattern = "test_daemon_gc.py"
+
+[[targets]]
+id = "L1/ci/process-sampler-tests"
+layer = "L1"
+surface = "ci-scripts"
+runner = "python_unittest"
+cwd = "scripts"
+pattern = "test_process_sampler.py"
+
+[[targets]]
+id = "L1/ci/workflow-tests"
+layer = "L1"
+surface = "ci-scripts"
+runner = "python_unittest"
+cwd = ".github/workflows"
+pattern = "test_*.py"
+
+[[targets]]
+id = "L1/packaging/python-tests"
+layer = "L1"
+surface = "platform-packaging"
+runner = "python_unittest"
+cwd = "packaging"
+pattern = "test_*.py"
+
+# test-support crate
+[[targets]]
+id = "L1/test-support/lib"
+layer = "L1"
+surface = "test-infra"
+runner = "cargo_nextest_lib"
+package = "morino-test-support"
+
+# service-tests lib (fixture helpers only)
+[[targets]]
+id = "L1/service-tests/lib"
+layer = "L1"
+surface = "test-infra"
+runner = "cargo_nextest_lib"
+package = "morino-service-tests"
+
+# Compound NSH TSX runners (explicitly marked compound=true because nsh.json lists Rust crates)
+[[targets]]
+id = "L1/client-tsx/nsh-test-compound"
+layer = "L1"
+surface = "client-tsx"
+runner = "nsh_test_compound"
+cwd = "apps/morino-client"
+requires_tools = ["nsh"]
+compound = true
+triggers_rust_tests = true
+description = "Compound runner: nsh test runs morino-client cargo tests before *.test.tsx (upstream has no --no-rust flag)"
+
+[[targets]]
+id = "L1/client-tsx/nsh-check-compound"
+layer = "L1"
+surface = "client-tsx"
+runner = "nsh_check_compound"
+cwd = "apps/morino-client"
+requires_tools = ["nsh"]
+compound = true
+triggers_rust_tests = true
+description = "Compound runner: nsh check runs cargo check for morino-client before tsc"
+
+# --- L2: Crate / package public-API contract tests (<package>/tests/*.rs) ---
+
+[[targets]]
+id = "L2/api/service_semantics"
+layer = "L2"
+surface = "shared-contracts"
+runner = "cargo_nextest_test"
+package = "morino-api"
+target = "service_semantics"
+
+[[targets]]
+id = "L2/api/settings_display"
+layer = "L2"
+surface = "shared-contracts"
+runner = "cargo_nextest_test"
+package = "morino-api"
+target = "settings_display"
+
+[[targets]]
+id = "L2/protocol/large_chunked_objects"
+layer = "L2"
+surface = "shared-contracts"
+runner = "cargo_nextest_test"
+package = "morino-protocol"
+target = "large_chunked_objects"
+
+[[targets]]
+id = "L2/daemon/supervised_reload"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-daemon"
+target = "supervised_reload"
+
+[[targets]]
+id = "L2/agents/directory"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-agents"
+target = "directory"
+
+[[targets]]
+id = "L2/daemon-manager/management"
+layer = "L2"
+surface = "client-rust"
+runner = "cargo_test_target"
+package = "morino-daemon-manager"
+target = "management"
+
+[[targets]]
+id = "L2/git/git_controller"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-git"
+target = "git_controller"
+
+[[targets]]
+id = "L2/host/owner_composition"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-host"
+target = "owner_composition"
+
+[[targets]]
+id = "L2/logging/client_logging"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-logging"
+target = "client_logging"
+
+[[targets]]
+id = "L2/logging/global_installation"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-logging"
+target = "global_installation"
+
+[[targets]]
+id = "L2/logging/scoped_macros"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-logging"
+target = "scoped_macros"
+
+[[targets]]
+id = "L2/logging/terminal_color"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-logging"
+target = "terminal_color"
+
+[[targets]]
+id = "L2/quic/quic_handshake"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-quic"
+target = "quic_handshake"
+
+[[targets]]
+id = "L2/service/instrumentation"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-service"
+target = "instrumentation"
+
+[[targets]]
+id = "L2/telemetry/telemetry"
+layer = "L2"
+surface = "daemon-backend"
+runner = "cargo_nextest_test"
+package = "morino-telemetry"
+target = "telemetry"
+
+[[targets]]
+id = "L2/terminal-agents/node_observers"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-terminal-agents"
+target = "node_observers"
+requires_tools = ["node"]
+
+[[targets]]
+id = "L2/agent-protocol/architecture"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-agent-protocol"
+target = "architecture"
+
+[[targets]]
+id = "L2/agent-protocol/contracts"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-agent-protocol"
+target = "contracts"
+
+[[targets]]
+id = "L2/acp/backend_registration"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_test_target"
+package = "morino-acp"
+target = "backend_registration"
+serial = true
+
+[[targets]]
+id = "L2/acp/connection"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-acp"
+target = "connection"
+
+[[targets]]
+id = "L2/acp/runtime"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_test_target"
+package = "morino-acp"
+target = "runtime"
+serial = true
+
+[[targets]]
+id = "L2/acp/stream"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-acp"
+target = "stream"
+
+[[targets]]
+id = "L2/claude/catalog"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-claude"
+target = "catalog"
+
+[[targets]]
+id = "L2/claude/host"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-claude"
+target = "host"
+
+[[targets]]
+id = "L2/codex/app_server"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-codex"
+target = "app_server"
+
+[[targets]]
+id = "L2/codex/backend_registration"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-codex"
+target = "backend_registration"
+
+[[targets]]
+id = "L2/pi/architecture"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-pi"
+target = "architecture"
+
+[[targets]]
+id = "L2/pi/domain_projection"
+layer = "L2"
+surface = "agent-adapters"
+runner = "cargo_nextest_test"
+package = "morino-pi"
+target = "domain_projection"
+
+[[targets]]
+id = "L2/ui-kit/component_contracts"
+layer = "L2"
+surface = "ui-rust"
+runner = "cargo_nextest_test"
+package = "morino-ui-kit"
+target = "component_contracts"
+
+[[targets]]
+id = "L2/ui-surface/architecture"
+layer = "L2"
+surface = "ui-rust"
+runner = "cargo_test_target"
+package = "morino-ui-surface"
+target = "architecture"
+
+[[targets]]
+id = "L2/ui-syntax/bundled"
+layer = "L2"
+surface = "ui-rust"
+runner = "cargo_nextest_test"
+package = "morino-ui-syntax"
+target = "bundled"
+
+[[targets]]
+id = "L2/ui-syntax/resources"
+layer = "L2"
+surface = "ui-rust"
+runner = "cargo_nextest_test"
+package = "morino-ui-syntax"
+target = "resources"
+
+[[targets]]
+id = "L2/ui-workspace/workspace_owner"
+layer = "L2"
+surface = "ui-rust"
+runner = "cargo_nextest_test"
+package = "morino-ui-workspace"
+target = "workspace_owner"
+
+# --- L3: Cross-process / service-level suites (single suite via wrapper) ---
+
+[[targets]]
+id = "L3/service/backend_owner"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "backend_owner"
+wrapper = "test_client_daemon"
+description = "Backend owner replacement, failure isolation and managed lifecycle"
+
+[[targets]]
+id = "L3/service/daemon_endpoint"
+layer = "L3"
+surface = "shared-contracts"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "daemon_endpoint"
+wrapper = "test_client_daemon"
+description = "Protocol and transport against a real daemon binary"
+
+[[targets]]
+id = "L3/service/daemon_profiles"
+layer = "L3"
+surface = "client-rust"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "daemon_profiles"
+wrapper = "test_client_daemon"
+description = "Daemon profile registration and first-trust connection custody"
+
+[[targets]]
+id = "L3/service/discovery"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "discovery"
+wrapper = "test_client_daemon"
+description = "Workspace and session discovery over one real daemon connection"
+
+[[targets]]
+id = "L3/service/files"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "files"
+wrapper = "test_client_daemon"
+description = "Files tree and Git overview streams over a real daemon"
+
+[[targets]]
+id = "L3/service/handshake"
+layer = "L3"
+surface = "shared-contracts"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "handshake"
+wrapper = "test_client_daemon"
+description = "Authenticated handshake and heartbeat ownership against a real daemon"
+
+[[targets]]
+id = "L3/service/multi_daemon"
+layer = "L3"
+surface = "client-rust"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "multi_daemon"
+wrapper = "test_client_daemon"
+description = "Multi-daemon pool, profile detach, and remote TCP workspace isolation"
+
+[[targets]]
+id = "L3/service/pty"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "pty"
+wrapper = "test_client_daemon"
+description = "PTY lanes, output credit and agent resume over a real daemon"
+
+[[targets]]
+id = "L3/service/queue"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "queue"
+wrapper = "test_client_daemon"
+requires_tools = ["node"]
+description = "Real daemon + deterministic Codex adapter fixture queue ordering and SendNow"
+
+[[targets]]
+id = "L3/service/runtime"
+layer = "L3"
+surface = "client-rust"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "runtime"
+wrapper = "test_client_daemon"
+description = "Real worker, Unix and daemon failure seams without a native window"
+
+[[targets]]
+id = "L3/service/secure_listener"
+layer = "L3"
+surface = "daemon-backend"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "secure_listener"
+wrapper = "test_client_daemon"
+description = "Opt-in local TLS listener lifecycle"
+
+[[targets]]
+id = "L3/service/surface_sync"
+layer = "L3"
+surface = "shared-contracts"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "surface_sync"
+wrapper = "test_client_daemon"
+description = "Real-daemon multi-client E2E coverage for workspace.surface_sync.v1"
+
+[[targets]]
+id = "L3/service/sync_resilience"
+layer = "L3"
+surface = "shared-contracts"
+runner = "service_suite"
+package = "morino-service-tests"
+target = "sync_resilience"
+wrapper = "test_client_daemon"
+description = "Sleep/wake zombie TCP, live-link revalidation, PTY reattach, and PairedTls switching"
+
+# --- L4: Native, GPUI probes, installed CLI/provider, perf, manual ---
+
+[[targets]]
+id = "L4/client/gpui_native_edit"
+layer = "L4"
+surface = "client-native"
+runner = "gpui_probe"
+package = "morino-client"
+target = "gpui_native_edit"
+features = ["gpui-probes"]
+no_default_features = true
+platform = "macos"
+description = "GPUI native edit probe (requires --no-default-features --features gpui-probes on macOS)"
+
+[[targets]]
+id = "L4/client/gpui_composition_input"
+layer = "L4"
+surface = "client-native"
+runner = "gpui_probe"
+package = "morino-client"
+target = "gpui_composition_input"
+features = ["gpui-probes"]
+no_default_features = true
+platform = "macos"
+description = "GPUI composition/IME probe (real-window modes require MORINO_TEST_REAL_GPUI_WINDOWS=1)"
+
+[[targets]]
+id = "L4/client/gpui_native_navigation"
+layer = "L4"
+surface = "client-native"
+runner = "gpui_probe"
+package = "morino-client"
+target = "gpui_native_navigation"
+features = ["gpui-probes"]
+no_default_features = true
+platform = "macos"
+description = "GPUI native navigation probe (requires --no-default-features --features gpui-probes on macOS)"
+
+[[targets]]
+id = "L4/service/composer_metrics"
+layer = "L4"
+surface = "client-native"
+runner = "cargo_test_target"
+package = "morino-service-tests"
+target = "composer_metrics"
+platform = "macos"
+serial = true
+description = "Cross-crate macOS AppKit composer editing, metrics, and IME regression (harness=false)"
+
+[[targets]]
+id = "L4/service/window_reentry"
+layer = "L4"
+surface = "client-native"
+runner = "cargo_test_target"
+package = "morino-service-tests"
+target = "window_reentry"
+platform = "macos"
+serial = true
+description = "Cross-crate macOS AppKit terminal window reentry and PTY lifecycle (harness=false)"
+
+[[targets]]
+id = "L4/acp/installed"
+layer = "L4"
+surface = "agent-adapters"
+runner = "manual_note"
+package = "morino-acp"
+target = "installed"
+manual = true
+description = "Explicit installed ACP agent/credentials test (#[ignore])"
+
+[[targets]]
+id = "L4/claude/installed"
+layer = "L4"
+surface = "agent-adapters"
+runner = "manual_note"
+package = "morino-claude"
+target = "installed"
+manual = true
+description = "Explicit installed Claude Code CLI test (#[ignore])"
+
+[[targets]]
+id = "L4/pi/history_pages"
+layer = "L4"
+surface = "agent-adapters"
+runner = "manual_note"
+package = "morino-pi"
+target = "history_pages"
+manual = true
+description = "Requires MORINO_PI_HISTORY_FIXTURE / MORINO_PI_LIVE_HISTORY_FIXTURE (#[ignore])"
+
+[[targets]]
+id = "L4/pi/node-installed"
+layer = "L4"
+surface = "agent-adapters"
+runner = "manual_note"
+manual = true
+description = "Installed Pi Node observer startup test (agents/pi/tests/node/installed/*.test.mjs)"
+
+[[targets]]
+id = "L4/protocol/chunk_overhead_perf"
+layer = "L4"
+surface = "shared-contracts"
+runner = "manual_note"
+package = "morino-protocol"
+target = "chunk_overhead_perf"
+manual = true
+description = "Manual release codec overhead evaluation (#[ignore])"
+
+[[targets]]
+id = "L4/platform/ios-sim"
+layer = "L4"
+surface = "platform-packaging"
+runner = "ios_sim"
+platform = "macos"
+manual = true
+description = "iOS Simulator sandbox verification via scripts/test_ios_sim.py"
+
+[[targets]]
+id = "L4/design/manual-visual"
+layer = "L4"
+surface = "client-native"
+runner = "manual_note"
+manual = true
+description = "Native OS visual, focus, and IME acceptance per DESIGN.md"
+
+# --- Full-gate-only aggregate targets (never selected by default `plan`) ---
+
+[[targets]]
+id = "full/workspace/all-tests"
+layer = "L3"
+surface = "build-config"
+runner = "cargo_test_workspace_all"
+wrapper = "test_client_daemon"
+full_only = true
+description = "Full workspace test run via test_client_daemon.py (--test-threads=1)"
+
+[[targets]]
+id = "full/service/all-suites"
+layer = "L3"
+surface = "build-config"
+runner = "service_all"
+wrapper = "test_client_daemon"
+full_only = true
+description = "All morino-service-tests suites via test_client_daemon.py"
+
+# ---------------------------------------------------------------------------
+# Path rules (first/all matching rules collect surfaces, targets, and notes)
+# ---------------------------------------------------------------------------
+
+# --- Harness / test infrastructure ---
+[[rules]]
+name = "test-harness-self"
+globs = [
+    "tests/harness.toml",
+    "scripts/test_harness.py",
+    "scripts/test_test_harness.py",
+]
+surfaces = ["test-infra"]
+targets = ["L0/workspace/harness-lint", "L1/test-infra/harness-tests"]
+
+[[rules]]
+name = "root-service-tests-support"
+globs = ["tests/Cargo.toml", "tests/src/**", "tests/README.md"]
+surfaces = ["test-infra"]
+targets = ["L0/workspace/harness-lint", "L1/service-tests/lib"]
+escalate = ["tests/Cargo.toml or tests/src changed: run affected L3 service suite(s) explicitly"]
+
+[[rules]]
+name = "service-suite-architecture"
+globs = ["tests/cases/architecture.rs", "tests/cases/architecture/**"]
+surfaces = ["test-infra"]
+targets = ["L0/workspace/architecture"]
+
+[[rules]]
+name = "service-suite-backend-owner"
+globs = ["tests/cases/backend_owner.rs", "tests/cases/backend_owner/**"]
+surfaces = ["test-infra"]
+targets = ["L3/service/backend_owner"]
+
+[[rules]]
+name = "service-suite-composer-metrics"
+globs = ["tests/cases/composer_metrics.rs", "tests/cases/composer_metrics/**"]
+surfaces = ["client-native"]
+targets = ["L4/service/composer_metrics"]
+
+[[rules]]
+name = "service-suite-daemon-endpoint"
+globs = ["tests/cases/daemon_endpoint.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/daemon_endpoint"]
+
+[[rules]]
+name = "service-suite-daemon-profiles"
+globs = ["tests/cases/daemon_profiles.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/daemon_profiles"]
+
+[[rules]]
+name = "service-suite-discovery"
+globs = ["tests/cases/discovery.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/discovery"]
+
+[[rules]]
+name = "service-suite-files"
+globs = ["tests/cases/files.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/files"]
+
+[[rules]]
+name = "service-suite-handshake"
+globs = ["tests/cases/handshake.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/handshake"]
+
+[[rules]]
+name = "service-suite-multi-daemon"
+globs = ["tests/cases/multi_daemon.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/multi_daemon"]
+
+[[rules]]
+name = "service-suite-pty"
+globs = ["tests/cases/pty.rs", "tests/cases/pty/**"]
+surfaces = ["test-infra"]
+targets = ["L3/service/pty"]
+
+[[rules]]
+name = "service-suite-queue"
+globs = ["tests/cases/queue.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/queue"]
+
+[[rules]]
+name = "service-suite-runtime"
+globs = ["tests/cases/runtime.rs", "tests/cases/runtime/**"]
+surfaces = ["test-infra"]
+targets = ["L3/service/runtime"]
+
+[[rules]]
+name = "service-suite-secure-listener"
+globs = ["tests/cases/secure_listener.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/secure_listener"]
+
+[[rules]]
+name = "service-suite-surface-sync"
+globs = ["tests/cases/surface_sync.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/surface_sync"]
+
+[[rules]]
+name = "service-suite-sync-resilience"
+globs = ["tests/cases/sync_resilience.rs"]
+surfaces = ["test-infra"]
+targets = ["L3/service/sync_resilience"]
+
+[[rules]]
+name = "service-suite-window-reentry"
+globs = ["tests/cases/window_reentry.rs", "tests/cases/window_reentry/**"]
+surfaces = ["client-native"]
+targets = ["L4/service/window_reentry"]
+
+[[rules]]
+name = "crate-test-support"
+globs = ["crates/test-support/**"]
+surfaces = ["test-infra"]
+targets = ["L1/test-support/lib"]
+
+# --- Docs / agent text / skills ---
+[[rules]]
+name = "docs-and-agent-text"
+globs = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "DESIGN.md",
+    "GLOSSARY.md",
+    "README.md",
+    "docs/**",
+    ".agents/**",
+    ".cursor/**",
+    ".claude/**",
+    "**/*.md",
+    "**/*.mdx",
+]
+surfaces = ["docs-agent"]
+targets = ["L0/workspace/agent-text-audit", "L0/workspace/harness-lint"]
+
+# --- Build configuration ---
+[[rules]]
+name = "build-config-root"
+globs = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "taplo.toml",
+    "rustqual.toml",
+    "rustqual-baseline.json",
+    ".cargo/**",
+    ".config/**",
+    ".gitattributes",
+    ".gitignore",
+]
+surfaces = ["build-config"]
+targets = [
+    "L0/workspace/agent-text-audit",
+    "L0/workspace/harness-lint",
+    "L0/workspace/architecture",
+]
+
+[[rules]]
+name = "tsx-build-config"
+globs = [
+    "tsconfig.json",
+    "tsconfig.base.json",
+    "apps/morino-client/tsconfig.json",
+    "apps/morino-client/nsh.json",
+]
+surfaces = ["client-tsx", "build-config"]
+targets = [
+    "L0/client-tsx/sync-aliases",
+    "L0/client-tsx/tsc",
+    "L0/workspace/architecture",
+]
+
+# --- CI and scripts ---
+[[rules]]
+name = "ci-workflows"
+globs = [".github/**"]
+surfaces = ["ci-scripts"]
+targets = ["L1/ci/workflow-tests", "L0/workspace/harness-lint"]
+
+[[rules]]
+name = "script-daemon-gc"
+globs = ["scripts/daemon_gc.py", "scripts/test_daemon_gc.py"]
+surfaces = ["ci-scripts"]
+targets = ["L1/ci/daemon-gc-tests"]
+
+[[rules]]
+name = "script-process-sampler"
+globs = ["scripts/process_sampler.py", "scripts/process_sampler.md", "scripts/test_process_sampler.py"]
+surfaces = ["ci-scripts"]
+targets = ["L1/ci/process-sampler-tests"]
+
+[[rules]]
+name = "script-tsx-aliases"
+globs = ["scripts/sync_tsx_aliases.py"]
+surfaces = ["ci-scripts", "client-tsx"]
+targets = ["L0/client-tsx/sync-aliases", "L0/workspace/harness-lint"]
+
+[[rules]]
+name = "script-other"
+globs = [
+    "scripts/agent_text_audit.py",
+    "scripts/check_macos_client_hosts.py",
+    "scripts/run_ui_style_demo.sh",
+    "scripts/test_client_daemon.py",
+    "scripts/test_inventory.py",
+    "scripts/test_ios_sim.py",
+]
+surfaces = ["ci-scripts"]
+targets = ["L0/workspace/harness-lint", "L0/workspace/agent-text-audit"]
+
+# --- Platform packaging & assets ---
+[[rules]]
+name = "packaging"
+globs = ["packaging/**"]
+surfaces = ["platform-packaging"]
+targets = ["L1/packaging/python-tests"]
+
+[[rules]]
+name = "assets-static"
+globs = ["assets/**"]
+surfaces = ["platform-packaging"]
+targets = ["L0/workspace/agent-text-audit"]
+
+# --- Experiments ---
+[[rules]]
+name = "experiments"
+globs = ["experiments/**"]
+surfaces = ["experiments"]
+targets = []
+
+# --- Client TSX & shared TS packages ---
+[[rules]]
+name = "client-tsx-all"
+globs = [
+    "apps/morino-client/App.tsx",
+    "apps/morino-client/views/**",
+    "apps/morino-client/tests/views/**",
+    "apps/morino-client/theme.json",
+    "packages/kit/**",
+    "packages/sdk/**",
+    "plugins/*/tsx/**",
+    "plugins/*/nsh.json",
+    "plugins/pure-tsx/package.json",
+    "ui/surface/tsx/**",
+]
+surfaces = ["client-tsx"]
+targets = ["L0/client-tsx/sync-aliases", "L0/client-tsx/tsc"]
+
+[[rules]]
+name = "client-tsx-contract-bridge"
+globs = [
+    "packages/sdk/src/actions.ts",
+    "packages/sdk/src/services.ts",
+    "apps/morino-client/views/host/defaults.ts",
+    "apps/morino-client/views/host/shellDefaults.ts",
+    "apps/morino-client/views/state/registry.ts",
+    "apps/morino-client/views/state/index.ts",
+    "apps/morino-client/views/surface/store.ts",
+    "plugins/sessions/tsx/index.tsx",
+]
+surfaces = ["client-tsx"]
+targets = ["L0/workspace/architecture"]
+
+# --- Shared contracts crates ---
+[[rules]]
+name = "crate-domain"
+globs = ["crates/domain/**"]
+surfaces = ["shared-contracts"]
+targets = ["L1/domain/lib"]
+
+[[rules]]
+name = "crate-api-src"
+globs = ["crates/api/src/**", "crates/api/Cargo.toml"]
+surfaces = ["shared-contracts"]
+targets = ["L1/api/lib", "L2/api/service_semantics", "L2/api/settings_display"]
+
+[[rules]]
+name = "crate-api-test-service-semantics"
+globs = ["crates/api/tests/service_semantics.rs"]
+surfaces = ["shared-contracts"]
+targets = ["L2/api/service_semantics"]
+
+[[rules]]
+name = "crate-api-test-settings-display"
+globs = ["crates/api/tests/settings_display.rs"]
+surfaces = ["shared-contracts"]
+targets = ["L2/api/settings_display"]
+
+[[rules]]
+name = "crate-wire"
+globs = ["crates/wire/**"]
+surfaces = ["shared-contracts"]
+targets = ["L1/wire/lib"]
+
+[[rules]]
+name = "crate-protocol-src"
+globs = ["crates/protocol/src/**", "crates/protocol/Cargo.toml"]
+surfaces = ["shared-contracts"]
+targets = ["L1/protocol/lib", "L2/protocol/large_chunked_objects"]
+
+[[rules]]
+name = "crate-protocol-test-large-chunked"
+globs = ["crates/protocol/tests/large_chunked_objects.rs"]
+surfaces = ["shared-contracts"]
+targets = ["L2/protocol/large_chunked_objects"]
+
+[[rules]]
+name = "crate-protocol-test-perf"
+globs = ["crates/protocol/tests/chunk_overhead_perf.rs"]
+surfaces = ["shared-contracts"]
+manual = ["L4/protocol/chunk_overhead_perf"]
+
+[[rules]]
+name = "crate-transport"
+globs = ["crates/transport/**"]
+surfaces = ["shared-contracts"]
+targets = ["L1/transport/lib"]
+
+[[rules]]
+name = "crate-sync"
+globs = ["crates/sync/**"]
+surfaces = ["shared-contracts"]
+targets = ["L1/sync/lib"]
+
+# --- Daemon / backend crates & apps ---
+[[rules]]
+name = "app-daemon-src"
+globs = [
+    "apps/morino-daemon/src/**",
+    "apps/morino-daemon/tests/support/**",
+    "apps/morino-daemon/Cargo.toml",
+]
+surfaces = ["daemon-backend"]
+targets = ["L1/daemon/bin"]
+
+[[rules]]
+name = "app-daemon-test-supervised-reload"
+globs = ["apps/morino-daemon/tests/supervised_reload.rs"]
+surfaces = ["daemon-backend"]
+targets = ["L2/daemon/supervised_reload"]
+
+[[rules]]
+name = "app-supervisor"
+globs = ["apps/morino-supervisor/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/supervisor/bin"]
+
+[[rules]]
+name = "crate-process-supervisor"
+globs = ["crates/process-supervisor/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/process-supervisor/lib", "L1/process-supervisor/lib-all-features"]
+
+[[rules]]
+name = "crate-service-src"
+globs = ["crates/service/src/**", "crates/service/Cargo.toml"]
+surfaces = ["daemon-backend"]
+targets = ["L1/service/lib"]
+
+[[rules]]
+name = "crate-service-test-instrumentation"
+globs = ["crates/service/tests/**"]
+surfaces = ["daemon-backend"]
+targets = ["L2/service/instrumentation"]
+
+[[rules]]
+name = "crate-sessions"
+globs = ["crates/sessions/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/sessions/lib"]
+
+[[rules]]
+name = "crate-store"
+globs = ["crates/store/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/store/lib"]
+
+[[rules]]
+name = "crate-host-src"
+globs = ["crates/host/src/**", "crates/host/Cargo.toml"]
+surfaces = ["daemon-backend"]
+targets = ["L1/host/lib"]
+
+[[rules]]
+name = "crate-host-test-owner-composition"
+globs = ["crates/host/tests/**"]
+surfaces = ["daemon-backend"]
+targets = ["L2/host/owner_composition"]
+
+[[rules]]
+name = "crate-bootstrap"
+globs = ["crates/bootstrap/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/bootstrap/lib"]
+
+[[rules]]
+name = "crate-paths"
+globs = ["crates/paths/**"]
+surfaces = ["daemon-backend"]
+targets = ["L1/paths/lib"]
+
+[[rules]]
+name = "crate-git-src"
+globs = ["crates/git/src/**", "crates/git/Cargo.toml"]
+surfaces = ["daemon-backend"]
+targets = ["L1/git/lib"]
+
+[[rules]]
+name = "crate-git-test-controller"
+globs = ["crates/git/tests/**"]
+surfaces = ["daemon-backend"]
+targets = ["L2/git/git_controller"]
+
+[[rules]]
+name = "crate-quic-src"
+globs = ["crates/quic/src/**", "crates/quic/Cargo.toml"]
+surfaces = ["daemon-backend"]
+targets = ["L1/quic/lib"]
+
+[[rules]]
+name = "crate-quic-test-handshake"
+globs = ["crates/quic/tests/**"]
+surfaces = ["daemon-backend"]
+targets = ["L2/quic/quic_handshake"]
+
+[[rules]]
+name = "crate-logging-src"
+globs = [
+    "crates/logging/src/**",
+    "crates/logging/examples/**",
+    "crates/logging/Cargo.toml",
+]
+surfaces = ["daemon-backend"]
+targets = ["L1/logging/lib"]
+
+[[rules]]
+name = "crate-logging-tests"
+globs = ["crates/logging/tests/client_logging.rs"]
+surfaces = ["daemon-backend"]
+targets = ["L2/logging/client_logging"]
+
+[[rules]]
+name = "crate-logging-test-global"
+globs = ["crates/logging/tests/global_installation.rs"]
+surfaces = ["daemon-backend"]
+targets = ["L2/logging/global_installation"]
+
+[[rules]]
+name = "crate-logging-test-macros"
+globs = ["crates/logging/tests/scoped_macros.rs"]
+surfaces = ["daemon-backend"]
+targets = ["L2/logging/scoped_macros"]
+
+[[rules]]
+name = "crate-logging-test-color"
+globs = ["crates/logging/tests/terminal_color.rs"]
+surfaces = ["daemon-backend"]
+targets = ["L2/logging/terminal_color"]
+
+[[rules]]
+name = "crate-telemetry-src"
+globs = ["crates/telemetry/src/**", "crates/telemetry/Cargo.toml"]
+surfaces = ["daemon-backend"]
+targets = ["L1/telemetry/lib"]
+
+[[rules]]
+name = "crate-telemetry-test"
+globs = ["crates/telemetry/tests/**"]
+surfaces = ["daemon-backend"]
+targets = ["L2/telemetry/telemetry"]
+
+# --- Client Rust & Native ---
+[[rules]]
+name = "app-client-rust"
+globs = [
+    "apps/morino-client/src/**",
+    "apps/morino-client/build.rs",
+    "apps/morino-client/examples/**",
+    "apps/morino-client/tests/support/**",
+    "apps/morino-client/tests/fixtures/**",
+    "apps/morino-client/.gitignore",
+    "apps/morino-client/Cargo.toml",
+    "apps/morino-client/nsh.json",
+]
+surfaces = ["client-rust"]
+targets = ["L1/client/lib"]
+
+[[rules]]
+name = "app-client-native-bridge"
+globs = [
+    "apps/morino-client/src/platform/**",
+    "apps/morino-client/src/platform.rs",
+    "apps/morino-client/src/bridge/**",
+    "apps/morino-client/src/bridge.rs",
+]
+surfaces = ["client-native"]
+targets = ["L0/workspace/architecture", "L1/client/lib"]
+manual = ["L4/design/manual-visual"]
+
+[[rules]]
+name = "app-client-gpui-native-edit"
+globs = ["apps/morino-client/tests/gpui_native_edit/**"]
+surfaces = ["client-native"]
+targets = ["L4/client/gpui_native_edit"]
+
+[[rules]]
+name = "app-client-gpui-composition-input"
+globs = ["apps/morino-client/tests/gpui_composition_input/**"]
+surfaces = ["client-native"]
+targets = ["L4/client/gpui_composition_input"]
+
+[[rules]]
+name = "app-client-gpui-native-navigation"
+globs = ["apps/morino-client/tests/gpui_native_navigation/**"]
+surfaces = ["client-native"]
+targets = ["L4/client/gpui_native_navigation"]
+
+[[rules]]
+name = "crate-client-store"
+globs = ["crates/client-store/**"]
+surfaces = ["client-rust"]
+targets = ["L1/client-store/lib"]
+
+[[rules]]
+name = "crate-daemon-manager-src"
+globs = [
+    "crates/daemon-manager/src/**",
+    "crates/daemon-manager/examples/**",
+    "crates/daemon-manager/Cargo.toml",
+]
+surfaces = ["client-rust"]
+targets = ["L1/daemon-manager/lib"]
+
+[[rules]]
+name = "crate-daemon-manager-test"
+globs = ["crates/daemon-manager/tests/**"]
+surfaces = ["client-rust"]
+targets = ["L2/daemon-manager/management"]
+
+# --- UI Rust crates ---
+[[rules]]
+name = "ui-core"
+globs = ["ui/core/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-core/lib"]
+
+[[rules]]
+name = "ui-i18n"
+globs = ["ui/i18n/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/i18n/lib"]
+
+[[rules]]
+name = "ui-kit-src"
+globs = ["ui/kit/src/**", "ui/kit/build.rs", "ui/kit/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-kit/lib"]
+
+[[rules]]
+name = "ui-kit-test"
+globs = ["ui/kit/tests/**"]
+surfaces = ["ui-rust"]
+targets = ["L2/ui-kit/component_contracts"]
+
+[[rules]]
+name = "ui-message"
+globs = ["ui/message/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-message/lib"]
+
+[[rules]]
+name = "ui-surface-src"
+globs = ["ui/surface/src/**", "ui/surface/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-surface/lib", "L2/ui-surface/architecture"]
+
+[[rules]]
+name = "ui-surface-test"
+globs = ["ui/surface/tests/**"]
+surfaces = ["ui-rust"]
+targets = ["L2/ui-surface/architecture"]
+
+[[rules]]
+name = "ui-syntax-src"
+globs = ["ui/syntax/src/**", "ui/syntax/build.rs", "ui/syntax/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-syntax/lib"]
+
+[[rules]]
+name = "ui-syntax-test-bundled"
+globs = ["ui/syntax/tests/bundled.rs"]
+surfaces = ["ui-rust"]
+targets = ["L2/ui-syntax/bundled"]
+
+[[rules]]
+name = "ui-syntax-test-resources"
+globs = ["ui/syntax/tests/resources.rs"]
+surfaces = ["ui-rust"]
+targets = ["L2/ui-syntax/resources"]
+
+[[rules]]
+name = "ui-text"
+globs = ["ui/text/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-text/lib"]
+
+[[rules]]
+name = "ui-workspace-src"
+globs = ["ui/workspace/src/**", "ui/workspace/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-workspace/lib"]
+
+[[rules]]
+name = "ui-workspace-test"
+globs = ["ui/workspace/tests/**"]
+surfaces = ["ui-rust"]
+targets = ["L2/ui-workspace/workspace_owner"]
+
+# --- Plugins (Rust side; TSX side is matched by client-tsx-all) ---
+[[rules]]
+name = "plugin-browser-rust"
+globs = ["plugins/browser/src/**", "plugins/browser/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-browser/lib"]
+
+[[rules]]
+name = "plugin-files-rust"
+globs = ["plugins/files/src/**", "plugins/files/Cargo.toml", "plugins/files/tests/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-files/lib"]
+
+[[rules]]
+name = "plugin-git-rust"
+globs = ["plugins/git/src/**", "plugins/git/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-git/lib"]
+
+[[rules]]
+name = "plugin-sdk-rust"
+globs = ["plugins/plugin-sdk/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/plugin-sdk/lib"]
+
+[[rules]]
+name = "plugin-rust-demo"
+globs = ["plugins/rust-demo/**"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-rust-demo/lib"]
+
+[[rules]]
+name = "plugin-sessions-rust"
+globs = ["plugins/sessions/src/**", "plugins/sessions/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-sessions/lib"]
+
+[[rules]]
+name = "plugin-settings-rust"
+globs = ["plugins/settings/src/**", "plugins/settings/Cargo.toml"]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-settings/lib"]
+
+[[rules]]
+name = "plugin-terminal-rust"
+globs = [
+    "plugins/terminal/src/**",
+    "plugins/terminal/Cargo.toml",
+    "plugins/terminal/tests/**",
+    "plugins/terminal/examples/**",
+    "plugins/terminal/termini/**",
+]
+surfaces = ["ui-rust"]
+targets = ["L1/ui-terminal/lib"]
+
+[[rules]]
+name = "retired-ui-plugin-dirs"
+globs = [
+    "ui/browser/**",
+    "ui/files/**",
+    "ui/git/**",
+    "ui/sessions/**",
+    "ui/settings/**",
+    "ui/terminal/**",
+]
+surfaces = ["ui-rust"]
+targets = ["L0/workspace/architecture"]
+
+# --- Agent adapters ---
+[[rules]]
+name = "crate-agents-src"
+globs = ["crates/agents/src/**", "crates/agents/Cargo.toml"]
+surfaces = ["agent-adapters"]
+targets = ["L1/agents/lib"]
+
+[[rules]]
+name = "crate-agents-test"
+globs = ["crates/agents/tests/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/agents/directory"]
+
+[[rules]]
+name = "crate-terminal-agents-src"
+globs = ["crates/terminal-agents/src/**", "crates/terminal-agents/Cargo.toml", "crates/terminal-agents/assets/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/terminal-agents/lib"]
+
+[[rules]]
+name = "crate-terminal-agents-node"
+globs = ["crates/terminal-agents/tests/node/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/terminal-agents/node"]
+
+[[rules]]
+name = "crate-terminal-agents-test"
+globs = ["crates/terminal-agents/tests/node_observers.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/terminal-agents/node_observers"]
+
+[[rules]]
+name = "agent-protocol-src"
+globs = ["agents/protocol/src/**", "agents/protocol/Cargo.toml"]
+surfaces = ["agent-adapters"]
+targets = ["L1/agent-protocol/lib"]
+
+[[rules]]
+name = "agent-protocol-test-arch"
+globs = ["agents/protocol/tests/architecture.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/agent-protocol/architecture"]
+
+[[rules]]
+name = "agent-protocol-test-contracts"
+globs = ["agents/protocol/tests/contracts.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/agent-protocol/contracts"]
+
+[[rules]]
+name = "agent-acp-src"
+globs = ["agents/acp/src/**", "agents/acp/Cargo.toml", "agents/acp/tests/support/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/acp/lib"]
+
+[[rules]]
+name = "agent-acp-test-backend-reg"
+globs = ["agents/acp/tests/backend_registration.rs", "agents/acp/tests/backend_registration/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/acp/backend_registration"]
+
+[[rules]]
+name = "agent-acp-test-connection"
+globs = ["agents/acp/tests/connection.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/acp/connection"]
+
+[[rules]]
+name = "agent-acp-test-runtime"
+globs = ["agents/acp/tests/runtime.rs", "agents/acp/tests/runtime/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/acp/runtime"]
+
+[[rules]]
+name = "agent-acp-test-stream"
+globs = ["agents/acp/tests/stream.rs", "agents/acp/tests/stream/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/acp/stream"]
+
+[[rules]]
+name = "agent-acp-test-installed"
+globs = ["agents/acp/tests/installed.rs"]
+surfaces = ["agent-adapters"]
+manual = ["L4/acp/installed"]
+
+[[rules]]
+name = "agent-claude-src"
+globs = ["agents/claude/src/**", "agents/claude/Cargo.toml", "agents/claude/tests/support/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/claude/lib"]
+
+[[rules]]
+name = "agent-claude-test-catalog"
+globs = ["agents/claude/tests/catalog.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/claude/catalog"]
+
+[[rules]]
+name = "agent-claude-test-host"
+globs = ["agents/claude/tests/host.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/claude/host"]
+
+[[rules]]
+name = "agent-claude-test-installed"
+globs = ["agents/claude/tests/installed.rs"]
+surfaces = ["agent-adapters"]
+manual = ["L4/claude/installed"]
+
+[[rules]]
+name = "agent-codex-src"
+globs = ["agents/codex/src/**", "agents/codex/Cargo.toml", "agents/codex/tests/support/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/codex/lib"]
+
+[[rules]]
+name = "agent-codex-test-app-server"
+globs = ["agents/codex/tests/app_server.rs", "agents/codex/tests/app_server/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/codex/app_server"]
+
+[[rules]]
+name = "agent-codex-test-backend-reg"
+globs = ["agents/codex/tests/backend_registration.rs", "agents/codex/tests/backend_registration/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/codex/backend_registration"]
+
+[[rules]]
+name = "agent-pi-src"
+globs = ["agents/pi/src/**", "agents/pi/Cargo.toml", "agents/pi/assets/**", "agents/pi/tests/fixtures/**", "agents/pi/tests/support/**"]
+surfaces = ["agent-adapters"]
+targets = ["L1/pi/lib"]
+
+[[rules]]
+name = "agent-pi-node"
+globs = ["agents/pi/tests/node/*.test.mjs"]
+surfaces = ["agent-adapters"]
+targets = ["L1/pi/node"]
+
+[[rules]]
+name = "agent-pi-node-installed"
+globs = ["agents/pi/tests/node/installed/**"]
+surfaces = ["agent-adapters"]
+manual = ["L4/pi/node-installed"]
+
+[[rules]]
+name = "agent-pi-test-arch"
+globs = ["agents/pi/tests/architecture.rs"]
+surfaces = ["agent-adapters"]
+targets = ["L2/pi/architecture"]
+
+[[rules]]
+name = "agent-pi-test-domain-proj"
+globs = ["agents/pi/tests/domain_projection.rs", "agents/pi/tests/domain_projection/**"]
+surfaces = ["agent-adapters"]
+targets = ["L2/pi/domain_projection"]
+
+[[rules]]
+name = "agent-pi-test-history-pages"
+globs = ["agents/pi/tests/history_pages.rs"]
+surfaces = ["agent-adapters"]
+manual = ["L4/pi/history_pages"]
+
+# ---------------------------------------------------------------------------
+# Explicit full-gate profiles (never called by default `plan`)
+# ---------------------------------------------------------------------------
+
+[profiles.workspace]
+description = "Explicit workspace full gate (fmt, check, clippy, all tests via daemon wrapper, rustqual)"
+targets = [
+    "L0/workspace/fmt-check",
+    "L0/workspace/cargo-check-all",
+    "L0/workspace/cargo-clippy-all",
+    "full/workspace/all-tests",
+    "L0/workspace/rustqual",
+]
+
+[profiles.macos]
+description = "Explicit macOS host isolation and GPUI probe gate"
+targets = [
+    "L0/client/check-macos-hosts",
+    "L4/client/gpui_native_edit",
+    "L4/client/gpui_composition_input",
+    "L4/client/gpui_native_navigation",
+]
+
+[profiles.service]
+description = "Explicit full morino-service-tests suite run via test_client_daemon.py"
+targets = [
+    "full/service/all-suites",
+]
+
+[profiles.contracts]
+description = "Explicit static and architecture contracts across workspace, UI, and agents"
+targets = [
+    "L0/workspace/agent-text-audit",
+    "L0/workspace/harness-lint",
+    "L0/client-tsx/sync-aliases",
+    "L0/workspace/architecture",
+    "L2/ui-surface/architecture",
+    "L2/agent-protocol/architecture",
+    "L2/pi/architecture",
+]
+
+[profiles.tsx]
+description = "Explicit TSX typecheck and compound NSH headless test gate"
+targets = [
+    "L0/client-tsx/sync-aliases",
+    "L0/client-tsx/tsc",
+    "L1/client-tsx/nsh-test-compound",
+]
+
+[profiles.python]
+description = "Explicit Python unit test suites (harness, scripts, packaging, workflows)"
+targets = [
+    "L1/test-infra/harness-tests",
+    "L1/ci/daemon-gc-tests",
+    "L1/ci/process-sampler-tests",
+    "L1/ci/workflow-tests",
+    "L1/packaging/python-tests",
+]
+
+[profiles.node]
+description = "Explicit non-installed Node test suites"
+targets = [
+    "L1/pi/node",
+    "L1/terminal-agents/node",
+]
+
+[profiles.ios]
+description = "Explicit iOS simulator sandbox verification"
+targets = [
+    "L4/platform/ios-sim",
+]

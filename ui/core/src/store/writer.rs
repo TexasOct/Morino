@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_client_store::base::Directory;
-use octarium_sync::PoisonExt;
+use morino_api::{BackendError, ErrorCode};
+use morino_client_store::base::Directory;
+use morino_sync::PoisonExt;
 use tokio::{runtime::Handle, sync::Notify};
 
 use super::{
@@ -567,7 +567,7 @@ async fn worker(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::WorkspaceKey;
+    use morino_api::WorkspaceKey;
     use tokio::runtime::{Builder, Handle};
 
     use super::*;
@@ -580,13 +580,13 @@ mod tests {
         Patch::Disclosure {
             workspace: ws.clone(),
             epoch,
-            opened: vec![octarium_domain::workspace::WorkspaceFileId::new(label).unwrap()],
+            opened: vec![morino_domain::workspace::WorkspaceFileId::new(label).unwrap()],
             closed: vec![],
         }
     }
 
     fn has_dir(record: &LayoutRecord, label: &str) -> bool {
-        let id = octarium_domain::workspace::WorkspaceFileId::new(label).unwrap();
+        let id = morino_domain::workspace::WorkspaceFileId::new(label).unwrap();
         record.layout.expanded_directories.contains(&id)
     }
 

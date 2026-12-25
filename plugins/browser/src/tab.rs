@@ -2,11 +2,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use morino_domain::workspace::BrowserTabId;
+use morino_i18n::{I18n, message::MessageId};
+use morino_ui_kit::style::{self, dimension};
+use morino_ui_surface::plugin::ResourceKey;
 use nsh_core::prelude::*;
-use octarium_domain::workspace::BrowserTabId;
-use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_kit::style::{self, dimension};
-use octarium_ui_surface::plugin::ResourceKey;
 use serde_json::Value;
 
 /// The interface copy a browser tab renders in.

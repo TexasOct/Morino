@@ -1,13 +1,13 @@
 //! Local composition of the transport-independent service contract.
 //!
-//! [`LocalBackend`] is the single local owner behind [`octarium_api::Backend`]. It
+//! [`LocalBackend`] is the single local owner behind [`morino_api::Backend`]. It
 //! composes the headless session execution service ([`RuntimeService`], B1-E),
 //! the contained file adapter ([`FileServiceAdapter`], B1-M) and the durable
 //! workspace registry adapter ([`WorkspaceRegistryAdapter`], B1-M), and it
 //! publishes change notifications through one [`EventHub`].
 //!
 //! `command`/`query` only admit a bounded request and return a typed
-//! [`octarium_api::RequestHandle`]; a dedicated worker owns the mutable
+//! [`morino_api::RequestHandle`]; a dedicated worker owns the mutable
 //! authoritative state and performs the real work, so no UI frame ever holds a
 //! service lock.
 //!
@@ -36,8 +36,8 @@ pub use backend::{
     project_settings_controls, session_snapshot, try_allocate_service_id,
 };
 #[cfg(test)]
-pub(crate) use octarium_store::persistence;
-pub(crate) use octarium_store::{files, workspaces};
+pub(crate) use morino_store::persistence;
+pub(crate) use morino_store::{files, workspaces};
 
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]

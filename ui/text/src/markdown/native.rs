@@ -9,13 +9,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use morino_sync::PoisonExt;
+use morino_ui_kit::file_links::{FileOpenHost, LinkTarget, classify_link, resolve_file_at_base};
 use nsh_base::text_view::{
     Block, Document, Inline, MarkdownOptions, MarkdownPlugin, MarkdownPlugins, ParseContext,
     Parser, TextViewCodeAction, TextViewElement, TextViewLinkPressEvent, TextViewLinks, text_view,
 };
 use nsh_core::{element::open_url, prelude::*};
-use octarium_sync::PoisonExt;
-use octarium_ui_kit::file_links::{FileOpenHost, LinkTarget, classify_link, resolve_file_at_base};
 
 use super::{
     Definitions, DocumentUpdates, Node, SourceContext, html_literals,
@@ -216,7 +216,7 @@ impl MarkdownPlugin for SourceSemantics {
     }
 
     fn name(&self) -> &str {
-        "octarium-source-semantics"
+        "morino-source-semantics"
     }
     fn block(&self, node: &Node, cx: &mut ParseContext<'_>) -> Option<Block> {
         let position = node.position()?;

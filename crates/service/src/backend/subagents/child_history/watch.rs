@@ -4,8 +4,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use morino_sync::PoisonExt;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use octarium_sync::PoisonExt;
 
 #[derive(Default)]
 struct Signals {
@@ -161,12 +161,12 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use morino_domain::{SessionId, workspace::WorkspaceId};
+    use morino_pi::agent::catalog::PiCatalog;
     use notify::{
         EventKind,
         event::{AccessKind, Flag, ModifyKind},
     };
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
-    use octarium_pi::agent::catalog::PiCatalog;
 
     use super::*;
 

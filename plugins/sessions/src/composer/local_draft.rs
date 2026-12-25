@@ -1,14 +1,15 @@
+#![allow(clippy::type_complexity)]
 //! The retained keyless editor for Local Draft. The client owns the document,
 //! restore/reset admission, attachment intake and first-send receipts.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
+use morino_api::{WorkspaceKey, files::WorkspaceFileMatch};
+use morino_domain::session::DraftMode;
 use nsh_core::{
     element::{Spawned, reactive},
     prelude::*,
 };
-use octarium_api::{WorkspaceKey, files::WorkspaceFileMatch};
-use octarium_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Proposal, Source},
@@ -239,7 +240,7 @@ impl LocalDraftEditor {
                                     query,
                                     result,
                                 );
-                                self.file_search.set(next_state.clone());
+                                untracked(|| self.file_search.set(next_state.clone()));
                                 let _ = completion.sync_with_files(
                                     Some(scope),
                                     &empty_view,
@@ -278,14 +279,16 @@ impl LocalDraftEditor {
                             }
                         }
                         Err(error) => {
-                            self.file_search.set(DraftFileSearchState {
-                                request: scope.request,
-                                workspace: Some(workspace),
-                                view: FileSearchView {
-                                    query: Some(query),
-                                    matches: Default::default(),
-                                    error: Some(error),
-                                },
+                            untracked(|| {
+                                self.file_search.set(DraftFileSearchState {
+                                    request: scope.request,
+                                    workspace: Some(workspace),
+                                    view: FileSearchView {
+                                        query: Some(query),
+                                        matches: Default::default(),
+                                        error: Some(error),
+                                    },
+                                });
                             });
                         }
                     }
@@ -300,11 +303,11 @@ impl LocalDraftEditor {
                 }
             });
             if file_state != DraftFileSearchState::default() {
-                self.file_search.set(DraftFileSearchState::default());
+                untracked(|| self.file_search.set(DraftFileSearchState::default()));
             }
         }
         if completion != self.completion.get_untracked() {
-            self.completion.set(completion);
+            untracked(|| self.completion.set(completion));
         }
     }
 
@@ -849,8 +852,8 @@ mod tests {
             time::{Duration, Instant},
         };
 
-        use octarium_api::{BackendId, files::WorkspaceFileMatch};
-        use octarium_domain::workspace::WorkspaceId;
+        use morino_api::{BackendId, files::WorkspaceFileMatch};
+        use morino_domain::workspace::WorkspaceId;
 
         use crate::composer::completion::Trigger;
 

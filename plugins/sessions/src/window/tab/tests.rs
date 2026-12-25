@@ -1,5 +1,5 @@
-use octarium_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
-use octarium_i18n::I18n;
+use morino_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
+use morino_i18n::I18n;
 
 use super::*;
 

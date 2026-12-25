@@ -6,8 +6,8 @@
 
 use std::{path::PathBuf, sync::atomic::AtomicU64};
 
-use octarium_agent_protocol::{AgentRegistration, AgentRuntimeHost};
-use octarium_api::{
+use morino_agent_protocol::{AgentRegistration, AgentRuntimeHost};
+use morino_api::{
     Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
     ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
     SnapshotSubscription, Wake, WorkspaceKey,
@@ -19,7 +19,7 @@ use octarium_api::{
     },
     snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionSummary,
     session::subagents::{
         MAX_INSPECTION_MESSAGES, SubagentInspectionRequest, SubagentInspectionTarget,
@@ -27,9 +27,9 @@ use octarium_domain::{
     },
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceNaming},
 };
-use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use octarium_sessions::service::{RuntimeService, WorkerSpawner};
-use octarium_store::{
+use morino_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use morino_sessions::service::{RuntimeService, WorkerSpawner};
+use morino_store::{
     files::{FileServiceAdapter, WorkspaceService},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -93,7 +93,7 @@ pub fn compose_with_spawner_and_runtime<R: AgentRuntimeHost + 'static>(
     initial: Option<SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_catalog_runtime(
-        octarium_service::allocate_service_id(config.backend_id.clone()),
+        morino_service::allocate_service_id(config.backend_id.clone()),
         adapter,
         spawner,
         session_root,
@@ -136,7 +136,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 type CommandReceiver = RequestReceiver<Command, CommandResult>;
 type QueryReceiver = RequestReceiver<Query, QueryResult>;

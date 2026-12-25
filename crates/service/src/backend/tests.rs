@@ -22,14 +22,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     self as agent_protocol, AgentCatalog, AgentLaunchRequest, AgentObservation, AgentProfile,
     AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply, ModelCatalog,
     ModelCatalogReader, ModelDefaults, NativeSessionRef, QueueCustody, QueueDispatchHold,
     QueueDispatchPolicy, Receipt, RecordedSelection, SessionRecoverySupport, SubagentAction,
     SubagentObserver,
 };
-use octarium_api::{
+use morino_api::{
     self as api, Backend, BackendError, Capabilities, ErrorCode, LocalLifetimePolicy, QueryResult,
     QueueControlReceipt, RequestHandle, Subscription, SubscriptionPoll,
     commands::{
@@ -44,7 +44,7 @@ use octarium_api::{
     requests::{Cancellation, RequestPoll, RetainedOutcome},
     snapshots::{SessionSnapshot, SettingsSnapshot},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         PromptImage,
@@ -52,13 +52,13 @@ use octarium_domain::{
     },
     workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId},
 };
-use octarium_pi::{
+use morino_pi::{
     self as pi,
     process::RuntimeEvent,
     protocol::{DecodedRecord, ExtensionUiResponse},
     test_support::FixtureProfile,
 };
-use octarium_sessions::service::{HistoryPreviewPolicy, RuntimeService, WorkerJob, WorkerSpawner};
+use morino_sessions::service::{HistoryPreviewPolicy, RuntimeService, WorkerJob, WorkerSpawner};
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -350,7 +350,7 @@ impl AgentRuntimeHost for FakeRuntime {
         generation: u64,
         request: &str,
     ) -> Option<crate::runtime::AgentEnvelope> {
-        use octarium_agent_protocol::{AgentEvent, SessionOperation};
+        use morino_agent_protocol::{AgentEvent, SessionOperation};
         if self.running.get(session) != Some(&generation) {
             return None;
         }

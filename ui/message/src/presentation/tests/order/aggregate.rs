@@ -1,5 +1,5 @@
 //! A result atom can own several sparse blocks under one source identity.
-use octarium_domain::session::provenance::StreamEpoch;
+use morino_domain::session::provenance::StreamEpoch;
 
 use super::*;
 

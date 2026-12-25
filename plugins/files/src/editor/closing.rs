@@ -1,9 +1,9 @@
 //! Exact close receipts survive editor detachment and document retirement.
 use std::sync::{Arc, Mutex};
 
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_sync::PoisonExt;
-use octarium_ui_surface::frame::close::{CloseDecision, CloseJob, CloseProgress};
+use morino_domain::workspace::WorkspaceFileId;
+use morino_sync::PoisonExt;
+use morino_ui_surface::frame::close::{CloseDecision, CloseJob, CloseProgress};
 
 use super::{Command, Editor, EditorAction, Execute};
 use crate::browser::FilesScope;
@@ -108,7 +108,7 @@ pub(super) struct TrackedClose {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+    use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
     use super::*;
     use crate::editor::{

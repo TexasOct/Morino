@@ -3,21 +3,21 @@
 //! Retained outcomes are applied in arrival order under the current incarnation; a transition
 //! fences the work it superseded instead of settling it.
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentRuntimeHost, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults,
     RecordedSelection, SessionSelection,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, CommandResult, ErrorCode, identity::SessionKey, snapshots::ReadingWindow,
 };
-use octarium_domain::{
+use morino_domain::{
     HistoryApplyMode, HistoryEffect, SessionId,
     session::{
         history::{HistoryBatch, SessionEntryKind},
         presentation::ClosePhase,
     },
 };
-use octarium_sessions::{SettingsFailureKind, service::EVENT_QUOTA};
+use morino_sessions::{SettingsFailureKind, service::EVENT_QUOTA};
 
 use super::{ColdHistory, ColdReadingState, LoadedHistory, Outcome, Pending, session_error};
 use crate::backend::{

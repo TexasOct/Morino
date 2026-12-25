@@ -19,9 +19,9 @@ use std::{
     time::SystemTime,
 };
 
-use octarium_agent_protocol::{HistoryPageLimits, NativeSessionRef};
-use octarium_api::{BackendError, ErrorCode};
-use octarium_domain::{
+use morino_agent_protocol::{HistoryPageLimits, NativeSessionRef};
+use morino_api::{BackendError, ErrorCode};
+use morino_domain::{
     HistoryCursor, SessionId,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryRaw},
@@ -630,6 +630,7 @@ impl DurableHistoryStore {
     }
 
     /// O(log N) bookmark read anchored on a native entry ID.
+    #[allow(clippy::too_many_arguments)]
     pub fn read_bookmark(
         &self,
         session_id: &SessionId,
@@ -771,10 +772,10 @@ impl DurableHistoryStore {
         let Ok(entries_table) = read_txn.open_table(ENTRIES_TABLE) else {
             return Ok(None);
         };
-        let Ok(range) = entries_table.range(..before_seq) else {
+        let Ok(mut range) = entries_table.range(..before_seq) else {
             return Ok(None);
         };
-        let Some(Ok((_, value))) = range.rev().next() else {
+        let Some(Ok((_, value))) = range.next_back() else {
             return Ok(None);
         };
         Ok(serde_json::from_slice::<StoredEntryRecord>(value.value())
@@ -891,7 +892,7 @@ fn read_page_from_table(
                         if is_turn_start {
                             source_bytes = source_bytes.saturating_add(extra_source);
                             scanned_bytes = scanned_bytes.saturating_add(extra_scanned);
-                            collected.extend(extra.drain(..));
+                            collected.append(&mut extra);
                             break;
                         }
                     }

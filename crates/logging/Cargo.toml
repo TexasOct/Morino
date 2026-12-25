@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-logging"
+name              = "morino-logging"
 version.workspace = true
 
 [dependencies]
@@ -8,7 +8,7 @@ getrandom.workspace          = true
 hmac.workspace               = true
 jiff.workspace               = true
 libc.workspace               = true
-octarium-paths.workspace     = true
+morino-paths.workspace     = true
 serde.workspace              = true
 serde_json.workspace         = true
 sha2.workspace               = true

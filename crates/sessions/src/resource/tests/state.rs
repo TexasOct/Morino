@@ -1,5 +1,5 @@
-use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
-use octarium_domain::{ConversationState, SessionSummary};
+use morino_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+use morino_domain::{ConversationState, SessionSummary};
 
 use super::{
     ComposerMode, Path, PathBuf, PiEvent, RoutedEvent, RuntimeState, SessionId, SessionResource,
@@ -170,7 +170,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
             "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\nSECRET\n</skill>{suffix}"
         );
         let raw = serde_json::json!({"role":"user", "content":text});
-        let message = octarium_pi::protocol::normalize_message(raw.clone());
+        let message = morino_pi::protocol::normalize_message(raw.clone());
         resource.cache_first_message(&message);
         assert_eq!(
             resource.summary().display_name_or("empty"),
@@ -182,7 +182,7 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
         );
         assert_eq!(message.raw, raw);
         assert_eq!(
-            octarium_domain::session::catalog::first_user_text(&message).as_deref(),
+            morino_domain::session::catalog::first_user_text(&message).as_deref(),
             Some(text.as_str())
         );
     }

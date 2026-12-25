@@ -5,8 +5,8 @@
 //! wake offline reconnection without replaying mutations, and raw transport or
 //! runtime ownership jargon never reaches user-facing copy.
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_i18n::message::{MessageId, UiText};
+use morino_api::{BackendError, ErrorCode};
+use morino_i18n::message::{MessageId, UiText};
 
 /// User-visible connection lifecycle phase for the currently targeted host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

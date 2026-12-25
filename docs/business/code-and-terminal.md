@@ -5,12 +5,12 @@
 
 ## Git
 
-`octarium-git` 是一个 headless 控制器，操作**已安装的 git**，不实现 Git 协议：
+`morino-git` 是一个 headless 控制器，操作**已安装的 git**，不实现 Git 协议：
 
 - 调用是阻塞的：在宿主后台 worker 上执行，永不在渲染/更新线程里跑。
 - 一个控制器绑定一个规范化的 workspace 目录；操作按 Busy admission 串行，没有无界内部
   队列。忙就是结构化拒绝，不是排队等待。
-- 它不注册工作区。注册与租约属于 `octarium-store` / `octarium-host`。
+- 它不注册工作区。注册与租约属于 `morino-store` / `morino-host`。
 
 ### 读取
 
@@ -46,17 +46,17 @@ observe.git_overview                    （概览观察通道）
 | `AddRemote { name, url }` | 只配置 URL；不 fetch、不验证可达性、不覆盖已有 remote |
 | `SetIdentity { identity }` | 只写仓库级 author 身份；不碰全局，不覆盖该作用域已设置的值 |
 | `CreateBranch` / `SwitchBranch` | 分支创建与切换 |
-| `AddManagedWorktree { base }` | 只表达意图：控制器自己拒绝它，daemon 分配私有目录后改写成 `AddWorktree`（新建 `octarium/<name>` 分支） |
+| `AddManagedWorktree { base }` | 只表达意图：控制器自己拒绝它，daemon 分配私有目录后改写成 `AddWorktree`（新建 `morino/<name>` 分支） |
 | `AddWorktree` / `MoveWorktree` / `RemoveWorktree` | 工作树管理 |
 | `LockWorktree` / `UnlockWorktree` | 工作树锁与原因 |
 
 `GitMutationReceipt { service, workspace, repository, revision }` 标记这次变更属于哪次
 service 生命周期，并推进 revision（旧观察因此失效，成功后需单独刷新）。丢弃回执不等于回滚。
 
-客户端侧在独立的 `ui/git/`（`octarium-ui-git`）：`port`（由 client 适配到 Git lane）、
+客户端侧在独立的 `ui/git/`（`morino-ui-git`）：`port`（由 client 适配到 Git lane）、
 `reader`（一次只保留最新读取）、`setup`（无仓库根目录的初始化草稿），视图在
 `view/` 并只渲染快照，不自行推断仓库状态。共享组件与配色来自
-`octarium-ui-kit`。
+`morino-ui-kit`。
 工作区变更会被运行时周期性扫一遍，这样在 Morino 之外发生的改动也能到达界面。
 
 ## 终端
@@ -94,7 +94,7 @@ pty.lookup / pty.list.v1 / pty.mapping
 
 新增或扩展终端配置见 [Terminal Agent 接入指南](../agent-adapters.md#terminal-agent)。
 
-`octarium-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里。Claude Code、
+`morino-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里。Claude Code、
 Codex、OpenCode、Pi 支持启动、原生观察和精确恢复：
 
 1. **准备启动**：解析可执行文件、参数与环境，注入观察用的 helper；
@@ -131,17 +131,17 @@ Codex、OpenCode、Pi 支持启动、原生观察和精确恢复：
 
 | 问题 | 归属 |
 | --- | --- |
-| 这个仓库当前有哪些变更 | `octarium-git` 快照 |
+| 这个仓库当前有哪些变更 | `morino-git` 快照 |
 | 变更能不能合入 | 用户；Morino 只提供最小 mutation 集合 |
 | 终端里显示什么 | daemon 的字节流 + 客户端 VT 解析 |
-| 终端里跑的是哪个 agent 会话 | `octarium-terminal-agents` 的身份与 resume 规则 |
+| 终端里跑的是哪个 agent 会话 | `morino-terminal-agents` 的身份与 resume 规则 |
 | 会话级 agent 对话 | [sessions.md](sessions.md) 与 [agents.md](agents.md) |
 
 ## 验证入口
 
 ```sh
-cargo nextest run -p octarium-git --lib
-cargo nextest run -p octarium-terminal-agents --lib
-cargo nextest run -p octarium-ui-terminal --lib
+cargo nextest run -p morino-git --lib
+cargo nextest run -p morino-terminal-agents --lib
+cargo nextest run -p morino-ui-terminal --lib
 node --test crates/terminal-agents/tests/node/observers.test.mjs
 ```

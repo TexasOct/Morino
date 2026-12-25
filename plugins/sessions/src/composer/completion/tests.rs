@@ -1,5 +1,5 @@
-use octarium_api::{ServiceId, identity::RuntimeLease, queries::SessionCommand};
-use octarium_domain::session::DraftMode;
+use morino_api::{ServiceId, identity::RuntimeLease, queries::SessionCommand};
+use morino_domain::session::DraftMode;
 
 use super::*;
 use crate::composer::{
@@ -431,12 +431,12 @@ fn file_mention_trigger_supports_nested_paths_ignores_emails_and_needs_no_agent_
     let files = FileSearchView {
         query: Some("crates/store/src".into()),
         matches: Arc::new(vec![
-            octarium_api::files::WorkspaceFileMatch {
+            morino_api::files::WorkspaceFileMatch {
                 relative_path: "crates/store/src/lib.rs".into(),
                 name: "lib.rs".into(),
                 is_directory: false,
             },
-            octarium_api::files::WorkspaceFileMatch {
+            morino_api::files::WorkspaceFileMatch {
                 relative_path: "crates/store/src/files".into(),
                 name: "files".into(),
                 is_directory: true,

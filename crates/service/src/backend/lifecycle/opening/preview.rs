@@ -9,14 +9,14 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode, QueryResult, RequestId, RequestPoll,
     identity::SessionKey,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_logging::LogContext;
-use octarium_telemetry::HISTORY_PAGE_READ;
+use morino_logging::LogContext;
+use morino_telemetry::HISTORY_PAGE_READ;
 
 use super::{OpeningResult, Outcome, PreviewPending, session_error};
 use crate::{

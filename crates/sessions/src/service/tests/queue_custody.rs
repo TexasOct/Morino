@@ -7,10 +7,10 @@ use std::{
     },
 };
 
-use octarium_agent_protocol::AgentResponse;
-use octarium_api::{ErrorCode, identity::QueueItemId};
-use octarium_domain::session::DraftMode;
-use octarium_pi::protocol::DecodedRecord;
+use morino_agent_protocol::AgentResponse;
+use morino_api::{ErrorCode, identity::QueueItemId};
+use morino_domain::session::DraftMode;
+use morino_pi::protocol::DecodedRecord;
 
 use super::*;
 use crate::{runtime::host::AcceptedPrompt, service::AgentRuntimeHost};
@@ -118,7 +118,7 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
         h.service
             .detach_queue_receipts(&lease, owner.id().clone(), deadline)
     );
-    let DecodedRecord::Response(response) = octarium_pi::protocol::decode_record(
+    let DecodedRecord::Response(response) = morino_pi::protocol::decode_record(
         serde_json::json!({"type":"response","id":request,"command":"clear_queue","success":true,"data":{"steering":["foreign caption","foreign caption"],"followUp":[]}}),
     ) else {
         panic!("response fixture");

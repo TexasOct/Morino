@@ -1,5 +1,5 @@
 //! Durable first-Send reservation facts, not execution or acceptance authority.
-use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
+use morino_domain::{session::identity::SessionId, workspace::WorkspaceId};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{

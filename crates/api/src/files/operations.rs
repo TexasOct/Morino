@@ -1,7 +1,7 @@
 //! Durable original-operation facts, not directory grants or execution authority.
 //! The daemon must separately retain and revalidate live no-follow directory
 //! handles. Serialized object evidence must never recreate those grants.
-use octarium_domain::workspace::WorkspaceId;
+use morino_domain::workspace::WorkspaceId;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{

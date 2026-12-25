@@ -5,11 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
     HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::history::{HistoryPageContinuity, SessionEntry},
 };

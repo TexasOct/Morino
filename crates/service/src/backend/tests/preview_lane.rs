@@ -4,9 +4,9 @@
 //! budget. The worker must keep that original event and every suffix event in
 //! the service FIFO; a later preview barrier cannot overtake or free capacity.
 
-use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-use octarium_api::SessionKey;
-use octarium_domain::session::{
+use morino_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use morino_api::SessionKey;
+use morino_domain::session::{
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };

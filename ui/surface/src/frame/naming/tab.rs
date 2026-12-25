@@ -1,14 +1,14 @@
 use std::cell::Cell;
 
+use morino_ui_kit::{
+    self as ui_kit,
+    occlusion::KeyboardYield,
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
+};
 use nsh_core::{
     element::{SubmitBehavior, input},
     keymap::When,
     prelude::*,
-};
-use octarium_ui_kit::{
-    self as ui_kit,
-    occlusion::KeyboardYield,
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
 };
 
 use super::NamingForm;

@@ -1,5 +1,5 @@
 //! Read-only append-order pages. Not a full history, active branch or execution authority.
-use octarium_domain::session::history::{HistoryPageContinuity, SessionEntry};
+use morino_domain::session::history::{HistoryPageContinuity, SessionEntry};
 
 use crate::identity::{ServiceId, SessionKey};
 

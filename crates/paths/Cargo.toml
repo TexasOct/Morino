@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-paths"
+name              = "morino-paths"
 version.workspace = true
 
 [dependencies]

@@ -2,12 +2,12 @@
 
 use std::time::Instant;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
     response::{AgentCommand, CommandInventory, SessionOperation},
 };
-use octarium_api::{BackendError, events::SubscriptionPoll};
-use octarium_pi::{
+use morino_api::{BackendError, events::SubscriptionPoll};
+use morino_pi::{
     process::RuntimeEventKind,
     protocol::{DecodedRecord, decode_record},
 };
@@ -168,7 +168,7 @@ fn composer_discovery_cannot_overwrite_live_replacements_and_identical_reads_coa
         assert!(
             !matches!(
                 event.value,
-                octarium_api::events::BackendEvent::SessionChanged(_)
+                morino_api::events::BackendEvent::SessionChanged(_)
             ),
             "identical catalog reads must not retransmit the session history"
         );

@@ -1,7 +1,6 @@
 # Morino 设计规范
 
-本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。当前视觉目标以
-[Dia 桌面交互稿](docs/previews/dia-style-redesign-prototype.html)为准（对照 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；窄屏对照见[移动端对照稿](docs/previews/mobile-workspace-prototype.html)，本地服务 `python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews`），改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。预览只作视觉参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
+本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。当前视觉目标以本文的语义 token/表面规范与 `ui/kit`、TSX 已落地的 Dia 实现为准；历史 HTML 预览稿已按要求删除，不再作为仓库入口，改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。状态、身份、权限、持久化与生命周期一律以
 [docs/](docs/README.md) 与源码为准。
 
 取值只由 `ui/kit` 提供，页面不复制数字或颜色；插件专有的布局尺寸、排版角色与组合配方闭环在各自插件的 `style.rs`（`ui/settings`、`ui/git`、`ui/files`、`ui/message`、`ui/sessions`）。
@@ -12,7 +11,7 @@
 - **阶段 A 已落地（美术改造）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
 - **阶段 B 已落地（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
 - **阶段 C 已落地（移动端双平台专项）**：基于同一 `WorkspaceFrame` 与布局投影适配 iOS (`44pt` + `BorderCurve::Continuous`) 与 Android (`48dp` + `BorderCurve::Circular` + 分层 `on_back_press`)；包含安全区与软键盘避让、移动端双行顶栏、贴边顶部圆角主画布与锚定式会话下拉框 + 桌面对等 `+` 添加标签菜单、无会话列表的桌面同款全屏左抽屉（`[⚙][📥][☀]` 图标页脚）、右侧水平滑入工具抽屉（`min(88%, 360pt)` 左圆角 + 右滑关闭）、可扩展的 Agent/Model/Options 子页与自动搜索、贴底模态 Sheet，以及裁剪后跟随系统设置的移动端设置页（仅保留外观、代码高亮与关于）。
-- **旧稿说明**：早期 Modern / Quiet 等历史预览稿已清理，不再保留在 `docs/previews/` 中。
+- **旧稿说明**：早期 Modern / Quiet 等历史预览稿及 `docs/previews/` 下全部 HTML 预览稿已删除，不再保留或恢复。
 
 ## 1. 设计方向
 
@@ -52,7 +51,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 预设与主题色板映射 | `ui/kit/src/design.rs`、`ui/kit/src/style/surfaces.rs`、`ui/kit/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
 | 间距、圆角、字号、字重 | `ui/kit/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
 | 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
-| 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
+| 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `morino-domain`） |
 | 动效时长、缓动与弹层进出 | `ui/kit/src/design.rs` 的 `motion`、`ui/kit/src/occlusion/menu_motion.rs` 与 `ui/kit/src/style.rs` |
 | 产品图标族 | `ui/kit/src/icons.rs` + `ui/kit/src/brand.rs` + `ui/kit/src/file_icons.rs` + `assets/icons/` |
 | 窗口材质、遮挡与降级 | `ui/kit/src/occlusion/`、`ui/kit/src/native.rs`；`nsh/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `HudWindow` 并按浅/深背板补偿合成透光率，GPUI Fast 保留窗口级模糊 |
@@ -201,7 +200,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 - 活动指示灯只有一套流转，会话、终端标签和工作区共用：就绪 → 运行中 → 完成／失败。
   完成与失败只保留到被读取；聚焦该标签或工作区即回到就绪，新的工作重新点亮运行中。
   灯色对应常态、强调色、成功色与危险色，文案必须与灯同时出现。
-- 文案用 `octarium-i18n` 的类型化消息；界面里不拼接用户可见字符串。
+- 文案用 `morino-i18n` 的类型化消息；界面里不拼接用户可见字符串。
 - 文案说明发生了什么和能做什么，不解释内部实现；错误包含可操作的下一步。
 - 破坏性结果、权限请求与后台任务使用同一套措辞，不因入口不同而改名。
 
@@ -235,15 +234,15 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 图标与状态文案切换（折叠箭头、发送↔加载、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制、移动端 Agent 列表展开 | 箭头 `rotate(0°↔90°)` / `0°↔180°`、双层图标 `opacity` + `scale(0.6↔1.0)` 交叉淡入淡出、状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；`composer_send_action`、`copy_feedback` 双层过渡；`mobile_sheet.rs` `agent_card` 调用 `animate_disclosure()` | `FEEDBACK_MS` + `ease_out`；双层图标交叉切换 `FAST_MS`（180 ms）+ `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
 | 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行底色 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
 | 消息与通知进出（新用户消息上浮、工具折叠组、Toast 通知） | 提交确认落地、展开/折叠工具组、通知发布/关闭 | 用户消息 `translate_y` + `opacity`；工具组裁剪高度；Toast 位移与透明度 | `ui/sessions/src/surface/conversation/flight.rs` + `ui/message/src/view.rs`；工具组 `animate_layout`；`ToastManager::new(ToastMotion::sonner())` | 消息 `MESSAGE_ENTER_MS`（320 ms）+ `ease_out`；工具组 `LayoutCurve::Spring` | 切换或滚离阅读时立即解除未落地 flight，不误动无关消息；通知可打断合并 | 立即就位无飞行与弹簧，完整保留消息正文与通知公告 |
-| 菜单与抽屉（Menu/Popover、Select、停靠抽屉、覆盖抽屉、窄屏全屏滑入卡片/BottomSheet） | 打开/关闭、点击遮罩、按 Esc、切换工具 | 菜单 `opacity` + 朝锚点 `POPUP_TRAVEL`（4 pt）位移；Select `opacity`；停靠抽屉宽布局弹性；移动端左右抽屉统一全屏卡片覆盖整个视口（含顶部安全区与 header），以 `translate_x` 滑入/滑出 + 遮罩 `opacity` 淡入淡出，配对称关闭按钮（`mobile-sidebar-close` / `drawer-sheet-close`）与边缘滑动关闭手势 | `ui/kit/src/occlusion/menu_motion.rs`；`apps/octarium-client/src/nsh/sidebar.rs`（`sidebar-fullscreen-scrim` + `workspace-navigation`）；`ui/surface/src/frame/workspace.rs`（Root portal `mount_mobile_drawer` / `drawer-right-overlay` 退出期间保留内容至动画结束后发 `FinishCloseDrawer`） | 菜单入 `POPUP_ENTER_MS`（150 ms）`ease_out` / 出 `POPUP_EXIT_MS`（100 ms）`ease_in`；停靠与移动端全屏抽屉入 `DRAWER_ENTER_MS`（220 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)` / 出 `DRAWER_EXIT_MS`（180 ms）；桌面窄屏覆盖参考 `OVERLAY_DRAWER_ENTER_MS`（165 ms） | 退出中重新打开立即取消关闭定时并反向滑入；切换工作区（`layout_generation` 变化）瞬时快照不跨区播放 | 瞬时显隐与卸载，保留遮罩阻断与焦点归还 |
+| 菜单与抽屉（Menu/Popover、Select、停靠抽屉、覆盖抽屉、窄屏全屏滑入卡片/BottomSheet） | 打开/关闭、点击遮罩、按 Esc、切换工具 | 菜单 `opacity` + 朝锚点 `POPUP_TRAVEL`（4 pt）位移；Select `opacity`；停靠抽屉宽布局弹性；移动端左右抽屉统一全屏卡片覆盖整个视口（含顶部安全区与 header），以 `translate_x` 滑入/滑出 + 遮罩 `opacity` 淡入淡出，配对称关闭按钮（`mobile-sidebar-close` / `drawer-sheet-close`）与边缘滑动关闭手势 | `ui/kit/src/occlusion/menu_motion.rs`；`apps/morino-client/src/nsh/sidebar.rs`（`sidebar-fullscreen-scrim` + `workspace-navigation`）；`ui/surface/src/frame/workspace.rs`（Root portal `mount_mobile_drawer` / `drawer-right-overlay` 退出期间保留内容至动画结束后发 `FinishCloseDrawer`） | 菜单入 `POPUP_ENTER_MS`（150 ms）`ease_out` / 出 `POPUP_EXIT_MS`（100 ms）`ease_in`；停靠与移动端全屏抽屉入 `DRAWER_ENTER_MS`（220 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)` / 出 `DRAWER_EXIT_MS`（180 ms）；桌面窄屏覆盖参考 `OVERLAY_DRAWER_ENTER_MS`（165 ms） | 退出中重新打开立即取消关闭定时并反向滑入；切换工作区（`layout_generation` 变化）瞬时快照不跨区播放 | 瞬时显隐与卸载，保留遮罩阻断与焦点归还 |
 | 侧栏折叠（桌面侧栏收起/展开、窄屏目录切换） | 点击侧栏开关或快捷键 | 侧栏显隐与主画布宽度重新分配 | `ui/kit/src/style.rs` `animate_disclosure()`（`animate_layout`） | create 170 ms `EaseOut` / update 190 ms `EaseInEaseOut` / delete 130 ms `EaseOut` | 连续切换从当前帧重算布局；窗口缩放不触发此动画 | 跳过 `animate_layout` 瞬时切换，保留焦点转移 |
-| 拖放释放与分隔条拖动（侧栏重排、当前工作区会话拖拽排序/并入分组、标签拖放、分隔条与抽屉边缘调宽） | 拖动、释放或取消 | **分隔条与抽屉边缘拖动中 1:1 跟手（零过渡），正文不追赶动画**；侧栏释放邻行归位；当前工作区会话行拖起为浮影卡片：同组上下边缘重排、中部交换；拖入另一分组或行中部并入分屏组，拖到分组上下边缘调整阶段顺序或拆出；插入线/目标分组高亮，源行淡化；标签拖放抓起时卡片从 0.90 弹簧抬起、随指针跟手，带速度驱动的 X/Y/Z 3D 倾角与移动镜面高光，源标签淡化，仅显示闭合落点框 | `apps/octarium-client/src/nsh/sidebar.rs` `translate_y` + `transition_transform`；`ui/sessions/src/surface/sidebar/drag.rs` 测量行/分组并派发 `HostCommand::{ReorderStages, ReorderSplitLeaf, SwapStageLeaves, CombineIntoSplit, DetachLeafToStageNear}`；分隔条/抽屉边缘直接写几何值；`ui/surface/src/frame/workspace.rs` `DragMotion` 绑定 `AnimatedValue` 弹簧与 `perspective`/`rotate_x`/`rotate_y`/`rotate`/`scale` | 拖动中 `0 ms`；侧栏释放 `Spring::new(220.0)`；拖卡跟手 `540/44`、抬起 `380/28`、倾角 `260/20`，静止后 `DRAG_TILT_DECAY_MS` 归零 | 再次按下立即接管当前位置；取消拖动立即还原；落点变化复用同一拖卡 | 取消弹簧与倾角高光，拖卡瞬时跟随并保留插入线、目标高亮、落点框与焦点环 |
+| 拖放释放与分隔条拖动（侧栏重排、当前工作区会话拖拽排序/并入分组、标签拖放、分隔条与抽屉边缘调宽） | 拖动、释放或取消 | **分隔条与抽屉边缘拖动中 1:1 跟手（零过渡），正文不追赶动画**；侧栏释放邻行归位；当前工作区会话行拖起为浮影卡片：同组上下边缘重排、中部交换；拖入另一分组或行中部并入分屏组，拖到分组上下边缘调整阶段顺序或拆出；插入线/目标分组高亮，源行淡化；标签拖放抓起时卡片从 0.90 弹簧抬起、随指针跟手，带速度驱动的 X/Y/Z 3D 倾角与移动镜面高光，源标签淡化，仅显示闭合落点框 | `apps/morino-client/src/nsh/sidebar.rs` `translate_y` + `transition_transform`；`ui/sessions/src/surface/sidebar/drag.rs` 测量行/分组并派发 `HostCommand::{ReorderStages, ReorderSplitLeaf, SwapStageLeaves, CombineIntoSplit, DetachLeafToStageNear}`；分隔条/抽屉边缘直接写几何值；`ui/surface/src/frame/workspace.rs` `DragMotion` 绑定 `AnimatedValue` 弹簧与 `perspective`/`rotate_x`/`rotate_y`/`rotate`/`scale` | 拖动中 `0 ms`；侧栏释放 `Spring::new(220.0)`；拖卡跟手 `540/44`、抬起 `380/28`、倾角 `260/20`，静止后 `DRAG_TILT_DECAY_MS` 归零 | 再次按下立即接管当前位置；取消拖动立即还原；落点变化复用同一拖卡 | 取消弹簧与倾角高光，拖卡瞬时跟随并保留插入线、目标高亮、落点框与焦点环 |
 | 加载进度（圆环加载器、上下文用量环/进度条） | 连接、读历史、读附件、上下文用量变化 | 图标旋转、用量弧/条比例变化 | `ui/kit/src/surface.rs` `spinner`（`.animate_spin()`）、`progress_ring`、`progress_bar` | 连续旋转或比例跟随真实进度 | 完成或取消立即停止旋转与后台定时 | 停止旋转，保留静态图标、数值与状态文字 |
 | 持续流式输出（三点波浪、流式 Markdown 逐字渐显） | Agent 运行与流式字符到达 | 三点 `translate_y`/`scale`/`opacity`；流式字符 `alpha` 0.04→1.0 | `ui/kit/src/style.rs` `wave_dots`（受 `animations_active()` 门控）；`ui/message/src/view/stream_fade.rs` | 波浪 180 ms 节拍 + 170 ms `ease_in_out`；流式渐显 16 ms 步进 + `STREAM_FADE_MS`（280 ms） | 隐藏标签或非活动工作区通过 `AnimationActive` 暂停；停止/完成立即收敛至终态 | 暂停波浪与渐显，文本直接不透明渲染，保留运行状态图标与耗时文案 |
 | 移动端 BottomSheet 下拉关闭 | 拖动抽屉顶栏/抓手向下超过 55 pt 或快速下甩（> 600 pt/s） | 拖动中 `translate_y` 1:1 跟随（0 ms）；松手未达阈值回弹至 0，达阈值走退出动画关闭 | `ui/surface/src/frame/workspace.rs` BottomSheet header `TouchClaim` 响应器 | 拖动中 `0 ms`；回弹 `OVERLAY_DRAWER_ENTER_MS`（165 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)`；退出 `DRAWER_EXIT_MS`（180 ms） | 再次按下立即接管当前位移；`reduce_motion` 或取消时瞬时归位/关闭 | 跳过回弹与滑出补间，瞬时开关并保留遮罩与焦点归还 |
-| 移动端输入态切换（软键盘升起/收起） | `keyboard_height > 100 pt` | 隐藏桌面快捷键提示、顶栏由 60→56 pt、收紧 Composer 与 Shelf 高度上限 | `apps/octarium-client/src/nsh/shell.rs` `keyboard_visible`、`app.rs`、`ui/sessions/src/composer/view/` | 跟随系统键盘高度与 `pb` 内边距同步调整，无独立多余位移补间 | 键盘动画中途反向收起时直接跟随最新高度 | 瞬时切换显隐与高度上限，保留当前草稿与发送键可见 |
+| 移动端输入态切换（软键盘升起/收起） | `keyboard_height > 100 pt` | 隐藏桌面快捷键提示、顶栏由 60→56 pt、收紧 Composer 与 Shelf 高度上限 | `apps/morino-client/src/nsh/shell.rs` `keyboard_visible`、`app.rs`、`ui/sessions/src/composer/view/` | 跟随系统键盘高度与 `pb` 内边距同步调整，无独立多余位移补间 | 键盘动画中途反向收起时直接跟随最新高度 | 瞬时切换显隐与高度上限，保留当前草稿与发送键可见 |
 | 移动端横向滑动切栏 | 距屏幕边缘 > 24 pt，横向滑动 `|dx| >= 64 pt` 且 `|dx| >= 2 * |dy|` | 在已打开分栏之间切换活动叶并触发轻触觉反馈，不修改桌面分栏树 | `ui/surface/src/frame/workspace.rs` 移动端 stage 响应器 + `haptic(Haptic::Selection)` | 切换状态立即更新，不阻塞滚动与文本选区 | 手势取消或被纵向滚动抢占时忽略 | 不播放位移过渡，仍保留选中标签与触觉反馈 |
-| 移动端顶栏导航切换与标签抽屉 | 打开/收起全屏项目与工作区导航页、切换设置返回页、或点击顶栏标签计数 `[N]` / `⋯` 打开 `Workspace 标签` 底部抽屉 | 左侧 `panel-left-open` / `arrow-left` / `chevron-left` 图标切换，活动标签标题置于项目/分支副标题上方并显示在线/离线圆点；右侧依次为 `[N]` 标签计数按钮、`⋯` 新建菜单入口与右抽屉开关 | `apps/octarium-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger`、`ui/surface/src/frame/tab_strip.rs` `mobile-tab-controls` / `mobile-tabs-sheet` | 无多余旋转动画，底部抽屉由 `nsh_base::sheet()` 托管并配合悬停/按压反馈 | 连续点击立即切换目标态；打开或关闭标签不重建已展开抽屉 | 瞬时切换，保留状态圆点、图标、计数与无障碍文案 |
+| 移动端顶栏导航切换与标签抽屉 | 打开/收起全屏项目与工作区导航页、切换设置返回页、或点击顶栏标签计数 `[N]` / `⋯` 打开 `Workspace 标签` 底部抽屉 | 左侧 `panel-left-open` / `arrow-left` / `chevron-left` 图标切换，活动标签标题置于项目/分支副标题上方并显示在线/离线圆点；右侧依次为 `[N]` 标签计数按钮、`⋯` 新建菜单入口与右抽屉开关 | `apps/morino-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger`、`ui/surface/src/frame/tab_strip.rs` `mobile-tab-controls` / `mobile-tabs-sheet` | 无多余旋转动画，底部抽屉由 `nsh_base::sheet()` 托管并配合悬停/按压反馈 | 连续点击立即切换目标态；打开或关闭标签不重建已展开抽屉 | 瞬时切换，保留状态圆点、图标、计数与无障碍文案 |
 | 设置侧栏选中滑块 | 点击左侧 6 个扁平分类或滚动同步 `active` 变化 | 浮起胶囊指示器沿 Y 轴滑动到目标行并匹配高度 | `ui/settings/src/view/navigation.rs` `settings-nav-indicator`（`on_layout` + `animate_layout`） | `LayoutCurve::FittedSpring`（`motion::TAB_INDICATOR_DAMPING`、`motion::TAB_INDICATOR_MS`） | 连续点击或快速滚动由新布局目标接管；搜索无结果时隐藏 | 瞬时切换位置与显隐，保留选中态与文字对比 |
 | 设置透明外壳展开/收起 | 切换「透明外壳」开关 | 磨砂强度行与分割线按条件展开/收起 | `ui/settings/src/view/material.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 再次切换反向收敛；禁用期间保持已保存强度值 | 瞬时显示/隐藏，保留开关与滑块状态 |
 | 设置字体自定义输入与行重置 | 选择自定义字体或修改/重置单行字体与字号 | 内联自定义字体输入框与行左侧 `↺` 重置按钮按需显现 | `ui/settings/src/view/fonts.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 取消/应用立即收起输入行；输入法组字期间锁定导航 | 瞬时显隐，保留输入草稿与右侧对齐线 |
@@ -257,4 +256,4 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 2. 只有真实重复的规则才上移到共享层；一次性差异留在视图。
 3. 跑该 crate 的 `cargo nextest run -p <crate> --lib`；样式层改动至少覆盖全色板与浅深两套。
 4. 原生交互与视觉效果必须人工验收：无头测试、截图和预览页面都不构成验收。改 UI 时在 AppKit 与 GPUI Fast 实窗的浅色/深色模式下逐项核对第 8 节动效清单与 NSH Finishing Checklist（圆角、排版、间距、对齐、颜色、悬停、按压、状态、动效）。
-5. 视觉参考更新时同步 `docs/previews/`；预览不得引入源码里不存在的视觉语言。
+5. 视觉参考更新时以本文与源码中的实际语义 token/组件为准；不得恢复已删除的 `docs/previews/` 预览稿，也不得引入源码里不存在的视觉语言。

@@ -1,10 +1,10 @@
 //! The shelf above the native editor and actions: control and permission rows
 //! that size themselves, so nothing here is hidden behind a scroll area.
-use nsh_core::prelude::*;
-use octarium_ui_kit::{
+use morino_ui_kit::{
     design::breakpoint::MOBILE_TYPING_KEYBOARD,
     style::{self, space},
 };
+use nsh_core::prelude::*;
 
 use super::{Translations, permissions, selectors};
 use crate::{
@@ -19,7 +19,7 @@ fn shelf_max_height(available_height: f32) -> f32 {
     // Match the Phase B composer shelf: keep a full question card (header,
     // options and actions) visible while still bounding temporary information.
     let roomy = (available_height * 0.42).clamp(240.0, 340.0);
-    let compact = (available_height * 0.42).min(220.0).max(110.0);
+    let compact = (available_height * 0.42).clamp(110.0, 220.0);
     if available_height >= 536.0 {
         roomy
     } else {
@@ -38,14 +38,14 @@ pub(super) fn controls(
         let suppressed = current.get().is_some_and(|row| {
             matches!(
                 row.state,
-                octarium_domain::RuntimeState::Retrying | octarium_domain::RuntimeState::Starting
+                morino_domain::RuntimeState::Retrying | morino_domain::RuntimeState::Starting
             )
         });
         let notices = if suppressed {
             Vec::new()
         } else {
-            vec![(octarium_i18n::message::UiText::verbatim(feedback.get()), {
-                use octarium_ui_kit::design::FeedbackLevel;
+            vec![(morino_i18n::message::UiText::verbatim(feedback.get()), {
+                use morino_ui_kit::design::FeedbackLevel;
                 current.get().map_or(FeedbackLevel::Info, |row| {
                     if row
                         .session_settings

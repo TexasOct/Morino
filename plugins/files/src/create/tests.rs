@@ -3,9 +3,9 @@ use std::{
     time::Duration,
 };
 
+use morino_api::{BackendId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceId;
 use nsh_core::element::reactive::{Runtime, create_root};
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
 
 use super::*;
 use crate::FilesTreePath;

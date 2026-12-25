@@ -9,22 +9,22 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use nsh_base::{PopoverEvent, SelectItem, SelectValue, popover};
-use nsh_core::{
-    element::{Painter, PressEvent, canvas},
-    prelude::*,
-};
-use octarium_api::git::{
+use morino_api::git::{
     GitBranch, GitCommit, GitCommitTarget, GitGraphCursor, GitGraphFilter, GitGraphPage,
     GitIdentity, GitObservation, GitPath, GitTag,
 };
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit, badge,
     button::{ButtonSize, ButtonTone, button},
     design::dimension,
     occlusion::KeyboardYield,
     style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
+};
+use nsh_base::{PopoverEvent, SelectItem, SelectValue, popover};
+use nsh_core::{
+    element::{Painter, PressEvent, canvas},
+    prelude::*,
 };
 
 use super::{
@@ -607,19 +607,19 @@ fn log_column(
         effect(move || {
             let next = cursor.get();
             if asked.get_untracked() != next {
-                asked.set(None);
+                untracked(|| asked.set(None));
             }
             let Some(request) = pending.get() else { return };
             if Some(&request) != next.as_ref() || !in_graph_view.get() || failed.get() {
-                pending.set(None);
+                untracked(|| pending.set(None));
                 return;
             }
             if loading_page.get() {
                 return;
             }
-            pending.set(None);
+            untracked(|| pending.set(None));
             if asked.get_untracked().as_ref() != Some(&request) {
-                asked.set(Some(request.clone()));
+                untracked(|| asked.set(Some(request.clone())));
                 read(graph_query(desired_filter.get_untracked(), Some(request.1)));
             }
         });
@@ -1160,18 +1160,18 @@ fn single_row_toolbar(
                 })
                 .unwrap_or_default();
             if path_text.get_untracked() != expected {
-                path_text.set(expected);
+                untracked(|| path_text.set(expected));
             }
             let expected_from = state.since.map(local_day_text).unwrap_or_default();
             if from_text.get_untracked() != expected_from {
-                from_text.set(expected_from);
+                untracked(|| from_text.set(expected_from));
             }
             let expected_to = state
                 .until
                 .map(|until| local_day_text(until.saturating_sub(1)))
                 .unwrap_or_default();
             if to_text.get_untracked() != expected_to {
-                to_text.set(expected_to);
+                untracked(|| to_text.set(expected_to));
             }
         }
     });

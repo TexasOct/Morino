@@ -1,5 +1,5 @@
 //! Trusted native-response persistence, not an executor or native adapter test.
-use octarium_api::{ServiceId, identity::RuntimeLease};
+use morino_api::{ServiceId, identity::RuntimeLease};
 use serde_json::Value;
 
 use super::{super::super::REGISTRY_WRITE_FAULT, *};

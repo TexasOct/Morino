@@ -1,7 +1,7 @@
 //! Queue recovery grants on an already authenticated control lane.
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_api::{BackendError, ErrorCode, WorkspaceKey};
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     lifecycle::{

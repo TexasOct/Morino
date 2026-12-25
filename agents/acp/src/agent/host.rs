@@ -3,14 +3,14 @@
 use std::{any::Any, collections::HashMap, sync::Arc, time::Duration};
 
 use agent_client_protocol::AcpAgentConfig;
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentLaunchRequest, AgentRuntimeHost, AgentStartError,
     AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake, ExtensionReply, PreparedStart,
     QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt,
     SessionIntent, StartPreparation, process_host::ProcessHost,
 };
-use octarium_domain::{SessionId, session::permission::PermissionConsumer};
-use octarium_logging::LogContext;
+use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_logging::LogContext;
 use tokio::runtime::Handle;
 
 use super::{
@@ -81,7 +81,7 @@ impl AcpHost {
         self
     }
 
-    /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    /// Delegate child process custody to an external [`morino_agent_protocol::process_host::ProcessHost`].
     pub fn with_process_host(mut self, process_host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(process_host);
         self

@@ -5,13 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
     HistoryOpenLimits, HistoryPageError, HistoryPageLimits, NativeSessionRef, SessionIntent,
     catalog::ExecutionSource, intent::PromptDelivery,
 };
-use octarium_claude::{ClaudeCatalog, ClaudeHost};
-use octarium_domain::{
+use morino_claude::{ClaudeCatalog, ClaudeHost};
+use morino_domain::{
     SessionId,
     session::{history::SessionEntryKind, message::MessageRole},
 };
@@ -39,7 +39,7 @@ fn transcript(mode: &str, prompt: &str) -> Fixture {
         |event| {
             matches!(
                 event,
-                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                AgentEvent::Session(morino_domain::session::event::SessionEvent::AgentSettled)
             )
         },
         "settled turn",
@@ -68,7 +68,7 @@ fn saved_sessions_are_scoped_to_the_recorded_workspace() {
     );
     assert_eq!(
         session.summary.runtime_state,
-        octarium_domain::RuntimeState::Dormant
+        morino_domain::RuntimeState::Dormant
     );
     assert!(session.summary.session_file.is_some());
     assert!(session.summary.last_activity > 0);
@@ -339,7 +339,7 @@ fn the_offline_catalog_reads_models_and_confirmed_effort_without_a_turn() {
     let models = catalog
         .model_catalog(&fixture.workspace)
         .expect("model catalog");
-    use octarium_agent_protocol::ThinkingLevel;
+    use morino_agent_protocol::ThinkingLevel;
     assert_eq!(models.models.len(), 2);
     assert_eq!(models.default.thinking, Some(ThinkingLevel::Medium));
     let [capability] = models.capabilities.as_slice() else {

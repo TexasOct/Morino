@@ -9,7 +9,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use serde::{Deserialize, Serialize};
 
 use crate::capture::ImageKind;

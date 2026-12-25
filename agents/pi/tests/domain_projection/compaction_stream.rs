@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationState, HistoryApplyMode, TimelineItem,
     session::conversation::CompactionItem,
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record},
 };
@@ -58,7 +58,7 @@ fn compaction_stream_start_end_updates_one_item_without_settling_the_parent() {
         rows(&state)[0].summary.as_ref().unwrap().plain_text(),
         "## Preserve\n\n  exact summary\n"
     );
-    assert_eq!(state.phase, octarium_domain::ConversationPhase::Streaming);
+    assert_eq!(state.phase, morino_domain::ConversationPhase::Streaming);
     for mode in [HistoryApplyMode::Incremental, HistoryApplyMode::Full] {
         state.apply_history_batch(
             decode_history_batch(json!({"entries":[entry("compact")],"leafId":"compact"})),
@@ -127,7 +127,7 @@ fn compaction_stream_late_completed_result_does_not_end_a_new_operation_or_paren
     assert_eq!(rows(&state).len(), 2);
     assert_eq!(rows(&state)[1].id, latest);
     assert_eq!(rows(&state)[1].state, ActivityState::Running);
-    assert_eq!(state.phase, octarium_domain::ConversationPhase::Compacting);
+    assert_eq!(state.phase, morino_domain::ConversationPhase::Compacting);
 }
 
 #[test]

@@ -4,12 +4,12 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     git::GitBranch,
     snapshots::{ProjectAgentSettings, RegistrySnapshot},
 };
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use morino_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
 pub mod archive;
 mod exchange;

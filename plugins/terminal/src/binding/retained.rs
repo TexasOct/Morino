@@ -4,8 +4,8 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceTerminalId;
 
 use super::{Admission, Binding, BindingOwner, Registry};
 use crate::daemon::PtyOpener;

@@ -1,5 +1,5 @@
 //! Text-only projection of daemon evidence. No screen or elapsed-time guesses.
-use octarium_api::terminal_agents::{
+use morino_api::terminal_agents::{
     TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentSnapshot, TerminalAgentWork,
 };
 
@@ -64,8 +64,8 @@ pub(super) fn state(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
-    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
+    use morino_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+    use morino_domain::workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId};
 
     use super::*;
 

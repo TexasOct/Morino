@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use octarium_api::ServiceId;
-use octarium_ui_core::runtime::{
+use morino_api::ServiceId;
+use morino_ui_core::runtime::{
     scope::{ScopeStamp, Scoped},
     worker::RuntimeEnv,
 };

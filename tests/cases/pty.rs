@@ -9,11 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::ErrorCode;
-use octarium_client::{ClientControl, LocalDaemon, RemoteClient, RemoteWorkspace};
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
-use octarium_protocol::{ClientIdentity, OUTPUT_WINDOW_BYTES};
-use octarium_ui_terminal::{
+use morino_api::ErrorCode;
+use morino_client::{ClientControl, LocalDaemon, RemoteClient, RemoteWorkspace};
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use morino_protocol::{ClientIdentity, OUTPUT_WINDOW_BYTES};
+use morino_ui_terminal::{
     binding::BindingOwner as _,
     daemon::{
         PtyOpener, RemotePty,
@@ -21,7 +21,7 @@ use octarium_ui_terminal::{
     },
     pty::Pty,
 };
-use octarium_wire::{
+use morino_wire::{
     catalog::WireWorkspaceDefinition,
     ids::WirePath,
     pty::{WireProgramState, WirePtyOutputAttach, WirePtySize, WirePtyStatus},
@@ -30,8 +30,8 @@ use octarium_wire::{
 #[path = "pty/closed.rs"]
 mod closed;
 
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_service_tests::process::SpawnedDaemon;
+use morino_domain::workspace::WorkspaceTerminalId;
+use morino_service_tests::process::SpawnedDaemon;
 
 struct Fixture {
     workspace: RemoteWorkspace,
@@ -581,15 +581,15 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
 #[cfg(target_os = "macos")]
 #[test]
 fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
-    use octarium_transport::UnixOutputConnector;
+    use morino_transport::UnixOutputConnector;
 
     let fixture = Fixture::new();
     let remote = fixture.terminal();
     let socket = fixture._directory.path().join("d.sock");
     let connector =
-        octarium_ui_core::ipc::output::wrap_output_connector(Arc::new(UnixOutputConnector::new(
+        morino_ui_core::ipc::output::wrap_output_connector(Arc::new(UnixOutputConnector::new(
             socket.clone(),
-            octarium_bootstrap::read_token(&socket).unwrap(),
+            morino_bootstrap::read_token(&socket).unwrap(),
         )));
     let pid = fixture._daemon.pid().unwrap().to_string();
     let thread_count = || {

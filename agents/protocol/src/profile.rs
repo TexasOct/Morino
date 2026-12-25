@@ -4,7 +4,7 @@
 //! category vocabulary. This descriptor does not replace existing UI layouts
 //! that also depend on tool arguments or specific affordances.
 
-use octarium_domain::session::{
+use morino_domain::session::{
     subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget,
         observation::{ObservationSteerRequest, ObservationTarget},

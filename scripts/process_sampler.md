@@ -8,7 +8,7 @@ neither root nor task ports and does not attach a debugger or signal a process.
 
 ```sh
 python3 scripts/process_sampler.py --pid 12345 --pid 12346 \
-  --duration 30 --interval 1 > /tmp/octarium-process-counters.json
+  --duration 30 --interval 1 > /tmp/morino-process-counters.json
 ```
 
 Replace the example PIDs with the intended running processes. Do not restart

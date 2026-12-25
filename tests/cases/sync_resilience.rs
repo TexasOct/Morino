@@ -20,8 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_client::{
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_client::{
     LocalDaemon, RemoteWorkspace,
     daemon::{ProfileEndpoint, ProfileId},
     service_tests::{
@@ -29,24 +29,24 @@ use octarium_client::{
         LocalProfile, PairInput, pair_with_host,
     },
 };
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTerminalId};
-use octarium_protocol::ClientIdentity;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_core::{
+use morino_domain::workspace::{WorkspaceFileId, WorkspaceTerminalId};
+use morino_protocol::ClientIdentity;
+use morino_service_tests::process::SpawnedDaemon;
+use morino_ui_core::{
     ipc::async_runtime,
     runtime::activity::{ClientActivityMode, NetworkChange, NetworkKind, PlatformSignal},
 };
-use octarium_ui_files::{browser::FilesView, runtime::FilesHandle};
-use octarium_ui_git::{plugin::GitHandle, reader::GitView};
-use octarium_ui_terminal::{
+use morino_ui_files::{browser::FilesView, runtime::FilesHandle};
+use morino_ui_git::{plugin::GitHandle, reader::GitView};
+use morino_ui_terminal::{
     binding::BindingOwner as _,
     controller::{OperationId, TerminalController, TerminalScope, TerminalState},
     daemon::test_support::OutputProbe,
     pty::{Pty, PtyOpen},
     runtime::TerminalSize,
 };
-use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath, pty::WirePtySize};
+use morino_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
+use morino_wire::{catalog::WireWorkspaceDefinition, ids::WirePath, pty::WirePtySize};
 
 fn daemon_binary() -> OsString {
     std::env::var_os("MORINO_TEST_DAEMON")
@@ -55,18 +55,18 @@ fn daemon_binary() -> OsString {
 
 fn install_features() -> ClientInstaller {
     Box::new(|env, owner, workers| {
-        let (git, git_feature) = octarium_ui_git::plugin::install(env)?;
+        let (git, git_feature) = morino_ui_git::plugin::install(env)?;
         owner.git = Some(git);
         workers.register(git_feature);
         let (terminal, terminal_feature) =
-            octarium_ui_terminal::binding::build::<RemoteWorkspace>(env);
+            morino_ui_terminal::binding::build::<RemoteWorkspace>(env);
         owner.terminal = Some(terminal);
         workers.register(Box::new(terminal_feature));
         let (files, files_feature) =
-            octarium_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+            morino_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
         owner.files = Some(files);
         workers.register(Box::new(files_feature));
-        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+        let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
             env,
             async_runtime::runtime().clone(),
             None,

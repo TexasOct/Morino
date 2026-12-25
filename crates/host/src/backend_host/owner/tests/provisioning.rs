@@ -1,14 +1,14 @@
 //! Real reservation/acquisition/attachment; forwarding itself creates nothing.
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::{
     commands::{InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice},
     identity::{RuntimeLease, SessionKey},
     snapshots::SessionSnapshot,
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_pi as pi;
-use octarium_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
+use morino_pi as pi;
+use morino_store::workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner};
 
 use super::*;
 use crate::test_support::{Runtime, Stores, Trace, reader, stores};

@@ -2,8 +2,8 @@
 
 use std::{collections::HashSet, sync::Mutex};
 
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use morino_domain::settings::locale::SupportedLocale;
+use morino_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiagnosticKind {
@@ -39,7 +39,7 @@ impl Default for Diagnostics {
     }
 }
 pub static DIAGNOSTIC: EventSpec = EventSpec::new(
-    "octarium::ui::i18n",
+    "morino::ui::i18n",
     Level::Warn,
     "i18n.diagnostic",
     "Localization fallback diagnostic",
@@ -106,7 +106,7 @@ impl Diagnostics {
 
 #[cfg(test)]
 mod tests {
-    use octarium_logging::LoggingOptions;
+    use morino_logging::LoggingOptions;
     use serde_json::Value;
 
     use super::*;
@@ -122,12 +122,12 @@ mod tests {
         }
         assert_eq!(d.entries().len(), 1);
         assert!(d.logger.is_none());
-        octarium_logging::validate_inventory(INVENTORY).unwrap();
+        morino_logging::validate_inventory(INVENTORY).unwrap();
     }
     #[test]
     fn injected_diagnostic_dedup_and_privacy() {
         let root = tempfile::tempdir().unwrap();
-        let guard = octarium_logging::start(
+        let guard = morino_logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()

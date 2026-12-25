@@ -1,9 +1,9 @@
-use octarium_api::{
+use morino_api::{
     FileKey,
     files::DirectoryEntry,
     observe::resources::{Directory, DirectoryPatch, GitOverview},
 };
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::WorkspaceFileId;
 use serde::{Deserialize, Serialize};
 
 use super::invalid;
@@ -33,7 +33,7 @@ fn file_key(value: &WireFileKey) -> Result<FileKey, WireBackendError> {
 }
 
 fn wire_file(value: &FileKey) -> Result<WireFileKey, WireBackendError> {
-    octarium_api::observe::validate_relative_file(&value.file).map_err(invalid)?;
+    morino_api::observe::validate_relative_file(&value.file).map_err(invalid)?;
     Ok(WireFileKey {
         workspace: (&value.workspace).into(),
         file: WireWorkspaceFileId::from_api(&value.file)?,

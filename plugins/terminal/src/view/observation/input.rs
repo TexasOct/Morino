@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use alacritty_terminal::term::TermMode;
-use octarium_api::ErrorCode;
+use morino_api::ErrorCode;
 
 use super::{Admission, TURN};
 use crate::{

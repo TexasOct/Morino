@@ -1,21 +1,20 @@
 //! Read attachment batches off the UI thread and publish once to the originating draft.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::{
-    element::{blocking, pick_paths},
-    file_dialog::OpenDialog,
-    prelude::*,
-};
-use octarium_api::{
+use morino_api::{
     WorkspaceKey,
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftContent, validate_content},
 };
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText},
 };
-use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
-use octarium_ui_surface::plugin::{HostBridge, HostCommand};
+use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
+use morino_ui_surface::plugin::{HostBridge, HostCommand};
+use nsh_core::{
+    element::{blocking, file_dialog},
+    prelude::*,
+};
 
 use super::super::worker::SessionBinding;
 use crate::{
@@ -163,15 +162,16 @@ enum Sources {
 impl Sources {
     async fn resolve(self) -> Result<Vec<AttachmentSource>, UiText> {
         match self {
-            Self::Picker(copy) => Ok(pick_paths(OpenDialog::files().multiple(true).button_label(
-                copy.with(|i| i.borrow_mut().tr(MessageId::ComposerAttachmentAdd, &[])),
-            ))
-            .await
-            .map_err(UiText::from)?
-            .unwrap_or_default()
-            .into_iter()
-            .map(AttachmentSource::Path)
-            .collect()),
+            Self::Picker(copy) => Ok(file_dialog()
+                .button_label(
+                    copy.with(|i| i.borrow_mut().tr(MessageId::ComposerAttachmentAdd, &[])),
+                )
+                .open_files()
+                .await
+                .map_err(UiText::from)?
+                .into_iter()
+                .map(AttachmentSource::Path)
+                .collect()),
             Self::Clipboard(paste) => attachment_paste_sources(*paste),
         }
     }

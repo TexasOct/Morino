@@ -1,21 +1,21 @@
 //! Canonical child conversation reading over the shared presentation owner.
 //!
 //! [`crate::subagents::stream`] decides the canonical ancestry replay and the producer live
-//! tail; `octarium_ui_message::presentation` decides rows, tool pairing and
-//! disclosure identity, and `octarium_ui_message::rows` is the one row DTO.
+//! tail; `morino_ui_message::presentation` decides rows, tool pairing and
+//! disclosure identity, and `morino_ui_message::rows` is the one row DTO.
 //! There is no second matching algorithm and no fabricated parent
 //! conversation. Bounded producer evidence stays the fallback whenever the
 //! canonical reading is unavailable.
 
 use std::sync::Arc;
 
-use octarium_domain::{
+use morino_domain::{
     session::subagents::observation::{
         ObservationInspection, ObservationStreamMessage, ObservationStreamPhase, ObservationTarget,
     },
     settings::locale::SupportedLocale,
 };
-use octarium_ui_message::{
+use morino_ui_message::{
     groups::ActivityGroups,
     input::{LiveMessage, TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
@@ -304,7 +304,7 @@ fn live_messages(child: &str, tail: &[ObservationStreamMessage]) -> Vec<LiveMess
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
         subagents::{ChildMessageEvidence, observation::ObservationInspectReply},
@@ -317,7 +317,7 @@ mod tests {
         let history = json!({"version":1,"sessionId":"child","leafId":"active","entries":[],
         "truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
         let raw = json!({
-            "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":sequence,
+            "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":sequence,
             "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
             "fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -380,7 +380,7 @@ mod tests {
         let reading = reader.reading().unwrap();
         assert_eq!(
             reading.rows[0].sent_at,
-            octarium_i18n::format::SentAt::parse("2026-11-12T23:05:00Z")
+            morino_i18n::format::SentAt::parse("2026-11-12T23:05:00Z")
         );
         assert!(reading.rows[1..].iter().all(|row| row.sent_at.is_none()));
     }
@@ -672,7 +672,7 @@ mod tests {
     fn typed_tool_output_and_completion_reproject_without_changing_message_text() {
         use std::time::Duration;
 
-        use octarium_domain::session::{activity::ActivityState, event::SessionEvent};
+        use morino_domain::session::{activity::ActivityState, event::SessionEvent};
 
         let mut reader = Reader::default();
         let mut input = inspection(1);

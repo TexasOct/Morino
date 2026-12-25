@@ -2,14 +2,12 @@
 //! footer. All three use the same retained settings submission path.
 use std::rc::Rc;
 
-use nsh_base::{MenuElement, MenuEvent, MenuItemElement};
-use nsh_core::{AccessibilityRole, overlay::Align, prelude::*};
-use octarium_api::{
+use morino_api::{
     commands::SettingsIntent,
     snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
 };
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     brand::AgentMark,
     occlusion::TooltipContent,
@@ -21,6 +19,8 @@ use octarium_ui_kit::{
     },
     viewport,
 };
+use nsh_base::{MenuElement, MenuEvent, MenuItemElement};
+use nsh_core::{AccessibilityRole, overlay::Align, prelude::*};
 
 use super::{Translations, layout::ComposerDensity, tr};
 use crate::{

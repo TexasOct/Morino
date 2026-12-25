@@ -1,7 +1,7 @@
 //! Agent-neutral display facts, with no producer DTO or JSON classification.
 use std::collections::BTreeMap;
 
-use octarium_domain::{
+use morino_domain::{
     ConversationPhase, TimelineItem,
     session::message::{
         ContentBlock, MessageNotice, MessageNoticeFact, MessageNoticeKind, NormalizedMessage,

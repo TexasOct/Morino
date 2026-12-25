@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{
         MAX_SURFACE_STATE_BYTES, SURFACE_STATE_SCHEMA_VERSION, SurfaceStateDocument, SyncedTabKey,
@@ -182,10 +182,8 @@ pub fn seed_surface_state(backend_state: &BackendState) -> SurfaceStateDocument 
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::{
-        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId,
-    };
+    use morino_api::BackendId;
+    use morino_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
     use super::*;
 

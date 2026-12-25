@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::{
+use morino_api::{BackendId, WorkspaceKey};
+use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_i18n::I18n;
+use morino_i18n::I18n;
 
 use super::*;
 use crate::{FilesTreePath, browser::FilesView, navigator::projection::TreeProjectionKey};
@@ -81,8 +81,8 @@ fn root_basename_is_presentation_only_and_filesystem_root_keeps_a_label() {
     let root = model.files.tree.as_mut().unwrap();
     let original_key = root.key.clone();
     for (source, expected) in [
-        ("/Users/texas/Workspace/octarium", "octarium"),
-        ("/Users/texas/Workspace/octarium/", "octarium"),
+        ("/Users/texas/Workspace/morino", "morino"),
+        ("/Users/texas/Workspace/morino/", "morino"),
         ("/", "/"),
     ] {
         root.name = source.into();
@@ -193,7 +193,7 @@ fn mounted_historical_rows_keep_fixed_height_typography_and_real_depth() {
 fn PanelFixture() -> impl IntoElement {
     let mut value = fixture();
     let root = value.files.tree.as_mut().unwrap();
-    root.name = "/Users/texas/Workspace/octarium".into();
+    root.name = "/Users/texas/Workspace/morino".into();
     let node = |path: &str, name: &str, expanded| {
         let path = FilesTreePath::entry(path).unwrap();
         TreeProjectionItem {
@@ -259,7 +259,7 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
                 styles.insert(id, style);
             }
             MountItem::ViewProps { props, .. } => {
-                if props.accessibility.label.as_deref() == Some("Refresh directory octarium") {
+                if props.accessibility.label.as_deref() == Some("Refresh directory morino") {
                     assert_eq!(
                         props.focusable,
                         Some(false),
@@ -270,7 +270,7 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
             }
             MountItem::Text { id, text, .. } => {
                 assert!(!text.text.contains("/Users/texas/Workspace"));
-                if ["octarium", "src", "view", "empty", "lib.rs", "sibling"]
+                if ["morino", "src", "view", "empty", "lib.rs", "sibling"]
                     .contains(&text.text.as_str())
                 {
                     assert_eq!(text.spans[0].style.font_size, Points(13.0));
@@ -303,7 +303,7 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
         }
         (x, y)
     };
-    assert!(!texts.contains_key("octarium"));
+    assert!(!texts.contains_key("morino"));
     let root_x = position(texts["src"]).0;
     for (name, depth) in [
         ("src", 0),
@@ -469,7 +469,7 @@ fn empty_root_renders_empty_state_and_selected_row_uses_selected_surface() {
     let dir_id = labels["Toggle directory src"];
     assert!(core.component_event(dir_id, EventKind::Press, &EventPayload::None));
     collect(&mut core, &mut labels, &mut texts, &mut styles);
-    let selected_pair = octarium_ui_kit::design::color(style::ColorRole::Selection);
+    let selected_pair = morino_ui_kit::design::color(style::ColorRole::Selection);
     assert_eq!(
         styles[&dir_id].background_color,
         nsh_core::color::rgb(selected_pair.light).into(),

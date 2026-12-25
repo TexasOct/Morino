@@ -14,7 +14,7 @@ const load = async (name) => {
 };
 
 async function transport(t, prefix, { listen = true } = {}) {
-  const directory = await mkdtemp("/tmp/octarium-observer-test-");
+  const directory = await mkdtemp("/tmp/morino-observer-test-");
   const socket = join(directory, "events");
   const frames = [];
   let server;
@@ -504,7 +504,7 @@ test("Pi rejects a missing-file replacement session instead of accepting prompt 
   const valid = piApi();
   (await load("pi/extension.mjs"))(valid.api);
   const loaded = valid.context("expected-session");
-  const dir = await mkdtemp("/tmp/octarium-pi-session-");
+  const dir = await mkdtemp("/tmp/morino-pi-session-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   const transcript = join(dir, "native-session.jsonl");
   loaded.sessionManager.getSessionFile = () => transcript;

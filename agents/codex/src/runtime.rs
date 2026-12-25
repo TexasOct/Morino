@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
     AvailableModel, ExtensionReply, Generation, ModelCapabilities, ModelCatalog, ModelDefaults,
@@ -20,9 +20,9 @@ use octarium_agent_protocol::{
     intent::ExtensionAnswer,
     observation::{ObservationOrigin, ObservationProducer},
 };
-use octarium_domain::{SessionId, session::permission::PermissionConsumer};
-use octarium_logging::LogContext;
-use octarium_sync::PoisonExt;
+use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_logging::LogContext;
+use morino_sync::PoisonExt;
 use serde_json::Value;
 use tokio::task::JoinHandle;
 
@@ -472,10 +472,10 @@ pub(super) fn standalone_runtime() -> &'static tokio::runtime::Handle {
         .get_or_init(|| {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(1)
-                .thread_name("octarium-codex-tasks")
+                .thread_name("morino-codex-tasks")
                 .enable_all()
                 .build()
-                .expect("octarium-codex Tokio runtime must start")
+                .expect("morino-codex Tokio runtime must start")
         })
         .handle()
 }

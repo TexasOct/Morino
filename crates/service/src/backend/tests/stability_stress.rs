@@ -2,13 +2,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentIdentity, AgentKey,
     AgentObservation, AgentProfile, Capability, SessionRecoverySupport,
 };
-use octarium_api::{CommandResult, ErrorCode, identity::SessionKey};
-use octarium_domain::session::{event::SessionEvent, message::MessageDelta};
-use octarium_pi::process::RuntimeEventKind;
+use morino_api::{CommandResult, ErrorCode, identity::SessionKey};
+use morino_domain::session::{event::SessionEvent, message::MessageDelta};
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 

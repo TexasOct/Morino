@@ -7,7 +7,7 @@
 //! transactions additionally require an owned dispatch hold, acquired before
 //! runtime send can poll pending turn completion and retained through recovery.
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use crate::{AgentCommandError, Generation, Receipt, SessionIntent};
 

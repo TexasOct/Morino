@@ -1,26 +1,26 @@
 [package]
 edition.workspace = true
-name              = "octarium-sessions"
+name              = "morino-sessions"
 version.workspace = true
 
 [features]
 # Neutral shared fixtures may inspect their injected runtime without importing Pi.
 runtime-test-support = []
-test-support         = ["runtime-test-support", "dep:octarium-pi", "octarium-pi/test-support"]
+test-support         = ["runtime-test-support", "dep:morino-pi", "morino-pi/test-support"]
 
 [dependencies]
-octarium-agent-protocol.workspace = true
-octarium-agents.workspace         = true
-octarium-api.workspace            = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
-octarium-pi                       = { workspace = true, optional = true }
-octarium-store.workspace          = true
-octarium-sync.workspace           = true
-octarium-telemetry.workspace      = true
+morino-agent-protocol.workspace = true
+morino-agents.workspace         = true
+morino-api.workspace            = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
+morino-pi                       = { workspace = true, optional = true }
+morino-store.workspace          = true
+morino-sync.workspace           = true
+morino-telemetry.workspace      = true
 serde_json.workspace              = true
 
 [dev-dependencies]
 anyhow.workspace   = true
-octarium-pi        = { workspace = true, features = ["test-support"] }
+morino-pi        = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

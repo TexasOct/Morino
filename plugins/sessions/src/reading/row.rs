@@ -11,10 +11,10 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, SessionKey, snapshots::SessionSnapshot};
-use octarium_domain::RuntimeState;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_message::rows::TranscriptRow;
+use morino_api::{BackendError, SessionKey, snapshots::SessionSnapshot};
+use morino_domain::RuntimeState;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_message::rows::TranscriptRow;
 
 use crate::{
     controller::{

@@ -15,8 +15,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::settings::locale::SupportedLocale;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::settings::locale::SupportedLocale;
 use tokio::sync::Notify;
 
 use crate::runtime::{
@@ -201,8 +201,8 @@ impl<T: Any> WorkerState for T {}
 mod tests {
     use std::{cell::RefCell, pin::Pin, rc::Rc, task::Waker};
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::runtime::tasks::TaskKey;

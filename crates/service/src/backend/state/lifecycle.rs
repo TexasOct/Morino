@@ -1,6 +1,6 @@
 use std::{collections::HashMap, time::Instant};
 
-use octarium_api::{
+use morino_api::{
     BackendError, CommandResult, SessionCloseOwner,
     commands::{CapturedRegistryAuthority, PreparedOpening},
     identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey},

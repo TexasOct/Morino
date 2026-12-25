@@ -4,8 +4,8 @@
 终端绑定和文件/Git 视图。本页描述注册、命名、获取、布局、文件与偏好。
 会话内部语义见 [sessions.md](sessions.md)。
 
-相关 crate：`octarium-domain/workspace`、`octarium-api`、`octarium-store/workspaces`、
-`octarium-wire`、`ui/files`、`ui/surface`、`ui/settings`、`octarium-i18n`。
+相关 crate：`morino-domain/workspace`、`morino-api`、`morino-store/workspaces`、
+`morino-wire`、`ui/files`、`ui/surface`、`ui/settings`、`morino-i18n`。
 
 ## Project
 
@@ -166,7 +166,7 @@ ListDirectory / ResolveFile(path) → FileKey
 - 每个类别有独立 custody：提交、已承认的 revision、持久 watermark、flush 回执。某一类的
   写入不会清除另一类。
 - 支持显式 `System` / `inherit` / `reset` 意图；`reset` 不等于"写成默认值"，它撤销覆盖。
-- 本地化由 `octarium-i18n` 提供：类型化消息 + 内嵌 Fluent 目录，按窗口 locale 建实例。
+- 本地化由 `morino-i18n` 提供：类型化消息 + 内嵌 Fluent 目录，按窗口 locale 建实例。
   不拼接面向用户的字符串，也不在视图里内联文案。
 
 ## 共享外观层
@@ -185,8 +185,8 @@ ListDirectory / ResolveFile(path) → FileKey
 ## 验证入口
 
 ```sh
-cargo nextest run -p octarium-store --lib
-cargo nextest run -p octarium-api --lib
-cargo nextest run -p octarium-ui-files --lib
-cargo nextest run -p octarium-ui-settings --lib
+cargo nextest run -p morino-store --lib
+cargo nextest run -p morino-api --lib
+cargo nextest run -p morino-ui-files --lib
+cargo nextest run -p morino-ui-settings --lib
 ```

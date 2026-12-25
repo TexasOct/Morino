@@ -84,7 +84,7 @@ function resolveSdk() {
       return managedPackageRoot(process.env.PI_MANAGED_INSTALL_ROOT);
     } catch {}
   }
-  const require = createRequire(path.join(process.cwd(), "octarium-offline.cjs"));
+  const require = createRequire(path.join(process.cwd(), "morino-offline.cjs"));
   try {
     return packageRoot(require.resolve("@earendil-works/pi-coding-agent"));
   } catch {}
@@ -139,7 +139,7 @@ try {
     const semver = require("semver");
     if (!semver.valid(pkg.version) || !semver.gt(pkg.version, "1.2.0")) {
       throw new Error(
-        `Incompatible Pi version ${pkg.version}: Octarium requires SemVer strictly newer than 1.2.0`,
+        `Incompatible Pi version ${pkg.version}: Morino requires SemVer strictly newer than 1.2.0`,
       );
     }
     if (
@@ -237,7 +237,7 @@ try {
     // Help is the CLI compatibility criterion; isolate config and disable compile
     // cache so probing cannot touch the user's auth/history/plugin installation.
     const probeHome = fs.mkdtempSync(
-      path.join(os.tmpdir(), "octarium-cli-probe-"),
+      path.join(os.tmpdir(), "morino-cli-probe-"),
     );
     try {
       const help = spawnSync(process.execPath, [entrypoint, "--help"], {

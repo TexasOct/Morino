@@ -1,5 +1,5 @@
 //! Derived code views must retain explicit source state through cache updates.
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{projection::StreamingMessage, provenance::StreamEpoch},
 };

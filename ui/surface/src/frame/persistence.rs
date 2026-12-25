@@ -256,6 +256,7 @@ impl FrameLayoutDocument {
         }
     }
 
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn resolve_stage(
         frame: &FrameState,
         target_scope: Option<&str>,

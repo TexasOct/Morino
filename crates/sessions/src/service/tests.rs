@@ -16,21 +16,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentLaunchRequest, AgentObservation, AgentStartError, AgentStartResult, BoundedPoll,
     ExtensionReply, NativeSessionRef, QueueCustody, QueueDispatchGate, QueueDispatchHold,
     QueueDispatchPolicy, Receipt, RecordedSelection, SessionIntent,
 };
-use octarium_api::{
+use morino_api::{
     identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey},
     requests::{RequestHandle, RequestQueue, RequestSequence},
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState, SessionId, SessionSummary,
     session::presentation::{CloseRequest, ComposerMode},
     workspace::WorkspaceId,
 };
-use octarium_pi::{
+use morino_pi::{
     process::{RuntimeEvent, RuntimeEventKind},
     protocol::{ExtensionUiResponse, ExtensionUiResponsePayload},
 };
@@ -172,7 +172,7 @@ impl BoundedPoll for FakeRuntime {
     fn max_envelopes_per_record(&self) -> usize {
         1
     }
-    fn poll(&mut self, _: usize) -> Vec<octarium_agent_protocol::AgentEnvelope> {
+    fn poll(&mut self, _: usize) -> Vec<morino_agent_protocol::AgentEnvelope> {
         Vec::new()
     }
 }
@@ -265,7 +265,7 @@ impl AgentRuntimeHost for FakeRuntime {
         if let SessionIntent::Prompt { text, .. } = &command {
             self.semantic_prompt_texts.push(text.clone());
         }
-        let command = octarium_pi::agent::commands::encode_intent(command)?;
+        let command = morino_pi::agent::commands::encode_intent(command)?;
 
         if let Some(error) = self.send_error.clone() {
             return Err(error);
@@ -453,7 +453,7 @@ fn response(id: &SessionId, generation: u64, request: &str) -> RuntimeEvent {
     // Build the event through the production decoder rather than constructing a
     // response struct by hand, so the test drives the real decode path.
     let raw = serde_json::json!({"type": "response", "id": request, "success": true});
-    let decoded = octarium_pi::protocol::decode_record(raw);
+    let decoded = morino_pi::protocol::decode_record(raw);
     RuntimeEvent {
         observation: AgentObservation::synthetic(),
         session_id: id.clone(),
@@ -475,7 +475,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
 mod unsubmitted_exact_stop {
     use std::time::Instant;
 
-    use octarium_api::ErrorCode;
+    use morino_api::ErrorCode;
 
     use super::{Arc, Duration, Harness, SessionId};
     use crate::runtime::AgentStopOutcome;

@@ -7,14 +7,12 @@ use std::{
     rc::Rc,
 };
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_api::git::{GitCommitChanges, GitCommitFile, GitCommitTarget, GitLineStats};
-use octarium_i18n::{
+use morino_api::git::{GitCommitChanges, GitCommitFile, GitCommitTarget, GitLineStats};
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
@@ -28,10 +26,12 @@ use octarium_ui_kit::{
         weight::{EMPHASIS, SELECTED_ROW},
     },
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::SplitterLayout,
     plugin::{FailureDisposition, LinkPhase},
 };
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 use crate::{
     reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
@@ -175,7 +175,7 @@ fn git_search_field(input: impl ModernStyled + IntoElement) -> View {
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
 /// exact path it asked Git to create.
-pub use octarium_ui_surface::plugin::WorkspaceOpen;
+pub use morino_ui_surface::plugin::WorkspaceOpen;
 
 /// Opens Git beside the current same-workspace source pane. An error is a
 /// localizable refusal shown by the drawer without changing the layout.
@@ -335,7 +335,7 @@ pub fn git_panel_localized(
             let phase = link_state
                 .map(|state| state.0.get_untracked())
                 .unwrap_or(LinkPhase::Connected);
-            match octarium_ui_surface::plugin::evaluate_error_text(request_kind, error, phase) {
+            match morino_ui_surface::plugin::evaluate_error_text(request_kind, error, phase) {
                 FailureDisposition::Silent => {}
                 FailureDisposition::WakeSilently => {
                     if let Some(reconnect) = &reconnect {
@@ -379,14 +379,14 @@ pub fn git_panel_localized(
         // the receipt for what it created (the exact path and the action that
         // opens it). Closing it there would drop the only way back to the tree.
         match requested.get() {
-            Some(SetupStep::Remote) if remote_set => requested.set(None),
+            Some(SetupStep::Remote) if remote_set => untracked(|| requested.set(None)),
             _ => {}
         }
         // A dismissal still closes it, and so does leaving the step behind.
         if requested.get() == Some(SetupStep::Worktree)
             && model.with(|m| m.setup.dismissed_worktree)
         {
-            requested.set(None);
+            untracked(|| requested.set(None));
         }
     });
     let open = use_context::<WorkspaceOpen>();
@@ -403,13 +403,13 @@ pub fn git_panel_localized(
             )
         });
         if seeded.branch.get().is_empty() && !branch.is_empty() {
-            seeded.branch.set(branch);
+            untracked(|| seeded.branch.set(branch));
         }
         if seeded.name.get().is_empty() && !name.is_empty() {
-            seeded.name.set(name);
+            untracked(|| seeded.name.set(name));
         }
         if seeded.email.get().is_empty() && !email.is_empty() {
-            seeded.email.set(email);
+            untracked(|| seeded.email.set(email));
         }
         // The worktree card derives a sibling destination from the repository
         // the pane already resolved.
@@ -450,7 +450,7 @@ pub fn git_panel_localized(
         let scope = model.with(|m| m.scope.clone());
         let Some(scope) = scope else {
             if observed.get_untracked().is_some() {
-                observed.set(None);
+                untracked(|| observed.set(None));
             }
             return;
         };
@@ -461,7 +461,7 @@ pub fn git_panel_localized(
             matches!(m.presence, GitPresence::Repository) && m.snapshot.is_none() && !m.loading
         });
         if needs {
-            observed.set(Some(scope.clone()));
+            untracked(|| observed.set(Some(scope.clone())));
             let generation = model.with(|m| m.generation);
             let _ = observe_once(GitIntent {
                 scope,
@@ -520,19 +520,25 @@ pub fn git_panel_localized(
         });
         let _ = (revision, log_len);
         if !loading {
-            asked_older.set(None);
-            asked_newer.set(None);
+            untracked(|| {
+                asked_older.set(None);
+                asked_newer.set(None);
+            });
         }
         if !displays_repo && active_tab.get_untracked() != GitTab::Changes {
-            active_tab.set(GitTab::Changes);
-            pending_log_refresh.set(false);
-            want_older.set(false);
-            want_newer.set(false);
+            untracked(|| {
+                active_tab.set(GitTab::Changes);
+                pending_log_refresh.set(false);
+                want_older.set(false);
+                want_newer.set(false);
+            });
         }
         if pending_scroll_top.get_untracked() && log_offset == 0 && !loading {
-            pending_scroll_top.set(false);
-            scrolled.set(false);
-            want_newer.set(false);
+            untracked(|| {
+                pending_scroll_top.set(false);
+                scrolled.set(false);
+                want_newer.set(false);
+            });
             list_ref.scroll_to_offset(px(0.0), false);
         }
         if active_tab.get() != GitTab::Log || !is_repo || loading || blocked.get() {
@@ -542,7 +548,7 @@ pub fn git_panel_localized(
             return;
         };
         if pending_log_refresh.get_untracked() {
-            pending_log_refresh.set(false);
+            untracked(|| pending_log_refresh.set(false));
             let _ = effect_submit(GitIntent {
                 scope,
                 generation,
@@ -551,14 +557,18 @@ pub fn git_panel_localized(
             return;
         }
         if has_error {
-            want_older.set(false);
-            want_newer.set(false);
+            untracked(|| {
+                want_older.set(false);
+                want_newer.set(false);
+            });
             return;
         }
         if want_older.get_untracked() && has_older {
-            want_older.set(false);
             let next_skip = log_offset + log_len;
-            asked_older.set(Some(next_skip));
+            untracked(|| {
+                want_older.set(false);
+                asked_older.set(Some(next_skip));
+            });
             let _ = effect_submit(GitIntent {
                 scope,
                 generation,
@@ -568,10 +578,12 @@ pub fn git_panel_localized(
                 }),
             });
         } else if want_newer.get_untracked() && log_offset > 0 {
-            want_newer.set(false);
             let count = LOG_PAGE.min(log_offset);
             let prev_skip = log_offset - count;
-            asked_newer.set(Some(prev_skip));
+            untracked(|| {
+                want_newer.set(false);
+                asked_newer.set(Some(prev_skip));
+            });
             let _ = effect_submit(GitIntent {
                 scope,
                 generation,
@@ -584,10 +596,12 @@ pub fn git_panel_localized(
     });
     effect(move || {
         if requested.get().is_some() && active_tab.get_untracked() != GitTab::Changes {
-            active_tab.set(GitTab::Changes);
-            pending_log_refresh.set(false);
-            want_older.set(false);
-            want_newer.set(false);
+            untracked(|| {
+                active_tab.set(GitTab::Changes);
+                pending_log_refresh.set(false);
+                want_older.set(false);
+                want_newer.set(false);
+            });
         }
     });
 
@@ -1685,7 +1699,7 @@ pub fn git_panel_localized(
                         .child(when(
                             move || !has_tile && model.with(|m| m.target.is_some()),
                             move || {
-                                octarium_ui_surface::frame::hairline_splitter(
+                                morino_ui_surface::frame::hairline_splitter(
                                     nsh_core::geometry::Axis::Vertical,
                                     history_split,
                                     blocked,

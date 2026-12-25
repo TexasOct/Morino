@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey, requests::RequestCounter};
-use octarium_protocol::{
+use morino_api::{BackendError, ErrorCode, WorkspaceKey, requests::RequestCounter};
+use morino_protocol::{
     ErrorBody, OperationName, OperationRequest, OperationResult, Outcome, RequestId, ServerIdentity,
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     lifecycle::{

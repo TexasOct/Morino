@@ -6,9 +6,9 @@ use std::{
     thread,
 };
 
-pub(super) use octarium_agent_protocol::AgentRuntimeHost;
+pub(super) use morino_agent_protocol::AgentRuntimeHost;
 #[cfg(any(test, feature = "test-support"))]
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 /// A unit of background work. Tests can inject a deterministic executor.
 pub type WorkerJob = Box<dyn FnOnce() + Send + 'static>;

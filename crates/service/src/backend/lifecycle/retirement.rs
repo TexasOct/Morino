@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, TryLockError},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode, Query, QueryResult,
     identity::{RequestId, ServiceId},
     requests::{RequestPhase, RequestQueue, RequestReceiver, RequestSequence, RetainedOutcome},

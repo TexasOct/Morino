@@ -2,14 +2,14 @@
 
 use std::{collections::HashMap, num::NonZeroU64, path::PathBuf, sync::TryLockError};
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity};
-use octarium_api::{
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity};
+use morino_api::{
     MessageKey, SessionKey, WorkspaceKey,
     commands::CommandResult,
     error::{BackendError, ErrorCode},
     observe::summary::{Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };
@@ -127,7 +127,7 @@ impl WorkspaceRegistryAdapter {
                     workspace: workspace.clone(),
                     session: id.clone(),
                 };
-                if octarium_api::observe::summary::validate_member(&workspace, &session).is_err() {
+                if morino_api::observe::summary::validate_member(&workspace, &session).is_err() {
                     continue;
                 }
                 members.push(MemberSummary {

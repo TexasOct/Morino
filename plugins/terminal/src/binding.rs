@@ -8,8 +8,8 @@ use std::{
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 
 use crate::{
     controller::{TerminalController, TerminalScope, TerminalState},

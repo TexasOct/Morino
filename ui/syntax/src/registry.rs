@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use octarium_sync::RwLockExt;
+use morino_sync::RwLockExt;
 use syntect::{highlighting::Theme, parsing::SyntaxSet};
 
 mod build;

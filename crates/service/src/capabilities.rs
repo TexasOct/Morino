@@ -3,7 +3,7 @@
 
 use std::num::NonZeroUsize;
 
-use octarium_api::{Capabilities, capabilities::LocalLifetimePolicy};
+use morino_api::{Capabilities, capabilities::LocalLifetimePolicy};
 
 /// Capacities, feature switches and lifetime policy of one local service.
 use crate::REQUEST_CAPACITY;

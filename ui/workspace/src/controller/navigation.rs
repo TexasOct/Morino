@@ -1,4 +1,4 @@
-use octarium_api::{RequestId, ServiceId, WorkspaceKey, workspace::drafts::ClientWindowId};
+use morino_api::{RequestId, ServiceId, WorkspaceKey, workspace::drafts::ClientWindowId};
 
 use super::{Refusal, WorkspaceController};
 

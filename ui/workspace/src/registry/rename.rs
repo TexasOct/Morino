@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{BackendError, BackendId, CommandResult, ServiceId};
-use octarium_sync::PoisonExt;
+use morino_api::{BackendError, BackendId, CommandResult, ServiceId};
+use morino_sync::PoisonExt;
 
 mod naming;
 mod project;

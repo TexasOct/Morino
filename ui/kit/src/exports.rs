@@ -1,0 +1,1254 @@
+//! Design tokens, material policy, component variant enums, and product icon
+//! registry exported directly to TypeScript as `morino-ui-kit/native`.
+
+use morino_domain::settings::appearance::ThemePreset;
+use nsh_core::{element::Registry, prelude::*};
+
+use crate::design::{
+    self, breakpoint, dimension, material, motion, preset_palette, shape, surface, typography,
+};
+
+/// Theme preset identifiers matching `morino_domain::settings::appearance::ThemePreset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum ThemePresetId {
+    /// Neutral monochrome original palette.
+    #[prop(rename = "original")]
+    Original,
+    /// Blue accent palette.
+    #[prop(rename = "blue")]
+    Blue,
+    /// Indigo accent palette.
+    #[prop(rename = "indigo")]
+    Indigo,
+    /// Violet accent palette.
+    #[prop(rename = "violet")]
+    Violet,
+    /// Rose accent palette.
+    #[prop(rename = "rose")]
+    Rose,
+    /// Amber accent palette.
+    #[prop(rename = "amber")]
+    Amber,
+    /// Green accent palette.
+    #[prop(rename = "green")]
+    Green,
+}
+
+/// Appearance mode preference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum AppearanceMode {
+    /// Follow operating-system light/dark mode.
+    #[prop(rename = "system")]
+    System,
+    /// Force light appearance.
+    #[prop(rename = "light")]
+    Light,
+    /// Force dark appearance.
+    #[prop(rename = "dark")]
+    Dark,
+}
+
+/// Desktop material host adapter kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum MaterialHost {
+    /// macOS AppKit runner with native BehindWindow HUD vibrancy.
+    #[prop(rename = "appkit")]
+    Appkit,
+    /// GPUI runner with compositor blur backdrop.
+    #[prop(rename = "gpui")]
+    Gpui,
+    /// Hosts without native translucent backdrop support.
+    #[prop(rename = "other")]
+    Other,
+}
+
+/// Window presentation mode used to gate material translucency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum MaterialWindowMode {
+    /// Standard resizable window.
+    #[prop(rename = "normal")]
+    Normal,
+    /// Maximized/zoomed window.
+    #[prop(rename = "maximized")]
+    Maximized,
+    /// Native fullscreen space.
+    #[prop(rename = "fullScreen")]
+    FullScreen,
+    /// Unreported or transitional mode.
+    #[prop(rename = "unknown")]
+    Unknown,
+}
+
+/// Semantic tone for status dots and badges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum StatusTone {
+    /// Idle neutral state.
+    #[prop(rename = "idle")]
+    Idle,
+    /// Active running work.
+    #[prop(rename = "running")]
+    Running,
+    /// Completed successfully.
+    #[prop(rename = "done")]
+    Done,
+    /// Error or failure state.
+    #[prop(rename = "error")]
+    Error,
+    /// Warning or degraded state.
+    #[prop(rename = "warning")]
+    Warning,
+    /// Subdued muted state.
+    #[prop(rename = "muted")]
+    Muted,
+}
+
+/// Visual variants supported by the shared `Button` component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum ButtonVariant {
+    /// High-emphasis primary action.
+    #[prop(rename = "primary")]
+    Primary,
+    /// Standard bordered secondary action.
+    #[prop(rename = "secondary")]
+    Secondary,
+    /// Transparent hover-revealed action.
+    #[prop(rename = "ghost")]
+    Ghost,
+    /// Destructive action (delete/remove).
+    #[prop(rename = "destructive")]
+    Destructive,
+    /// Square icon-only action.
+    #[prop(rename = "icon")]
+    Icon,
+}
+
+/// Size scale supported by the shared `Button` component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum ButtonSize {
+    /// Compact 28pt control height.
+    #[prop(rename = "sm")]
+    Sm,
+    /// Default 32pt control height.
+    #[prop(rename = "md")]
+    Md,
+}
+
+/// Surface role supported by the shared `Card` container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum CardSurface {
+    /// Primary pane reading surface.
+    #[prop(rename = "pane")]
+    Pane,
+    /// Elevated card surface.
+    #[prop(rename = "card")]
+    Card,
+    /// Recessed inset surface.
+    #[prop(rename = "inset")]
+    Inset,
+}
+
+/// Semantic icon names supported by the shared Rust icon registry (including aliases).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+pub enum IconName {
+    /// Alert circle icon.
+    #[prop(rename = "alert-circle")]
+    AlertCircle,
+    /// Archive box icon.
+    #[prop(rename = "archive")]
+    Archive,
+    /// Arrow left icon.
+    #[prop(rename = "arrow-left")]
+    ArrowLeft,
+    /// Arrow up icon.
+    #[prop(rename = "arrow-up")]
+    ArrowUp,
+    /// Robot / agent icon.
+    #[prop(rename = "bot")]
+    Bot,
+    /// Brain icon.
+    #[prop(rename = "brain")]
+    Brain,
+    /// Checkmark icon.
+    #[prop(rename = "check")]
+    Check,
+    /// Chevron down icon.
+    #[prop(rename = "chevron-down")]
+    ChevronDown,
+    /// Chevron left icon.
+    #[prop(rename = "chevron-left")]
+    ChevronLeft,
+    /// Chevron right icon.
+    #[prop(rename = "chevron-right")]
+    ChevronRight,
+    /// Close (`x`) icon.
+    #[prop(rename = "close")]
+    Close,
+    /// Circle X error icon.
+    #[prop(rename = "circle-x")]
+    CircleX,
+    /// Two-column split icon.
+    #[prop(rename = "columns-2")]
+    Columns2,
+    /// Overflow ellipsis icon.
+    #[prop(rename = "ellipsis")]
+    Ellipsis,
+    /// External link icon.
+    #[prop(rename = "external-link")]
+    ExternalLink,
+    /// Dashboard layout icon.
+    #[prop(rename = "layout-dashboard")]
+    LayoutDashboard,
+    /// Link / pairing icon.
+    #[prop(rename = "link")]
+    Link,
+    /// Spinner circle icon.
+    #[prop(rename = "loader-circle")]
+    LoaderCircle,
+    /// Maximize icon.
+    #[prop(rename = "maximize")]
+    Maximize,
+    /// Message square icon.
+    #[prop(rename = "message-square")]
+    MessageSquare,
+    /// Minimize icon.
+    #[prop(rename = "minimize")]
+    Minimize,
+    /// Minus icon.
+    #[prop(rename = "minus")]
+    Minus,
+    /// Open right panel icon.
+    #[prop(rename = "panel-right-open")]
+    PanelRightOpen,
+    /// Refresh clockwise icon.
+    #[prop(rename = "refresh-cw")]
+    RefreshCw,
+    /// Replace icon.
+    #[prop(rename = "replace")]
+    Replace,
+    /// Two-row split icon.
+    #[prop(rename = "rows-2")]
+    Rows2,
+    /// Copy clipboard icon.
+    #[prop(rename = "copy")]
+    Copy,
+    /// Dots alias for `ellipsis`.
+    #[prop(rename = "dots")]
+    Dots,
+    /// Files browser icon.
+    #[prop(rename = "files")]
+    Files,
+    /// Closed folder icon.
+    #[prop(rename = "folder")]
+    Folder,
+    /// Open folder icon.
+    #[prop(rename = "folder-open")]
+    FolderOpen,
+    /// Add folder icon.
+    #[prop(rename = "folder-plus")]
+    FolderPlus,
+    /// Git branch icon.
+    #[prop(rename = "git-branch")]
+    GitBranch,
+    /// Globe / browser icon.
+    #[prop(rename = "globe")]
+    Globe,
+    /// Inbox icon.
+    #[prop(rename = "inbox")]
+    Inbox,
+    /// Info circle alias for `info`.
+    #[prop(rename = "info-circle")]
+    InfoCircle,
+    /// List icon.
+    #[prop(rename = "list")]
+    List,
+    /// Message alias for `message-square`.
+    #[prop(rename = "message")]
+    Message,
+    /// Moon / dark mode icon.
+    #[prop(rename = "moon")]
+    Moon,
+    /// Palette / theme icon.
+    #[prop(rename = "palette")]
+    Palette,
+    /// Left sidebar icon.
+    #[prop(rename = "panel-left")]
+    PanelLeft,
+    /// Right sidebar icon.
+    #[prop(rename = "panel-right")]
+    PanelRight,
+    /// Paperclip attachment icon.
+    #[prop(rename = "paperclip")]
+    Paperclip,
+    /// Plus icon.
+    #[prop(rename = "plus")]
+    Plus,
+    /// Refresh alias for `refresh-cw`.
+    #[prop(rename = "refresh")]
+    Refresh,
+    /// Search magnifying glass icon.
+    #[prop(rename = "search")]
+    Search,
+    /// Server / host icon.
+    #[prop(rename = "server")]
+    Server,
+    /// Settings gear icon.
+    #[prop(rename = "settings")]
+    Settings,
+    /// Adjustments sliders icon.
+    #[prop(rename = "settings-2")]
+    Settings2,
+    /// Framed terminal icon.
+    #[prop(rename = "square-terminal")]
+    SquareTerminal,
+    /// Stack alias for `layers`.
+    #[prop(rename = "stack")]
+    Stack,
+    /// Sun / light mode icon.
+    #[prop(rename = "sun")]
+    Sun,
+    /// Case-sensitive search toggle icon.
+    #[prop(rename = "case-sensitive")]
+    CaseSensitive,
+    /// Circle check icon.
+    #[prop(rename = "circle-check")]
+    CircleCheck,
+    /// Code brackets icon.
+    #[prop(rename = "code")]
+    Code,
+    /// Vertical grip drag handle icon.
+    #[prop(rename = "grip-vertical")]
+    GripVertical,
+    /// Information icon.
+    #[prop(rename = "info")]
+    Info,
+    /// Keyboard icon.
+    #[prop(rename = "keyboard")]
+    Keyboard,
+    /// Undo icon.
+    #[prop(rename = "undo-2")]
+    Undo2,
+    /// Unlink / disconnect icon.
+    #[prop(rename = "unlink")]
+    Unlink,
+    /// Git worktree fork icon.
+    #[prop(rename = "worktree")]
+    Worktree,
+    /// Circle gauge meter icon.
+    #[prop(rename = "circle-gauge")]
+    CircleGauge,
+    /// Large circle check alias for `circle-check`.
+    #[prop(rename = "circle-check-big")]
+    CircleCheckBig,
+    /// Warning triangle icon.
+    #[prop(rename = "triangle-alert")]
+    TriangleAlert,
+    /// Edit pencil icon.
+    #[prop(rename = "pencil")]
+    Pencil,
+    /// Delete trash icon.
+    #[prop(rename = "trash")]
+    Trash,
+    /// Terminal alias for `square-terminal`.
+    #[prop(rename = "terminal")]
+    Terminal,
+}
+
+/// Metadata for one theme preset swatch row.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ThemePresetMeta {
+    /// Stable preset identifier.
+    pub id: ThemePresetId,
+    /// English fallback display label.
+    pub label: String,
+    /// Localization catalog key.
+    pub label_key: String,
+    /// Swatch fill hex in light mode.
+    pub swatch_light: String,
+    /// Swatch fill hex in dark mode.
+    pub swatch_dark: String,
+    /// Swatch checkmark ink hex in light mode.
+    pub swatch_ink_light: String,
+    /// Swatch checkmark ink hex in dark mode.
+    pub swatch_ink_dark: String,
+}
+
+/// Logical size and line-height metric for one typography role.
+#[derive(Debug, Clone, Copy, PartialEq, JsObject)]
+pub struct TypeMetric {
+    /// Font size in logical points.
+    pub size: f32,
+    /// Line height in logical points.
+    pub line_height: f32,
+}
+
+/// Layout geometry and breakpoint constants mirrored from `ui/kit/src/design.rs`.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct LayoutTokens {
+    /// Desktop window header height.
+    pub window_header_height: f32,
+    /// Titlebar icon button extent.
+    pub titlebar_action: f32,
+    /// Top tab strip chip height.
+    pub titlebar_tab_height: f32,
+    /// Titlebar `+` button height.
+    pub titlebar_add_height: f32,
+    /// Pane header bar height.
+    pub pane_header_height: f32,
+    /// Default docked sidebar width.
+    pub sidebar_width: f32,
+    /// Minimum sidebar width.
+    pub sidebar_min_width: f32,
+    /// Maximum sidebar width.
+    pub sidebar_max_width: f32,
+    /// Default right drawer width.
+    pub drawer_width: f32,
+    /// Gap between tiling pane cards.
+    pub card_gap: f32,
+    /// Phone layout breakpoint.
+    pub phone_breakpoint: f32,
+    /// Compact layout breakpoint.
+    pub compact_breakpoint: f32,
+    /// Single-pane fold breakpoint.
+    pub single_pane_breakpoint: f32,
+    /// Right inspector overlay breakpoint.
+    pub inspector_overlay_breakpoint: f32,
+    /// Right drawer docked threshold.
+    pub drawer_dock_threshold: f32,
+    /// Sidebar overlay breakpoint.
+    pub sidebar_overlay_breakpoint: f32,
+    /// Dense layout breakpoint.
+    pub dense_breakpoint: f32,
+    /// Short window height breakpoint.
+    pub short_height_breakpoint: f32,
+    /// Mobile short viewport breakpoint.
+    pub mobile_short_height_breakpoint: f32,
+    /// Default mobile header height.
+    pub mobile_header_height: f32,
+    /// Typing-mode mobile header height.
+    pub mobile_header_typing_height: f32,
+    /// Short-height mobile header height.
+    pub mobile_header_short_height: f32,
+    /// Top split-group capsule height.
+    pub top_split_group_height: f32,
+    /// Top split segment height.
+    pub top_split_segment_height: f32,
+    /// Maximum top split segment width.
+    pub top_split_segment_max_width: f32,
+    /// Native traffic-light button diameter.
+    pub window_control_size: f32,
+    /// Pane card corner radius.
+    pub pane_radius: f32,
+    /// Standard control corner radius.
+    pub control_radius: f32,
+    /// Segmented control track corner radius.
+    pub segmented_track_radius: f32,
+    /// Picker search field corner radius.
+    pub picker_search_radius: f32,
+    /// Card container corner radius.
+    pub card_radius: f32,
+    /// Composer container corner radius.
+    pub composer_radius: f32,
+    /// Outer canvas inset padding.
+    pub canvas_inset: f32,
+    /// Maximum standalone top tab width.
+    pub top_tab_max: f32,
+    /// Top tab leading icon size.
+    pub top_tab_icon: f32,
+    /// Top split separator line height.
+    pub top_split_sep_height: f32,
+    /// Minimum pane tab width.
+    pub tab_min: f32,
+    /// Maximum pane tab width.
+    pub tab_max: f32,
+    /// Horizontal tab padding.
+    pub tab_inset_x: f32,
+    /// Gap between tab elements.
+    pub tab_gap: f32,
+    /// Tab close button hit extent.
+    pub tab_close_target: f32,
+    /// Tab close glyph size.
+    pub tab_close_icon: f32,
+    /// Tab close button edge inset.
+    pub tab_close_inset: f32,
+    /// Titlebar action padding.
+    pub titlebar_action_padding: f32,
+    /// Standard control height.
+    pub control_height: f32,
+    /// Composer circular action button extent.
+    pub composer_action: f32,
+    /// Minimum project row height in sidebar.
+    pub project_row_min: f32,
+    /// Minimum workspace row height in sidebar.
+    pub workspace_row_min: f32,
+    /// Horizontal sidebar row inset.
+    pub sidebar_row_inset_x: f32,
+    /// Vertical sidebar row inset.
+    pub sidebar_row_inset_y: f32,
+    /// Workspace indent inside a project group.
+    pub workspace_indent: f32,
+    /// Vertical gap between sidebar project groups.
+    pub sidebar_group_gap: f32,
+    /// Fixed leading slot reserved for workspace status dots.
+    pub sidebar_status_slot: f32,
+    /// Horizontal sidebar footer inset.
+    pub sidebar_footer_inset_x: f32,
+    /// Vertical sidebar footer inset.
+    pub sidebar_footer_inset_y: f32,
+    /// Sidebar footer icon button extent.
+    pub sidebar_footer_button: f32,
+    /// Width below which Settings rows stack vertically.
+    pub settings_stack_window: f32,
+}
+
+/// Shared corner radius tokens.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ShapeTokens {
+    /// Tab chip corner radius.
+    pub tab: f32,
+    /// Tab close hover target radius.
+    pub tab_close: f32,
+    /// Picker option highlight radius.
+    pub picker_option: f32,
+    /// Pane card corner radius.
+    pub pane: f32,
+    /// Generic card corner radius.
+    pub card: f32,
+    /// Input field corner radius.
+    pub input: f32,
+    /// Sidebar workspace row radius.
+    pub workspace_row: f32,
+    /// Standard control radius.
+    pub control: f32,
+    /// Inline chip radius.
+    pub inline: f32,
+}
+
+/// Shared typography size/line-height table.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TypographyTokens {
+    /// Default UI label metric.
+    pub ui: TypeMetric,
+    /// Primary reading body metric.
+    pub body: TypeMetric,
+    /// Section heading metric.
+    pub heading: TypeMetric,
+    /// Secondary caption metric.
+    pub secondary: TypeMetric,
+    /// Tab title metric.
+    pub tab: TypeMetric,
+    /// Sidebar workspace row metric.
+    pub workspace: TypeMetric,
+    /// Sidebar project title metric.
+    pub project_title: TypeMetric,
+    /// Sidebar workspace metadata metric.
+    pub workspace_metadata: TypeMetric,
+    /// Sidebar footer label metric.
+    pub sidebar_footer: TypeMetric,
+    /// Settings card title metric.
+    pub settings_title: TypeMetric,
+    /// Settings nav item metric.
+    pub settings_nav: TypeMetric,
+    /// Settings row label metric.
+    pub settings_row: TypeMetric,
+    /// Settings helper note metric.
+    pub settings_note: TypeMetric,
+    /// Search input metric.
+    pub search_field: TypeMetric,
+    /// Theme swatch label metric.
+    pub swatch_label: TypeMetric,
+    /// Picker option label metric.
+    pub picker_option: TypeMetric,
+    /// Menu row label metric.
+    pub menu: TypeMetric,
+    /// Small utility text metric.
+    pub small: TypeMetric,
+    /// Small body copy metric.
+    pub body_small: TypeMetric,
+    /// Mobile metadata metric.
+    pub mobile_meta: TypeMetric,
+    /// Segmented control label metric.
+    pub segmented: TypeMetric,
+    /// Caption label metric.
+    pub caption: TypeMetric,
+    /// Micro label metric.
+    pub micro: TypeMetric,
+    /// Display title metric.
+    pub display: TypeMetric,
+    /// Mobile UI label metric.
+    pub mobile_ui: TypeMetric,
+}
+
+/// Translucent alpha percentages for semantic surfaces.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct SurfaceTokens {
+    /// Subtle wash alpha percentage.
+    pub wash: f32,
+    /// Tile surface alpha percentage.
+    pub tile: f32,
+    /// Border hairline alpha percentage.
+    pub line: f32,
+    /// Raised surface alpha percentage.
+    pub raised: f32,
+    /// Row/control hover alpha percentage.
+    pub hover: f32,
+    /// Ghost button hover alpha percentage.
+    pub ghost_hover: f32,
+    /// Selected accent tint alpha percentage.
+    pub accent_selected: f32,
+}
+
+/// Shared motion timings, spring parameters, and distances.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct MotionTokens {
+    /// Fast press/state feedback duration in ms.
+    pub feedback_ms: f32,
+    /// Standard short transition duration in ms.
+    pub fast_ms: f32,
+    /// Popup enter duration in ms.
+    pub popup_enter_ms: f32,
+    /// Popup exit duration in ms.
+    pub popup_exit_ms: f32,
+    /// Popup travel distance in points.
+    pub popup_travel: f32,
+    /// Dialog enter duration in ms.
+    pub dialog_enter_ms: f32,
+    /// Dialog initial vertical offset in points.
+    pub dialog_enter_y: f32,
+    /// Dialog initial scale.
+    pub dialog_enter_scale: f32,
+    /// Button active press scale.
+    pub press_scale: f32,
+    /// Icon button active press scale.
+    pub icon_press_scale: f32,
+    /// List row active press scale.
+    pub row_press_scale: f32,
+    /// Switch thumb horizontal stretch on press.
+    pub switch_press_stretch: f32,
+    /// Narrow overlay drawer enter duration in ms.
+    pub overlay_drawer_enter_ms: f32,
+    /// Docked drawer enter duration in ms.
+    pub drawer_enter_ms: f32,
+    /// Docked drawer exit duration in ms.
+    pub drawer_exit_ms: f32,
+    /// Tab indicator spring settle duration in ms.
+    pub tab_indicator_ms: f32,
+    /// Tab indicator damping ratio.
+    pub tab_indicator_damping: f32,
+    /// Tab content slide distance in points.
+    pub tab_content_slide: f32,
+    /// Drag follow spring stiffness.
+    pub drag_follow_stiffness: f32,
+    /// Drag follow spring damping.
+    pub drag_follow_damping: f32,
+    /// Drag lift scale spring stiffness.
+    pub drag_scale_stiffness: f32,
+    /// Drag lift scale spring damping.
+    pub drag_scale_damping: f32,
+    /// Drag tilt spring stiffness.
+    pub drag_tilt_stiffness: f32,
+    /// Drag tilt spring damping.
+    pub drag_tilt_damping: f32,
+    /// Drag card initial lift scale.
+    pub drag_lift_scale: f32,
+    /// Maximum X-axis drag tilt in degrees.
+    pub drag_tilt_x_limit: f32,
+    /// Maximum Y-axis drag tilt in degrees.
+    pub drag_tilt_y_limit: f32,
+    /// Maximum Z-axis drag rotation in degrees.
+    pub drag_rotate_z_limit: f32,
+    /// Drag tilt idle decay duration in ms.
+    pub drag_tilt_decay_ms: u32,
+}
+
+/// Constants driving native material opacity and sky gradient stops.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct MaterialConstants {
+    /// Default shell tint ratio (`0.0..=1.0`).
+    pub shell_tint: f32,
+    /// Minimum shell opacity floor over compositor blur.
+    pub shell_opacity_floor: f32,
+    /// AppKit HUDWindow light backdrop opacity.
+    pub appkit_backdrop_light_alpha: f32,
+    /// AppKit HUDWindow dark backdrop opacity.
+    pub appkit_backdrop_dark_alpha: f32,
+    /// Derived AppKit shell floor in light mode.
+    pub appkit_floor_light: f32,
+    /// Derived AppKit shell floor in dark mode.
+    pub appkit_floor_dark: f32,
+    /// Sky gradient top alpha in light mode.
+    pub sky_top_light_alpha: f32,
+    /// Sky gradient top alpha in dark mode.
+    pub sky_top_dark_alpha: f32,
+    /// Sky gradient bottom alpha in light mode.
+    pub sky_bottom_light_alpha: f32,
+    /// Sky gradient bottom alpha in dark mode.
+    pub sky_bottom_dark_alpha: f32,
+    /// Sky gradient angle in degrees.
+    pub sky_angle_deg: f32,
+    /// Sky gradient midpoint stop (`0.0..=1.0`).
+    pub sky_mid_stop: f32,
+}
+
+fn preset_meta(id: ThemePresetId, preset: ThemePreset, label_key: &str) -> ThemePresetMeta {
+    let palette = preset_palette(preset);
+    ThemePresetMeta {
+        id,
+        label: palette.label.to_owned(),
+        label_key: label_key.to_owned(),
+        swatch_light: palette.swatch[0].to_owned(),
+        swatch_dark: palette.swatch[1].to_owned(),
+        swatch_ink_light: palette.swatch_ink[0].to_owned(),
+        swatch_ink_dark: palette.swatch_ink[1].to_owned(),
+    }
+}
+
+const fn metric(role: design::TypeRole) -> TypeMetric {
+    TypeMetric {
+        size: role.size,
+        line_height: role.line_height,
+    }
+}
+
+/// Design token module exported from `morino-ui-kit`.
+#[module]
+pub struct KitTokens;
+
+#[module]
+impl KitTokens {
+    /// Returns the 7 theme presets sourced from `design::PRESET_PALETTES`.
+    pub fn theme_presets() -> Vec<ThemePresetMeta> {
+        vec![
+            preset_meta(
+                ThemePresetId::Original,
+                ThemePreset::Original,
+                "theme-preset-original",
+            ),
+            preset_meta(ThemePresetId::Blue, ThemePreset::Blue, "theme-preset-blue"),
+            preset_meta(
+                ThemePresetId::Indigo,
+                ThemePreset::Indigo,
+                "theme-preset-indigo",
+            ),
+            preset_meta(
+                ThemePresetId::Violet,
+                ThemePreset::Violet,
+                "theme-preset-violet",
+            ),
+            preset_meta(ThemePresetId::Rose, ThemePreset::Rose, "theme-preset-rose"),
+            preset_meta(
+                ThemePresetId::Amber,
+                ThemePreset::Amber,
+                "theme-preset-amber",
+            ),
+            preset_meta(
+                ThemePresetId::Green,
+                ThemePreset::Green,
+                "theme-preset-green",
+            ),
+        ]
+    }
+
+    /// Returns layout geometry and breakpoint tokens.
+    pub fn layout() -> LayoutTokens {
+        LayoutTokens {
+            window_header_height: dimension::WINDOW_HEADER,
+            titlebar_action: dimension::TITLEBAR_ACTION,
+            titlebar_tab_height: dimension::TOP_TAB_HEIGHT,
+            titlebar_add_height: dimension::TOP_ADD_BUTTON_HEIGHT,
+            pane_header_height: dimension::PANE_HEADER,
+            sidebar_width: dimension::SIDEBAR_DEFAULT_WIDTH,
+            sidebar_min_width: dimension::NAVIGATION_MIN,
+            sidebar_max_width: dimension::NAVIGATION_MAX,
+            drawer_width: dimension::INSPECTOR_OVERLAY_WIDTH,
+            card_gap: dimension::CARD_GAP,
+            phone_breakpoint: breakpoint::COMPACT,
+            compact_breakpoint: breakpoint::SINGLE_PANE,
+            single_pane_breakpoint: breakpoint::SINGLE_PANE,
+            inspector_overlay_breakpoint: breakpoint::INSPECTOR_OVERLAY,
+            drawer_dock_threshold: breakpoint::DRAWER_DOCK,
+            sidebar_overlay_breakpoint: breakpoint::SIDEBAR_OVERLAY,
+            dense_breakpoint: breakpoint::DENSE,
+            short_height_breakpoint: breakpoint::SHORT_HEIGHT,
+            mobile_short_height_breakpoint: breakpoint::MOBILE_SHORT_HEIGHT,
+            mobile_header_height: dimension::MOBILE_HEADER,
+            mobile_header_typing_height: dimension::MOBILE_HEADER_TYPING,
+            mobile_header_short_height: dimension::MOBILE_HEADER_SHORT,
+            top_split_group_height: dimension::TOP_SPLIT_GROUP_HEIGHT,
+            top_split_segment_height: dimension::TOP_SPLIT_SEG_HEIGHT,
+            top_split_segment_max_width: dimension::TOP_SPLIT_SEG_MAX,
+            window_control_size: dimension::WINDOW_CONTROL,
+            pane_radius: shape::PANE,
+            control_radius: shape::CONTROL,
+            segmented_track_radius: shape::SEGMENTED_TRACK,
+            picker_search_radius: shape::PICKER_SEARCH,
+            card_radius: shape::CARD,
+            composer_radius: shape::COMPOSER_SURFACE,
+            canvas_inset: dimension::CANVAS_INSET,
+            top_tab_max: dimension::TOP_TAB_MAX,
+            top_tab_icon: dimension::TOP_TAB_ICON,
+            top_split_sep_height: dimension::TOP_SPLIT_SEP_HEIGHT,
+            tab_min: dimension::TAB_MIN,
+            tab_max: dimension::TAB_MAX,
+            tab_inset_x: dimension::TAB_INSET_X,
+            tab_gap: dimension::TAB_GAP,
+            tab_close_target: dimension::TAB_CLOSE_TARGET,
+            tab_close_icon: dimension::TAB_CLOSE_ICON,
+            tab_close_inset: dimension::TAB_CLOSE_INSET,
+            titlebar_action_padding: dimension::TITLEBAR_ACTION_PADDING,
+            control_height: dimension::CONTROL_HEIGHT,
+            composer_action: dimension::COMPOSER_ACTION,
+            project_row_min: dimension::PROJECT_ROW_MIN,
+            workspace_row_min: dimension::WORKSPACE_ROW_MIN,
+            sidebar_row_inset_x: dimension::SIDEBAR_ROW_INSET_X,
+            sidebar_row_inset_y: dimension::SIDEBAR_ROW_INSET_Y,
+            workspace_indent: dimension::WORKSPACE_INDENT,
+            sidebar_group_gap: dimension::SIDEBAR_GROUP_GAP,
+            sidebar_status_slot: dimension::SIDEBAR_STATUS_SLOT,
+            sidebar_footer_inset_x: dimension::SIDEBAR_FOOTER_INSET_X,
+            sidebar_footer_inset_y: dimension::SIDEBAR_FOOTER_INSET_Y,
+            sidebar_footer_button: dimension::SIDEBAR_FOOTER_BUTTON,
+            settings_stack_window: breakpoint::SETTINGS_STACK_WINDOW,
+        }
+    }
+
+    /// Returns corner radius tokens.
+    pub fn shape() -> ShapeTokens {
+        ShapeTokens {
+            tab: shape::TAB,
+            tab_close: shape::TAB_CLOSE,
+            picker_option: shape::PICKER_OPTION,
+            pane: shape::PANE,
+            card: shape::CARD,
+            input: shape::INPUT,
+            workspace_row: shape::WORKSPACE_ROW,
+            control: shape::CONTROL,
+            inline: shape::INLINE,
+        }
+    }
+
+    /// Returns typography size and line-height tokens.
+    pub fn typography() -> TypographyTokens {
+        TypographyTokens {
+            ui: metric(typography::UI),
+            body: metric(typography::BODY),
+            heading: metric(typography::HEADING),
+            secondary: metric(typography::SECONDARY),
+            tab: metric(typography::TAB),
+            workspace: metric(typography::WORKSPACE),
+            project_title: metric(typography::PROJECT_TITLE),
+            workspace_metadata: metric(typography::WORKSPACE_METADATA),
+            sidebar_footer: metric(typography::SIDEBAR_FOOTER),
+            settings_title: metric(typography::SETTINGS_TITLE),
+            settings_nav: metric(typography::SETTINGS_NAV),
+            settings_row: metric(typography::SETTINGS_ROW),
+            settings_note: metric(typography::SETTINGS_NOTE),
+            search_field: metric(typography::SEARCH_FIELD),
+            swatch_label: metric(typography::SWATCH_LABEL),
+            picker_option: metric(typography::PICKER_OPTION),
+            menu: metric(typography::MENU),
+            small: metric(typography::SMALL),
+            body_small: metric(typography::BODY_SMALL),
+            mobile_meta: metric(typography::MOBILE_META),
+            segmented: metric(typography::SEGMENTED),
+            caption: metric(typography::CAPTION),
+            micro: metric(typography::MICRO),
+            display: metric(typography::DISPLAY),
+            mobile_ui: metric(typography::MOBILE_UI),
+        }
+    }
+
+    /// Returns translucent semantic surface alpha percentages.
+    pub fn surface() -> SurfaceTokens {
+        SurfaceTokens {
+            wash: surface::WASH[0] * 100.0,
+            tile: surface::TILE[0] * 100.0,
+            line: surface::LINE[0] * 100.0,
+            raised: surface::RAISED_ALPHA,
+            hover: surface::HOVER_ALPHA,
+            ghost_hover: surface::GHOST_HOVER_ALPHA,
+            accent_selected: surface::ACCENT_SELECTED_ALPHA,
+        }
+    }
+
+    /// Returns shared motion timings, spring parameters, and distances.
+    pub fn motion() -> MotionTokens {
+        MotionTokens {
+            feedback_ms: motion::FEEDBACK_MS,
+            fast_ms: motion::FAST_MS,
+            popup_enter_ms: motion::POPUP_ENTER_MS,
+            popup_exit_ms: motion::POPUP_EXIT_MS,
+            popup_travel: motion::POPUP_TRAVEL,
+            dialog_enter_ms: motion::DIALOG_ENTER_MS,
+            dialog_enter_y: motion::DIALOG_ENTER_Y,
+            dialog_enter_scale: motion::DIALOG_ENTER_SCALE,
+            press_scale: motion::PRESS_SCALE,
+            icon_press_scale: motion::ICON_PRESS_SCALE,
+            row_press_scale: motion::ROW_PRESS_SCALE,
+            switch_press_stretch: motion::SWITCH_PRESS_STRETCH,
+            overlay_drawer_enter_ms: motion::OVERLAY_DRAWER_ENTER_MS,
+            drawer_enter_ms: motion::DRAWER_ENTER_MS,
+            drawer_exit_ms: motion::DRAWER_EXIT_MS,
+            tab_indicator_ms: motion::TAB_INDICATOR_MS,
+            tab_indicator_damping: motion::TAB_INDICATOR_DAMPING,
+            tab_content_slide: motion::TAB_CONTENT_SLIDE,
+            drag_follow_stiffness: motion::DRAG_FOLLOW_STIFFNESS,
+            drag_follow_damping: motion::DRAG_FOLLOW_DAMPING,
+            drag_scale_stiffness: motion::DRAG_SCALE_STIFFNESS,
+            drag_scale_damping: motion::DRAG_SCALE_DAMPING,
+            drag_tilt_stiffness: motion::DRAG_TILT_STIFFNESS,
+            drag_tilt_damping: motion::DRAG_TILT_DAMPING,
+            drag_lift_scale: motion::DRAG_LIFT_SCALE,
+            drag_tilt_x_limit: motion::DRAG_TILT_X_LIMIT,
+            drag_tilt_y_limit: motion::DRAG_TILT_Y_LIMIT,
+            drag_rotate_z_limit: motion::DRAG_ROTATE_Z_LIMIT,
+            drag_tilt_decay_ms: motion::DRAG_TILT_DECAY_MS as u32,
+        }
+    }
+
+    /// Returns all supported theme preset identifiers.
+    pub fn theme_preset_ids() -> Vec<ThemePresetId> {
+        vec![
+            ThemePresetId::Original,
+            ThemePresetId::Blue,
+            ThemePresetId::Indigo,
+            ThemePresetId::Violet,
+            ThemePresetId::Rose,
+            ThemePresetId::Amber,
+            ThemePresetId::Green,
+        ]
+    }
+
+    /// Returns all supported appearance modes.
+    pub fn appearance_modes() -> Vec<AppearanceMode> {
+        vec![
+            AppearanceMode::System,
+            AppearanceMode::Light,
+            AppearanceMode::Dark,
+        ]
+    }
+
+    /// Returns all supported status dot/badge tones.
+    pub fn status_tones() -> Vec<StatusTone> {
+        vec![
+            StatusTone::Idle,
+            StatusTone::Running,
+            StatusTone::Done,
+            StatusTone::Error,
+            StatusTone::Warning,
+            StatusTone::Muted,
+        ]
+    }
+
+    /// Returns all supported button visual variants.
+    pub fn button_variants() -> Vec<ButtonVariant> {
+        vec![
+            ButtonVariant::Primary,
+            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
+            ButtonVariant::Destructive,
+            ButtonVariant::Icon,
+        ]
+    }
+
+    /// Returns all supported button sizes.
+    pub fn button_sizes() -> Vec<ButtonSize> {
+        vec![ButtonSize::Sm, ButtonSize::Md]
+    }
+
+    /// Returns all supported card surface roles.
+    pub fn card_surfaces() -> Vec<CardSurface> {
+        vec![CardSurface::Pane, CardSurface::Card, CardSurface::Inset]
+    }
+}
+
+/// Shell material opacity and gating policy exported from `morino-ui-kit`.
+#[module]
+pub struct KitMaterial;
+
+#[module]
+impl KitMaterial {
+    /// Returns the shared material opacity and sky gradient constants.
+    pub fn constants() -> MaterialConstants {
+        MaterialConstants {
+            shell_tint: material::SHELL_TINT,
+            shell_opacity_floor: material::SHELL_OPACITY_FLOOR,
+            appkit_backdrop_light_alpha: material::APPKIT_BACKDROP_LIGHT_ALPHA,
+            appkit_backdrop_dark_alpha: material::APPKIT_BACKDROP_DARK_ALPHA,
+            appkit_floor_light: material::APPKIT_SHELL_OPACITY_FLOOR_LIGHT,
+            appkit_floor_dark: material::APPKIT_SHELL_OPACITY_FLOOR_DARK,
+            sky_top_light_alpha: material::SKY_TOP_LIGHT_ALPHA,
+            sky_top_dark_alpha: material::SKY_TOP_DARK_ALPHA,
+            sky_bottom_light_alpha: material::SKY_BOTTOM_LIGHT_ALPHA,
+            sky_bottom_dark_alpha: material::SKY_BOTTOM_DARK_ALPHA,
+            sky_angle_deg: material::SKY_ANGLE_DEG,
+            sky_mid_stop: material::SKY_MID_STOP,
+        }
+    }
+
+    /// Returns whether native material translucency is active for the given host and mode.
+    pub fn enabled(
+        requested: bool,
+        reduce_transparency: bool,
+        mode: MaterialWindowMode,
+        host: MaterialHost,
+    ) -> bool {
+        requested
+            && host != MaterialHost::Other
+            && !reduce_transparency
+            && matches!(
+                mode,
+                MaterialWindowMode::Normal | MaterialWindowMode::Maximized
+            )
+    }
+
+    /// Computes effective shell tint opacity over the native backdrop.
+    pub fn shell_opacity(intensity_percent: f32, host: MaterialHost, dark: bool) -> f32 {
+        let tint = intensity_percent.clamp(0.0, 100.0) / 100.0;
+        if host == MaterialHost::Appkit {
+            material::appkit_shell_opacity(tint, dark)
+        } else {
+            material::shell_opacity(tint)
+        }
+    }
+
+    /// Computes sky gradient opacity scaling for the requested intensity percentage.
+    pub fn sky_opacity(intensity_percent: f32) -> f32 {
+        let tint = intensity_percent.clamp(0.0, 100.0) / 100.0;
+        material::shell_opacity(tint)
+    }
+}
+
+fn canonical_icon_key(name: &str) -> &str {
+    match name {
+        "dots" => "ellipsis",
+        "info-circle" => "info",
+        "message" => "message-square",
+        "refresh" => "refresh-cw",
+        "stack" => "layers",
+        "circle-check-big" => "circle-check",
+        "terminal" => "square-terminal",
+        other => other,
+    }
+}
+
+/// Product SVG icon registry exported from `morino-ui-kit`.
+#[module]
+pub struct KitIcons;
+
+#[module]
+impl KitIcons {
+    /// Returns the SVG markup for a semantic icon name or alias.
+    pub fn markup(name: String) -> Option<String> {
+        let key = canonical_icon_key(&name);
+        crate::icons::markup(key).map(str::to_owned)
+    }
+
+    /// Resolves an arbitrary name to a canonical icon registry key if registered.
+    pub fn resolve(name: String) -> String {
+        let key = canonical_icon_key(&name);
+        if crate::icons::markup(key).is_some() {
+            key.to_owned()
+        } else {
+            "layers".to_owned()
+        }
+    }
+
+    /// Returns whether an icon name or alias exists in the Rust registry.
+    pub fn has(name: String) -> bool {
+        let key = canonical_icon_key(&name);
+        crate::icons::markup(key).is_some()
+    }
+
+    /// Returns all canonical icon names registered in `crate::icons::DRAWINGS`.
+    pub fn names() -> Vec<String> {
+        crate::icons::DRAWINGS
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect()
+    }
+
+    /// Returns all semantic `IconName` enum values exposed to TypeScript.
+    pub fn icon_names() -> Vec<IconName> {
+        vec![
+            IconName::AlertCircle,
+            IconName::Archive,
+            IconName::ArrowLeft,
+            IconName::ArrowUp,
+            IconName::Bot,
+            IconName::Brain,
+            IconName::Check,
+            IconName::ChevronDown,
+            IconName::ChevronLeft,
+            IconName::ChevronRight,
+            IconName::Close,
+            IconName::CircleX,
+            IconName::Columns2,
+            IconName::Ellipsis,
+            IconName::ExternalLink,
+            IconName::LayoutDashboard,
+            IconName::Link,
+            IconName::LoaderCircle,
+            IconName::Maximize,
+            IconName::MessageSquare,
+            IconName::Minimize,
+            IconName::Minus,
+            IconName::PanelRightOpen,
+            IconName::RefreshCw,
+            IconName::Replace,
+            IconName::Rows2,
+            IconName::Copy,
+            IconName::Dots,
+            IconName::Files,
+            IconName::Folder,
+            IconName::FolderOpen,
+            IconName::FolderPlus,
+            IconName::GitBranch,
+            IconName::Globe,
+            IconName::Inbox,
+            IconName::InfoCircle,
+            IconName::List,
+            IconName::Message,
+            IconName::Moon,
+            IconName::Palette,
+            IconName::PanelLeft,
+            IconName::PanelRight,
+            IconName::Paperclip,
+            IconName::Plus,
+            IconName::Refresh,
+            IconName::Search,
+            IconName::Server,
+            IconName::Settings,
+            IconName::Settings2,
+            IconName::SquareTerminal,
+            IconName::Stack,
+            IconName::Sun,
+            IconName::CaseSensitive,
+            IconName::CircleCheck,
+            IconName::Code,
+            IconName::GripVertical,
+            IconName::Info,
+            IconName::Keyboard,
+            IconName::Undo2,
+            IconName::Unlink,
+            IconName::Worktree,
+            IconName::CircleGauge,
+            IconName::CircleCheckBig,
+            IconName::TriangleAlert,
+            IconName::Pencil,
+            IconName::Trash,
+            IconName::Terminal,
+        ]
+    }
+}
+
+pub(crate) fn register(registry: &mut Registry) {
+    registry
+        .module::<KitTokens>()
+        .module::<KitMaterial>()
+        .module::<KitIcons>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kit_exports_match_design_presets_and_icon_registry() {
+        let presets = KitTokens::theme_presets();
+        assert_eq!(presets.len(), design::PRESET_PALETTES.len());
+        for (exported, palette) in presets.iter().zip(design::PRESET_PALETTES.iter()) {
+            assert_eq!(exported.label, palette.label);
+            assert_eq!(exported.swatch_light, palette.swatch[0]);
+            assert_eq!(exported.swatch_dark, palette.swatch[1]);
+        }
+
+        for name in [
+            "alert-circle",
+            "archive",
+            "arrow-left",
+            "arrow-up",
+            "bot",
+            "brain",
+            "check",
+            "chevron-down",
+            "chevron-left",
+            "chevron-right",
+            "close",
+            "circle-x",
+            "columns-2",
+            "ellipsis",
+            "external-link",
+            "layout-dashboard",
+            "link",
+            "loader-circle",
+            "maximize",
+            "message-square",
+            "minimize",
+            "minus",
+            "panel-right-open",
+            "refresh-cw",
+            "replace",
+            "rows-2",
+            "copy",
+            "dots",
+            "files",
+            "folder",
+            "folder-open",
+            "folder-plus",
+            "git-branch",
+            "globe",
+            "inbox",
+            "info-circle",
+            "list",
+            "message",
+            "moon",
+            "palette",
+            "panel-left",
+            "panel-right",
+            "paperclip",
+            "plus",
+            "refresh",
+            "search",
+            "server",
+            "settings",
+            "settings-2",
+            "square-terminal",
+            "stack",
+            "sun",
+            "case-sensitive",
+            "circle-check",
+            "code",
+            "grip-vertical",
+            "info",
+            "keyboard",
+            "undo-2",
+            "unlink",
+            "worktree",
+            "circle-gauge",
+            "circle-check-big",
+            "triangle-alert",
+            "pencil",
+            "trash",
+            "terminal",
+        ] {
+            assert!(
+                KitIcons::markup(name.to_owned()).is_some(),
+                "missing SVG markup for icon `{name}`"
+            );
+        }
+
+        assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
+        assert!(KitMaterial::enabled(
+            true,
+            false,
+            MaterialWindowMode::Normal,
+            MaterialHost::Appkit
+        ));
+        assert!(!KitMaterial::enabled(
+            true,
+            false,
+            MaterialWindowMode::FullScreen,
+            MaterialHost::Appkit
+        ));
+    }
+}

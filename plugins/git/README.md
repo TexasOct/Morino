@@ -1,4 +1,4 @@
-# octarium-ui-git
+# morino-ui-git
 
 The Git feature owns the reader and mutations on a captured workspace lane,
 repository onboarding, and the native Git panel: the right drawer, the tiled
@@ -17,7 +17,7 @@ commit inspection and the worktree comparison.
 | `reader.rs` | one latest read per scope, generation and authority checks, graph/timeline paging, commit changes/diff, worktree diff validation, and a bounded warm cache keyed by service lifetime, workspace and repository root |
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
 | `pane.rs` | per-workspace panel state: view (`Graph`/`Worktree`/`Topology`), selected commit, selected history or worktree file (full target/path identity, side and status version), filters, folded paths, preview and column preferences. Nothing here is written into the layout document |
-| `surface.rs`, `surface/{state,worker}.rs` | `GitPlugin`, the `octarium.git` drawer provider and the `git` tiled provider, `GitDrawerProvider`, shared worker state, panel-header contributions and open/beside commands |
+| `surface.rs`, `surface/{state,worker}.rs` | `GitPlugin`, the `morino.git` drawer provider and the `git` tiled provider, `GitDrawerProvider`, shared worker state, panel-header contributions and open/beside commands |
 | `view/git/header.rs` | pane-header leading view switcher (`header_leading`) and trailing branch/worktree chips (`header_badge`), indicator, keyboard and width breakpoints |
 | `view/git/tiled.rs` | tiled panel layout, the single read-coordination effect, pane state wiring and view switching |
 | `view/git/tiled/{log,inspector,worktree,diff,topology}.rs` | commit log/branch rail/filters, commit inspector and file tree, working-tree status groups and diff, shared history preview and branch topology |
@@ -52,9 +52,8 @@ commit inspection and the worktree comparison.
 
 ## Verify
 
+Target (`ui-rust`): `L1/ui-git/lib`.
+
 ```sh
-cargo nextest run -p octarium-ui-git --lib
-cargo nextest run -p octarium-git --lib
-cargo nextest run -p octarium-git --test git_controller
-cargo nextest run -p octarium-wire --lib
+cargo nextest run -p morino-ui-git --lib --locked --offline
 ```

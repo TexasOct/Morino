@@ -1,8 +1,8 @@
-//! Wire format shared by a Octarium client and a remote backend service.
+//! Wire format shared by a Morino client and a remote backend service.
 //!
 //! This crate owns bytes, not services: frame layout, version and ALPN identity,
 //! negotiated limits and the handshake envelopes. It depends on no other
-//! workspace crate, so the typed `octarium-api` vocabulary stays out of the wire
+//! workspace crate, so the typed `morino-api` vocabulary stays out of the wire
 //! contract and is mapped by the client and server adapters instead.
 //!
 //! Boundary rules:

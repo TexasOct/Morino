@@ -1,11 +1,11 @@
 //! Typed Git status replica on an already acquired workspace lane.
 use std::{sync::Arc, task::Waker, thread, time::Duration};
 
-use octarium_api::{
+use morino_api::{
     ServiceId, WorkspaceKey,
     observe::{Baseline, GitScope, Interest, resources::GitOverview},
 };
-use octarium_ui_core::{
+use morino_ui_core::{
     ipc::{
         control_lane::ControlLane,
         inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
@@ -15,7 +15,7 @@ use octarium_ui_core::{
     },
     runtime::clock::AwakeDeadline,
 };
-use octarium_wire::{
+use morino_wire::{
     lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
     observe::{OPERATION_OBSERVE_GIT_OVERVIEW, Receiver, WireDelivery},
 };

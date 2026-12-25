@@ -4,15 +4,15 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendSnapshot,
     events::EventHub,
     identity::EventCursor,
     requests::{RequestQueue, RequestSequence},
 };
-use octarium_domain::session::catalog::SessionCatalog;
-use octarium_sessions::service::RuntimeService;
+use morino_domain::session::catalog::SessionCatalog;
+use morino_sessions::service::RuntimeService;
 
 use super::{
     LocalBackend, LocalBackendConfig, LocalBackendWorker,

@@ -11,9 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
-use octarium_sync::PoisonExt;
-use octarium_ui_core::store::{ClientStore, Patch, Selector};
+use morino_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
+use morino_sync::PoisonExt;
+use morino_ui_core::store::{ClientStore, Patch, Selector};
 use tokio::{runtime::Handle, sync::Notify};
 
 use super::{
@@ -156,7 +156,7 @@ impl FileBrowser {
                             );
                             *retry_failures = retry_failures.saturating_add(1);
                             *retry_at = Some(Instant::now() + delay);
-                            if !octarium_ui_surface::plugin::is_link_failure_text(&error)
+                            if !morino_ui_surface::plugin::is_link_failure_text(&error)
                                 && *retry_failures >= 3
                             {
                                 *stream_error = Some(error);
@@ -182,7 +182,7 @@ impl FileBrowser {
                             );
                             *retry_failures = retry_failures.saturating_add(1);
                             *retry_at = Some(Instant::now() + delay);
-                            if !octarium_ui_surface::plugin::is_link_failure_text(&error)
+                            if !morino_ui_surface::plugin::is_link_failure_text(&error)
                                 && *retry_failures >= 3
                             {
                                 *stream_error = Some(error);
@@ -281,7 +281,7 @@ impl FileBrowser {
         }
 
         let worker = thread::Builder::new()
-            .name("octarium-files-projection".into())
+            .name("morino-files-projection".into())
             .spawn(move || {
                 let mut model =
                     FilesTreeModel::new(init_scope.workspace.workspace, root, init_expanded);

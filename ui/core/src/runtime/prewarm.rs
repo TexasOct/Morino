@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use morino_api::{ServiceId, WorkspaceKey};
 
 const DEFAULT_MAX_PREWARM_ENTRIES: usize = 4;
 
@@ -159,8 +159,8 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

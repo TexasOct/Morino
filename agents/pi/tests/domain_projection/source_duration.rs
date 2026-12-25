@@ -1,10 +1,10 @@
 //! Producer durations are typed facts, never inferred from message adjacency.
 use std::time::Duration;
 
-use octarium_domain::{
+use morino_domain::{
     ConversationState, HistoryApplyMode, TimelineItem, session::message::MessageDuration,
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record, normalize_message},
 };

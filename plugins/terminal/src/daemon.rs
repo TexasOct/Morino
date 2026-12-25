@@ -5,16 +5,16 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{
     outbound::WriteError,
     output::OutputStreamConnector,
     request::{RequestError, Requests},
 };
-pub(crate) use octarium_wire::pty::{WirePtyOutput, WirePtySize, WirePtyStatus};
-use octarium_wire::{
+pub(crate) use morino_wire::pty::{WirePtyOutput, WirePtySize, WirePtyStatus};
+use morino_wire::{
     ids::{WireServiceId, WireTerminalAgentSnapshot},
     pty::{
         OPERATION_PTY_OPEN, OPERATION_PTY_RESUME, PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent,

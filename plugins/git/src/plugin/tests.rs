@@ -7,11 +7,11 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_protocol::{Epoch, Limits, ServerIdentity};
-use octarium_transport::{Transport, TransportError};
-use octarium_ui_core::{
+use morino_api::{BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceId;
+use morino_protocol::{Epoch, Limits, ServerIdentity};
+use morino_transport::{Transport, TransportError};
+use morino_ui_core::{
     ipc::{
         control_lane::ControlLane,
         outbound::Outbound,

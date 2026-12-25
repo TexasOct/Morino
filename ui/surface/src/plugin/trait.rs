@@ -3,10 +3,10 @@
 
 use std::{collections::HashMap, rc::Rc};
 
+use morino_api::WorkspaceKey;
+use morino_i18n::message::UiText;
+use morino_ui_kit::style::StatusLight;
 use nsh_core::prelude::{AnyElement, Memo};
-use octarium_api::WorkspaceKey;
-use octarium_i18n::message::UiText;
-use octarium_ui_kit::style::StatusLight;
 use serde_json::Value;
 
 use crate::{
@@ -369,7 +369,7 @@ pub trait PanelProvider: 'static {
 }
 
 /// One installed feature: registers every provider it owns.
-pub trait OctariumPlugin: 'static {
+pub trait MorinoPlugin: 'static {
     fn id(&self) -> &'static str;
     fn register(&self, registry: &mut PluginRegistry);
 }

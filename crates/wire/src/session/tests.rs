@@ -1,4 +1,4 @@
-use octarium_api::{
+use morino_api::{
     BackendId, MAX_ENTRY_ID_UTF16, RequestId, ServiceId, SessionKey, SessionReadState,
     WorkspaceKey,
     commands::{
@@ -7,7 +7,7 @@ use octarium_api::{
     },
     identity::RuntimeLease,
 };
-use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
+use morino_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
 use super::*;
 
@@ -21,7 +21,7 @@ fn image() -> PromptImage {
 
 #[test]
 fn queue_control_recovery_owner_is_explicit_and_required() {
-    use octarium_api::commands::{
+    use morino_api::commands::{
         QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
     };
     let lease = test_lease();

@@ -11,11 +11,11 @@ use std::{
     time::SystemTime,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
     HistoryPageError, HistoryPageLimits, HistoryPageSource,
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     history::{HistoryBatch, HistoryPageContinuity, SessionEntry, SessionEntryKind},
     tool::ToolPresentation,
 };

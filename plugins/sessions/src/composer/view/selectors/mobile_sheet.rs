@@ -2,11 +2,9 @@
 //! the composer toolbar's unified model control.
 use std::rc::Rc;
 
-use nsh_base::{SheetEvent, SliderThumbContext, SliderValue};
-use nsh_core::{element::input, prelude::*};
-use octarium_api::snapshots::{SettingChoice, SettingControl};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_api::snapshots::{SettingChoice, SettingControl};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     brand::AgentMark,
     style::{
@@ -16,7 +14,9 @@ use octarium_ui_kit::{
         weight::{self, SELECTED_ROW},
     },
 };
-use octarium_ui_message::style::typography::TOOL_META;
+use morino_ui_message::style::typography::TOOL_META;
+use nsh_base::{SheetEvent, SliderThumbContext, SliderValue};
+use nsh_core::{element::input, prelude::*};
 
 use super::{
     super::{Translations, tr},
@@ -193,7 +193,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
             })
         });
         if !waiting {
-            pending_thinking.set(None);
+            untracked(|| pending_thinking.set(None));
         }
     });
 

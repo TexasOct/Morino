@@ -1,11 +1,11 @@
 use std::fs;
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_api::{
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use morino_api::{
     BackendId, ErrorCode, MAX_ENTRY_ID_UTF16, MessageKey, SessionKey, WorkspaceKey,
     commands::CommandResult,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };

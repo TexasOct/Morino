@@ -5,5 +5,5 @@
 [alias]
 ck   = "check --message-format=short"
 ckt  = "check --message-format=short --tests"
-rel  = "build --release --locked --bin octarium"
-ship = "build --profile dist --locked --bin octarium"
+rel  = "build --release --locked --bin morino"
+ship = "build --profile dist --locked --bin morino"

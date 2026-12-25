@@ -4,15 +4,15 @@
 /// existing finite `FieldKind` vocabulary; `[FIELDS]` reuses a reviewed field slice.
 ///
 /// ```
-/// octarium_logging::events! {
+/// morino_logging::events! {
 ///     pub static INVENTORY = {
-///         pub SAVED: Info, "octarium::files", "files.save.example", "File saved", {
+///         pub SAVED: Info, "morino::files", "files.save.example", "File saved", {
 ///             "duration_ms" => Unsigned,
 ///             "outcome" => Label(&["completed", "cancelled"])
 ///         };
 ///     }
 /// }
-/// octarium_logging::validate_inventory(INVENTORY).unwrap();
+/// morino_logging::validate_inventory(INVENTORY).unwrap();
 /// ```
 #[macro_export]
 macro_rules! events {
@@ -40,9 +40,9 @@ macro_rules! events {
 /// raw-error, or arbitrary Serialize syntax is accepted.
 ///
 /// ```
-/// # use octarium_logging::{EventSpec, Level};
-/// # static EVENT: EventSpec = EventSpec::new("octarium::app", Level::Info, "app.example", "Example", &[]);
-/// assert_eq!(octarium_logging::event!(&EVENT), octarium_logging::EmitOutcome::MissingScope);
+/// # use morino_logging::{EventSpec, Level};
+/// # static EVENT: EventSpec = EventSpec::new("morino::app", Level::Info, "app.example", "Example", &[]);
+/// assert_eq!(morino_logging::event!(&EVENT), morino_logging::EmitOutcome::MissingScope);
 /// ```
 #[macro_export]
 macro_rules! event {

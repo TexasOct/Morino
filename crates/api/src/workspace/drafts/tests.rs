@@ -1,4 +1,4 @@
-use octarium_domain::session::prompt::PromptFile;
+use morino_domain::session::prompt::PromptFile;
 
 use super::*;
 
@@ -28,7 +28,7 @@ fn ordinary_first_prompt_keeps_frozen_text_occurrences_and_separate_images() {
     };
     assert_eq!(
         text,
-        octarium_domain::session::prompt::prompt_delivery_text("", &[file.clone(), file])
+        morino_domain::session::prompt::prompt_delivery_text("", &[file.clone(), file])
     );
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].display_name.as_deref(), Some("image.png"));

@@ -9,7 +9,7 @@ use std::{
     fmt::{Display, Formatter},
 };
 
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use crate::{Capability, Generation};
 

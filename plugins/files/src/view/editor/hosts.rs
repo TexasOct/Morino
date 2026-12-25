@@ -1,12 +1,12 @@
 //! Permanently keyed native surfaces sharing the canonical actor's buffers.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::I18n;
+use morino_ui_syntax::service::SyntaxService;
 use nsh_base::editor::EditorApi;
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::I18n;
-use octarium_ui_syntax::service::SyntaxService;
 
 use super::{
     CompositionPin, DocumentView, Editor, EditorAction, EditorIntent, EditorView, FileDock,
@@ -188,7 +188,7 @@ pub fn document_hosts(
         let busy = pins.with_untracked(|pins| {
             pins.iter()
                 .filter(|(_, marked, pending)| {
-                    use octarium_ui_surface::frame::RetainedContent;
+                    use morino_ui_surface::frame::RetainedContent;
                     !FileDock::can_reclaim((*marked, *pending))
                 })
                 .map(|(key, _, _)| key.clone())
@@ -230,7 +230,8 @@ pub fn document_hosts(
     refresh();
     set_interval(Duration::from_millis(16), refresh);
     effect(move || {
-        composing.try_set(pins.with(|pins| pins.iter().any(|(_, marked, _)| *marked)));
+        let composing_now = pins.with(|pins| pins.iter().any(|(_, marked, _)| *marked));
+        untracked(|| composing.try_set(composing_now));
     });
     each(
         move || rows.get(),
@@ -245,10 +246,10 @@ pub fn document_hosts(
             effect(move || {
                 let next = row.get();
                 if snapshot.get_untracked() != next.snapshot {
-                    snapshot.set(next.snapshot);
+                    untracked(|| snapshot.set(next.snapshot));
                 }
                 if document.get_untracked() != next.document {
-                    document.set(next.document);
+                    untracked(|| document.set(next.document));
                 }
             });
             let pin = signal(false);
@@ -266,7 +267,7 @@ pub fn document_hosts(
                     } else {
                         values.push((publishing.clone(), marked, awaiting_ack));
                     }
-                    pins.try_set(values);
+                    untracked(|| pins.try_set(values));
                 }
             });
             let retiring = host_key;
@@ -339,13 +340,13 @@ mod tests {
         time::SystemTime,
     };
 
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::I18n;
     use nsh_base::editor::EditorApi;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root,
         time::Clock,
     };
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::I18n;
 
     use super::*;
     use crate::editor::{CloseStatus, EditorAction, EditorIntent};

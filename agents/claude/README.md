@@ -1,4 +1,4 @@
-# octarium-claude
+# morino-claude
 
 Native Claude Code implementation of the neutral agent ports. Owns the bidirectional
 stream-json framing of a `--print` child process, the control-request protocol,
@@ -77,10 +77,10 @@ Integration overview: [Agent](../../docs/business/agents.md).
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-claude --lib
-cargo nextest run -p octarium-claude --test host
-cargo nextest run -p octarium-claude --test catalog
-cargo nextest run -p octarium-claude --test installed --run-ignored all
+cargo nextest run -p morino-claude --lib
+cargo nextest run -p morino-claude --test host
+cargo nextest run -p morino-claude --test catalog
+cargo nextest run -p morino-claude --test installed --run-ignored all
 ```
 
 The last command runs the installed-binary control: one real turn, one approval

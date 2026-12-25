@@ -1,0 +1,45 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "nsh": [
+        "./apps/morino-client/.nsh/types/nsh/index.d.ts"
+      ],
+      "nsh/*": [
+        "./apps/morino-client/.nsh/types/nsh/*.d.ts"
+      ],
+      "*": [
+        "./apps/morino-client/.nsh/types/*.d.ts"
+      ],
+      "@/*": [
+        "./apps/morino-client/views/*"
+      ],
+      "@morino/kit": [
+        "./packages/kit/src/index.ts"
+      ],
+      "@morino/plugin-browser": [
+        "./plugins/browser/tsx/index.tsx"
+      ],
+      "@morino/plugin-files": [
+        "./plugins/files/tsx/index.tsx"
+      ],
+      "@morino/plugin-git": [
+        "./plugins/git/tsx/index.tsx"
+      ],
+      "@morino/plugin-sessions": [
+        "./plugins/sessions/tsx/index.tsx"
+      ],
+      "@morino/plugin-settings": [
+        "./plugins/settings/tsx/index.tsx"
+      ],
+      "@morino/plugin-terminal": [
+        "./plugins/terminal/tsx/index.tsx"
+      ],
+      "@morino/sdk": [
+        "./packages/sdk/src/index.ts"
+      ],
+      "@morino/plugin-pure-tsx": [
+        "./plugins/pure-tsx/tsx/index.tsx"
+      ]
+    }
+  }
+}

@@ -1,13 +1,13 @@
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_i18n::I18n;
-use octarium_ui_surface::{
+use morino_api::WorkspaceKey;
+use morino_i18n::I18n;
+use morino_ui_surface::{
     frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body_with_header},
     plugin::InstanceKey,
 };
-use octarium_ui_syntax::service::SyntaxService;
+use morino_ui_syntax::service::SyntaxService;
+use nsh_core::prelude::*;
 
 use super::{DocumentHost, DocumentKey, DocumentLineJump, RetainedEditors, document_hosts};
 use crate::{

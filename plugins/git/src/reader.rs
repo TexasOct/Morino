@@ -17,7 +17,7 @@ use std::{
     thread::Builder,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     git::{
         GitBranchTopology, GitChange, GitCommit, GitCommitChanges, GitCommitDiff, GitCommitFile,
@@ -28,8 +28,8 @@ use octarium_api::{
     },
     observe::resources::GitOverview,
 };
-use octarium_sync::PoisonExt;
-use octarium_ui_surface::plugin::RequestKind;
+use morino_sync::PoisonExt;
+use morino_ui_surface::plugin::RequestKind;
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 
@@ -617,7 +617,7 @@ impl GitReader {
             let (wake, wakes) = mpsc::sync_channel(1);
             let worker_results = results.clone();
             Builder::new()
-                .name("octarium-git-reads".into())
+                .name("morino-git-reads".into())
                 .spawn(move || {
                     while wakes.recv().is_ok() {
                         run_pending_git_job(&worker_pending, &worker_results);
@@ -1753,8 +1753,8 @@ impl GitReader {
 
 fn should_silence_bg_error(kind: RequestKind, error: &BackendError) -> bool {
     kind == RequestKind::BackgroundRead
-        && (octarium_ui_surface::plugin::is_link_failure_code(error.code)
-            || octarium_ui_surface::plugin::is_link_failure_text(&error.detail))
+        && (morino_ui_surface::plugin::is_link_failure_code(error.code)
+            || morino_ui_surface::plugin::is_link_failure_text(&error.detail))
 }
 
 fn run_pending_git_job(pending: &Mutex<Option<Job>>, results: &Mutex<Option<Completed>>) {

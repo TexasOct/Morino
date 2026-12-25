@@ -1,4 +1,4 @@
-use octarium_domain::{ConversationState, TimelineItem};
+use morino_domain::{ConversationState, TimelineItem};
 
 use super::*;
 

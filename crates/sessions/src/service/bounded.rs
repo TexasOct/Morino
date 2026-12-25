@@ -2,7 +2,7 @@
 
 use std::{num::NonZeroUsize, sync::atomic::Ordering};
 
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 
 use super::{AgentRuntimeHost, RuntimeService, poll::PollOutcome, producer_lock_error};
 

@@ -1,10 +1,10 @@
 //! Retains exact advertised settings actions and their original request handles.
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     commands::{SettingsChange, SettingsIntent},
     snapshots::{SessionSnapshot, SettingAction, SettingChoice, SettingConnection, SettingControl},
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 
 use super::picker::AgentTarget;
 

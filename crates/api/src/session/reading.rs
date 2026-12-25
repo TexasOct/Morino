@@ -1,6 +1,6 @@
 //! Server-persisted session read positions projected to clients.
 
-use octarium_domain::session::identity::SessionId;
+use morino_domain::session::identity::SessionId;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::SessionKey;
@@ -57,7 +57,7 @@ mod tests {
         hash::{Hash, Hasher},
     };
 
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::identity::{BackendId, WorkspaceKey};

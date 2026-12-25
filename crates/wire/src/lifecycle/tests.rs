@@ -1,9 +1,9 @@
-use octarium_api::{
+use morino_api::{
     BackendId, WorkspaceKey,
     identity::SessionKey,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use morino_domain::{SessionId, workspace::WorkspaceId};
 
 use super::*;
 
@@ -68,13 +68,13 @@ fn pending_retains_its_phase_and_cancelled_retains_its_work_kind() {
                 let RetainedOutcome::Query(Err(error)) = outcome else {
                     panic!("query cancellation must stay a query");
                 };
-                assert_eq!(error.code, octarium_api::ErrorCode::Cancelled);
+                assert_eq!(error.code, morino_api::ErrorCode::Cancelled);
             }
             WireOutcomeKind::Command | WireOutcomeKind::Control => {
                 let RetainedOutcome::Command(Err(error)) = outcome else {
                     panic!("command cancellation must stay a command");
                 };
-                assert_eq!(error.code, octarium_api::ErrorCode::Cancelled);
+                assert_eq!(error.code, morino_api::ErrorCode::Cancelled);
             }
         }
     }

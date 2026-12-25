@@ -1,6 +1,6 @@
 use std::{fs::File, io::Write as _};
 
-use octarium_domain::{
+use morino_domain::{
     ConversationSnapshot, ConversationState, HistoryApplyMode, session::history::HistoryBatch,
 };
 use serde_json::json;
@@ -583,7 +583,7 @@ fn cold_window_allows_tool_calls_results_compaction_and_matches_full_reducer() {
 
 #[test]
 fn indexed_pages_certify_known_native_links_and_exclude_unknown_records() {
-    use octarium_agent_protocol::{HistoryIndexLimits, HistoryOpenLimits};
+    use morino_agent_protocol::{HistoryIndexLimits, HistoryOpenLimits};
 
     let records = [
         json!({"type":"message","id":"e0","parentId":null,"message":{"role":"user","content":"hi"}}),

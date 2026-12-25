@@ -9,11 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, Query, QueryResult, RequestHandle, WorkspaceKey,
     requests::{RequestQueue, RequestReceiver, RequestSequence},
 };
-use octarium_ui_core::ipc::{
+use morino_ui_core::ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };
@@ -97,14 +97,14 @@ impl Queries {
         let deferred_notify = Arc::new(Notify::new());
         let deferred_task_notify = deferred_notify.clone();
         let deferred_execute = execute.clone();
-        octarium_ui_core::ipc::async_runtime::spawn(async move {
+        morino_ui_core::ipc::async_runtime::spawn(async move {
             run_async(deferred_rx, deferred_task_notify, deferred_execute).await;
         });
 
         let (snapshots, snapshots_rx) = RequestQueue::bounded_with_sequence(sequence, capacity);
         let snapshots_notify = Arc::new(Notify::new());
         let snapshots_task_notify = snapshots_notify.clone();
-        octarium_ui_core::ipc::async_runtime::spawn(async move {
+        morino_ui_core::ipc::async_runtime::spawn(async move {
             run_async(snapshots_rx, snapshots_task_notify, execute).await;
         });
 
@@ -178,8 +178,8 @@ async fn run_async(
 mod tests {
     use std::sync::{Mutex, mpsc};
 
-    use octarium_api::{BackendId, RequestPoll, ServiceId, SessionKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::{BackendId, RequestPoll, ServiceId, SessionKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 
@@ -201,7 +201,7 @@ mod tests {
                 let entered = entered.clone();
                 let gate = gate.clone();
                 Box::pin(async move {
-                    octarium_ui_core::ipc::async_runtime::spawn_blocking(move || {
+                    morino_ui_core::ipc::async_runtime::spawn_blocking(move || {
                         entered
                             .send((sequence, matches!(query, Query::Session { .. })))
                             .unwrap();

@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use octarium_daemon_manager::{
+use morino_daemon_manager::{
     ChangeIntent, Connector, DaemonManager, DeploymentLock, FailureKind, LocalLaunch, LocalProfile,
     ManagementError, RuntimeState, validate_private_directory,
 };

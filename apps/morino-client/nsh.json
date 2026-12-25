@@ -1,0 +1,48 @@
+{
+  "name": "Morino",
+  "id": "app.morino.client",
+  "version": "0.1.0",
+  "nsh": ">=0.11.0",
+  "singleInstance": true,
+  "icon": "../../assets/icons/brand/morino.svg",
+  "appearance": "system",
+  "theme": "theme.json",
+  "dataDir": "${homeDir}/.morino/client/shell",
+  "window": {
+    "defaultSize": {
+      "width": 1180,
+      "height": 780
+    },
+    "restoreBounds": true
+  },
+  "updater": {
+    "github": "TexasOct/Morino"
+  },
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      },
+      "NSLocalNetworkUsageDescription": "Morino discovers and pairs with nearby Morino desktop hosts on your local network."
+    }
+  },
+  "rust": [
+    ".",
+    "../../ui/kit",
+    "../../plugins/plugin-sdk"
+  ],
+  "resolve": {
+    "alias": {
+      "@/*": "./views/*",
+      "@morino/kit": "../../packages/kit/src/index.ts",
+      "@morino/plugin-browser": "../../plugins/browser/tsx/index.tsx",
+      "@morino/plugin-files": "../../plugins/files/tsx/index.tsx",
+      "@morino/plugin-git": "../../plugins/git/tsx/index.tsx",
+      "@morino/plugin-sessions": "../../plugins/sessions/tsx/index.tsx",
+      "@morino/plugin-settings": "../../plugins/settings/tsx/index.tsx",
+      "@morino/plugin-terminal": "../../plugins/terminal/tsx/index.tsx",
+      "@morino/sdk": "../../packages/sdk/src/index.ts",
+      "@morino/plugin-pure-tsx": "../../plugins/pure-tsx/tsx/index.tsx"
+    }
+  }
+}

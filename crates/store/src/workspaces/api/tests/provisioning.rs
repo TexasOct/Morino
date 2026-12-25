@@ -1,11 +1,11 @@
 //! Registry-only first-Send reservation regressions, not executor tests.
 use std::path::Path;
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_domain::workspace::{
+use morino_domain::workspace::{
     ProjectId, TerminalAgentKind, WorkspaceDefinition, WorkspaceNameProvenance,
 };
 use serde_json::Value;

@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::QueuedText;
-use octarium_domain::session::{
+use morino_api::QueuedText;
+use morino_domain::session::{
     DraftMode, PromptImage, message::NormalizedMessage, presentation::ComposerMode,
 };
 
@@ -176,7 +176,7 @@ impl<F> SessionRuntimeHost<F> {
     }
 
     pub fn matching_prompt_request(&self, message: &NormalizedMessage) -> Option<String> {
-        use octarium_domain::session::message::{ContentBlock, MessageRole};
+        use morino_domain::session::message::{ContentBlock, MessageRole};
         if message.role != MessageRole::User {
             return None;
         }
@@ -434,7 +434,7 @@ impl<F> SessionRuntimeHost<F> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+    use morino_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
 
     use super::*;
 

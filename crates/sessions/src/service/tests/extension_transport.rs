@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use octarium_api::ErrorCode;
+use morino_api::ErrorCode;
 
 use super::*;
 
@@ -55,7 +55,7 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     h.service
         .send_command(
             &id,
-            octarium_pi::agent::commands::intent_from_command(
+            morino_pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_state"}),
             )
             .unwrap(),
@@ -101,7 +101,7 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
         h.service
             .send_command(
                 &id,
-                octarium_pi::agent::commands::intent_from_command(serde_json::json!({"type":kind}))
+                morino_pi::agent::commands::intent_from_command(serde_json::json!({"type":kind}))
                     .unwrap(),
             )
             .unwrap();

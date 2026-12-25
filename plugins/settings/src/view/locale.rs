@@ -1,10 +1,10 @@
 //! Interface language category. The selector emits the existing typed locale
 //! intent; persistence and unsupported-tag handling remain with the store.
+use morino_domain::settings::locale::{LocalePreference, SupportedLocale};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::input::select_trigger;
 use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::prelude::*;
-use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::input::select_trigger;
 
 use super::panel::SettingsPanel;
 

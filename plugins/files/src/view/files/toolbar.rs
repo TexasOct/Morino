@@ -1,16 +1,15 @@
 //! One horizontally scrollable row; every command captures the root incarnation.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::{overlay::Align, prelude::*};
-use octarium_domain::settings::file_tree::{
+use morino_domain::settings::file_tree::{
     FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
     FileTreeSortField as SortField,
 };
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     style::{
         self, ColorRole, ModernStyled,
@@ -20,6 +19,7 @@ use octarium_ui_kit::{
         typography::MOBILE_SEGMENT,
     },
 };
+use nsh_core::{overlay::Align, prelude::*};
 
 use super::{
     Create, FileCreateKind, ResourceTarget, Submit, TreeSource, refresh_available,

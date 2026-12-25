@@ -1,0 +1,165 @@
+import { type AppearanceMode, type ThemePresetId } from "@morino/kit";
+import { effect, setTheme, signal } from "nsh";
+import {
+  type Accessor,
+  type LocaleEntry,
+  MorinoI18n,
+  MorinoPreferences,
+  type PreferencesSnapshot,
+} from "morino-client/native";
+import { dispatch } from "@/host/actions";
+import { emitHostEvent } from "@/host/events";
+
+export const preferences = signal<PreferencesSnapshot>(MorinoPreferences.snapshot());
+export const locales = signal<LocaleEntry[]>(MorinoI18n.supportedLocales());
+export const localeVersion = signal(0);
+
+let livePreferences: Accessor<PreferencesSnapshot> | null = null;
+const preferencesReady = signal(false);
+let preferencesBound = false;
+
+let liveLocale: Accessor<string> | null = null;
+const localeReady = signal(false);
+let localeBound = false;
+
+let appliedThemeKey: string | null = null;
+
+export function applyRustTheme(next: PreferencesSnapshot) {
+  const key = [
+    next.preset,
+    next.uiFontFamily,
+    next.fileFontFamily,
+    next.terminalFontFamily,
+  ].join("|");
+  if (key === appliedThemeKey) return;
+  const snapshot = MorinoPreferences.themeTokens(next.preset);
+  const light: Record<string, string> = { radius: snapshot.radius };
+  const dark: Record<string, string> = { radius: snapshot.radius };
+  for (const color of snapshot.colors) {
+    light[color.name] = color.light;
+    dark[color.name] = color.dark;
+  }
+  const theme: Record<string, string> = {
+    "font-ui": next.uiFontFamily,
+    "font-file": next.fileFontFamily,
+    "font-terminal": next.terminalFontFamily,
+    "font-sans": next.uiFontFamily,
+    "font-mono": next.terminalFontFamily || next.fileFontFamily,
+  };
+  setTheme({ cssVars: { theme, light, dark } });
+  appliedThemeKey = key;
+}
+
+function applyPreferencesToStore(next: PreferencesSnapshot, emit: boolean) {
+  applyRustTheme(next);
+  preferences.set(next);
+  locales.set(MorinoI18n.supportedLocales());
+  localeVersion.update((v) => v + 1);
+  if (emit) emitHostEvent("preferences.changed", next);
+}
+
+export function attachLivePreferences(accessor: Accessor<PreferencesSnapshot> | null) {
+  livePreferences = accessor;
+  preferencesReady.set(accessor !== null);
+  if (accessor) applyPreferencesSnapshot(accessor());
+}
+
+export function attachLiveLocale(accessor: Accessor<string> | null) {
+  liveLocale = accessor;
+  localeReady.set(accessor !== null);
+  if (accessor) {
+    void MorinoI18n.refreshLocale();
+    locales.set(MorinoI18n.supportedLocales());
+    localeVersion.update((v) => v + 1);
+  }
+}
+
+/** Subscribes the TSX store to the shared Rust preference snapshot signal. */
+export function bindPreferencesState() {
+  if (preferencesBound) return;
+  preferencesBound = true;
+  effect(() => {
+    preferencesReady();
+    if (livePreferences) {
+      const next = livePreferences();
+      queueMicrotask(() => applyPreferencesSnapshot(next));
+    }
+  });
+}
+
+/** Subscribes TSX locale rendering to the shared Rust locale signal. */
+export function bindLocaleState() {
+  if (localeBound) return;
+  localeBound = true;
+  effect(() => {
+    localeReady();
+    if (liveLocale) {
+      liveLocale();
+      const nextLocales = MorinoI18n.supportedLocales();
+      queueMicrotask(() => {
+        locales.set(nextLocales);
+        localeVersion.update((v) => v + 1);
+      });
+    }
+  });
+}
+
+export const getPreferences = () => preferences();
+export const getLocales = () => locales();
+
+/** Reactive translation lookup backed by `morino-i18n`. */
+export function t(key: string, args?: Record<string, string | number>): string {
+  localeReady();
+  liveLocale?.();
+  localeVersion();
+  if (args && Object.keys(args).length > 0) {
+    return MorinoI18n.trArgs(key, JSON.stringify(args));
+  }
+  return MorinoI18n.tr(key);
+}
+
+export function syncPreferencesSnapshot(next: PreferencesSnapshot) {
+  applyPreferencesToStore(next, true);
+}
+
+/** Applies a change already broadcast by a plugin/settings surface without echoing it. */
+export function applyPreferencesSnapshot(next: PreferencesSnapshot) {
+  applyPreferencesToStore(next, false);
+}
+
+export function refreshLocaleCatalog() {
+  void MorinoI18n.refreshLocale();
+  locales.set(MorinoI18n.supportedLocales());
+  localeVersion.update((v) => v + 1);
+}
+
+export async function setAppearance(mode: AppearanceMode) {
+  const next = await MorinoPreferences.setAppearance(mode);
+  if (next) syncPreferencesSnapshot(next);
+}
+
+export async function setPreset(preset: ThemePresetId) {
+  const next = await MorinoPreferences.setPreset(preset);
+  if (next) syncPreferencesSnapshot(next);
+}
+
+export async function setLocale(code: string) {
+  const next = await MorinoPreferences.setLocale(code);
+  if (next) syncPreferencesSnapshot(next);
+}
+
+export async function setMaterial(enabled: boolean, intensity: number) {
+  const next = await MorinoPreferences.setMaterial(enabled, intensity);
+  if (next) syncPreferencesSnapshot(next);
+}
+
+export async function setShortcuts(settings: string, sidebar: string, inspector: string, save: string) {
+  const next = await MorinoPreferences.setShortcuts(settings, sidebar, inspector, save);
+  if (!next) return false;
+  syncPreferencesSnapshot(next);
+  return true;
+}
+
+export function toggleQuickAppearance() {
+  void dispatch({ type: "ToggleQuickAppearance" });
+}

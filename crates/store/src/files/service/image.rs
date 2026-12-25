@@ -1,7 +1,7 @@
 //! Encoded raster snapshots: only verified bytes cross the presentation boundary.
 use std::{io, io::Read, sync::Arc};
 
-use octarium_domain::{
+use morino_domain::{
     files::{FileFingerprint, FileImage, FileOperationError, MAX_IMAGE_BYTES},
     workspace::{WorkspaceFileId, WorkspaceId},
 };
@@ -98,7 +98,7 @@ fn read_image_bytes(reader: impl Read) -> io::Result<Vec<u8>> {
 mod tests {
     use std::{fs, path::Path};
 
-    use octarium_domain::files::is_image_path;
+    use morino_domain::files::is_image_path;
 
     use super::*;
 
@@ -179,7 +179,7 @@ mod tests {
     }
     #[test]
     fn image_resource_is_readonly_and_rejects_stale_loads() {
-        use octarium_domain::files::resource::FileResourceCommand;
+        use morino_domain::files::resource::FileResourceCommand;
 
         use crate::files::FileResource;
         let root = tempfile::tempdir().unwrap();

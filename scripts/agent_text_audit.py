@@ -77,7 +77,7 @@ def scope_for(path: Path) -> str:
         return "cursor-rule"
     if value.startswith(".agents/skills/") or path.name == "SKILL.md":
         return "skill"
-    if value == "DESIGN.md" or value.endswith("/nsh/README.md"):
+    if value == "DESIGN.md" or value.endswith("/platform/README.md"):
         return "design-contract"
     if value.startswith("docs/architecture/") or value.startswith("docs/plans/"):
         return "architecture-spec"
@@ -289,8 +289,8 @@ def nsh_version_errors() -> list[str]:
 def dependency_boundary_errors() -> list[str]:
     errors: list[str] = []
     no_dependency_packages = {
-        "crates/domain/Cargo.toml": "octarium-domain",
-        "crates/protocol/Cargo.toml": "octarium-protocol",
+        "crates/domain/Cargo.toml": "morino-domain",
+        "crates/protocol/Cargo.toml": "morino-protocol",
     }
     adapter_paths = {
         "agents/acp/Cargo.toml",
@@ -299,18 +299,18 @@ def dependency_boundary_errors() -> list[str]:
         "agents/pi/Cargo.toml",
     }
     forbidden_adapter_dependencies = {
-        "octarium-acp",
-        "octarium-claude",
-        "octarium-codex",
-        "octarium-pi",
-        "octarium-host",
-        "octarium-service",
-        "octarium-sessions",
-        "octarium-store",
-        "octarium-git",
-        "octarium-terminal-agents",
-        "octarium-daemon-manager",
-        "octarium-quic",
+        "morino-acp",
+        "morino-claude",
+        "morino-codex",
+        "morino-pi",
+        "morino-host",
+        "morino-service",
+        "morino-sessions",
+        "morino-store",
+        "morino-git",
+        "morino-terminal-agents",
+        "morino-daemon-manager",
+        "morino-quic",
     }
     for relative, package_name in no_dependency_packages.items():
         path = ROOT / relative
@@ -321,7 +321,7 @@ def dependency_boundary_errors() -> list[str]:
                 section = header.group(1)
                 continue
             if "dependencies" in section and "dev-dependencies" not in section and re.match(
-                r"^\s*octarium-[A-Za-z0-9_-]+\s*=", line
+                r"^\s*morino-[A-Za-z0-9_-]+\s*=", line
             ):
                 errors.append(f"{relative}: {package_name} must stay dependency-free")
     for relative in adapter_paths:
@@ -334,7 +334,7 @@ def dependency_boundary_errors() -> list[str]:
                 continue
             if "dependencies" not in section or "dev-dependencies" in section:
                 continue
-            match = re.match(r"^\s*(octarium-[A-Za-z0-9_-]+)\s*=", line)
+            match = re.match(r"^\s*(morino-[A-Za-z0-9_-]+)\s*=", line)
             if match and match.group(1) in forbidden_adapter_dependencies:
                 errors.append(f"{relative}: production adapter dependency {match.group(1)} is forbidden")
     return errors

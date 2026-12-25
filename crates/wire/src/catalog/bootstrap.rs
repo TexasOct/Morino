@@ -2,7 +2,7 @@
 
 use std::{num::NonZeroUsize, time::Duration};
 
-use octarium_api::{Capabilities, LocalLifetimePolicy};
+use morino_api::{Capabilities, LocalLifetimePolicy};
 use serde::{Deserialize, Serialize};
 
 use super::{COMMAND_CATALOG, QUERY_CATALOG, operations::check};

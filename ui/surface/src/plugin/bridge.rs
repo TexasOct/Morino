@@ -7,12 +7,12 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use nsh_core::prelude::{AnyElement, Memo, ReadSignal};
-use octarium_i18n::I18n;
-use octarium_ui_kit::{
+use morino_i18n::I18n;
+use morino_ui_kit::{
     design::{TypeRole, typography},
     style::StatusLight,
 };
+use nsh_core::prelude::{AnyElement, Memo, ReadSignal};
 use serde_json::Value;
 
 use crate::{
@@ -127,9 +127,26 @@ pub struct OpenPanelSummary {
 /// Shared `+` menu builder exposed to sidebar sections so their `+` trigger
 /// matches the top tab-strip `+` menu.
 #[derive(Clone)]
+#[allow(clippy::type_complexity)]
 pub struct AddMenuService {
     pub has_entries: Rc<dyn Fn() -> bool>,
     pub build_rows: Rc<dyn Fn(ReadSignal<Rc<RefCell<I18n>>>, Memo<bool>) -> Vec<AnyElement>>,
+}
+
+/// Shared tab context-menu wrapper exposed to sidebar sections so right-clicking
+/// any open session or panel row matches the tab strip and pane header actions.
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub struct TabMenuService {
+    pub wrap_row: Rc<
+        dyn Fn(
+            ResourceKey,
+            ReadSignal<Rc<RefCell<I18n>>>,
+            Memo<bool>,
+            nsh_core::prelude::ElementRef,
+            AnyElement,
+        ) -> AnyElement,
+    >,
 }
 
 impl HostSnapshot {
@@ -347,8 +364,8 @@ pub fn fixed_width_policy(range: DrawerWidthRange) -> WidthPolicy {
 
 #[cfg(test)]
 pub(crate) fn test_snapshot() -> HostSnapshot {
+    use morino_domain::settings::locale::SupportedLocale;
     use nsh_core::prelude::{ReadSignal, SignalEquals, computed, signal_with};
-    use octarium_domain::settings::locale::SupportedLocale;
 
     let locale: ReadSignal<Rc<RefCell<I18n>>> = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::default()))),
@@ -386,16 +403,5 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
 pub(crate) fn test_snapshot_with_compact(compact: Memo<bool>) -> HostSnapshot {
     let mut snapshot = test_snapshot();
     snapshot.compact = compact;
-    snapshot
-}
-
-#[cfg(test)]
-pub(crate) fn test_snapshot_with_breakpoints(
-    compact: Memo<bool>,
-    single_pane: Memo<bool>,
-) -> HostSnapshot {
-    let mut snapshot = test_snapshot();
-    snapshot.compact = compact;
-    snapshot.single_pane = single_pane;
     snapshot
 }

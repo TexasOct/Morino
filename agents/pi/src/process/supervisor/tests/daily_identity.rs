@@ -3,15 +3,15 @@
 fn canonical_binding_is_per_runtime_consumed_on_failure_and_never_relabels_old_stdout() {
     use std::os::unix::fs::PermissionsExt;
 
-    use octarium_logging::{IdentityKind, LogContext};
+    use morino_logging::{IdentityKind, LogContext};
 
     use super::*;
     let root = tempfile::tempdir().unwrap();
     let script = root.path().join("PRIVATE_runtime");
     std::fs::write(&script, "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' '{\"type\":\"agent_start\"}'; done\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let guard = octarium_logging::start(
-        octarium_logging::LoggingOptions::new()
+    let guard = morino_logging::start(
+        morino_logging::LoggingOptions::new()
             .with_directory(root.path().join("logs"))
             .unwrap()
             .with_stderr(false),

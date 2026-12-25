@@ -1,6 +1,6 @@
 //! Pi envelope decomposition. This proof is prepared by the source adapter once
 //! per message revision; downstream rendering never interprets these wire keys.
-use octarium_domain::session::message::{ContentBlock, MessageRole, PayloadCoverage};
+use morino_domain::session::message::{ContentBlock, MessageRole, PayloadCoverage};
 use serde_json::Value;
 
 pub(super) fn prepare(
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
 
     mod adapter {
-        use octarium_domain::session::{
+        use morino_domain::session::{
             history::SessionEntryKind,
             message::{ContentBlock, MessageRole},
         };

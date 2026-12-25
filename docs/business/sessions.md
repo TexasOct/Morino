@@ -3,8 +3,8 @@
 会话是 Morino 的核心对象：一条 agent 对话的全部可观察状态。本页描述它的创建、运行时、
 输入路径、transcript 投影、历史读取、权限和关闭。agent 适配细节见 [agents.md](agents.md)。
 
-相关 crate：`octarium-domain/session`、`octarium-api`、`octarium-sessions`、
-`octarium-service`、`octarium-wire`、`ui/sessions`、`ui/message`。
+相关 crate：`morino-domain/session`、`morino-api`、`morino-sessions`、
+`morino-service`、`morino-wire`、`ui/sessions`、`ui/message`。
 
 ## 两个正交的状态
 
@@ -128,8 +128,8 @@ agent 的输出被归一化为 `TimelineItem`：
 | `Diagnostic` | 带来源的诊断文本 |
 | `Unknown` | 未识别的原生条目，保留而不是丢弃 |
 
-投影归 `octarium-ui-message`：来源对应、工具配对、完成交接只有一个 owner，父会话和子会话
-共用同一套行 DTO。滚动、分页与跟随属于 `octarium-ui-sessions`。
+投影归 `morino-ui-message`：来源对应、工具配对、完成交接只有一个 owner，父会话和子会话
+共用同一套行 DTO。滚动、分页与跟随属于 `morino-ui-sessions`。
 
 ## 历史读取
 
@@ -227,8 +227,8 @@ daemon 重启持久保留）：创建或显式打开会话时写入，仅显式 
 ## 验证入口
 
 ```sh
-cargo nextest run -p octarium-sessions --lib
-cargo nextest run -p octarium-service --lib
-cargo nextest run -p octarium-ui-sessions --lib
-cargo nextest run -p octarium-ui-message --lib
+cargo nextest run -p morino-sessions --lib
+cargo nextest run -p morino-service --lib
+cargo nextest run -p morino-ui-sessions --lib
+cargo nextest run -p morino-ui-message --lib
 ```

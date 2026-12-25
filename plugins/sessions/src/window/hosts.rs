@@ -1,10 +1,10 @@
 //! Native composer ownership and its projection from the accepted window model.
 use std::{cell::Cell, rc::Rc};
 
+use morino_api::SessionKey;
+use morino_i18n::message::UiText;
+use morino_ui_surface::frame::LeafId;
 use nsh_core::{element::reactive::create_root, prelude::*};
-use octarium_api::SessionKey;
-use octarium_i18n::message::UiText;
-use octarium_ui_surface::frame::LeafId;
 
 use super::{HOST_SOFT_LIMIT, HostId, HostModel, SessionComposerHost, SessionsWindowState};
 use crate::{
@@ -20,7 +20,7 @@ type HostProjection = Rc<dyn Fn(&ComposerModel, &HostId, bool) -> HostModel>;
 
 pub struct ComposerHostContext {
     pub owner: Owner,
-    pub published: Signal<ComposerModel>,
+    pub published: Memo<ComposerModel>,
     pub project: HostProjection,
     pub publish_error: Rc<dyn Fn(String)>,
     pub composition_ended: Rc<dyn Fn(&HostId)>,
@@ -86,8 +86,10 @@ impl SessionsWindowState {
             .hosts
             .with_untracked(|hosts| hosts.iter().any(|host| !host.live()))
         {
-            self.hosts
-                .update(|hosts| hosts.retain(SessionComposerHost::live));
+            untracked(|| {
+                self.hosts
+                    .update(|hosts| hosts.retain(SessionComposerHost::live));
+            });
             self.host_custody
                 .borrow_mut()
                 .retain(SessionComposerHost::live);
@@ -134,7 +136,7 @@ impl SessionsWindowState {
                 effect(move || {
                     let retired = retired.get();
                     let next = published.with(|m| project(m, &filter_id, retired));
-                    model.set(next);
+                    untracked(|| model.set(next));
                 });
                 let publish_error = context.publish_error;
                 effect(move || {
@@ -163,7 +165,7 @@ impl SessionsWindowState {
             SessionComposerHost::new(id, composer, model, owner, alive, retired, last_used)
         });
         self.host_custody.borrow_mut().push(host.clone());
-        self.hosts.update(|hosts| hosts.push(host));
+        untracked(|| self.hosts.update(|hosts| hosts.push(host)));
     }
 
     pub fn submit_composers(&self) {
@@ -227,9 +229,9 @@ impl SessionsWindowState {
 
 #[cfg(test)]
 mod tests {
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
     use nsh_core::element::reactive::{Runtime, create_root};
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
     use crate::window::HOST_SOFT_LIMIT;
@@ -252,7 +254,7 @@ mod tests {
             let ctx_owner = Owner::current();
             let make_context = || ComposerHostContext {
                 owner: ctx_owner,
-                published: signal(ComposerModel::default()),
+                published: computed(ComposerModel::default),
                 project: Rc::new(|model, _, _| model.clone()),
                 publish_error: Rc::new(|_| {}),
                 composition_ended: Rc::new(|_| {}),

@@ -1,8 +1,8 @@
 use std::task::Waker;
 
-use octarium_api::{SessionKey, snapshots::ViewportSource};
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
-use octarium_wire::observe::{OPERATION_VERIFY_VIEWPORT_SOURCE, WireVerifyViewportSource};
+use morino_api::{SessionKey, snapshots::ViewportSource};
+use morino_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use morino_wire::observe::{OPERATION_VERIFY_VIEWPORT_SOURCE, WireVerifyViewportSource};
 
 /// Read-only verification on the lane that issued the viewport proof.
 #[must_use]

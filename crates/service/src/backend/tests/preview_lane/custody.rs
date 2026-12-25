@@ -11,19 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentResponse, AvailableModel, ResponsePayload, SessionIntent, SessionOperation,
     SessionSelection, ThinkingLevel,
 };
-use octarium_api::{Command, Query, RequestPoll, SessionKey};
-use octarium_domain::{
+use morino_api::{Command, Query, RequestPoll, SessionKey};
+use morino_domain::{
     self as domain,
     session::{
         conversation::TimelineItem,
         projection::{StreamingBlock, StreamingMessage},
     },
 };
-use octarium_logging::{Logger, LoggingGuard, LoggingOptions};
+use morino_logging::{Logger, LoggingGuard, LoggingOptions};
 use serde_json::Value;
 
 use super::*;
@@ -345,7 +345,7 @@ fn exercise_fifo_suffix_source(rotate: bool) -> (Vec<ProjectionPreview>, Vec<Ret
     let mut expected_suffix = Vec::with_capacity(2);
     for index in 0..2 {
         let envelope = start_envelope(&suffix, suffix_generation, index, "same suffix body".into());
-        let octarium_agent_protocol::AgentEvent::Session(SessionEvent::MessageStart { message }) =
+        let morino_agent_protocol::AgentEvent::Session(SessionEvent::MessageStart { message }) =
             &envelope.kind
         else {
             panic!("a suffix fixture start must carry a message start");
@@ -465,7 +465,7 @@ fn exercise_fifo_suffix_source(rotate: bool) -> (Vec<ProjectionPreview>, Vec<Ret
             .get_mut(&head.session)
             .unwrap()
             .route_runtime_event(released),
-        octarium_sessions::resource::RoutedEvent::Applied
+        morino_sessions::resource::RoutedEvent::Applied
     );
 
     h.drain_runtime();
@@ -725,7 +725,7 @@ fn same_source_release_takes_the_blocked_original_start_once() {
             .get_mut(&key.session)
             .unwrap()
             .route_runtime_event(released),
-        octarium_sessions::resource::RoutedEvent::Applied
+        morino_sessions::resource::RoutedEvent::Applied
     );
 
     h.drain_runtime();
@@ -862,7 +862,7 @@ fn real_pump_warns_once_and_resumes_once_without_logging_payload() {
             .get_mut(&key.session)
             .unwrap()
             .route_runtime_event(released),
-        octarium_sessions::resource::RoutedEvent::Applied
+        morino_sessions::resource::RoutedEvent::Applied
     );
     h.drain_runtime();
     assert_eq!(h.worker.pending_preview_count(&key.session), 0);
@@ -890,8 +890,8 @@ fn real_pump_warns_once_and_resumes_once_without_logging_payload() {
     assert_eq!(resumed.len(), 1, "the controlled release resumes once");
     assert_eq!(blocked[0]["level"], "WARN");
     assert_eq!(resumed[0]["level"], "INFO");
-    assert_eq!(blocked[0]["target"], "octarium::runtime");
-    assert_eq!(resumed[0]["target"], "octarium::runtime");
+    assert_eq!(blocked[0]["target"], "morino::runtime");
+    assert_eq!(resumed[0]["target"], "morino::runtime");
     assert_admission_fields(
         blocked[0],
         &[
@@ -1026,11 +1026,11 @@ fn real_pump_source_change_warns_once_without_a_false_resume() {
 
 fn preview_logger() -> (tempfile::TempDir, LoggingGuard, Logger, PathBuf) {
     let logs = tempdir().unwrap();
-    let guard = octarium_logging::start(
+    let guard = morino_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("octarium=debug")
+            .with_filter("morino=debug")
             .unwrap()
             .with_stderr(false),
     )

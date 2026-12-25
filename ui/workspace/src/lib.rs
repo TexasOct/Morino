@@ -6,9 +6,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
-use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+use morino_domain::workspace::ProjectId;
+use morino_sync::PoisonExt;
 
 pub mod archive;
 pub mod controller;

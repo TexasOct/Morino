@@ -1,10 +1,10 @@
 //! Establish an authenticated lane and verify the daemon's served catalog.
 use std::sync::Arc;
 
-use octarium_api::ServiceId;
-use octarium_protocol::{Hello, ServerIdentity};
-use octarium_transport::{FrameLane, Session};
-use octarium_wire::{
+use morino_api::ServiceId;
+use morino_protocol::{Hello, ServerIdentity};
+use morino_transport::{FrameLane, Session};
+use morino_wire::{
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
     error::WireBackendError,
 };

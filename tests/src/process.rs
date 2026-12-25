@@ -2,7 +2,7 @@
 
 use std::{ops::Deref, path::Path};
 
-use octarium_client::{LocalDaemon, RemoteError};
+use morino_client::{LocalDaemon, RemoteError};
 
 /// A daemon started by a case.
 ///

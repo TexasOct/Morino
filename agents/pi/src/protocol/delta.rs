@@ -1,4 +1,4 @@
-use octarium_domain::session::message::MessageDelta;
+use morino_domain::session::message::MessageDelta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -171,7 +171,7 @@ pub(super) fn unknown_delta(raw: Value) -> MessageDelta {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{ContentBlock, MessageDelta};
+    use morino_domain::session::message::{ContentBlock, MessageDelta};
     use serde_json::{Value, json};
 
     use super::MessageDeltaWire;

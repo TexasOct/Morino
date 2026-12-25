@@ -1,5 +1,5 @@
 //! Compact client-local receipt and may-have-sent facts. Neither is a permit.
-use octarium_domain::{
+use morino_domain::{
     session::{identity::SessionId, settings::SessionOptionChange},
     workspace::WorkspaceId,
 };

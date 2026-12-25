@@ -4,8 +4,8 @@ pub(super) mod file_drafts;
 mod redb_drafts;
 
 use anyhow::{Context as _, Result, bail};
-pub use octarium_api::files::FilesClientPersistence;
-use octarium_domain::{
+pub use morino_api::files::FilesClientPersistence;
+use morino_domain::{
     SessionId,
     files::{FileDraft, MAX_EDITABLE_BYTES},
     workspace::{WorkspaceFileId, WorkspaceId},

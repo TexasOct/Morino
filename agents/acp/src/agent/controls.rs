@@ -6,13 +6,13 @@ use agent_client_protocol::v1::schema::{
     SessionConfigSelectOption, SessionConfigSelectOptions, SessionConfigValueId, SessionModeId,
     SessionUpdate,
 };
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AutoApproveMode, AvailableModel, ModelIdentity, SessionSettingsFacts, ThinkingLevel,
     response::{AgentCommand, CommandInventory},
 };
-use octarium_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
+use morino_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
 
-const SYNTHETIC_MODE_OPTION_ID: &str = "octarium:mode";
+const SYNTHETIC_MODE_OPTION_ID: &str = "morino:mode";
 const SYNTHETIC_DEFAULT_MODE_VALUE: &str = "default";
 
 pub(super) struct Controls {
@@ -717,7 +717,7 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
-    use octarium_agent_protocol::AutoApproveMode;
+    use morino_agent_protocol::AutoApproveMode;
     use serde_json::json;
 
     use super::*;
@@ -1177,7 +1177,7 @@ mod tests {
         without_mode.started(schema::NewSessionResponse::new("s1"));
         let synthesized = without_mode.options();
         assert_eq!(synthesized.len(), 1);
-        assert_eq!(synthesized[0].id, "octarium:mode");
+        assert_eq!(synthesized[0].id, "morino:mode");
         assert_eq!(synthesized[0].category.as_deref(), Some("mode"));
         assert_eq!(
             synthesized[0]
@@ -1188,7 +1188,7 @@ mod tests {
             ["default", "turbo"]
         );
         assert!(matches!(
-            without_mode.option_change(&SessionOptionChange::new("octarium:mode", "turbo")),
+            without_mode.option_change(&SessionOptionChange::new("morino:mode", "turbo")),
             Some(OptionChange::EnterAutoApprove { remote: None })
         ));
 

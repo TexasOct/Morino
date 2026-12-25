@@ -1,13 +1,13 @@
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::SessionKey;
-use octarium_domain::session::subagents::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::SessionKey;
+use morino_domain::session::subagents::{
     SubagentEvent, SubagentInspectionRequest, SubagentSnapshot,
     observation::{
         ObservationControls, ObservationEvent, ObservationFreshness, ObservationInspectRequest,
         ObservationSnapshot, ObservationTarget,
     },
 };
-use octarium_pi::{
+use morino_pi::{
     self as pi,
     process::RuntimeEventKind,
     protocol::{DecodedRecord, PiEvent},
@@ -37,7 +37,7 @@ fn register_seeded_readers(h: &mut Harness, key: &SessionKey) {
         .conversation_mut();
     for inspection in &mut c.subagent_observation.inspections {
         let event = pi::protocol::decode_record(
-            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"octarium-subagents-inspect", "widgetLines":[format!("MORINO_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
+            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"morino-subagents-inspect", "widgetLines":[format!("MORINO_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
         );
         let DecodedRecord::Event(event) = event else {
             panic!("inspection fixture");
@@ -104,7 +104,7 @@ fn seed_observation(h: &mut Harness, key: &SessionKey, epoch: &str) -> Observati
     }))
     .unwrap();
     let snapshot: ObservationSnapshot = serde_json::from_value(serde_json::json!({
-        "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":key.session.0,
+        "kind":"morino.subagents.snapshot", "version":1, "ownerSessionUuid":key.session.0,
         "epoch":epoch, "revision":1, "coverage":{"complete":false,"modes":[],"limitations":[]},
         "roots":[{"identity":target.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},

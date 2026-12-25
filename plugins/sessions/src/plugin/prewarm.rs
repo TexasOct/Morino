@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_core::{
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_ui_core::{
     runtime::{
         prewarm::{PrewarmEntry, Prewarms},
         scope::PrewarmTarget,

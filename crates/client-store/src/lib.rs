@@ -2,7 +2,7 @@
 
 use std::sync::{OnceLock, RwLock};
 
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 use tokio::runtime::{Builder, Handle, Runtime};
 pub mod base;
 pub mod coordinator;
@@ -53,7 +53,7 @@ pub fn standalone_runtime() -> Result<&'static Handle, BackendError> {
             Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_time()
-                .thread_name("octarium-store-tasks")
+                .thread_name("morino-store-tasks")
                 .build()
                 .map_err(|error| error.to_string())
         })

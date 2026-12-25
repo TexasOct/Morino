@@ -8,14 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentResponse;
-use octarium_api::{
+use morino_agent_protocol::AgentResponse;
+use morino_api::{
     BackendError, ErrorCode, QueueRecoveryOwner,
     commands::{QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot},
     identity::{QueueItemId, RequestId, RuntimeLease},
     snapshots::QueueItemSnapshot,
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use crate::OUTCOME_CAPACITY;
 
@@ -288,11 +288,11 @@ impl ReconciliationLedger {
         if matches!(phase, PhysicalPhase::Resume)
             && (matches!(
                 response.payload,
-                octarium_agent_protocol::ResponsePayload::UnknownOutcome
+                morino_agent_protocol::ResponsePayload::UnknownOutcome
             ) || (response.success
                 && !matches!(
                     response.payload,
-                    octarium_agent_protocol::ResponsePayload::Ack
+                    morino_agent_protocol::ResponsePayload::Ack
                 )))
         {
             return Err(BackendError::new(
@@ -332,7 +332,7 @@ impl ReconciliationLedger {
         owner: &RecoveryOwner,
         response: &AgentResponse,
     ) -> Result<(), BackendError> {
-        use octarium_api::commands::PromptMode;
+        use morino_api::commands::PromptMode;
         let decoded = response.cleared();
         let entry = self.entries.get_mut(owner).expect("physical clear owner");
         let mut late = Vec::new();
@@ -636,12 +636,12 @@ impl ReconciliationLedger {
 mod tests {
     use std::{num::NonZeroU64, time::Duration};
 
-    use octarium_api::{
+    use morino_api::{
         QueueRecoveryOwner,
         commands::PromptMode,
         identity::{BackendId, ServiceId, SessionKey, WorkspaceKey},
     };
-    use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
+    use morino_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
     use super::*;
 

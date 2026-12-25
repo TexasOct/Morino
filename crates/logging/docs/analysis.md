@@ -37,7 +37,7 @@ Required fields retain their type/meaning within v1; breaking changes need a new
 | `process_role` | Selected `ProcessRole`; defaults to `client`, daemons select `daemon`. |
 | `record_seq` | Unsigned per-instance emitted-record sequence; shared by text/JSONL/stderr. Gaps are allowed. |
 | `level` | `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`. |
-| `target` | Stable capability target, such as `octarium::runtime::wire`. |
+| `target` | Stable capability target, such as `morino::runtime::wire`. |
 | `event` | Stable dotted event name from a reviewed schema. |
 | `message` | Fixed English explanation, not application content. |
 | `context` | Object containing explicitly supplied safe references and observation metadata. |

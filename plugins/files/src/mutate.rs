@@ -1,9 +1,9 @@
 //! Captured file-tree mutation target and the refreshes it calls for on success.
 use std::sync::Arc;
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-use octarium_ui_core::ipc::request::Requests;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use morino_ui_core::ipc::request::Requests;
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -83,7 +83,7 @@ impl MutationTarget {
         {
             return Err(FileOperationError::Denied);
         }
-        Ok(octarium_ui_core::ipc::async_runtime::spawn(async move {
+        Ok(morino_ui_core::ipc::async_runtime::spawn(async move {
             let access = FileAccess::new(&lease.requests, &self.scope.workspace);
             let result = mutation.execute(access, &self.file).await;
             let settled = self.complete(result, editor.as_ref(), |intent| {

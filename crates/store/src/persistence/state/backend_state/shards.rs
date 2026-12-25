@@ -6,14 +6,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{
+use morino_api::{
     BackendId, MessageKey,
     workspace::provisioning::{
         MAX_BACKEND_REGISTRY_BYTES, WorkspaceDispatchArmed, WorkspaceNativeAckReceipt,
         WorkspaceReservationRecord,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{
         ProjectId, ProjectMetadata, SharedBrowserLink, WorkspaceDefinition, WorkspaceId,

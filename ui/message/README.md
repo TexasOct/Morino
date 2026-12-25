@@ -1,4 +1,4 @@
-# octarium-ui-message
+# morino-ui-message
 
 Production message projection: activity grouping, the native row DTO and its one NSH
 message-row renderer, shared by parent sessions and child conversations.
@@ -25,11 +25,11 @@ message-row renderer, shared by parent sessions and child conversations.
 ## Boundaries
 
 - One owner for source correspondence, pairing and completion; no parallel projection.
-- Scrolling, paging and follow belong to `octarium-ui-sessions`.
+- Scrolling, paging and follow belong to `morino-ui-sessions`.
 - The row DTO is the contract between projection and view; views do not re-derive state.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-message --lib
+cargo nextest run -p morino-ui-message --lib
 ```

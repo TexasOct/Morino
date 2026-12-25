@@ -1,7 +1,7 @@
 //! Adapter-owned retained-entry codec. Source JSON stays on the message; the
 //! metadata envelope preserves normalized ACP facts for detached history reads.
-use octarium_agent_protocol::AgentCatalogError;
-use octarium_domain::session::{
+use morino_agent_protocol::AgentCatalogError;
+use morino_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -101,7 +101,7 @@ pub(crate) fn encode(message: &NormalizedMessage) -> Value {
         .iter()
         .map(|(id, value)| (id.clone(), presentation(value)))
         .collect();
-    json!({"octariumAcpEntry":1,"role":match message.role {
+    json!({"morinoAcpEntry":1,"role":match message.role {
         MessageRole::User => "user", MessageRole::Assistant => "assistant",
         MessageRole::ToolResult => "tool_result", _ => "unsupported",
     },"blocks":blocks,"source":message.raw,"producer":message.producer_message_id,
@@ -133,7 +133,7 @@ pub(crate) fn retained(
         .iter()
         .map(|meta| {
             let value = meta.raw.value();
-            if value["octariumAcpEntry"] != 1 {
+            if value["morinoAcpEntry"] != 1 {
                 return Err(corrupt());
             }
             let role = match value["role"].as_str() {

@@ -33,8 +33,8 @@ def build(output, expected):
     output.mkdir(parents=True, exist_ok=False)
     messages = subprocess.check_output(
         ["cargo", "build", "--locked", "--profile", "dist",
-         "-p", "octarium-daemon", "--bin", "morino-daemon",
-         "-p", "octarium-supervisor", "--bin", "morino-supervisor",
+         "-p", "morino-daemon", "--bin", "morino-daemon",
+         "-p", "morino-supervisor", "--bin", "morino-supervisor",
          "--message-format=json-render-diagnostics"],
         cwd=ROOT, text=True,
     )

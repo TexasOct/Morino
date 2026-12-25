@@ -1,17 +1,17 @@
 [package]
 edition.workspace = true
-name              = "octarium-ui-core"
+name              = "morino-ui-core"
 version.workspace = true
 
 [dependencies]
-getrandom.workspace          = true
-octarium-api.workspace          = true
-octarium-client-store.workspace = true
-octarium-domain.workspace       = true
-octarium-protocol.workspace     = true
-octarium-sync.workspace         = true
-octarium-transport.workspace    = true
-octarium-wire.workspace         = true
+getrandom.workspace             = true
+morino-api.workspace          = true
+morino-client-store.workspace = true
+morino-domain.workspace       = true
+morino-protocol.workspace     = true
+morino-sync.workspace         = true
+morino-transport.workspace    = true
+morino-wire.workspace         = true
 serde.workspace                 = true
 serde_json.workspace            = true
 sha2.workspace                  = true

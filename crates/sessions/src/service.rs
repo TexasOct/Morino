@@ -34,17 +34,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentObservation, AgentProfile, AgentStartResult, Capability,
     ExitReason, NativeSessionIdentity, NativeSessionRef, QueueDispatchGate, QueueDispatchHold,
     RecordedSelection, SavedHistory, SessionIntent, SessionRecoverySupport, SubagentAction,
 };
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, RequestId,
     identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
     workspace::drafts::WorkspaceDraftSettings,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     files::DEFAULT_HISTORY_PREVIEW_BYTES,
     session::{
@@ -52,7 +52,7 @@ use octarium_domain::{
         prompt::{PromptInputError, PromptInputPolicy},
     },
 };
-use octarium_logging::Logger;
+use morino_logging::Logger;
 
 use super::runtime::host::{PendingCommand, SessionRuntimeHost};
 use crate::{

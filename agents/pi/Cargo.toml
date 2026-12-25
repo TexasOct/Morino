@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-pi"
+name              = "morino-pi"
 version.workspace = true
 
 [features]
@@ -13,10 +13,10 @@ base64.workspace                  = true
 getrandom.workspace               = true
 libc.workspace                    = true
 nix.workspace                     = true
-octarium-agent-protocol.workspace = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
-octarium-paths.workspace          = true
+morino-agent-protocol.workspace = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
+morino-paths.workspace          = true
 serde.workspace                   = true
 serde_json                        = { workspace = true, features = ["raw_value"] }
 tokio.workspace                   = true

@@ -8,7 +8,7 @@ mod image;
 pub use image::{ImageFormat, PreparedImage};
 
 pub(crate) const MAX_ENCODED_IMAGE: usize = 32 * 1024 * 1024;
-use octarium_domain::{
+use morino_domain::{
     MarkerKind,
     session::{history::HistoryRaw, message::ContentBlock},
 };
@@ -85,7 +85,7 @@ pub struct Content {
 impl Content {
     fn new(kind: ContentKind, text: SharedString) -> Self {
         let markdown =
-            kind == ContentKind::Text && octarium_ui_text::prose::has_markdown_structure(&text);
+            kind == ContentKind::Text && morino_ui_text::prose::has_markdown_structure(&text);
         Self {
             kind,
             text,
@@ -314,7 +314,7 @@ impl std::ops::Deref for Metadata {
     }
 }
 #[cfg(test)]
-pub(crate) fn metadata(message: &octarium_domain::session::message::NormalizedMessage) -> Metadata {
+pub(crate) fn metadata(message: &morino_domain::session::message::NormalizedMessage) -> Metadata {
     let coverage = &message.coverage;
     Metadata {
         contents: if coverage.owns_payload() {

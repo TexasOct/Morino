@@ -9,35 +9,35 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use nsh_core::{
-    ApproxTextEngine, Core, Size,
-    element::{Root, reactive::Runtime},
-    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
-};
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey,
     files::FilesClientPersistence,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     files::FileOperationError,
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_i18n::I18n;
-use octarium_ui_core::{
+use morino_i18n::I18n;
+use morino_ui_core::{
     ipc::request::Requests,
     runtime::{scope::ScopeStamp, worker::RuntimeEnv},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     file_links::{FileOpenHost, FileTarget},
     occlusion::Occlusion,
 };
-use octarium_ui_surface::plugin::{
+use morino_ui_surface::plugin::{
     FontTokens, GuardKind, HostBridge, HostCommand, HostDependencies, HostSnapshot, LinkPhase,
     MountMode, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot,
 };
-use octarium_ui_text::markdown::ImageSourceHost;
+use morino_ui_text::markdown::ImageSourceHost;
+use nsh_core::{
+    ApproxTextEngine, Core, Size,
+    element::{Root, reactive::Runtime},
+    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
+};
 use tokio::{runtime::Builder, sync::Notify, task::JoinHandle};
 
 use super::{
@@ -419,7 +419,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
 
 #[test]
 fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_custody() {
-    use octarium_ui_surface::frame::{FrameServices, FrameState, close::CloseKind};
+    use morino_ui_surface::frame::{FrameServices, FrameState, close::CloseKind};
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -679,12 +679,12 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
 
 #[test]
 fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
+    use morino_sync::PoisonExt;
     use nsh_core::{
         EventKind, EventPayload, MountItem, NodeId, PayloadValue,
         element::JsEvent,
         prelude::{Element, ParentElement, Signal, Styled, element_ref, signal},
     };
-    use octarium_sync::PoisonExt;
 
     use super::worker::FilesBackend;
     use crate::{
@@ -743,7 +743,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
                 service,
             ));
             let res = self.next_result.lock_or_recover().clone();
-            Ok(octarium_ui_core::ipc::async_runtime::spawn(
+            Ok(morino_ui_core::ipc::async_runtime::spawn(
                 async move { res },
             ))
         }
@@ -906,7 +906,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     fn FilesMutationHarness() -> impl IntoElement {
         use nsh_core::prelude::view;
 
-        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        nsh_core::element::set_tokens(morino_ui_kit::style::tokens());
         let _occlusion = Occlusion::install();
         let (publications, calls, next_result, scope_stamp, workspace, file) =
             SEED.with(|slot| slot.borrow_mut().take().unwrap());
@@ -950,8 +950,10 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
             .tab_inline_editor()
             .expect("file tab inline editor");
         let entries = Rc::new(file_instance.tab_menu_entries());
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].id, "rename");
+        assert_eq!(
+            entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            vec!["rename", "copy-absolute-path", "copy-relative-path"]
+        );
         let open_entries = entries.clone();
         let disabled_entries = entries;
         let tab_btn = element_ref();

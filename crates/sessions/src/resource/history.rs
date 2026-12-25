@@ -1,6 +1,6 @@
 //! History observation obligations owned by a retained session resource.
 
-use octarium_domain::{RuntimeState, TimelineItem};
+use morino_domain::{RuntimeState, TimelineItem};
 
 use super::{ClosePhase, HistorySource, RetainedOwner, SessionResource};
 

@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fs, path::Path};
 
-use octarium_domain::{
+use morino_domain::{
     files::{
         FileFingerprint, FileOperationError, LineEnding, MAX_EDITABLE_BYTES,
         MAX_EDITABLE_LOGICAL_LINES, MAX_PREVIEW_BYTES,
@@ -369,17 +369,16 @@ fn workspace_identity_resolves_a_symlinked_root() {
     .unwrap();
 
     let alias = directory.path().join("alias");
-    let expected = octarium_domain::workspace::ProjectId::from_canonical_root(
-        &directory.path().join("actual"),
-    )
-    .unwrap();
+    let expected =
+        morino_domain::workspace::ProjectId::from_canonical_root(&directory.path().join("actual"))
+            .unwrap();
     assert_eq!(
-        octarium_domain::workspace::ProjectId::from_canonical_root(&alias).unwrap(),
+        morino_domain::workspace::ProjectId::from_canonical_root(&alias).unwrap(),
         expected
     );
     let encoded_alias = serde_json::to_string(alias.to_str().unwrap()).unwrap();
     assert_eq!(
-        serde_json::from_str::<octarium_domain::workspace::ProjectId>(&encoded_alias)
+        serde_json::from_str::<morino_domain::workspace::ProjectId>(&encoded_alias)
             .unwrap()
             .as_path(),
         alias.as_path()

@@ -2,8 +2,8 @@
 
 use std::{collections::HashMap, hash::Hash};
 
-use octarium_api::WorkspaceKey;
-use octarium_ui_kit::style::StatusLight;
+use morino_api::WorkspaceKey;
+use morino_ui_kit::style::StatusLight;
 
 /// Precedence order: `Normal < Done < Running < Error`.
 pub const fn status_rank(status: StatusLight) -> u8 {

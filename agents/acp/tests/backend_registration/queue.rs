@@ -1,5 +1,5 @@
 //! Actual Desktop registration → Backend queue custody → SDK peer controls.
-use octarium_api::{
+use morino_api::{
     BackendHandle, SessionKey,
     commands::{
         ModelChoice, QueueItemAction, QueueItemDisposition, SessionSettingsFence, SettingsChange,
@@ -8,7 +8,7 @@ use octarium_api::{
     identity::RuntimeLease,
     snapshots::{SessionSnapshot, SettingsSnapshot},
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     conversation::TimelineItem,
     message::{ContentBlock, MessageRole},
     queue::QueuePauseReason,

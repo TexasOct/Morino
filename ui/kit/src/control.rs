@@ -53,8 +53,14 @@ pub fn switch(
                 "w-4 h-4 rounded-full checked:translate-x-4 origin-left checked:origin-right active:scale-x-115"
             }))
         })
-        .thumb_style(|s| {
-            s.bg(style::color(ColorRole::ControlThumb)).shadow(style::selected_row_shadows()).style_when(
+        .thumb_style(move |s| {
+            s.bg(style::color(if checked() {
+                ColorRole::OnAccent
+            } else {
+                ColorRole::ControlThumb
+            }))
+            .shadow(style::selected_row_shadows())
+            .style_when(
                 || !reduce_motion(),
                 |s| {
                     s.transition_transform()

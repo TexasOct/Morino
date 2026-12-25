@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
-use octarium_domain::workspace::TerminalAgentKind;
+use morino_api::terminal_agents::TerminalAgentObservation as Observation;
+use morino_domain::workspace::TerminalAgentKind;
 
 use crate::{
     adapter::{TerminalAgentAdapter, adapter},
@@ -333,7 +333,7 @@ fn request_scoped(observation: Observation, request: &str) -> Observation {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::terminal_agents::TerminalAgentTurn as AgentTurn;
+    use morino_api::terminal_agents::TerminalAgentTurn as AgentTurn;
 
     use super::*;
     use crate::{

@@ -2,18 +2,17 @@
 //! Shared inventory_rows owns correspondence, nesting, filtering and order.
 use std::{collections::HashSet, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_api::{ServiceId, SessionKey};
-use octarium_domain::session::subagents::{
+use morino_api::{ServiceId, SessionKey};
+use morino_domain::session::subagents::{
     SubagentNodeKind, SubagentState,
     observation::{ObservationFreshness, ObservationTarget},
 };
 #[cfg(test)]
-use octarium_domain::settings::locale::SupportedLocale;
+use morino_domain::settings::locale::SupportedLocale;
 #[cfg(test)]
-use octarium_i18n::I18n;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_i18n::I18n;
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     style::{
         self, ColorRole, ModernStyled, dimension,
@@ -22,6 +21,7 @@ use octarium_ui_kit::{
         weight::{MEDIUM, SELECTED_ROW},
     },
 };
+use nsh_core::prelude::*;
 
 use super::{
     copy::{SubagentsCopy, args, tr},
@@ -229,7 +229,7 @@ impl Panel {
                 .unwrap_or_default();
             next.collapsed.retain(|key| keys.contains(key));
             if next != disclosure.get_untracked() {
-                disclosure.set(next);
+                untracked(|| disclosure.set(next));
             }
         });
         let rows = computed(move || {
@@ -950,12 +950,12 @@ mod tests {
     }
     use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
+    use morino_api::identity::{BackendId, RuntimeLease, WorkspaceKey};
+    use morino_domain::{SessionId, workspace::WorkspaceId};
     use nsh_base::button;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, element::Root,
     };
-    use octarium_api::identity::{BackendId, RuntimeLease, WorkspaceKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 
@@ -988,7 +988,7 @@ mod tests {
             {"id":"child","kind":"step","label":"Child","state":"running","observationTarget":target}]}]
     })).unwrap();
         let observed = serde_json::from_value(serde_json::json!({
-        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "inventoryMode":"full-tree-companion","coverage":{"complete":false,"modes":[],"limitations":[]},
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"child"},

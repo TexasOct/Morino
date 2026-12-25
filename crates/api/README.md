@@ -1,4 +1,4 @@
-# octarium-api
+# morino-api
 
 Transport-independent local service contract: the `Backend` trait, typed
 `Query`/`Command` catalogs, snapshots, error codes and identity values. It names
@@ -30,7 +30,7 @@ no Pi envelope, transport object or UI entity.
   belongs to a worker. Dropping a handle never replays or cancels.
 - `Busy` before admission is safe to retry; a later terminal `Busy` belongs to the
   admitted operation.
-- Adding a variant here does not add a wire operation: `octarium-wire` keeps a
+- Adding a variant here does not add a wire operation: `morino-wire` keeps a
   closed catalog and the daemon refuses unknown operations.
 - Backends may refuse optional seams (`permission_consumer`,
   `supports_strict_history_anchor`, subagent request producers) with `Unsupported`.
@@ -38,5 +38,5 @@ no Pi envelope, transport object or UI entity.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-api --lib
+cargo nextest run -p morino-api --lib
 ```

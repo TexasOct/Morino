@@ -3,11 +3,9 @@
 //! and operation receipts come from the shared syntax service.
 use std::{future::Future, path::PathBuf, pin::Pin, rc::Rc};
 
-use nsh_base::{SelectEvent, SelectItem, SelectValue};
-use nsh_core::prelude::*;
-use octarium_domain::settings::syntax::SyntaxThemePreferences;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_domain::settings::syntax::SyntaxThemePreferences;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     design::FeedbackLevel,
     style::{
@@ -16,6 +14,8 @@ use octarium_ui_kit::{
         weight::EMPHASIS,
     },
 };
+use nsh_base::{SelectEvent, SelectItem, SelectValue};
+use nsh_core::prelude::*;
 
 use super::{copy::Copy, panel::SettingsPanel};
 use crate::style::{
@@ -769,7 +769,8 @@ fn resources(
                 .child(
                     text(move || copy.text(MessageId::SettingsSyntaxResources))
                         .modern_type(SETTINGS_TITLE)
-                        .font_weight(EMPHASIS),
+                        .font_weight(EMPHASIS)
+                        .text_color(style::color(ColorRole::Text)),
                 )
                 .child(
                     text(move || match catalog.get() {
@@ -827,7 +828,7 @@ fn action_buttons(
     let composing = panel.interaction_blocked();
     let picking = panel.syntax_picker_open;
     let import_panel = panel;
-    use octarium_ui_kit::button::{ButtonSize, ButtonTone, labeled_button};
+    use morino_ui_kit::button::{ButtonSize, ButtonTone, labeled_button};
 
     view()
         .flex_row()

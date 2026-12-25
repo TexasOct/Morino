@@ -1,14 +1,14 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, SessionIntent, SubagentAction};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, SessionIntent, SubagentAction};
+use morino_api::{
     BackendError, CommandResult, ErrorCode, QueryResult, RequestId, SessionKey,
     identity::RuntimeLease,
     queries::SessionCommand,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent,
@@ -22,7 +22,7 @@ use octarium_domain::{
         },
     },
 };
-use octarium_sessions::{
+use morino_sessions::{
     resource::RetainedOwner,
     service::{InspectionAttemptError, InspectionTransport},
 };
@@ -201,7 +201,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                         && (request.receipt_only || find(&snapshot.roots, &request.target).is_some_and(|node| {
                             node.kind == ObservationNodeKind::Agent
                                 && node.controls.as_ref().is_some_and(|controls| controls.steer)
-                                && matches!(node.state, octarium_domain::session::subagents::SubagentState::Running | octarium_domain::session::subagents::SubagentState::Queued)
+                                && matches!(node.state, morino_domain::session::subagents::SubagentState::Running | morino_domain::session::subagents::SubagentState::Queued)
                                 && node.freshness == Some(ObservationFreshness::Live)
                         }))
                 });
@@ -485,7 +485,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                     return Err(BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired"));
                 }
                 if !response.success || response.command.as_deref() != Some("get_commands")
-                    || !matches!(&response.payload, octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
+                    || !matches!(&response.payload, morino_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
                 {
                     return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
@@ -513,7 +513,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         generation: u64,
         event: &SessionEvent,
     ) {
-        use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        use morino_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
         let SessionEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(
             snapshot,
         ))) = event
@@ -853,7 +853,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         // A successful catalog is also this session's prompt-template inventory;
         // only those commands persist a user message that can carry a label.
         let inventory = match &response.payload {
-            octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
+            morino_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
         let mut inventory_changed = false;

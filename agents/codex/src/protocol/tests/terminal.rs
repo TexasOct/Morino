@@ -1,4 +1,4 @@
-use octarium_domain::{ActivityState, ConversationState};
+use morino_domain::{ActivityState, ConversationState};
 
 use super::*;
 
@@ -42,8 +42,8 @@ fn returned_command_invocation_finishes_before_its_background_process() {
         state.apply(event);
     }
     let visible = |state: &ConversationState| {
-        use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
-        use octarium_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
+        use morino_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+        use morino_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
         let id = SessionId::new("window-probe");
         let snapshot = SessionSnapshot {
             key: SessionKey {

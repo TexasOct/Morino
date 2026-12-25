@@ -1,6 +1,6 @@
 //! Native pi-subagents 0.88.1 detail shapes. Prose and command hints are never
 //! classifiers or controls; unsupported payloads retain the generic source path.
-use octarium_domain::session::message::{
+use morino_domain::session::message::{
     MessageNotice, MessageNoticeFact, MessageNoticeKind, MessageNoticeOutcome, MessageRole,
 };
 use serde::Deserialize;
@@ -187,7 +187,7 @@ impl From<Outcome> for MessageNoticeOutcome {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{ContentBlock, MessageVisibility};
+    use morino_domain::session::message::{ContentBlock, MessageVisibility};
 
     use super::*;
     use crate::protocol::normalize_message;

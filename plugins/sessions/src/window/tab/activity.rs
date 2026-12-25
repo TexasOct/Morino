@@ -1,11 +1,11 @@
 //! Session facts for tabs, derived from the same admitted snapshot as the row.
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::{
+use morino_api::{
     ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey, snapshots::SessionSnapshot,
 };
-use octarium_domain::RuntimeState;
-use octarium_ui_surface::frame::activity::{Observation, Outcome};
+use morino_domain::RuntimeState;
+use morino_ui_surface::frame::activity::{Observation, Outcome};
 
 use crate::reading::row::SessionRow;
 
@@ -32,7 +32,7 @@ impl SessionTabSnapshot {
             .map(|key| key.entry_id.as_str());
         let already_read = matches!(
             snapshot.read_state.unread,
-            octarium_api::UnreadCount::Count(0)
+            morino_api::UnreadCount::Count(0)
         ) && snapshot.read_state.read_through.is_some();
         let completion = snapshot.conversation.work_completion.map(|work| {
             let receipt = match latest_entry {
@@ -179,17 +179,17 @@ impl SessionActivityTracker {
 mod tests {
     use std::time::Duration;
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, MessageKey, SessionReadState, UnreadCount, WorkspaceKey,
         snapshots::SettingsSnapshot,
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationSnapshot, ConversationState, SessionId, SessionSummary,
         session::{projection::WorkCompletion, provenance::TranscriptSnapshot},
         workspace::WorkspaceId,
     };
-    use octarium_ui_kit::style::StatusLight;
-    use octarium_ui_surface::frame::activity::Ledger;
+    use morino_ui_kit::style::StatusLight;
+    use morino_ui_surface::frame::activity::Ledger;
 
     use super::*;
 

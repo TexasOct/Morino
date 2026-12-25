@@ -1,11 +1,11 @@
 use std::time::Instant;
 
-use octarium_domain::session::{
+use morino_domain::session::{
     conversation::{ConversationPhase, DiagnosticOrigin, TimelineItem},
     message::{ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest},
     projection::ConversationState,
 };
-use octarium_pi::protocol::{DecodedRecord, PiEvent, decode_record};
+use morino_pi::protocol::{DecodedRecord, PiEvent, decode_record};
 use serde_json::json;
 
 #[test]

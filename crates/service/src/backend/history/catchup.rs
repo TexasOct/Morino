@@ -1,7 +1,7 @@
 //! Event-driven history catchup after an observed terminal stream event.
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_domain::SessionId;
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_domain::SessionId;
 
 use crate::backend::LocalBackendWorker;
 

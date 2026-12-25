@@ -316,7 +316,7 @@ mod tests {
             wire_schema_min: 8,
             wire_schema_max: 8,
             client: ClientIdentity {
-                name: "octarium-desktop".to_owned(),
+                name: "morino-desktop".to_owned(),
                 version: "0.1.0".to_owned(),
             },
             limits: Limits::default(),

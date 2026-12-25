@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use octarium_agent_protocol::{self as agent_protocol, QueueCustody as _};
+use morino_agent_protocol::{self as agent_protocol, QueueCustody as _};
 
 use super::*;
 

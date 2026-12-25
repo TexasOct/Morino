@@ -1,12 +1,12 @@
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentObservation, ModelCatalog};
-use octarium_api::{
+use morino_agent_protocol::{AgentObservation, ModelCatalog};
+use morino_api::{
     CommandResult, QueryResult,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
     events::{BackendEvent, SubscriptionPoll},
 };
-use octarium_pi::process::RuntimeEventKind;
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 
@@ -106,7 +106,7 @@ fn catalog_retry_preserves_deferred_diagnostics_while_original_history_is_pendin
                     ("first catalog failed", 1),
                     ("retry catalog failed", usize::from(catalog_failure)),
                 ] {
-                    assert_eq!(conversation.timeline.iter().filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == detail)).count(), expected);
+                    assert_eq!(conversation.timeline.iter().filter(|item| matches!(item, morino_domain::TimelineItem::Diagnostic { message, .. } if message == detail)).count(), expected);
                 }
                 assert_eq!(fs::read_to_string(path).unwrap(), bytes);
                 assert_eq!(h.trace.lock().unwrap().start_calls, 0);

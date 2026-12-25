@@ -1,9 +1,9 @@
-# octarium-logging
+# morino-logging
 
 Safe, bounded local logging for headless workers and desktop executables. One instance
 per process, independent of any global subscriber.
 
-**Layer**: L1. Depends on `octarium-paths` only.
+**Layer**: L1. Depends on `morino-paths` only.
 
 ## Entry points
 
@@ -31,6 +31,6 @@ per process, independent of any global subscriber.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-logging --lib
-cargo nextest run -p octarium-logging --test client_logging
+cargo nextest run -p morino-logging --lib
+cargo nextest run -p morino-logging --test client_logging
 ```

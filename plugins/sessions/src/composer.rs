@@ -8,7 +8,7 @@
 /// The NSH native component name the composer's editor mounts under. The name
 /// belongs to the feature; the client registers the retained AppKit view that
 /// serves it.
-pub const NATIVE_COMPONENT: &str = "octarium/session-composer";
+pub const NATIVE_COMPONENT: &str = "morino/session-composer";
 
 pub mod binding;
 pub mod completion;

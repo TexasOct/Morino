@@ -1,4 +1,4 @@
-//! Octarium visual contract: palette, surfaces, metrics, motion tokens, and NSH font weights.
+//! Morino visual contract: palette, surfaces, metrics, motion tokens, and NSH font weights.
 //!
 //! Values come from `DESIGN.md`,
 //! not framework defaults. RGB roles are opaque fallback colors; material alpha
@@ -9,7 +9,7 @@
 
 /// Presentation severity authored by the feedback source, never inferred from
 /// translated text. Delivery, logging and recovery stay with their owners.
-use octarium_domain::settings::appearance::ThemePreset;
+use morino_domain::settings::appearance::ThemePreset;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FeedbackLevel {
     Error,
@@ -230,7 +230,7 @@ const fn cp(light: u32, dark: u32) -> ColorPair {
     ColorPair { light, dark }
 }
 
-/// The accent and swatch values one [`octarium_domain::settings::appearance::ThemePreset`]
+/// The accent and swatch values one [`morino_domain::settings::appearance::ThemePreset`]
 /// contributes in light and dark.
 ///
 /// Light order is `[primary, hover, active, container, on-container]`; dark order is
@@ -476,7 +476,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
 
 /// Shell, canvas, card and floating-panel paints, independent of interaction ink.
 pub mod surfaces {
-    use octarium_domain::settings::appearance::ThemePreset;
+    use morino_domain::settings::appearance::ThemePreset;
 
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum SurfaceMode {
@@ -585,19 +585,25 @@ pub mod surfaces {
 /// Modern shell tint over native BehindWindow material. The app shell replaces
 /// this translucent fill with the opaque Shell role for accessibility/full screen.
 pub mod material {
-    use octarium_domain::settings::material::MaterialIntensity;
+    use morino_domain::settings::material::MaterialIntensity;
     pub const SHELL_TINT: f32 = 0.72;
-    const SHELL_OPACITY_FLOOR: f32 = 0.58;
+    pub const SHELL_OPACITY_FLOOR: f32 = 0.58;
     // AppKit's `HUDWindow` material keeps a native frosted tint under our fill
     // (0.48 light, 0.40 dark, at the same 30pt blur radius as GPUI's stripped
     // `BlurredView`). Solving `(1 - sys) * (1 - app) = 1 - gpui` aligns
     // AppKit's effective desktop transmission 1:1 with GPUI across 0..=100%.
-    const APPKIT_BACKDROP_LIGHT_ALPHA: f32 = 0.48;
-    const APPKIT_BACKDROP_DARK_ALPHA: f32 = 0.40;
-    const APPKIT_SHELL_OPACITY_FLOOR_LIGHT: f32 =
+    pub const APPKIT_BACKDROP_LIGHT_ALPHA: f32 = 0.48;
+    pub const APPKIT_BACKDROP_DARK_ALPHA: f32 = 0.40;
+    pub const APPKIT_SHELL_OPACITY_FLOOR_LIGHT: f32 =
         1.0 - (1.0 - SHELL_OPACITY_FLOOR) / (1.0 - APPKIT_BACKDROP_LIGHT_ALPHA);
-    const APPKIT_SHELL_OPACITY_FLOOR_DARK: f32 =
+    pub const APPKIT_SHELL_OPACITY_FLOOR_DARK: f32 =
         1.0 - (1.0 - SHELL_OPACITY_FLOOR) / (1.0 - APPKIT_BACKDROP_DARK_ALPHA);
+    pub const SKY_TOP_LIGHT_ALPHA: f32 = 0.42;
+    pub const SKY_TOP_DARK_ALPHA: f32 = 0.45;
+    pub const SKY_BOTTOM_LIGHT_ALPHA: f32 = 0.52;
+    pub const SKY_BOTTOM_DARK_ALPHA: f32 = 0.48;
+    pub const SKY_ANGLE_DEG: f32 = 162.0;
+    pub const SKY_MID_STOP: f32 = 0.55;
 
     /// Keep foreground chrome readable over the desktop at every tint level.
     pub const fn shell_opacity(tint: f32) -> f32 {
@@ -662,6 +668,10 @@ pub mod surface {
     pub const BORDER_DARK_ALPHA: f32 = 0.13;
     pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
     pub const FOCUS_DARK_ALPHA: f32 = 0.16;
+    pub const RAISED_ALPHA: f32 = 10.0;
+    pub const HOVER_ALPHA: f32 = 6.0;
+    pub const GHOST_HOVER_ALPHA: f32 = 5.5;
+    pub const ACCENT_SELECTED_ALPHA: f32 = 14.0;
 
     // Adaptive neutral glass: [Light navy-slate, Dark ice].
     pub const GLASS_FILL: [f32; 2] = [0.055, 0.055];
@@ -770,6 +780,7 @@ pub mod shape {
     pub const MOBILE_SEGMENTED: f32 = 10.0;
     pub const MOBILE_DIALOG: f32 = 22.0;
     pub const COMPOSER_CONTROL: f32 = 8.0;
+    pub const COMPOSER_SURFACE: f32 = 19.0;
     pub const INLINE: f32 = 4.5;
     pub const WORKSPACE_ROW: f32 = 8.0;
     pub const KEYCAP: f32 = 5.0;
@@ -985,9 +996,45 @@ pub mod typography {
         size: 14.0,
         line_height: 21.0,
     };
+    pub const SETTINGS_NAV: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 20.0,
+    };
+    pub const SETTINGS_ROW: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 18.0,
+    };
     pub const SETTINGS_NOTE: TypeRole = TypeRole {
         size: 11.0,
         line_height: 18.7,
+    };
+    pub const SWATCH_LABEL: TypeRole = TypeRole {
+        size: 10.0,
+        line_height: 16.0,
+    };
+    pub const MENU: TypeRole = TypeRole {
+        size: 12.9,
+        line_height: 18.0,
+    };
+    pub const SMALL: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 18.0,
+    };
+    pub const BODY_SMALL: TypeRole = TypeRole {
+        size: 13.0,
+        line_height: 18.0,
+    };
+    pub const CAPTION: TypeRole = TypeRole {
+        size: 10.0,
+        line_height: 14.0,
+    };
+    pub const MICRO: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 14.0,
+    };
+    pub const DISPLAY: TypeRole = TypeRole {
+        size: 16.0,
+        line_height: 21.0,
     };
     pub const SIDEBAR_HEADING_TRACKING: f32 = 0.945;
     pub const READING_H1_TRACKING: f32 = -0.495;
@@ -1093,6 +1140,7 @@ pub mod dimension {
     /// screen when it is open, never a card floating over a covered one.
     pub const COMPACT_NAVIGATION_WIDTH: f32 = 1.0;
     /// User-resizable desktop drawers; the reading area absorbs window shrink.
+    pub const SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
     pub const NAVIGATION_MIN: f32 = 220.0;
     pub const NAVIGATION_MAX: f32 = 360.0;
     pub const INSPECTOR_MIN: f32 = 210.0;
@@ -1324,6 +1372,7 @@ pub mod breakpoint {
     pub const SHORT_HEIGHT: f32 = 600.0;
     pub const MOBILE_SHORT_HEIGHT: f32 = 520.0;
     pub const MOBILE_TYPING_KEYBOARD: f32 = 100.0;
+    pub const SETTINGS_STACK_WINDOW: f32 = 900.0;
 }
 
 pub mod state {
@@ -1368,8 +1417,9 @@ pub mod motion {
 }
 
 #[cfg(test)]
+#[allow(clippy::assertions_on_constants)]
 mod tests {
-    use octarium_domain::settings::{appearance::ThemePreset, material::MaterialIntensity};
+    use morino_domain::settings::{appearance::ThemePreset, material::MaterialIntensity};
 
     use super::{
         ColorRole, TypeRole, breakpoint, color, dimension, shape, space, state, typography, weight,

@@ -1,6 +1,6 @@
 //! Snapshot projection of an offline model catalog into project/session settings.
-use octarium_agent_protocol::ModelCatalog;
-use octarium_api::{
+use morino_agent_protocol::ModelCatalog;
+use morino_api::{
     commands::{ModelChoice, ThinkingChoice},
     snapshots::{ModelOption, SelectedModel, Selection, SettingsControls, SettingsSnapshot},
 };
@@ -69,7 +69,7 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> SettingsSnapshot {
         .unwrap_or_default();
     let mut controls = SettingsControls::default();
     controls.options =
-        octarium_api::snapshots::offline_options_control(&catalog.session_options, &[]);
+        morino_api::snapshots::offline_options_control(&catalog.session_options, &[]);
     SettingsSnapshot {
         controls,
         local: Some(local),

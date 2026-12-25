@@ -7,17 +7,17 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AccountedPoll, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
     AgentRegistration, AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult,
     BoundedPoll, ExtensionReply, ModelCatalogReader, NativeSessionRef, PreparedStart, QueueCustody,
     Receipt, RecordedSelection, RegistryError, SessionIntent, StartPreparation, SubagentObserver,
 };
-use octarium_agents::AgentDirectory;
-use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::{SessionId, session::permission::PermissionConsumer};
-use octarium_logging::{LogContext, Logger};
-use octarium_sessions::{WorkerSpawner, service::HistoryPreviewPolicy};
+use morino_agents::AgentDirectory;
+use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_logging::{LogContext, Logger};
+use morino_sessions::{WorkerSpawner, service::HistoryPreviewPolicy};
 
 use super::execution::{self, ReservedRuntime};
 use crate::{
@@ -396,20 +396,20 @@ mod tests {
         sync::Mutex,
     };
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         self as agent_protocol, AgentLaunchRequest, AgentObservation, AgentStartResult,
         ExtensionReply, ModelIdentity, NativeSessionRef, QueueCustody, Receipt, SessionIntent,
         SubagentAction, SubagentObserver, ThinkingLevel, intent::ExtensionAnswer,
     };
-    use octarium_api::BackendId;
-    use octarium_domain::session::subagents::{
+    use morino_api::BackendId;
+    use morino_domain::session::subagents::{
         SubagentInspectionRequest,
         observation::{
             ObservationIdentity, ObservationInspectRequest, ObservationSteerRequest,
             ObservationTarget,
         },
     };
-    use octarium_pi as pi;
+    use morino_pi as pi;
 
     use super::{super::execution::ExecutionReservations, *};
     use crate::runtime::AgentEnvelope;
@@ -426,17 +426,17 @@ mod tests {
             time::Duration,
         };
 
-        use octarium_agent_protocol::{
+        use morino_agent_protocol::{
             AccountedPoll, AccountedPollBatch, AgentCommandError, AgentDiagnostic, AgentEnvelope,
             AgentEvent, AgentFactory, AgentKey, AgentLaunchRequest, AgentObservation,
             AgentRegistration, AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult,
             AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply, Receipt,
             SessionIntent,
         };
-        use octarium_agents::test_support::{Fake, Trace, fixture};
-        use octarium_api::ServiceId;
-        use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-        use octarium_sessions::service::{
+        use morino_agents::test_support::{Fake, Trace, fixture};
+        use morino_api::ServiceId;
+        use morino_domain::{RuntimeState, SessionId, SessionSummary};
+        use morino_sessions::service::{
             BoundedPollFailure, RuntimeService, WorkerJob, WorkerSpawner,
         };
 
@@ -939,12 +939,12 @@ mod tests {
             time::{Duration, Instant},
         };
 
-        use octarium_agent_protocol::AgentEvent;
-        use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-        use octarium_domain::{
+        use morino_agent_protocol::AgentEvent;
+        use morino_api::{BackendId, ServiceId, WorkspaceKey};
+        use morino_domain::{
             RuntimeState, SessionSummary, session::event::SessionEvent, workspace::WorkspaceId,
         };
-        use octarium_sessions::service::{
+        use morino_sessions::service::{
             BoundedPollFailure, RoutedExecutionEvent, RuntimeService, WorkerJob, WorkerSpawner,
         };
 
@@ -1003,7 +1003,7 @@ for _ in sys.stdin: pass
 
             let mut policy = RuntimeDependencies::new(
                 move || {
-                    Box::new(octarium_pi::process::RuntimeSupervisor::new(
+                    Box::new(morino_pi::process::RuntimeSupervisor::new(
                         script_path.clone(),
                     ))
                 },
@@ -1249,12 +1249,12 @@ for _ in sys.stdin: pass
             sync::{Arc, Mutex},
         };
 
-        use octarium_agent_protocol::{
+        use morino_agent_protocol::{
             AccountedPoll, AccountedPollBatch, AgentDiagnostic, AgentEvent, AgentLaunchRequest,
             AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult, BoundedPoll,
             BoundedPollBatch, ExtensionReply, Receipt, SessionIntent,
         };
-        use octarium_api::BackendId;
+        use morino_api::BackendId;
 
         use super::*;
         use crate::{backend_host::execution::ExecutionReservations, runtime::AgentEnvelope};
@@ -1555,7 +1555,7 @@ for _ in sys.stdin: pass
                     dependencies(&trace, &constructions)
                 };
                 let mut runtime = if reserved {
-                    let service = octarium_service::try_allocate_service_id(
+                    let service = morino_service::try_allocate_service_id(
                         BackendId::parse("bounded-composition").unwrap(),
                     )
                     .unwrap();
@@ -1720,7 +1720,7 @@ for _ in sys.stdin: pass
             let constructions = Arc::new(Mutex::new(0));
             let dependencies = dependencies(&trace, &constructions)
                 .with_reservations(ExecutionReservations::default());
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("accounted-composition").unwrap(),
             )
             .unwrap();
@@ -1767,14 +1767,14 @@ for _ in sys.stdin: pass
             sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         };
 
-        use octarium_agent_protocol::{
+        use morino_agent_protocol::{
             AgentCommandError, AgentEnvelope, AgentFactory, AgentKey, AgentLaunchRequest,
             AgentRegistration, AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult,
             AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, ExtensionReply,
             NativeSessionIdentity, NativeSessionRef, QueueCustody, Receipt, SessionIntent,
         };
-        use octarium_api::{BackendId, WorkspaceKey};
-        use octarium_sessions::{WorkerSpawner, service::RuntimeService};
+        use morino_api::{BackendId, WorkspaceKey};
+        use morino_sessions::{WorkerSpawner, service::RuntimeService};
 
         use super::{super::super::execution::ExecutionReservations, *};
         use crate::{
@@ -1938,11 +1938,11 @@ for _ in sys.stdin: pass
                     agents
                         .register(
                             AgentRegistration::new(
-                                Arc::new(octarium_pi::test_support::FixtureProfile),
+                                Arc::new(morino_pi::test_support::FixtureProfile),
                                 Arc::new(Factory(state.clone())),
                             )
                             .with_catalog(Arc::new(
-                                octarium_pi::agent::catalog::PiCatalog::with_model_reader(
+                                morino_pi::agent::catalog::PiCatalog::with_model_reader(
                                     crate::test_support::reader(),
                                 ),
                             )),
@@ -1957,7 +1957,7 @@ for _ in sys.stdin: pass
                     } else {
                         dependencies
                     };
-                    let service = octarium_service::try_allocate_service_id(backend).unwrap();
+                    let service = morino_service::try_allocate_service_id(backend).unwrap();
                     let mut adapter = dependencies.scoped_runtime(service.clone());
                     let mut request = AgentLaunchRequest::new(id, &root);
                     request.fresh_membership_epoch = Some(epoch);
@@ -2013,7 +2013,7 @@ for _ in sys.stdin: pass
             }
         }
     }
-    use octarium_pi::{
+    use morino_pi::{
         process::{RuntimeEvent, RuntimeEventKind},
         protocol::decode_record,
     };
@@ -2147,7 +2147,7 @@ for _ in sys.stdin: pass
             if reserved {
                 policy = policy.with_reservations(ExecutionReservations::default());
             }
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("composed-custody").unwrap(),
             )
             .unwrap();
@@ -2335,7 +2335,7 @@ for _ in sys.stdin: pass
             if reserved {
                 policy = policy.with_reservations(ExecutionReservations::default());
             }
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("absent-custody").unwrap(),
             )
             .unwrap();
@@ -2380,7 +2380,7 @@ for _ in sys.stdin: pass
             if reserved {
                 policy = policy.with_reservations(ExecutionReservations::default());
             }
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("native-custody").unwrap(),
             )
             .unwrap();
@@ -2554,7 +2554,7 @@ for _ in sys.stdin: pass
             if reserved {
                 policy = policy.with_reservations(ExecutionReservations::default());
             }
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("canonical-forwarding").unwrap(),
             )
             .unwrap();
@@ -2660,7 +2660,7 @@ for _ in sys.stdin: pass
             } else {
                 absent
             };
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("absent-subagents").unwrap(),
             )
             .unwrap();
@@ -2676,7 +2676,7 @@ for _ in sys.stdin: pass
             } else {
                 policy
             };
-            let service = octarium_service::try_allocate_service_id(
+            let service = morino_service::try_allocate_service_id(
                 BackendId::parse("child-forwarding").unwrap(),
             )
             .unwrap();

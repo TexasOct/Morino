@@ -1,8 +1,8 @@
 //! Actual public resource projection, distinct from runtime scheduling facts.
 use std::time::Instant;
 
-use octarium_domain::RuntimeState;
-use octarium_sessions::service::START_TIMEOUT;
+use morino_domain::RuntimeState;
+use morino_sessions::service::START_TIMEOUT;
 
 use super::*;
 
@@ -29,9 +29,7 @@ fn no_prompt_start_feedback_does_not_fabricate_a_resource_state_transition() {
     let failed = public_snapshot(&mut h, &key);
     assert!(matches!(
         h.worker.state.services.runtime.last_feedback(&key.session),
-        Some(octarium_sessions::service::ExecutionFeedback::StartFailed(
-            _
-        ))
+        Some(morino_sessions::service::ExecutionFeedback::StartFailed(_))
     ));
     assert_eq!(failed.runtime, RuntimeState::Dormant);
     assert_eq!(failed.generation, None);

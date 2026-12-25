@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use octarium_domain::workspace::{WorkspaceId, WorkspaceNaming};
+use morino_domain::workspace::{WorkspaceId, WorkspaceNaming};
 
 use super::*;
 use crate::registry::rename::Outcome;

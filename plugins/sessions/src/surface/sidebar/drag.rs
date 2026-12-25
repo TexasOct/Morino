@@ -8,14 +8,14 @@ use std::{
     rc::Rc,
 };
 
-use nsh_core::{element::ElementRef, prelude::*};
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::{LeafId, SplitEdge, StageId},
     plugin::{HostBridge, HostCommand, ResourceKey},
 };
+use nsh_core::{element::ElementRef, prelude::*};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowPlacement {
@@ -324,10 +324,7 @@ impl SidebarDrag {
             .rounded(px(shape::WORKSPACE_ROW))
             .bg(style::surface_fill(SurfaceRole::Popover))
             .shadow(style::drag_ghost_shadows())
-            .style_when(
-                move || dark(),
-                |s| s.shadow(style::drag_ghost_shadows_for(true)),
-            )
+            .style_when(dark, |s| s.shadow(style::drag_ghost_shadows_for(true)))
             .opacity(0.97)
             .child(
                 style::icon("grip-vertical")

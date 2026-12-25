@@ -7,7 +7,7 @@
 
 | 进程 | 何时启动 | 谁启动 | 生命周期 |
 | --- | --- | --- | --- |
-| `octarium` | 用户启动 | 用户 / Finder | 用户关闭 |
+| `morino` | 用户启动 | 用户 / Finder | 用户关闭 |
 | `morino-supervisor` | 首次需要本地 daemon 时，或独立 daemon 服务启动时 | 客户端按需 / `systemd` / `launchd` | 独立于 UI 与 daemon 热升级；持有 `container.sock`（`supervisor.v2`）承载 PTY 与 Agent 子进程 |
 | `morino-daemon` | 首次需要本地 daemon 时，或由 supervisor 拉起 | `morino-supervisor` | 由 supervisor 持有 `Child`；崩溃有界重启；计划内热重启（`reload` / `SIGHUP`）保留在运行 PTY 与 Agent |
 
@@ -15,16 +15,16 @@
 自己持有的 `Child` 句柄：PID 文件只是诊断信息，不是 kill/stop 授权。客户端与
 supervisor 之间、客户端与 daemon 之间是两套独立通道，业务请求不会经由 supervisor 转发。
 
-- **纯基础设施边界**：[`crates/process-supervisor`](../../crates/process-supervisor/README.md)（L0，零工作区依赖、无产品标识符）与极简二进制 [`apps/octarium-supervisor`](../../apps/octarium-supervisor/README.md)（`morino-supervisor`，仅依赖 `process-supervisor`）只提供通用 `control.sock` 与冻结的 `supervisor.v2` `container.sock`（`Mode::Pty` 与 `Mode::Pipes`）。业务与协议演进只需升级 `morino-daemon`，supervisor 长期无需更新。
+- **纯基础设施边界**：[`crates/process-supervisor`](../../crates/process-supervisor/README.md)（L0，零工作区依赖、无产品标识符）与极简二进制 [`apps/morino-supervisor`](../../apps/morino-supervisor/README.md)（`morino-supervisor`，仅依赖 `process-supervisor`）只提供通用 `control.sock` 与冻结的 `supervisor.v2` `container.sock`（`Mode::Pty` 与 `Mode::Pipes`）。业务与协议演进只需升级 `morino-daemon`，supervisor 长期无需更新。
 - **计划内热重启与无感交接**：桌面 OTA 更新完成后（`install_exit.rs`）与独立 daemon 升级（`packaging/daemon/install.sh` 的 `morino-supervisor reload` / `systemd` `ExecReload` / `launchd`）共用同一条 `v1 reload` / `SIGHUP` 热重载路径，不计入 crash-loop 预算。daemon 收到 `SIGTERM` 时冻结全部托管会话（阻断 ACP 退出时的 `$/cancel_request`）、写入 compact checkpoint 并释放连接而不杀子进程；新 daemon 在绑定业务 socket 之前经 `container.sock` 接管：
   - **PTY（`Mode::Pty`）**：保留 shell/hook 运行时目录、单调游标、`replay_prelude` 与 `program_status`，客户端重连无 VT 重置。
-  - **Session Agent（`Mode::Pipes`）**：经 L1 [`octarium_agent_protocol::process_host`](../../agents/protocol/src/process_host.rs) 接缝覆盖全部四个适配器（`Pi`、`Codex`、`Claude`、`ACP`），接管后保持原 PID 与会话上下文，跳过重复握手。
+  - **Session Agent（`Mode::Pipes`）**：经 L1 [`morino_agent_protocol::process_host`](../../agents/protocol/src/process_host.rs) 接缝覆盖全部四个适配器（`Pi`、`Codex`、`Claude`、`ACP`），接管后保持原 PID 与会话上下文，跳过重复握手。
   - **异常崩溃安全清理**：若旧 daemon 未经计划内 checkpoint 退出，新 daemon 启动清点时立即回收未标记 `clean_handoff` 的残留管道进程，避免孤儿泄露。
 
 ## 客户端启动
 
 ```
-octarium
+morino
   → 编译期选择平台 host（`appkit` 默认 / `gpui`）
   → nsh::run()                       启动所选 host
   → 载入客户端偏好（只读，本地即可）
@@ -35,14 +35,14 @@ octarium
   → 渲染 NSH App
 ```
 
-- `octarium` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
-  （用 `--client-host gpui` 打包）。两者共享 `apps/octarium-client/src/nsh/`，
+- `morino` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
+  （用 `--client-host gpui` 打包）。两者共享 `apps/morino-client/src/platform/`，
   不共享滚回旧工具包的路径。GPUI host 的菜单栏、退出请求与 reopen 由 app 侧与上游的通用接缝组成。
 - 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
   工作区注册表。
 - daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
   注册不授予进程管理权，运行期回执与工作区租约从不落盘。
-- [`octarium-ui-core::runtime`](../../ui/core/README.md) 持有无业务、无 NSH 的纯运行时内核（`tasks`、`scope`、`WorkerPlugin`、`profile`、`reconnect`、`mailbox`）；[`octarium-ui-workspace`](../../ui/workspace/README.md) 作为独立低耦合的工作区基础框架 crate 持有 `controller`、`observation`、`snapshot` 与 `WorkspaceRuntime`；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/octarium-client/src/runtime/` 仅保留 daemon 管理、连接生命期与 `WorkspaceRuntimeHost` 端口适配。
+- [`morino-ui-core::runtime`](../../ui/core/README.md) 持有无业务、无 NSH 的纯运行时内核（`tasks`、`scope`、`WorkerPlugin`、`profile`、`reconnect`、`mailbox`）；[`morino-ui-workspace`](../../ui/workspace/README.md) 作为独立低耦合的工作区基础框架 crate 持有 `controller`、`observation`、`snapshot` 与 `WorkspaceRuntime`；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/morino-client/src/runtime/` 仅保留 daemon 管理、连接生命期与 `WorkspaceRuntimeHost` 端口适配。
 - 显式连接（`--socket PATH`、已保存的远程条目）是 attach-only：不启动、不重启、
   不接管进程。
 
@@ -58,7 +58,7 @@ octarium
 | 本机 TLS 监听 | 可选、默认关闭；开关文件 `<data>/secure-listener.enabled`，只在纯 Unix 端点时提供 |
 
 daemon 与客户端必须从同一套路径推导出同一个 socket，不能有一方信任世界可写的共享
-目录。`octarium-bootstrap` 拥有这套推导，`octarium-paths` 只做纯路径计算。
+目录。`morino-bootstrap` 拥有这套推导，`morino-paths` 只做纯路径计算。
 
 ### 本机 TLS 监听
 
@@ -67,7 +67,7 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 
 - 默认关闭。开启后由内核在 `127.0.0.1` 上分配临时端口，没有通配地址、明文监听或端口
   回退；daemon 同时开着开发用 TCP 监听时不提供该监听。
-- 只接受 TLS 1.3 加 ALPN `octarium-local-tls/1` 的双向证书握手，握手有超时；因为信任
+- 只接受 TLS 1.3 加 ALPN `morino-local-tls/1` 的双向证书握手，握手有超时；因为信任
   按激活期生成，服务端不签发 TLS 1.3 ticket，客户端也不做会话恢复。
 - 信任按**激活期**生成：每次开启（含重启后按开关恢复）都重新生成服务端密钥与一个受约
   束的客户端 CA，此前签发的客户端证书随之失效。私钥不落盘，磁盘上只有开关标记。
@@ -82,7 +82,7 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 
 桌面端宿主与移动端/远端客户端通过统一的 TLS 1.3 + SPKI 固定 + 单设备 mTLS 证书完成配对与访问：
 
-- **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon（含默认独立宿主 `systemd`/`launchd` 模板；容器镜像保留 `--unix-only`）按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。重启时若已存在配对设备，监听绑定对 `AddrInUse` 做有界重试且不漂移至随机端口，恢复失败会后台重试。同一端口通过 ALPN 区分配对通道（`octarium-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`octarium-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
+- **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon（含默认独立宿主 `systemd`/`launchd` 模板；容器镜像保留 `--unix-only`）按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。重启时若已存在配对设备，监听绑定对 `AddrInUse` 做有界重试且不漂移至随机端口，恢复失败会后台重试。同一端口通过 ALPN 区分配对通道（`morino-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`morino-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
 - **发起与确认**：宿主机或已配对的 mTLS 设备通过受 `can_manage_pairing` 限制的 IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主或已配对管理端显式允许才签发证书并写入 `0600` 的 `<data>/remote-tls/devices.json`。
 - **地址通告、多网卡发现与并发建连**：宿主端端点列表优先包含 `MORINO_PAIR_ADVERTISE_HOSTS`（逗号分隔的公网域名或 IP），其次是过滤掉 `docker`/`virbr`/`br-`/`veth`/`podman`/`cni`/`flannel` 等虚拟网桥后的活动 IPv4 局域网/VPN 地址（保留 `utun`/`tailscale`/`wg` 等 VPN），最后才是 `127.0.0.1`。客户端 UDP 发现除回环与 `255.255.255.255` 外还会探测各活动 IPv4 子网定向广播地址，并在非回环响应中剔除 loopback 端点；TLS 建连并发竞速所有候选端点（存在非回环候选时回环延迟 `75ms`，成功端点记录为 sticky 优先目标并给予 `120ms` 先手窗口；全部失败时按 `InvalidData/PermissionDenied > ConnectionRefused > 其他 > UnexpectedEof > TimedOut` 返回带 `host:port` 的最佳诊断错误）。客户端与服务端 TCP 套接字均开启 `TCP_NODELAY` 与内核 keepalive（空闲 `15s`、间隔 `5s`、探测 `3` 次）。通过配对链接连接公网端口映射宿主时，可填写可选的自定义主机地址（`host[:port]` 或 `[ipv6]:port`）覆盖连接目标与重连端口，仍保留完整 SPKI pin 校验。
 - **凭据与实时撤销**：客户端将设备私钥与证书原子写入 `0600` 的 `<client_dir>/paired-credentials/<device_id>.json`（移除主机登记时同步删除）。宿主撤销设备后立即触发对应 `watch` 信号断开所有在册业务与 PTY 流，并拒绝后续重连。
@@ -92,7 +92,7 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 独立 daemon 由系统服务或容器运行时直接管理，客户端只连接。独立打包和配置见
 [部署指南](../../packaging/daemon/README.md)。
 
-桌面工件把 `octarium`、`octarium-daemon`、`octarium-supervisor` 放在同一个目录
+桌面工件把 `morino`、`morino-daemon`、`morino-supervisor` 放在同一个目录
 （macOS `Morino.app/Contents/MacOS`，Linux `usr/lib/morino-ui`）。这三个二进制是包的
 一部分，不是用户配置：
 
@@ -102,19 +102,19 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 - 部署目录（`<data>/manager/local`）只保存进程状态、日志尾巴和 store 绑定
   （`backend.json`）。端点、可执行体与环境快照都不落盘，所以整棵 `~/.morino` 复制到
   另一台主机后仍能启动。
-- 启动环境每次重新捕获：`PATH` 取「环境 `PATH` ⊕ `octarium-paths` 推导的安装目录
+- 启动环境每次重新捕获：`PATH` 取「环境 `PATH` ⊕ `morino-paths` 推导的安装目录
   （Homebrew、`~/.local/bin`、npm/pnpm/bun/volta/asdf/mise/nvm 等）⊕ 登录 shell 的
   `PATH`」。Finder 启动只继承 launchd 的最小 `PATH`，Node 与 Pi 必须靠这层发现才可见。
 
 ## daemon 启动
 
 ```
-octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
+morino-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
   → native hook/shell helper 快速返回（终端 agent 复用该可执行文件）
   → 启动日志（失败降级到 stderr，不阻塞启动）
   → 取 store 进程锁（单实例）
   → 打开 split store，激活或初始化 S2 分片 generation
-  → octarium-host 组装 LocalBackend、agent 目录、执行资源
+  → morino-host 组装 LocalBackend、agent 目录、执行资源
   → 监听 Unix socket（或 TCP），准备接受握手
   → 就绪
 ```
@@ -146,12 +146,12 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
   并核对取得结果的来源。Worker 检查选择请求后附加观察，最后一个持有者离开时释放原租约。
 - [`Client IPC`](../../ui/core/README.md) 负责工作区取得的请求与票据轮询，
   以及文件创建的目录捕获、执行和原始结果查询。新建文件与文件夹的表单、待确认状态、结果核对
-  和刷新策略由 [`ui/files`](../../ui/files/src/create.rs) 持有；运行时票据仍负责在原租约上最终准入。
+  和刷新策略由 [`ui/files`](../../plugins/files/src/create.rs) 持有；运行时票据仍负责在原租约上最终准入。
 - 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。
   租约是内存对象，不写进持久化文档；重新连接会重新获取。
 - **所有权分类与退出窗口收尾**（`crates/sessions/src/service/stop.rs`）：`RuntimeService::classify_ownership` 将“保留旧世代 `G1` + 底层返回 `NotRunning`”拆分为两条明确路径——若 `RuntimeService` 队列或适配器 `has_pending_exit(session, G1)` 仍有待处理退出证据，则归类为 `RuntimeOwnership::Draining(G1)`，驱动事件排空与状态校准后再完成 `StopWork`、`PrepareSessionClose`、`PrepareWorkspaceRelease` 或 `ReleaseSession`，不再向正常用户暴露误报的 `StaleGeneration`；若已被真实 `G2` 接管则返回 `Replaced { expected, actual }` 严格拒绝；无退出证据则进入有界收尾并最终判定 `Uncertain`。
 - **ACP 传输背压、因果合并与 panic 清理**（`agents/acp/`）：普通事件通道采用有界容量（128 条 / 8 MiB / 单条 1 MiB）并在 `poll_with_bytes()` 仅合并同一会话、同一非空 `message_id` 且相邻的文本/思考分片；超限触发 `acp_backpressure_exceeded` 诊断优先于 `Exited` 上报为 `ExitReason::BackpressureExceeded`；`driver::run` 在 `reap()` 错误以及 `DriverCleanup::drop` 在工作线程 panic 时必填充 `physical_exit = Some(None)` 并发送 wake，避免宿主永久卡在待退出态。
-- **单恢复任务与生命周期遥测**：`RuntimeService::tick_recoveries` 与 `ensure_runtime` 确保同一会话最多一个活跃启动/恢复任务；关键转换通过 `octarium-telemetry` 中 `INVENTORY` 登记的 15 个 `runtime.*` 事件发出隐私安全的结构化日志（不包含 prompt 正文、输出文本、token 或未脱敏 stderr）。
+- **单恢复任务与生命周期遥测**：`RuntimeService::tick_recoveries` 与 `ensure_runtime` 确保同一会话最多一个活跃启动/恢复任务；关键转换通过 `morino-telemetry` 中 `INVENTORY` 登记的 15 个 `runtime.*` 事件发出隐私安全的结构化日志（不包含 prompt 正文、输出文本、token 或未脱敏 stderr）。
 - 业务失败不会自动重放。`Busy` 在 admission 阶段是明确的"未被接受"，可以安全重试；
   一旦拿到 `RequestHandle`，后续的终态 `Busy` 属于该操作，不能当作新变更重放。
 - 会话运行时会话（runtime）由 daemon 侧 `EnsureSessionRuntime` 建立；默认随客户端显式关闭或生命周期策略释放（桌面默认配置见下文），客户端订阅断开不会自动终止正在运行的执行。
@@ -165,7 +165,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 | 工作区移除 | `PrepareWorkspaceRelease` + `RemoveWorkspace` | 先释放执行权，再删除注册 |
 | 进程退出 | supervisor 收到子进程退出 | 计划内 `reload` / `SIGHUP` 保留托管 PTY/Agent 且不耗预算；非计划退出有界重启：60 秒窗口内最多 3 次；超过就保持 stopped 并记录原因 |
 
-生命周期策略集中在 `octarium_api::Capabilities::LocalLifetimePolicy`：空闲宽限 5 秒、
+生命周期策略集中在 `morino_api::Capabilities::LocalLifetimePolicy`：空闲宽限 5 秒、
 停止超时 10 秒、设置写入截止 30 秒、持久化合并 300 毫秒、finalization 2 秒。这些是
 本地桌面策略，不是远程保留策略。
 
@@ -173,13 +173,13 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 
 - **连接保活、休眠唤醒与重连闭环**（跨平台完整设计与演进路线见 [同步与唤醒韧性方案](../sync-resilience-plan.md)）：
   1. **传输层**：两端 TCP 开启 `SO_KEEPALIVE`（Unix/Android `15s / 5s × 3`，Windows `WSAIoctl(SIO_KEEPALIVE_VALS)` `15s / 5s`）+ `TCP_NODELAY`；网络切换调用 `notify_network_changed()` 使过期 sticky 端点失效；应用层 `Ping`/`Pong` 空闲 `15s` 探测、`10s` 超时进入 `Suspect` 后改为 `2s` 快速复核，连续 `3` 次未响应断开僵尸链路；唤醒后切换 `WakeFast` 探测（`2500ms` 超时、`500ms` 重试、连续 `2` 次失败判定断链）。
-  2. **双时钟与平台信号**：`octarium_ui_core::runtime::clock` 提供 `awake`（休眠暂停）与 `continuous`（休眠继续计时）双时钟、`SleepGapDetector`、`AwakeDeadline` 与 `ContinuousDeadline`，覆盖 macOS/iOS、Linux/Android 与 Windows。macOS 经 `framework::power` 监听 `NSWorkspace` 休眠/唤醒、息屏/亮屏与会话切换通知；`ClientActivityMode`（`ForegroundActive` / `VisibleUnfocused` / `Background` / `SystemSuspended`）驱动注册表轮询与后台摘要暂停，并在后台/挂起期间冻结重连退避。
+  2. **双时钟与平台信号**：`morino_ui_core::runtime::clock` 提供 `awake`（休眠暂停）与 `continuous`（休眠继续计时）双时钟、`SleepGapDetector`、`AwakeDeadline` 与 `ContinuousDeadline`，覆盖 macOS/iOS、Linux/Android 与 Windows。macOS 经 `framework::power` 监听 `NSWorkspace` 休眠/唤醒、息屏/亮屏与会话切换通知；`ClientActivityMode`（`ForegroundActive` / `VisibleUnfocused` / `Background` / `SystemSuspended`）驱动注册表轮询与后台摘要暂停，并在后台/挂起期间冻结重连退避。
   3. **宿主连接层与移动端优雅停泊**：主连接保持有界退避（`schedule`）；已验证的 secondary 主机在启动拨号（`sync_catalog`）、断链与重试失败时进入持续低频保活（`schedule_keepalive`：`500ms → 30s` 退避后持续每 `30s` 探测，永不 `exhausted`），显式 `Disconnect` 立即停止探测。移动端进入 `Background` 超过宽限期后执行优雅停泊：先以 `DetachReason::Parked` 撤回工作区绑定触发干净 `release`，再断开 socket 并挂起退避；回到前台或收到 `ProtectedDataAvailable` / 网络恢复 / 唤醒信号时通过 `reset_and_retry_now` 与 `Revalidate` 立即复核，不自动重放任何写操作、PTY 输入或 `git fetch`。
   4. **观察与业务自愈层**：`Worker::withdraw_workspace_bindings_with` 按 `DetachReason` 语义映射（含 `Parked`），`Sessions`/`Terminal`/`Files`/`Git` 在 `LinkLost`/`Reconnect`/`Parked` 下保留现有视图、草稿与终端绑定；`observation_lost` 经独立的 `observation_retry` 持续重获取并携带保留的 `retained_hints` 会话提示；`remote_backend`、`GitOverview`、`Files` 目录 replica 与 `Terminal` 二进制输出流均具备有界退避自动重开与状态保留（`Terminal` 重开后仅发送幂等 `resize`，绝不重放输入），打开的编辑器文档在唤醒/复焦时经 2s 冷却执行 `CheckDisk`，配对倒计时使用 `ContinuousDeadline` 校准并在复焦时刷新状态，浏览器链接弹窗在恢复连接后自动补拉只读 `List`，添加项目对话框在目标主机重新上线时自动拉取目录列表。
 - **统一状态词汇、静默重试与插件请求契约**：
-  - **状态真源**：`octarium_ui_workspace::hosts` 定义 `HostConnectionPhase`（`Connected / Syncing / Connecting / Reconnecting / Disconnected / Unsupported`）与 `selected_link_phase`，并映射到 `octarium_ui_surface::plugin::LinkPhase` 经 `HostSnapshot::link_phase` 下发至所有插件；全端文案统一为「已连接 / 同步中 / 连接中 / 重连中 / 已断连」（英文 `Connected / Syncing / Connecting / Reconnecting / Disconnected`），断连与同步中不再误显「活动状态可能已过期」，也不透出 `the daemon lane failed`、`tls handshake eof`、`observation`、`RuntimeLease` 等内部实现措辞。
+  - **状态真源**：`morino_ui_workspace::hosts` 定义 `HostConnectionPhase`（`Connected / Syncing / Connecting / Reconnecting / Disconnected / Unsupported`）与 `selected_link_phase`，并映射到 `morino_ui_surface::plugin::LinkPhase` 经 `HostSnapshot::link_phase` 下发至所有插件；全端文案统一为「已连接 / 同步中 / 连接中 / 重连中 / 已断连」（英文 `Connected / Syncing / Connecting / Reconnecting / Disconnected`），断连与同步中不再误显「活动状态可能已过期」，也不透出 `the daemon lane failed`、`tls handshake eof`、`observation`、`RuntimeLease` 等内部实现措辞。
   - **静默自动重试与通知去重**：自动重连退避期，空画布、侧栏、文件树和会话视图保持温和等待态（不甩原始传输报错或闪烁「重新连接」按钮）；`WindowNotifications::publish_at` 对可见及待出队队列中的相同 `(message, level)` 通知去重，避免多面板同时断链刷屏。
-  - **统一请求分类（`octarium_ui_surface::plugin::request_policy`）**：各插件（`Git` / `Files` / `Sessions` / `Terminal` / `Browser` 及宿主弹窗）统一按 `RequestKind` 映射到 4 态 `FailureDisposition`（`Silent / WakeSilently / WakeAndNotify / Notify`）：
+  - **统一请求分类（`morino_ui_surface::plugin::request_policy`）**：各插件（`Git` / `Files` / `Sessions` / `Terminal` / `Browser` 及宿主弹窗）统一按 `RequestKind` 映射到 4 态 `FailureDisposition`（`Silent / WakeSilently / WakeAndNotify / Notify`）：
     - **静默降噪原则**：仅在无法自动恢复的重大错误（如权限/证书失效、冲突、不支持、结果未知）或阻断显式写操作时才弹 Toast；静默重试、取消操作、后台读失败、恢复期交互读中断、布局竞态以及已在打开弹窗内联渲染的错误均不弹 Toast。
     - `BackgroundRead`（后台轮询、目录流、状态/日志/图/代理发现/链接拉取）：遇到断链返回 `WakeSilently`（静默唤醒不弹 Toast），遇到重连中/超时/状态变更/忙碌/取消返回 `Silent` 保留现有视图，仅权限失效等不可恢复错误返回 `Notify`。
     - `InteractiveRead`（用户触发的详情读取、文件打开）：恢复期中断返回 `WakeSilently`，非恢复期断链返回 `WakeAndNotify`（经 `HostCommand::RequestReconnect` 立即唤醒重连并提示统一本地化文案）。
@@ -195,7 +195,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 
 ## 远程
 
-远程链路（QUIC + SPKI 固定、`octarium-quic`）已有可运行的传输切片：一条双向流包装成
+远程链路（QUIC + SPKI 固定、`morino-quic`）已有可运行的传输切片：一条双向流包装成
 `Transport`，复用同一套握手与编解码。当前状态：
 
 - 已实现：SPKI pin 信任、单流 framed lane、禁 0-RTT/datagram、禁连接迁移。

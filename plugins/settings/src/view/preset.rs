@@ -1,13 +1,12 @@
 //! Accent choices project the domain palette, never a second view-owned table.
+use morino_domain::settings::appearance::ThemePreset;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::style::{self, ColorRole, shape::MOBILE_ROW, space};
 use nsh_core::prelude::*;
-use octarium_domain::settings::appearance::ThemePreset;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, shape::MOBILE_ROW, space};
 
 use super::panel::SettingsPanel;
-use crate::style::{
-    dimension::{SETTINGS_CHOICES, SETTINGS_STACK_WINDOW, SETTINGS_SWATCH, SETTINGS_SWATCH_OPTION},
-    typography::SETTINGS_SWATCH_LABEL,
+use crate::style::dimension::{
+    SETTINGS_CHOICES, SETTINGS_STACK_WINDOW, SETTINGS_SWATCH, SETTINGS_SWATCH_OPTION,
 };
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
@@ -37,11 +36,13 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
     let copy = panel.copy;
     let blocked = panel.interaction_blocked();
     let label = caption(value);
-    let palette = octarium_ui_kit::design::preset_palette(value);
+    let palette = morino_ui_kit::design::preset_palette(value);
     style::selectable_card()
         // NSH flex_none preserves the previous zero basis; reset it first.
         .flex_auto()
         .flex_none()
+        .items_center()
+        .justify_center()
         .min_w(px(SETTINGS_SWATCH_OPTION))
         .px(px(2.0))
         .py(px(space::XS))
@@ -73,35 +74,23 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         })
         .child(
             view()
-                .flex_col()
+                .w(px(SETTINGS_SWATCH))
+                .h(px(SETTINGS_SWATCH))
+                .flex_none()
                 .items_center()
-                .w_full()
+                .justify_center()
+                .rounded(px(SETTINGS_SWATCH))
+                .style_when(super::navigation::mobile_pruned, |s| {
+                    s.w(px(34.0)).h(px(34.0)).rounded_full()
+                })
+                .bg(pair(palette.swatch[0], palette.swatch[1]))
                 .child(
-                    view()
-                        .w(px(SETTINGS_SWATCH))
-                        .h(px(SETTINGS_SWATCH))
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(SETTINGS_SWATCH))
-                        .style_when(super::navigation::mobile_pruned, |s| {
-                            s.w(px(34.0)).h(px(34.0)).rounded_full()
-                        })
-                        .bg(pair(palette.swatch[0], palette.swatch[1]))
-                        .child(
-                            style::icon("check")
-                                .text_color(pair(palette.swatch_ink[0], palette.swatch_ink[1]))
-                                .style_when(
-                                    move || feedback.get().preferences.theme_preset != value,
-                                    |s| s.opacity(0.0),
-                                ),
+                    style::icon("check")
+                        .text_color(pair(palette.swatch_ink[0], palette.swatch_ink[1]))
+                        .style_when(
+                            move || feedback.get().preferences.theme_preset != value,
+                            |s| s.opacity(0.0),
                         ),
-                )
-                .child(
-                    text(move || copy.text(label))
-                        .modern_type(SETTINGS_SWATCH_LABEL)
-                        .text_center()
-                        .mt(px(space::XS)),
                 ),
         )
 }

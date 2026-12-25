@@ -1,14 +1,12 @@
 //! The branch tree and its immutable merge-base comparisons.
 use std::{f32::consts::TAU, rc::Rc};
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_api::git::{
+use morino_api::git::{
     GitBranchNode, GitBranchTopology, GitCommit, GitCommitTarget, GitGraphCursor, GitGraphFilter,
     GitGraphPage, GitGraphQuery, GitObservation, GitRepository,
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone, button},
@@ -19,7 +17,9 @@ use octarium_ui_kit::{
         typography::{CODE, HEADING, TAB},
     },
 };
-use octarium_ui_surface::frame::SplitterLayout;
+use morino_ui_surface::frame::SplitterLayout;
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 use super::{
     GitCopy, GitTile, TileControls, branch_name, head, icon_action, labels, read_button, tr,
@@ -312,11 +312,11 @@ pub(super) fn panel(
         let read = read.clone();
         move || {
             let Some(obs) = entries.get() else {
-                last_timeline.set(None);
+                untracked(|| last_timeline.set(None));
                 return;
             };
             if !visible.get() {
-                last_timeline.set(None);
+                untracked(|| last_timeline.set(None));
                 return;
             }
             let Some(reference) = active_branch.get() else {
@@ -329,7 +329,7 @@ pub(super) fn panel(
             if last_timeline.get_untracked().as_ref() == Some(&identity) {
                 return;
             }
-            last_timeline.set(Some(identity));
+            untracked(|| last_timeline.set(Some(identity)));
             read(GitAction::Timeline(timeline_query(&reference, None)));
         }
     });
@@ -386,7 +386,7 @@ pub(super) fn panel(
         let pane = pane.clone();
         effect(move || {
             if !visible.get() || !wide.get() || !timeline_loaded.get() {
-                requested.set(None);
+                untracked(|| requested.set(None));
                 return;
             }
             let Some(target) = pane.state().selected else {
@@ -406,7 +406,7 @@ pub(super) fn panel(
             }
             let identity = (target.clone(), reload.get());
             if requested.get_untracked().as_ref() != Some(&identity) {
-                requested.set(Some(identity));
+                untracked(|| requested.set(Some(identity)));
                 read(GitAction::Changes(target));
             }
         });
@@ -1376,7 +1376,7 @@ pub(super) fn panel(
                         }
                         hit
                     });
-                    Some(octarium_ui_surface::frame::hairline_splitter(
+                    Some(morino_ui_surface::frame::hairline_splitter(
                         if wide.get() {
                             nsh_core::geometry::Axis::Vertical
                         } else {

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_ui_message::{
+use morino_ui_message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
         ViewportSample,
@@ -29,10 +29,10 @@ mod tests;
 pub use preview::captured_reading;
 mod state;
 
+use morino_api::{ErrorCode, SessionKey};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::style::{self, dimension, space};
 use nsh_core::prelude::*;
-use octarium_api::{ErrorCode, SessionKey};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, dimension, space};
 
 pub use self::state::{DORMANT_GRACE, admitted_source, admitted_source_with_dormancy};
 use self::{
@@ -165,7 +165,7 @@ impl MessageNavigation {
 #[derive(Clone, Copy)]
 pub struct ReadingState {
     disclosures: Disclosures,
-    namespaces: Signal<HashMap<SessionKey, u64>>,
+    namespaces: Stored<HashMap<SessionKey, u64>>,
     intents: Signal<HashMap<ReadingSource, bool>>,
     dormant_anchors: Signal<HashMap<ReadingSource, ViewportAnchor>>,
     at_latest: Signal<bool>,
@@ -177,7 +177,7 @@ impl ReadingState {
     pub fn new(transcript_ref: ElementRef) -> Self {
         Self {
             disclosures: signal(HashMap::new()),
-            namespaces: signal(HashMap::new()),
+            namespaces: stored(HashMap::new()),
             intents: signal(HashMap::new()),
             dormant_anchors: signal(HashMap::new()),
             at_latest: signal(true),
@@ -187,8 +187,10 @@ impl ReadingState {
     }
 
     pub fn set_dormant_anchor(self, source: ReadingSource, anchor: ViewportAnchor) {
-        self.dormant_anchors.update(|anchors| {
-            anchors.insert(source, anchor);
+        untracked(|| {
+            self.dormant_anchors.update(|anchors| {
+                anchors.insert(source, anchor);
+            });
         });
     }
 
@@ -197,8 +199,10 @@ impl ReadingState {
             .dormant_anchors
             .with_untracked(|anchors| anchors.contains_key(source))
         {
-            self.dormant_anchors.update(|anchors| {
-                anchors.remove(source);
+            untracked(|| {
+                self.dormant_anchors.update(|anchors| {
+                    anchors.remove(source);
+                });
             });
         }
     }
@@ -223,11 +227,9 @@ impl ReadingState {
         if rows.is_empty() {
             return;
         }
-        let previous = self
-            .namespaces
-            .with_untracked(|known| known.get(key).copied());
+        let previous = self.namespaces.with(|known| known.get(key).copied());
         if previous != Some(namespace) {
-            self.namespaces.update(|known| {
+            self.namespaces.with(|known| {
                 known.insert(key.clone(), namespace);
             });
         }
@@ -698,14 +700,18 @@ fn transcript_inner<Feedback: IntoElement>(
                         controller.clear_local_failure();
                     }
                     if !underflow_fill {
-                        navigation.update(|generation| {
-                            *generation = generation.wrapping_add(1);
+                        untracked(|| {
+                            navigation.update(|generation| {
+                                *generation = generation.wrapping_add(1);
+                            });
                         });
                         set_follow(intents, source.clone(), false);
                         controller.borrow_mut().consume_earlier_burst();
                     }
-                    page_watch.update(|value| *value = value.wrapping_add(1));
-                    window_feedback.update(|value| *value = value.wrapping_add(1));
+                    untracked(|| {
+                        page_watch.update(|value| *value = value.wrapping_add(1));
+                        window_feedback.update(|value| *value = value.wrapping_add(1));
+                    });
                 })
             };
             let trigger = if underflow_fill {
@@ -745,7 +751,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 Err(code) if paging::may_retry_admission(0, code) => {}
                 Err(_) => {
                     underflow_controller.borrow_mut().set_local_failure(scope);
-                    window_feedback.update(|value| *value = value.wrapping_add(1));
+                    untracked(|| window_feedback.update(|value| *value = value.wrapping_add(1)));
                     return;
                 }
             }
@@ -1093,7 +1099,7 @@ fn transcript_inner<Feedback: IntoElement>(
             || status.as_ref().map(|status| status.reader_revision) != page.fence.reader_revision
         {
             page_controller.borrow_mut().clear_pending_page();
-            page_watch_signal.update(|value| *value = value.wrapping_add(1));
+            untracked(|| page_watch_signal.update(|value| *value = value.wrapping_add(1)));
             return;
         }
         if status.is_some_and(|status| status.load.is_loading()) {
@@ -1112,7 +1118,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     && !page.retrying_failure)
             {
                 page_controller.borrow_mut().clear_pending_page();
-                page_watch_signal.update(|value| *value = value.wrapping_add(1));
+                untracked(|| page_watch_signal.update(|value| *value = value.wrapping_add(1)));
             }
             return;
         }
@@ -1372,9 +1378,6 @@ fn transcript_inner<Feedback: IntoElement>(
         let controller = controller.clone();
         let env_for = env_for.clone();
         let commands = apply_commands.clone();
-        let active = active.clone();
-        let follow = follow.clone();
-        let source = source.clone();
         let expected_source = captured.clone();
         let owner = reading_owner;
         Rc::new(move || {
@@ -1387,9 +1390,6 @@ fn transcript_inner<Feedback: IntoElement>(
             let controller = controller.clone();
             let env_for = env_for.clone();
             let commands = commands.clone();
-            let active = active.clone();
-            let follow = follow.clone();
-            let source = source.clone();
             let expected_source = expected_source.clone();
             owner.run(|| {
                 spawn(async move {
@@ -1949,7 +1949,7 @@ pub fn jump_latest(
     let label = || MessageId::SessionJumpLatest;
     // The composer centers this circular action; the transcript's final
     // inset clears its floating hit region.
-    octarium_ui_kit::style::elevated_round_icon_button("arrow-down")
+    morino_ui_kit::style::elevated_round_icon_button("arrow-down")
         .style_when(
             move || {
                 !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty()))
@@ -1975,12 +1975,14 @@ pub fn scroll_to_latest(
     detached: bool,
 ) {
     // Cancel any in-flight anchor restore or page demand before moving.
-    navigation
-        .generation
-        .update(|epoch| *epoch = epoch.wrapping_add(1));
-    navigation
-        .local_jump
-        .update(|epoch| *epoch = epoch.wrapping_add(1));
+    untracked(|| {
+        navigation
+            .generation
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
+        navigation
+            .local_jump
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
+    });
     reading.clear_dormant_anchor(&source);
     set_follow(reading.intents, source, true);
     if detached {
@@ -1988,8 +1990,10 @@ pub fn scroll_to_latest(
     } else {
         // An already connected transcript can follow without dropping pages.
         (navigation.send)(Navigation::Follow(true));
-        reading
-            .follow_request
-            .update(|epoch| *epoch = epoch.wrapping_add(1));
+        untracked(|| {
+            reading
+                .follow_request
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
+        });
     }
 }

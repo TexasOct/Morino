@@ -1,7 +1,7 @@
 use std::{os::unix::net::UnixStream, time::Duration};
 
-use octarium_transport::{DuplexTransport, FRAME_WRITE_TIMEOUT, Transport, UnixTransport};
-use octarium_ui_core::ipc::{UnixHalf, output::OutputHalf};
+use morino_transport::{DuplexTransport, FRAME_WRITE_TIMEOUT, Transport, UnixTransport};
+use morino_ui_core::ipc::{UnixHalf, output::OutputHalf};
 
 use super::*;
 
@@ -12,7 +12,7 @@ fn one_drain_writes_consumed_credit_before_input() {
         .into_lane(FRAME_WRITE_TIMEOUT)
         .unwrap();
     let mut writer = OutputHalf::from_unix_half(UnixHalf::new(lane.writer).unwrap());
-    octarium_ui_core::ipc::async_runtime::io_runtime()
+    morino_ui_core::ipc::async_runtime::io_runtime()
         .block_on(send(
             &mut writer,
             Some((3, 42)),

@@ -12,10 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::files::{
+use morino_api::files::{
     MAX_WORKSPACE_FILE_SEARCH_LIMIT, MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES, WorkspaceFileMatch,
 };
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::WorkspaceFileId;
 
 use super::{WorkspaceError, WorkspaceService};
 
@@ -133,9 +133,7 @@ impl IgnoreRule {
         } else {
             return false;
         };
-        if self.anchored {
-            glob_match(&self.pattern, local_rel)
-        } else if self.pattern.contains("**") {
+        if self.anchored || self.pattern.contains("**") {
             glob_match(&self.pattern, local_rel)
         } else {
             glob_match(&self.pattern, name)

@@ -5,8 +5,8 @@ use std::{
     collections::{BTreeMap, HashMap},
 };
 
-use octarium_domain::{ActivityState, session::tool::ToolCategory};
-use octarium_i18n::message::{MessageId, UiValue};
+use morino_domain::{ActivityState, session::tool::ToolCategory};
+use morino_i18n::message::{MessageId, UiValue};
 
 use crate::{
     locale::SessionLocale,
@@ -167,7 +167,7 @@ impl Summary {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::settings::locale::SupportedLocale;
+    use morino_domain::settings::locale::SupportedLocale;
 
     use super::*;
 

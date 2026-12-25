@@ -1,5 +1,5 @@
 //! The Files NSH panes: the workspace tree ([`files`]) and the canonical-buffer
-//! editor ([`editor`]). The Git panes live in `octarium-ui-git`.
+//! editor ([`editor`]). The Git panes live in `morino-ui-git`.
 //!
 //! Panes read the App's published model through [`FilesModel`] on the App's
 //! own signal, so tracked and untracked reads keep the App's semantics. Every
@@ -7,13 +7,11 @@
 //! connection's admission of an intent — is a closure the App injects.
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::{I18n, message::UiText};
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_surface::plugin::{
-    FailureDisposition, LinkPhase, RequestKind, evaluate_error_text,
-};
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::{I18n, message::UiText};
+use morino_ui_kit::design::FeedbackLevel;
+use morino_ui_surface::plugin::{FailureDisposition, LinkPhase, RequestKind, evaluate_error_text};
 
 use crate::browser::FilesView;
 

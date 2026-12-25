@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{
+use morino_protocol::{
     self as protocol, ChannelId, CodecError, FrameHeader, FrameKind, Hello, Limits, OperationName,
     OperationRequest, OperationResult, RequestId, ServerIdentity, decode_payload,
 };
-use octarium_transport::{HandshakeError, Session, Transport, TransportError, connect_with};
+use morino_transport::{HandshakeError, Session, Transport, TransportError, connect_with};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -201,15 +201,15 @@ impl Connection {
 mod tests {
     use std::{num::NonZeroU32, thread};
 
-    use octarium_protocol::{
+    use morino_protocol::{
         self as protocol, ChannelId, ClientIdentity, CodecError, Epoch, FrameKind, Hello, Limits,
         OperationName, OperationRequest, OperationResult, PROTOCOL_VERSION, Refusal, RequestId,
         ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
     };
-    use octarium_transport::{
+    use morino_transport::{
         HandshakeError, MemoryTransport, Session, Transport, accept_with, duplex,
     };
-    use octarium_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
+    use morino_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
     use serde_json::Value;
 
     use crate::ipc::{Connection, ConnectionError};
@@ -220,7 +220,7 @@ mod tests {
             wire_schema_min: MIN_WIRE_SCHEMA_VERSION,
             wire_schema_max: WIRE_SCHEMA_VERSION,
             client: ClientIdentity {
-                name: "octarium-client-tests".to_owned(),
+                name: "morino-client-tests".to_owned(),
                 version: "0.0.0".to_owned(),
             },
             limits: Limits::default(),

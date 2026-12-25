@@ -2,15 +2,15 @@
 //! original completion until the adapter reports the correlated outcome.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
+use morino_api::{
     BackendError, CommandResult, ErrorCode, identity::RuntimeLease, requests::RetainedOutcome,
 };
-use octarium_domain::{
+use morino_domain::{
     ActivityState, SessionId, TimelineItem,
     session::{event::SessionEvent, message::MessageRole},
 };
-use octarium_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
+use morino_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
 
 use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 
@@ -45,7 +45,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 || self.state.sessions.runtime_intents.contains_key(id)
                 || !matches!(
                     self.state.sessions.sessions[id].runtime_state(),
-                    octarium_domain::RuntimeState::Idle
+                    morino_domain::RuntimeState::Idle
                 )
                 || !self.state.sessions.sessions[id].conversation().is_idle()
                 || self.state.sessions.sessions[id]

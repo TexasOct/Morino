@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{OperationResult, Outcome, RequestId};
-use octarium_sync::PoisonExt;
+use morino_protocol::{OperationResult, Outcome, RequestId};
+use morino_sync::PoisonExt;
 
 mod reader;
 mod subscription;

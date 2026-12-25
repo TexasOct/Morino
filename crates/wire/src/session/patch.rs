@@ -2,8 +2,8 @@
 //!
 //! Full snapshots remain the bootstrap/resync contract. A patch is valid only
 //! against its exact delivered cursor; it is never an alternate bootstrap.
-use octarium_api::{self as api, snapshots::SessionSnapshot};
-use octarium_domain::{
+use morino_api::{self as api, snapshots::SessionSnapshot};
+use morino_domain::{
     RuntimeState,
     session::{catalog::SessionSummary, permission::PermissionRequest},
 };

@@ -2,7 +2,7 @@
 //! the advertised actions unchanged; neither labels nor picker values are IDs.
 use std::sync::Arc;
 
-use octarium_domain::{
+use morino_domain::{
     session::settings::{SessionOption, SessionOptionChange, SessionOptionKind},
     workspace::ProjectId,
 };

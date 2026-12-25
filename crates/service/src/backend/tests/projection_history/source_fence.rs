@@ -1,13 +1,13 @@
 //! Accepted history reads are fenced by the source captured at admission.
 use std::time::Instant;
 
-use octarium_agent_protocol::{HistoryAnchor, SessionIntent};
-use octarium_api::{
+use morino_agent_protocol::{HistoryAnchor, SessionIntent};
+use morino_api::{
     SessionKey,
     commands::{Command, SettingsIntent},
 };
-use octarium_domain::{SessionId, TimelineItem};
-use octarium_pi::protocol::DecodedRecord;
+use morino_domain::{SessionId, TimelineItem};
+use morino_pi::protocol::DecodedRecord;
 use serde_json::{Value, json};
 
 use super::*;
@@ -27,7 +27,7 @@ fn body_rows(h: &Harness, key: &SessionKey) -> Vec<String> {
 }
 
 fn message_end(key: &SessionKey, generation: u64, text: &str) -> RuntimeEvent {
-    let DecodedRecord::Event(decoded) = octarium_pi::protocol::decode_record(json!({
+    let DecodedRecord::Event(decoded) = morino_pi::protocol::decode_record(json!({
         "type":"message_end",
         "message":{"role":"assistant","content":text}
     })) else {
@@ -549,8 +549,7 @@ fn raw_runtime_history_without_worker_scope_is_rejected_fail_closed() {
         .runtime
         .send_command(
             &key.session,
-            octarium_pi::agent::commands::intent_from_command(json!({"type":"get_entries"}))
-                .unwrap(),
+            morino_pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     let reads = h.command_count("get_entries");

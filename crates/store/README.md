@@ -1,9 +1,9 @@
-# octarium-store
+# morino-store
 
 Persistence, workspace registry and file state for the local backend. Owns the split
 store: generations, activation manifest, S2 backend shards, and recovery.
 
-**Layer**: L2. Daemon-side persistence only; client-owned local documents, preferences, and drafts live in `octarium-client-store`.
+**Layer**: L2. Daemon-side persistence only; client-owned local documents, preferences, and drafts live in `morino-client-store`.
 
 ## Entry points
 
@@ -26,12 +26,12 @@ store: generations, activation manifest, S2 backend shards, and recovery.
 - `backend_id` in the manifest must match the live backend identity before hydration.
 - One process write lock per store root; a second writer fails instead of queueing.
 - The client never opens the backend document and the daemon never opens the client
-  document. Values cross through `octarium-wire`.
+  document. Values cross through `morino-wire`.
 
 Layout and recovery semantics: [持久化与身份](../../docs/architecture/persistence.md).
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-store --lib
+cargo nextest run -p morino-store --lib
 ```

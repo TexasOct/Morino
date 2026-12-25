@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{DraftScope, SessionKey, WorkspaceKey, files::FilesClientPersistence};
-use octarium_domain::{files::FileDraft, workspace::WorkspaceFileId};
+use morino_api::{DraftScope, SessionKey, WorkspaceKey, files::FilesClientPersistence};
+use morino_domain::{files::FileDraft, workspace::WorkspaceFileId};
 use tokio::{runtime::Handle, sync::Notify};
 
 use crate::browser::FilesScope;
@@ -42,7 +42,7 @@ pub mod source;
 
 use document::Document;
 pub use document::{DocumentImage, DocumentView};
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use source::SourceFiles;
 
 type Execute = Arc<dyn Fn(access::Operation) -> Result<access::Reply, String> + Send + Sync>;
@@ -1000,7 +1000,7 @@ impl Actor {
         let failed_scope = scope.clone();
         let worker_weak = weak.clone();
         if let Err(error) = thread::Builder::new()
-            .name("octarium-editor-io".into())
+            .name("morino-editor-io".into())
             .spawn(move || {
                 let result = execute(operation);
                 complete_outcome(
@@ -1227,7 +1227,7 @@ impl Drop for Editor {
         }
         let shared = self.0.clone();
         let _ = thread::Builder::new()
-            .name("octarium-editor-finalize".into())
+            .name("morino-editor-finalize".into())
             .spawn(move || {
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {

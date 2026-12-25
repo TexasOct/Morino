@@ -1,4 +1,4 @@
-use octarium_domain::ConversationState;
+use morino_domain::ConversationState;
 
 use super::*;
 
@@ -77,7 +77,7 @@ fn command_deltas_accumulate_and_interrupted_tool_retains_observed_output() {
         state.apply(event);
     }
     let activity = state.activities.values().next().unwrap();
-    assert_eq!(activity.state, octarium_domain::ActivityState::Interrupted);
+    assert_eq!(activity.state, morino_domain::ActivityState::Interrupted);
     assert_eq!(
         activity.latest.as_ref().unwrap()["content"][0]["text"],
         "first\nsecond\n"
@@ -138,7 +138,7 @@ fn interrupted_patch_and_mcp_tools_keep_latest_observed_progress() {
         assert!(events.iter().any(|event| matches!(
             event,
             SessionEvent::ToolStateUpdated {
-                state: octarium_domain::ActivityState::Interrupted,
+                state: morino_domain::ActivityState::Interrupted,
                 ..
             }
         )));

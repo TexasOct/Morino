@@ -1,4 +1,4 @@
-use octarium_codex::CodexCatalog;
+use morino_codex::CodexCatalog;
 use serde_json::{Value, json};
 
 use super::*;

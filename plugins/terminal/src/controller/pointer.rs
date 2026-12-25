@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::operation::OperationId;
 use crate::input::Button;

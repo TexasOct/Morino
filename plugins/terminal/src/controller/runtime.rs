@@ -23,9 +23,9 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::Rgb,
 };
-use octarium_api::terminal_agents::TerminalAgentSnapshot;
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_sync::PoisonExt;
+use morino_api::terminal_agents::TerminalAgentSnapshot;
+use morino_domain::workspace::WorkspaceTerminalId;
+use morino_sync::PoisonExt;
 use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 
 use super::{TerminalScope, operation::Completion, wait};

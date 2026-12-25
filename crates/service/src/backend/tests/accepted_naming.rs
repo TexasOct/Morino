@@ -1,12 +1,10 @@
 //! Ordinary prompt transport and native acceptance are different authorities.
 use std::time::Instant;
 
-use octarium_agent_protocol::{
-    AgentLaunchRequest, AgentResponse, ResponsePayload, SessionOperation,
-};
-use octarium_api::{CommandResult, SessionKey, commands::PromptMode, identity::RuntimeLease};
-use octarium_pi::test_support::FixtureProfile;
-use octarium_sessions::resource::SessionResource;
+use morino_agent_protocol::{AgentLaunchRequest, AgentResponse, ResponsePayload, SessionOperation};
+use morino_api::{CommandResult, SessionKey, commands::PromptMode, identity::RuntimeLease};
+use morino_pi::test_support::FixtureProfile;
+use morino_sessions::resource::SessionResource;
 
 use super::*;
 use crate::persistence::SplitStorePaths;
@@ -124,7 +122,7 @@ fn ordinary_naming_requires_exact_positive_native_ack_not_transport_or_completio
     assert!(snapshot.workspace_naming[&h.workspace.workspace].auto_name_settled);
     assert_eq!(
         snapshot.workspace_naming[&h.workspace.workspace].provenance,
-        octarium_domain::workspace::WorkspaceNameProvenance::FirstUserText
+        morino_domain::workspace::WorkspaceNameProvenance::FirstUserText
     );
 }
 

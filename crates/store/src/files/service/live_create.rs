@@ -8,7 +8,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileObjectIdentity, FileOperationAuthority, FileOperationId,

@@ -289,7 +289,9 @@ pub fn edge_progress_bar(
         if let Some(cycle) = cycle_ms
             && style::animations_active()
         {
-            phase.set(0.0);
+            nsh_core::element::spawn(async move {
+                phase.set(0.0);
+            });
             let step = (FRAME_MS as f32) / cycle;
             *task.borrow_mut() = Some(set_interval(Duration::from_millis(FRAME_MS), move || {
                 phase.update(|p| {
@@ -297,7 +299,9 @@ pub fn edge_progress_bar(
                 });
             }));
         } else {
-            phase.set(0.0);
+            nsh_core::element::spawn(async move {
+                phase.set(0.0);
+            });
         }
     });
 

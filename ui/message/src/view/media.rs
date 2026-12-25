@@ -1,15 +1,15 @@
 //! User attachment strip. Keying by section keeps surviving tiles mounted
 //! when prose or another occurrence is removed.
-use nsh_core::prelude::*;
-use octarium_domain::session::PromptFile;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_domain::session::PromptFile;
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, shape::MOBILE_MEDIA, space, typography},
     viewport,
 };
-use octarium_ui_text::image;
+use morino_ui_text::image;
+use nsh_core::prelude::*;
 
 use super::ViewCopy;
 use crate::{

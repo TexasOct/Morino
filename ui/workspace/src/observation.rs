@@ -2,14 +2,14 @@
 
 use std::time::Duration;
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Subscription,
     SubscriptionPoll, WorkspaceKey,
     events::BackendEvent,
     identity::{EventCursor, ResourceKey},
     snapshots::RegistrySnapshot,
 };
-use octarium_ui_core::runtime::clock::AwakeDeadline;
+use morino_ui_core::runtime::clock::AwakeDeadline;
 
 use crate::selection::validate_snapshot;
 
@@ -250,7 +250,7 @@ impl WorkspaceObserver {
 
     fn accept_event(
         &mut self,
-        event: octarium_api::events::Event<BackendEvent>,
+        event: morino_api::events::Event<BackendEvent>,
     ) -> Result<(), BackendError> {
         self.service.validate_service(&event.cursor.service)?;
         if self
@@ -310,7 +310,7 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_api::{
+    use morino_api::{
         Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Command, CommandResult,
         ErrorCode, Query, QueryResult, ServiceId, Wake, WorkspaceKey,
         capabilities::{Capabilities, LocalLifetimePolicy},
@@ -319,7 +319,7 @@ mod tests {
         requests::{Cancellation, RequestHandle},
         snapshots::{RegistrySnapshot, SnapshotSubscription},
     };
-    use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+    use morino_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
 
     use super::WorkspaceObserver;
 

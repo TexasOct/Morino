@@ -1,7 +1,7 @@
 //! Observer-only suffixes. This is a diff of delivered snapshots, not a
 //! substitute for the runtime's event stream or for a canonical history receipt.
-use octarium_api::snapshots::SessionSnapshot;
-use octarium_domain::session::{
+use morino_api::snapshots::SessionSnapshot;
+use morino_domain::session::{
     message::MessageDelta,
     projection::{StreamingBlock, StreamingMessage, StreamingText},
 };

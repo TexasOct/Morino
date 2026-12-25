@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-test-support"
+name              = "morino-test-support"
 publish           = false
 version.workspace = true
 
@@ -8,10 +8,10 @@ version.workspace = true
 default = []
 
 [dependencies]
-octarium-agent-protocol.workspace = true
-octarium-api.workspace            = true
-octarium-domain.workspace         = true
-octarium-service.workspace        = true
-octarium-sessions                 = { workspace = true, features = ["runtime-test-support"] }
-octarium-store.workspace          = true
-octarium-sync.workspace           = true
+morino-agent-protocol.workspace = true
+morino-api.workspace            = true
+morino-domain.workspace         = true
+morino-service.workspace        = true
+morino-sessions                 = { workspace = true, features = ["runtime-test-support"] }
+morino-store.workspace          = true
+morino-sync.workspace           = true

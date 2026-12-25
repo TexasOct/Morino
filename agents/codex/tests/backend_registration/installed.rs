@@ -1,8 +1,8 @@
 //! Explicit live-provider control through the production Backend host.
 use std::{collections::BTreeSet, panic::AssertUnwindSafe};
 
-use octarium_agent_protocol::{AgentKey, AgentRegistry};
-use octarium_domain::{self as domain, ActivityKind, ActivityState};
+use morino_agent_protocol::{AgentKey, AgentRegistry};
+use morino_domain::{self as domain, ActivityKind, ActivityState};
 
 use super::*;
 
@@ -10,7 +10,7 @@ use super::*;
 #[ignore = "explicit current Codex configuration and real model request in a disposable workspace"]
 fn installed_codex_command_completion_reaches_the_backend_snapshot() {
     assert_native_completion(
-        "This is a completion diagnostic in a disposable directory. Execute exactly one shell command using exec_command: printf octarium_host_completion_probe. Do not inspect files, environment, network or configuration. If it returns a running process, wait for it with write_stdin. Then reply briefly with the exit code.",
+        "This is a completion diagnostic in a disposable directory. Execute exactly one shell command using exec_command: printf morino_host_completion_probe. Do not inspect files, environment, network or configuration. If it returns a running process, wait for it with write_stdin. Then reply briefly with the exit code.",
         false,
         &[ActivityState::Succeeded],
     );
@@ -20,7 +20,7 @@ fn installed_codex_command_completion_reaches_the_backend_snapshot() {
 #[ignore = "explicit current Codex configuration and real background command in a disposable workspace"]
 fn installed_codex_late_completion_updates_an_already_settled_backend_snapshot() {
     assert_native_completion(
-        "This is a background completion diagnostic in a disposable directory. Execute exactly one command using exec_command: sleep 12; printf octarium_host_completion_probe. Set yield_time_ms to 1000, shell to bash, login to false and tty to false. Do not inspect files, environment, network or configuration. Do not poll or wait for the process. After exec_command yields its process ID, immediately finish your turn with a short acknowledgement.",
+        "This is a background completion diagnostic in a disposable directory. Execute exactly one command using exec_command: sleep 12; printf morino_host_completion_probe. Set yield_time_ms to 1000, shell to bash, login to false and tty to false. Do not inspect files, environment, network or configuration. Do not poll or wait for the process. After exec_command yields its process ID, immediately finish your turn with a short acknowledgement.",
         true,
         &[ActivityState::Succeeded],
     );
@@ -30,7 +30,7 @@ fn installed_codex_late_completion_updates_an_already_settled_backend_snapshot()
 #[ignore = "explicit current Codex configuration and real expected nonzero exit in a disposable workspace"]
 fn installed_codex_nonzero_exit_reaches_the_backend_as_failed() {
     assert_native_completion(
-        "This is an expected-failure completion diagnostic in a disposable directory. Use exec_command exactly once to execute: printf octarium_host_completion_probe; exit 7. Use bash with login false. Do not inspect files, environment, network or configuration. Do not retry or repair the expected nonzero exit. Briefly report exit code 7.",
+        "This is an expected-failure completion diagnostic in a disposable directory. Use exec_command exactly once to execute: printf morino_host_completion_probe; exit 7. Use bash with login false. Do not inspect files, environment, network or configuration. Do not retry or repair the expected nonzero exit. Briefly report exit code 7.",
         false,
         &[ActivityState::Failed],
     );
@@ -40,7 +40,7 @@ fn installed_codex_nonzero_exit_reaches_the_backend_as_failed() {
 #[ignore = "explicit current Codex configuration and three real parallel commands in a disposable workspace"]
 fn installed_codex_parallel_completions_update_each_original_backend_activity() {
     assert_native_completion(
-        "This is a parallel completion diagnostic in a disposable directory. Issue exactly three independent exec_command calls together in one parallel batch, not one combined shell invocation: (1) sleep 12; printf octarium_host_completion_probe_a; (2) sleep 13; printf octarium_host_completion_probe_b; exit 7; (3) sleep 14; printf octarium_host_completion_probe_c. For each call set yield_time_ms 1000, shell bash, login false, tty false. Do not inspect files, environment, network or configuration. Do not poll or wait. After all three calls yield, immediately finish your turn with a short acknowledgement. Do not retry or repair exit 7.",
+        "This is a parallel completion diagnostic in a disposable directory. Issue exactly three independent exec_command calls together in one parallel batch, not one combined shell invocation: (1) sleep 12; printf morino_host_completion_probe_a; (2) sleep 13; printf morino_host_completion_probe_b; exit 7; (3) sleep 14; printf morino_host_completion_probe_c. For each call set yield_time_ms 1000, shell bash, login false, tty false. Do not inspect files, environment, network or configuration. Do not poll or wait. After all three calls yield, immediately finish your turn with a short acknowledgement. Do not retry or repair exit 7.",
         true,
         &[
             ActivityState::Succeeded,
@@ -163,7 +163,7 @@ fn assert_native_completion(prompt: &str, expect_late: bool, expected: &[Activit
                     matches!(row,
                     domain::TimelineItem::HistoryMessage(message)
                     if message.role == domain::session::message::MessageRole::ToolResult
-                        && message.plain_text().contains("octarium_host_completion_probe"))
+                        && message.plain_text().contains("morino_host_completion_probe"))
                 })
                 .count();
             if expect_late
@@ -226,7 +226,7 @@ fn assert_native_completion(prompt: &str, expect_late: bool, expected: &[Activit
                         .filter(|row| matches!(row,
                     domain::TimelineItem::HistoryMessage(message)
                     if message.role == domain::session::message::MessageRole::ToolResult
-                        && message.plain_text().contains("octarium_host_completion_probe")))
+                        && message.plain_text().contains("morino_host_completion_probe")))
                         .count(),
                     expected.len(),
                     "each completed activity must have its own real tool result"

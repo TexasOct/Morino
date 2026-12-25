@@ -1,14 +1,14 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
 use std::{any::Any, cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
-use octarium_i18n::I18n;
-use octarium_ui_kit::file_links::FileTarget;
-use octarium_ui_surface::{
+use morino_api::WorkspaceKey;
+use morino_i18n::I18n;
+use morino_ui_kit::file_links::FileTarget;
+use morino_ui_surface::{
     frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body},
     plugin::{InstanceKey, ResourceKey},
 };
+use nsh_core::prelude::*;
 
 use super::{
     KIND, PanelFocus, RetainedTerminalHost, TerminalFont, TerminalInputRecovery, WindowMounts,
@@ -171,7 +171,7 @@ impl TerminalDock {
                     },
                     move || visible.get(),
                 )
-                .child(octarium_ui_kit::native::clip_scope(focus, || 0.0, body))
+                .child(morino_ui_kit::native::clip_scope(focus, || 0.0, body))
             },
         )
     }

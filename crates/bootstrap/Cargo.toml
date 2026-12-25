@@ -1,9 +1,9 @@
 [package]
-description       = "Local and remote daemon bootstrap profiles for Octarium"
+description       = "Local and remote daemon bootstrap profiles for Morino"
 edition.workspace = true
-name              = "octarium-bootstrap"
+name              = "morino-bootstrap"
 version.workspace = true
 
 [dependencies]
 libc.workspace           = true
-octarium-paths.workspace = true
+morino-paths.workspace = true

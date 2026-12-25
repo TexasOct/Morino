@@ -8,25 +8,25 @@ use std::{
     },
 };
 
-use nsh_core::prelude::{IntoElement, ReadSignal, SignalEquals, computed, signal_with};
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     git::{GitCommit, GitCommitTarget, GitHead, GitPathStatus, GitRepository, GitStatus},
     observe::resources::GitOverview,
 };
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
-use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_core::runtime::{
+use morino_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use morino_i18n::{I18n, message::MessageId};
+use morino_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::close::CloseKind,
     plugin::{
         DemandLedger, FontTokens, HostBridge, HostDependencies, HostSnapshot, LinkPhase, MountMode,
         PluginRegistry, ResourceKey, ServiceContainer, SurfaceSlot, WorkerRegistry, start_workers,
     },
 };
+use nsh_core::prelude::{IntoElement, ReadSignal, SignalEquals, computed, signal_with};
 use tokio::sync::Notify;
 
 use super::{GIT_DRAWER_KIND, GIT_KIND, GitPlugin};
@@ -624,11 +624,11 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
 #[test]
 fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_reports_presence_states()
 {
+    use morino_ui_kit::style;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
         prelude::*,
     };
-    use octarium_ui_kit::style;
 
     use crate::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
 

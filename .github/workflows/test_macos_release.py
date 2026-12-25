@@ -88,7 +88,7 @@ class ReleaseGates(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
         Path("Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
-        client = Path("apps/octarium-client")
+        client = Path("apps/morino-client")
         client.mkdir(parents=True)
         (client / "Cargo.toml").write_text("[package]\nversion.workspace = true\n")
         env = {

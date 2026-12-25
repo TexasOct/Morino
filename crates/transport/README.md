@@ -1,9 +1,9 @@
-# octarium-transport
+# morino-transport
 
 Framed lanes between a client and a backend process. Two layers: the contract (one
 complete frame per call, `Hello`/`Ready` on every lane) and the lane implementations.
 
-**Layer**: L1. Framing, versions and limits stay in `octarium-protocol`.
+**Layer**: L1. Framing, versions and limits stay in `morino-protocol`.
 
 ## Entry points
 
@@ -26,10 +26,10 @@ complete frame per call, `Hello`/`Ready` on every lane) and the lane implementat
   cancellation through `FrameLane`.
 - The handshake is bounded by the transport, not by a timer here; a caller that
   needs a deadline applies it to the transport.
-- Endpoint profiles and tokens belong to `octarium-bootstrap`, not this crate.
+- Endpoint profiles and tokens belong to `morino-bootstrap`, not this crate.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-transport --lib
+cargo nextest run -p morino-transport --lib
 ```

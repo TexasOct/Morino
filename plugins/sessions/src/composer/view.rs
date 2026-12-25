@@ -5,12 +5,12 @@
 //! Agent, Model and Thinking use the same retained session settings controls.
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_domain::settings::shortcuts::ShortcutPreferences;
-use octarium_i18n::{
+use morino_domain::settings::shortcuts::ShortcutPreferences;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::design::FeedbackLevel;
+use morino_ui_kit::design::FeedbackLevel;
 
 mod attachments;
 mod completion;
@@ -101,7 +101,7 @@ pub struct ComposerShortcuts(pub nsh_core::prelude::Memo<ShortcutPreferences>);
 
 impl ComposerShortcuts {
     pub fn hint(self) -> Option<String> {
-        use octarium_domain::settings::shortcuts::{Platform, Shortcut};
+        use morino_domain::settings::shortcuts::{Platform, Shortcut};
         self.0
             .get()
             .hint(Shortcut::ComposerSend, Platform::current())

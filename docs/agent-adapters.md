@@ -26,8 +26,8 @@
 | 3 | **scroll 浏览** | **必选** | 覆盖会话页完整滚动与跳转路径：① 首屏尾读与实时尾部跟随；② 向上加载更早页（页内按物理升序返回，不透明游标，仅在真正到顶时 `next_older = None`，不得因预算耗尽误报 EOF）；③ 严格锚点 `strict_anchor`（未找到返回 `AnchorNotFound`，不得静默回落 EOF）；④ 书签定位 `SessionHistoryAround`（返回包含目标条目的有界窗口，不得因 `byte_budget` 拒绝或回落尾部）；⑤ 跨页前驱认证 `HistoryPageContinuity`，支持打开时的断口回填恢复；⑥ 实时流到权威历史的无缝交接（`source_entry_id` 对齐）与源变更时的 `HistoryResetRequired` 重开；⑦ 确无分页源时返回 `Unsupported` 优雅退役，但临时未确认态不可永久锁死后续已确认历史的分页能力。 | `SessionHistoryPage`、`SessionHistoryAround`、`HistoryPageSource`、`HistoryPageContinuity`、`DiskBackedHistoryPageSource` |
 | 4 | **tool item 和 compact 等行为适配** | **Tool Item 必选；Compaction 有则必选、无则显式不支持** | **Tool Item**：提供流式增量（`StreamingDeltas`）与完整工具生命周期事件（`ToolStart` / `ToolUpdate` / `ToolEnd`、`ToolPresentationUpdated`、`ToolOutputUpdated`、`ToolStateUpdated`）；按中性 `ToolCategory` 准确归类产品常用工具与委派工具，提取 `target`、`preview` 与终态，确保 `ui/message` 的工具配对、连续信息行折叠与详情展示一致；注明 `execution_duration`、终端输出、diff 块与图片输出的覆盖边界。<br>**Compaction 与其他行为**：区分**显式压缩**（`Capability::Compaction` + `CompactSession`）与**自动压缩 / 摘要观察**（`CompactionStart` / `CompactionEnd` / `CompactionObserved` / `CompactionSummary`），底层支持哪类就必须适配哪类；同步规范用量上报（`UsageReporting`，标明 context 占用、token 汇总与费用实际可得子集）、计划/推理块与历史结构标记。 | `StreamingDeltas`、`ToolEvents`、`Compaction`、`UsageReporting`、`ToolProfile`、`Bash`、`SubagentEvents` / `SubagentControl` |
 | 5 | **模型、思考等级、permission 选项的冷拉取** | **模型与思考等级必选；Permission 选项有则必选、无则跳过** | 在草稿 / 会话未启动阶段通过离线读取或有界会话外探针（`SettingsDiscovery::Offline`，不创建污染用户历史的正式会话）拉取 [`ModelCatalog`](../agents/protocol/src/model.rs)：① 模型清单、默认模型与图片输入能力（须显式映射到 `metadata["input"]` 含 `"image"`，不得隐式推导）；② 按模型分别上报思考等级清单与默认值（不跨模型假定一致；慢探针须先发布基础目录再后台补全）；③ **Permission / Mode 选项**：**底层产品无 permission / mode 选项时显式跳过**（`session_options` 为空，草稿与会话工具栏均隐藏该选择器）；**有则必须完成冷拉取适配**，与运行期选项语义一致并在首条 prompt 前生效。 | `OfflineModelCatalog`、`SettingsDiscovery::Offline`、[`ModelCatalog`](../agents/protocol/src/model.rs)（`models`、`capabilities`、`session_options`） |
-| 6 | **选择器、权限请求器和队列** | **选择器、权限请求器有则必选、无则跳过；队列必选** | ① **运行时选择器**（模型、思考等级、`SessionOptions`、`AutoApproveMode`）：产品有哪项就必须适配对应运行期切换、世代/版本 fence 与回读确认（切模型不得误清空思考等级；空回执须保留权威快照等待推送）；不支持项不声明能力位并返回 `Unsupported`。<br>② **权限请求器**（`Approvals` 及可选 `ExtensionUi`）：产品有工具/命令/文件授权交互时**必须适配**；遵守 `PermissionConsumerGuard` 显式应答权、绑定当前 `RuntimeLease`，无应答方/撤销/超时时 fail-closed 取消，正确处理并发授权请求而不互相覆盖；若提供宿主自动批准模式（`AutoApproveMode`），声明不等同于默认启用。<br>③ **队列（必选）**：所有会话 Agent 必须支持运行中追问排队、队列查看与清空，提供统一的顺序交替与即时插队（`SendNow`）体验。底层支持原生队列时直接映射并实现 [`QueueCustody`](../agents/protocol/src/custody.rs)（`Remote`）；否则由宿主托管队列（如 ACP 原生 `HostManaged` `QueueCustody` 或 [`follow_up.rs`](../apps/octarium-daemon/src/agents/products/follow_up.rs)）补齐 `QueueFollowUp` / `QueueControl` / `QueueResume`（仅在底层支持原生插话时再声明 `QueueSteering`）。 | `ModelSwitch`、`ThinkingLevels`、`SessionOptions`、`AutoApproveMode`、`Approvals`、`ExtensionUi`、`QueueFollowUp`、`QueueControl`、`QueueResume`、`QueueSteering`、[`QueueCustody`](../agents/protocol/src/custody.rs) |
-| 7 | **slash command 和 `@` 文件寻找** | **Slash Command 按当前 Agent 必选适配；`@` 文件寻找由 Daemon 通用实现** | ① **Slash Command（当前 Agent 必选）**：按当前 Agent 原生协议适配命令发现（`DiscoverCommands` 及可用的 `CommandsChanged` 实时推送，覆盖内置命令、skill、prompt 模板与扩展命令）与执行，保留 `description` 与 `input_hint`；若产品确实无任何 slash 命令体系，须在报表中显式说明依据，不得以空 stub 冒充已适配；支持命名空间消歧（`/agent:<cmd>`）时声明 `CommandTargets` 并在历史中保留原始别名；UI 仅在 `Capability::Compaction == true` 时接管 `/compact`，不得误屏蔽 Agent 自带命令。<br>② **`@` 文件寻找（Daemon 通用实现）**：不在各 ACP / Custom 适配器中重复遍历本地文件系统，由 daemon 在 [`crates/store/src/files/`](../crates/store/src/files/) 及工作区查询链路统一提供有界、遵守 `.gitignore`、隔离工作区根目录与符号链接边界的模糊文件搜索（本地 IPC 与远程 QUIC 行为一致，无需启动 Agent 运行时，草稿与活动会话均可用），由 [`ui/sessions/src/composer/completion.rs`](../ui/sessions/src/composer/completion.rs) 统一触发补全；各适配器仅在 prompt 交付边界承接统一文件引用（文本 `@relative/path`，协议支持时可进一步映射原生 `ResourceLink` / 文件上下文）。 | `DiscoverCommands`、`CommandsChanged`、`CommandTargets`；Daemon 通用工作区文件搜索（`crates/store/src/files/` + workspace query + composer `@` completion） |
+| 6 | **选择器、权限请求器和队列** | **选择器、权限请求器有则必选、无则跳过；队列必选** | ① **运行时选择器**（模型、思考等级、`SessionOptions`、`AutoApproveMode`）：产品有哪项就必须适配对应运行期切换、世代/版本 fence 与回读确认（切模型不得误清空思考等级；空回执须保留权威快照等待推送）；不支持项不声明能力位并返回 `Unsupported`。<br>② **权限请求器**（`Approvals` 及可选 `ExtensionUi`）：产品有工具/命令/文件授权交互时**必须适配**；遵守 `PermissionConsumerGuard` 显式应答权、绑定当前 `RuntimeLease`，无应答方/撤销/超时时 fail-closed 取消，正确处理并发授权请求而不互相覆盖；若提供宿主自动批准模式（`AutoApproveMode`），声明不等同于默认启用。<br>③ **队列（必选）**：所有会话 Agent 必须支持运行中追问排队、队列查看与清空，提供统一的顺序交替与即时插队（`SendNow`）体验。底层支持原生队列时直接映射并实现 [`QueueCustody`](../agents/protocol/src/custody.rs)（`Remote`）；否则由宿主托管队列（如 ACP 原生 `HostManaged` `QueueCustody` 或 [`follow_up.rs`](../apps/morino-daemon/src/agents/products/follow_up.rs)）补齐 `QueueFollowUp` / `QueueControl` / `QueueResume`（仅在底层支持原生插话时再声明 `QueueSteering`）。 | `ModelSwitch`、`ThinkingLevels`、`SessionOptions`、`AutoApproveMode`、`Approvals`、`ExtensionUi`、`QueueFollowUp`、`QueueControl`、`QueueResume`、`QueueSteering`、[`QueueCustody`](../agents/protocol/src/custody.rs) |
+| 7 | **slash command 和 `@` 文件寻找** | **Slash Command 按当前 Agent 必选适配；`@` 文件寻找由 Daemon 通用实现** | ① **Slash Command（当前 Agent 必选）**：按当前 Agent 原生协议适配命令发现（`DiscoverCommands` 及可用的 `CommandsChanged` 实时推送，覆盖内置命令、skill、prompt 模板与扩展命令）与执行，保留 `description` 与 `input_hint`；若产品确实无任何 slash 命令体系，须在报表中显式说明依据，不得以空 stub 冒充已适配；支持命名空间消歧（`/agent:<cmd>`）时声明 `CommandTargets` 并在历史中保留原始别名；UI 仅在 `Capability::Compaction == true` 时接管 `/compact`，不得误屏蔽 Agent 自带命令。<br>② **`@` 文件寻找（Daemon 通用实现）**：不在各 ACP / Custom 适配器中重复遍历本地文件系统，由 daemon 在 [`crates/store/src/files/`](../crates/store/src/files/) 及工作区查询链路统一提供有界、遵守 `.gitignore`、隔离工作区根目录与符号链接边界的模糊文件搜索（本地 IPC 与远程 QUIC 行为一致，无需启动 Agent 运行时，草稿与活动会话均可用），由 [`plugins/sessions/src/composer/completion.rs`](../plugins/sessions/src/composer/completion.rs) 统一触发补全；各适配器仅在 prompt 交付边界承接统一文件引用（文本 `@relative/path`，协议支持时可进一步映射原生 `ResourceLink` / 文件上下文）。 | `DiscoverCommands`、`CommandsChanged`、`CommandTargets`；Daemon 通用工作区文件搜索（`crates/store/src/files/` + workspace query + composer `@` completion） |
 
 ### 权限与选项的条件必选规则
 
@@ -82,7 +82,7 @@
 | `CommandTargets` | 7 Slash / `@` | 按当前清单验证显式 Agent 命令目标（`/agent:<cmd>`），并在记录与恢复中保留原始别名。 |
 | `AutoApproveMode` | 5 冷拉取 / 6 权限 | 由宿主执行的自动批准模式，作为会话模式选项暴露；声明能力不等于已启用。 |
 
-如果本次交付声明了可选运行时接口，还须分开报：`BoundedPoll`（有界事件抽取）、`AccountedPoll`（抽取时提供工作计量）、`QueueCustody`（交接时报告运行时持有的待发送内容，区分 `Remote` 与 `HostManaged`）、`SubagentObserver`（独立投影子 Agent 活动）、`prepare_start` / `install_start`（锁外异步握手）。同时需明确静态 `AgentProfile::recovery_support()`（默认按 `Capability::SavedHistory` 决定 `exact_native_load`）与动态 `AgentStartResult.negotiated_recovery`、`StartupFailureKind`、`ExitReason`（见 [`octarium_agent_protocol::runtime`](../agents/protocol/src/runtime.rs)）的映射关系。这些不能由能力位推导，也不能代替相关能力位的行为验证。
+如果本次交付声明了可选运行时接口，还须分开报：`BoundedPoll`（有界事件抽取）、`AccountedPoll`（抽取时提供工作计量）、`QueueCustody`（交接时报告运行时持有的待发送内容，区分 `Remote` 与 `HostManaged`）、`SubagentObserver`（独立投影子 Agent 活动）、`prepare_start` / `install_start`（锁外异步握手）。同时需明确静态 `AgentProfile::recovery_support()`（默认按 `Capability::SavedHistory` 决定 `exact_native_load`）与动态 `AgentStartResult.negotiated_recovery`、`StartupFailureKind`、`ExitReason`（见 [`morino_agent_protocol::runtime`](../agents/protocol/src/runtime.rs)）的映射关系。这些不能由能力位推导，也不能代替相关能力位的行为验证。
 
 ## Terminal Agent 能力定义
 
@@ -152,19 +152,19 @@ Terminal Agent 在工作区 PTY 中运行产品自己的交互式 CLI。以下�
 ### 接入步骤
 
 1. **确定稳定身份、能力与七大业务维度清单。** 选定 `AgentKey`，在 `AgentProfile` 声明确实实现的能力，并对照上方 [7 个业务功能维度](#会话-agent-业务功能适配规则) 逐项盘点必选与条件必选项（例如确认产品是否具备 permission/mode 选项、授权请求、自动/显式压缩与原生 slash 命令）。实现 `AgentFactory` 和 `AgentCatalog`，让每个已激活的会话拥有自己的运行时；慢握手优先实现 `prepare_start` / `install_start`。产品原生消息在适配器内转换成 `SessionIntent` / `SessionEvent` 对应的行为；不支持的操作返回 `Unsupported`，不要在 `service` 或 `sessions` 中加产品分支。
-2. **实现冷目录、历史分页与滚动浏览。** ACP 产品参照 [`agy.rs`](../apps/octarium-daemon/src/agents/products/agy.rs) 声明 `Product`、启动命令与有界探针目录，并接入 daemon 的 `DiskBackedHistoryPageSource` + `DurableHistoryStore`；原生产品把协议、磁盘存储解析留在自己的 crate 中，优先实现冷读 `open_history_pages` + `open_history_index`，确保支持 `byte_budget`、`strict_anchor`、`SessionHistoryAround` 与 `HistoryPageContinuity`。模型目录须准确上报图片输入能力（`metadata["input"]`）、按模型思考等级以及（如有）permission/mode 选项；探测要有界，不把临时探测会话当作用户历史。注册表示「Morino 知道这个产品」，不表示已安装或可用。
-3. **补齐交互行为、队列与命令发现，并在 daemon 注册。** 准确分类 `ToolPresentation` 与 `Compaction` 行为；底层无原生队列时复用 [`follow_up.rs`](../apps/octarium-daemon/src/agents/products/follow_up.rs) 或 `QueueCustody` 补齐 `FollowUp` 排队与 `SendNow`；按当前 Agent 协议实现 `DiscoverCommands` / `CommandsChanged`（`@` 文件寻找复用 daemon 通用方案，无需在适配器内扫描工作区）。最后接入 [`products.rs`](../apps/octarium-daemon/src/agents/products.rs) 和 [`agents.rs`](../apps/octarium-daemon/src/agents.rs) 的 `registry_with_runtime`，更新注册测试并写清安装与登录前置条件。
+2. **实现冷目录、历史分页与滚动浏览。** ACP 产品参照 [`agy.rs`](../apps/morino-daemon/src/agents/products/agy.rs) 声明 `Product`、启动命令与有界探针目录，并接入 daemon 的 `DiskBackedHistoryPageSource` + `DurableHistoryStore`；原生产品把协议、磁盘存储解析留在自己的 crate 中，优先实现冷读 `open_history_pages` + `open_history_index`，确保支持 `byte_budget`、`strict_anchor`、`SessionHistoryAround` 与 `HistoryPageContinuity`。模型目录须准确上报图片输入能力（`metadata["input"]`）、按模型思考等级以及（如有）permission/mode 选项；探测要有界，不把临时探测会话当作用户历史。注册表示「Morino 知道这个产品」，不表示已安装或可用。
+3. **补齐交互行为、队列与命令发现，并在 daemon 注册。** 准确分类 `ToolPresentation` 与 `Compaction` 行为；底层无原生队列时复用 [`follow_up.rs`](../apps/morino-daemon/src/agents/products/follow_up.rs) 或 `QueueCustody` 补齐 `FollowUp` 排队与 `SendNow`；按当前 Agent 协议实现 `DiscoverCommands` / `CommandsChanged`（`@` 文件寻找复用 daemon 通用方案，无需在适配器内扫描工作区）。最后接入 [`products.rs`](../apps/morino-daemon/src/agents/products.rs) 和 [`agents.rs`](../apps/morino-daemon/src/agents.rs) 的 `registry_with_runtime`，更新注册测试并写清安装与登录前置条件。
 4. **验证身份、权限与七大业务维度。** 检查 [`crates/agents`](../crates/agents/README.md) 的会话绑定和原生定位逻辑：项目默认值只影响新的选择，不能给既有会话换 Agent。读取目录或冷历史不应暗中加载对话；加载要校验产品、工作区与原生会话归属，失败不能改建新会话。普通授权请求没有有效应答方、已撤销或超时应 fail-closed 取消，且并发授权不可互相覆盖；不要从另一个会话借用授权。
 
 ### 定向验证
 
 ```sh
-cargo nextest run -p octarium-daemon --bin morino-daemon -E 'test(agents::tests)'
-cargo nextest run -p octarium-agent-protocol -p octarium-agents -p octarium-service --lib
+cargo nextest run -p morino-daemon --bin morino-daemon -E 'test(agents::tests)'
+cargo nextest run -p morino-agent-protocol -p morino-agents -p morino-service --lib
 # ACP 接入：协议、会话生命周期、注册与事件流
-cargo nextest run -p octarium-acp --lib --test connection --test runtime --test backend_registration --test stream
+cargo nextest run -p morino-acp --lib --test connection --test runtime --test backend_registration --test stream
 # 原生接入：换成实际改动的产品 crate
-cargo nextest run -p octarium-codex --lib
+cargo nextest run -p morino-codex --lib
 ```
 
 至少覆盖首次发送、历史冷读与更早页/书签滚动、工具与压缩事件、模型/思考/权限冷拉取与运行期切换、中断、并发授权与取消、队列排空与 `SendNow`、原生 slash 命令发现以及原有会话加载失败。实装验证用独立测试工作区，不把真实 CLI 的已登录状态当成夹具前置条件。
@@ -175,7 +175,7 @@ cargo nextest run -p octarium-codex --lib
 
 ### 接入步骤
 
-1. **连通产品身份。** 更新 [`TerminalAgentKind`](../crates/domain/src/workspace/terminal.rs) 及其 `ALL`，同步 [PTY](../crates/wire/src/pty.rs)、[身份](../crates/wire/src/ids.rs)、[工作区配置](../crates/wire/src/workspace/provisioning.rs) 三处 wire 映射。对照 [品牌映射](../ui/kit/src/brand.rs)、[终端标签](../ui/terminal/src/view/tab.rs) 和 [终端面板入口](../ui/terminal/src/surface.rs)。已保存的稳定产品键不能跟着展示名改动；有品牌图标不等于已适配。
+1. **连通产品身份。** 更新 [`TerminalAgentKind`](../crates/domain/src/workspace/terminal.rs) 及其 `ALL`，同步 [PTY](../crates/wire/src/pty.rs)、[身份](../crates/wire/src/ids.rs)、[工作区配置](../crates/wire/src/workspace/provisioning.rs) 三处 wire 映射。对照 [品牌映射](../ui/kit/src/brand.rs)、[终端标签](../plugins/terminal/src/view/tab.rs) 和 [终端面板入口](../plugins/terminal/src/surface.rs)。已保存的稳定产品键不能跟着展示名改动；有品牌图标不等于已适配。
 2. **实现并注册启动。** 在 [`adapter.rs`](../crates/terminal-agents/src/adapter.rs) 注册 `TerminalAgentAdapter`，声明原生命令名、daemon 进程环境里的绝对路径覆盖变量、启动参数与工作目录约束。未配置覆盖变量时由 daemon 查找可执行文件。沿用产品已有的登录和权限配置，不改写用户或项目配置。可参考同目录的 `claude_code.rs` 查看命令名和路径覆盖的设置。
 3. **按原生证据接入观察。** 使用已验证的 TUI 插件、扩展或 hook，将原生事件经 [`hooks.rs`](../crates/terminal-agents/src/hooks.rs) 和 [`codec.rs`](../crates/terminal-agents/src/codec.rs) 转为 `TerminalAgentObservation`，由 [service](../crates/service/src/backend/terminal/agents.rs) 更新状态。只注入本次启动可用的观察配置；区分能退化为无观察启动的条件与会阻止启动的错误，例如版本探测失败或超时可能直接报错。普通终端的前台进程识别只证明产品身份；不要解析 PTY 输出或把停止尝试、连接成功当作空闲。丢失状态证据要回到未知。实现与测试都要说明哪些原生事件可作证，以及哪些状态无法判断。
 4. **单独验证精确恢复。** 没有 locator 的保存标签只能查找并重新附着到仍活着、身份一致的 PTY；查询不得启动进程。有 locator 时，重附着也要匹配当前观察到的原生会话。只有能将 locator 绑定到产品、规范化工作区与可执行文件、原生存储范围及确切会话，并通过原生预检与首次加载身份核对，才报告支持精确托管恢复。会话切换时清掉旧 locator；恢复失败就报错，不回退到最近会话、新会话或普通 shell。见 [`restore.rs`](../crates/terminal-agents/src/restore.rs)。
@@ -183,8 +183,8 @@ cargo nextest run -p octarium-codex --lib
 ### 定向验证
 
 ```sh
-cargo nextest run -p octarium-terminal-agents -p octarium-ui-terminal --lib
-cargo nextest run -p octarium-wire --lib
+cargo nextest run -p morino-terminal-agents -p morino-ui-terminal --lib
+cargo nextest run -p morino-wire --lib
 node --test crates/terminal-agents/tests/node/observers.test.mjs
 ```
 

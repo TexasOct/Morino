@@ -8,12 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentKey, AgentRegistry};
-use octarium_api::{
+use morino_agent_protocol::{AgentKey, AgentRegistry};
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, QueueControlKind,
     RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use octarium_domain::{
+use morino_domain::{
     self as domain, ConversationPhase,
     session::projection::StreamingBlock,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
@@ -22,9 +22,9 @@ use serde_json::Value;
 #[path = "support/registration.rs"]
 mod registration;
 
-use octarium_codex::CodexConfig;
-use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
-use octarium_store::{
+use morino_codex::CodexConfig;
+use morino_host::{LocalBackendHost, RuntimeDependencies, activate};
+use morino_store::{
     persistence::{ActivationV1, SplitStorePaths, read_generation},
     workspaces::WorkspaceRegistryAdapter,
 };

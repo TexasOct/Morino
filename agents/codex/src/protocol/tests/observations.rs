@@ -1,4 +1,4 @@
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationPhase, ConversationState, HistoryApplyMode, TimelineItem,
     session::plan::PlanStepStatus,
 };

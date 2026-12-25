@@ -1,7 +1,7 @@
 //! Workspace release and captured registry authority payloads.
 use std::collections::HashMap;
 
-use octarium_domain::{
+use morino_domain::{
     session::identity::SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };

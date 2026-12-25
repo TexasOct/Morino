@@ -85,7 +85,7 @@ for line in sys.stdin:
     # count this conversation's wire frames must not see it. Only `initialize`
     # names the client, so the flag holds for the rest of this process.
     client = (frame.get("params") or {}).get("clientInfo") or {}
-    if client.get("name") == "octarium-settings-probe":
+    if client.get("name") == "morino-settings-probe":
         probe_client = True
     if not probe_client and os.environ.get("MORINO_ACP_FIXTURE_METHOD_LOG"):
         with open(os.environ["MORINO_ACP_FIXTURE_METHOD_LOG"], "a") as log:

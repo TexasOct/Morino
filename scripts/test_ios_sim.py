@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run real-path iOS sandbox verification inside a booted iOS Simulator.
 
-Stage 1 builds `octarium-paths` unit tests for `aarch64-apple-ios-sim` and
+Stage 1 builds `morino-paths` unit tests for `aarch64-apple-ios-sim` and
 executes the binary directly inside CoreSimulator via `xcrun simctl spawn` with
 a read-only (`0555`) `SIMCTL_CHILD_HOME` container (using an un-canonicalized
 `/tmp/...` symlink path and no pre-created `Library/Application Support`).
@@ -83,7 +83,7 @@ def build_paths_test_binary():
         "cargo",
         "test",
         "-p",
-        "octarium-paths",
+        "morino-paths",
         "--lib",
         "--target",
         TRIPLE,
@@ -107,17 +107,17 @@ def build_paths_test_binary():
             continue
         if (
             msg.get("reason") == "compiler-artifact"
-            and msg.get("target", {}).get("name") == "octarium_paths"
+            and msg.get("target", {}).get("name") == "morino_paths"
             and msg.get("executable")
         ):
             executable = Path(msg["executable"])
     if executable is None or not executable.is_file():
-        raise SystemExit("cargo did not emit an octarium-paths test executable")
+        raise SystemExit("cargo did not emit an morino-paths test executable")
     return executable
 
 
 def run_stage1_paths(udid):
-    print("\n=== Stage 1: octarium-paths on aarch64-apple-ios-sim (read-only HOME) ===")
+    print("\n=== Stage 1: morino-paths on aarch64-apple-ios-sim (read-only HOME) ===")
     executable = build_paths_test_binary()
     # Intentionally stay under `/tmp` (symlink to `/private/tmp` on macOS) so
     # path validation sees a real system alias like `/var/mobile/...` on iOS.

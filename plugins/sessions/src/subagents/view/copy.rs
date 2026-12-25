@@ -1,11 +1,11 @@
 //! Resolved window locale, supplied independently from runtime authority.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::*;
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
+use nsh_core::prelude::*;
 
 /// Changing the window locale does not replace selection, disclosure or reading.
 pub type SubagentsCopy = ReadSignal<Rc<RefCell<I18n>>>;

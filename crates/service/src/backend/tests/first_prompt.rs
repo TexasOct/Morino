@@ -1,15 +1,15 @@
 use std::time::Instant;
 
-use octarium_agent_protocol::{self as agent_protocol, AgentLaunchRequest, AgentObservation};
-use octarium_api::{
+use morino_agent_protocol::{self as agent_protocol, AgentLaunchRequest, AgentObservation};
+use morino_api::{
     CommandResult,
     commands::{ModelChoice, SettingsIntent},
     identity::ResourceKey,
     requests::{RequestPhase, RetainedOutcome},
     snapshots::SessionSnapshot,
 };
-use octarium_pi::{self as pi, process::RuntimeEventKind};
-use octarium_sessions::service::{MAX_START_RETRIES, START_TIMEOUT};
+use morino_pi::{self as pi, process::RuntimeEventKind};
+use morino_sessions::service::{MAX_START_RETRIES, START_TIMEOUT};
 
 use super::*;
 use crate::OUTCOME_CAPACITY;
@@ -320,7 +320,7 @@ fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
             .services
             .runtime
             .ensure_runtime(&key.session, Default::default()),
-        Err(octarium_sessions::service::ExecutionFeedback::Busy)
+        Err(morino_sessions::service::ExecutionFeedback::Busy)
     ));
     assert_eq!(
         h.worker
@@ -763,7 +763,7 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
         assert_eq!(error.code, code);
         let diagnostics = |snapshot: &SessionSnapshot| {
             snapshot.conversation.timeline.iter()
-            .filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
+            .filter(|item| matches!(item, morino_domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
         };
         let snapshot = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
         assert_eq!(
@@ -1087,7 +1087,7 @@ fn runtime_command_rejection_preserves_rejected_code_and_detail_without_worker_f
     assert!(!error.detail.contains("invalid runtime command"));
     assert_eq!(
         h.worker.state.services.runtime.last_feedback(&key.session),
-        Some(&octarium_sessions::service::ExecutionFeedback::Rejected(
+        Some(&morino_sessions::service::ExecutionFeedback::Rejected(
             detail.into()
         ))
     );

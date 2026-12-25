@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use octarium_api::git::{GitChange, GitCommitFile, GitLineStats};
+use morino_api::git::{GitChange, GitCommitFile, GitLineStats};
 
 /// One visible line of the change tree.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -235,7 +235,7 @@ fn dominant(changes: &[GitChange]) -> Option<GitChange> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::git::GitPath;
+    use morino_api::git::GitPath;
 
     use super::*;
 

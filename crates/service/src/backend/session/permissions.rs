@@ -2,14 +2,14 @@
 //! response. Pending permission facts live in SessionResource, not this ledger.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
+use morino_api::{
     BackendError, CommandResult, ErrorCode, PermissionDecisionOwner, RequestId,
     identity::RuntimeLease,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{SessionId, session::permission::PermissionDecision};
-use octarium_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
+use morino_domain::{SessionId, session::permission::PermissionDecision};
+use morino_sessions::{resource::RetainedOwner, service::InspectionAttemptError};
 
 use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 

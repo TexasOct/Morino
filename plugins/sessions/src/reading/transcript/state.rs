@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use nsh_core::prelude::*;
-use octarium_ui_message::{
+use morino_ui_message::{
     rows::{RowId, TranscriptRow, find_row},
     view::Disclosures,
 };
+use nsh_core::prelude::*;
 
 use super::ReadingSource;
 
@@ -85,17 +85,17 @@ pub fn admitted_source_with_dormancy(
             } else if current.is_none() {
                 effect_ever.set(false);
             }
-            dormant.set(false);
+            untracked(|| dormant.set(false));
         } else if effect_ever.get() {
             if grace.is_zero() {
-                dormant.set(true);
+                untracked(|| dormant.set(true));
             } else {
-                dormant.set(false);
+                untracked(|| dormant.set(false));
                 let timer_slot = effect_timer.clone();
                 let handle = set_timeout(grace, move || {
                     *timer_slot.borrow_mut() = None;
                     if !visible.get_untracked() {
-                        dormant.set(true);
+                        untracked(|| dormant.set(true));
                     }
                 });
                 *effect_timer.borrow_mut() = Some(handle);
@@ -138,7 +138,7 @@ pub(super) fn retire_disclosures(
     if disclosures.with_untracked(|states| states.keys().all(|id| keep(*id))) {
         return;
     }
-    disclosures.update(|states| states.retain(|id, _| keep(*id)));
+    untracked(|| disclosures.update(|states| states.retain(|id, _| keep(*id))));
 }
 
 pub(super) fn set_follow(
@@ -151,8 +151,10 @@ pub(super) fn set_follow(
     if intents.with_untracked(|states| states.get(&source) == Some(&following)) {
         return;
     }
-    intents.update(|states| {
-        states.insert(source, following);
+    untracked(|| {
+        intents.update(|states| {
+            states.insert(source, following);
+        });
     });
 }
 
@@ -164,10 +166,10 @@ mod tests {
         time::Duration,
     };
 
+    use morino_api::{BackendId, SessionKey, WorkspaceKey};
+    use morino_domain::{SessionId, session::message::MessageRole, workspace::WorkspaceId};
+    use morino_ui_message::rows;
     use nsh_core::element::reactive::{Runtime, create_root};
-    use octarium_api::{BackendId, SessionKey, WorkspaceKey};
-    use octarium_domain::{SessionId, session::message::MessageRole, workspace::WorkspaceId};
-    use octarium_ui_message::rows;
 
     use super::*;
     use crate::test_transcript::projected_with_roles;

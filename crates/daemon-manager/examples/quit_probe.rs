@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_daemon_manager::{LocalLaunch, LocalProfile, shutdown_local};
-use octarium_paths::UserPaths;
+use morino_daemon_manager::{LocalLaunch, LocalProfile, shutdown_local};
+use morino_paths::UserPaths;
 
 fn main() {
     let paths = UserPaths::discover();

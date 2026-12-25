@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use octarium_api::BackendError;
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_api::BackendError;
+use morino_domain::workspace::WorkspaceFileId;
 use serde::{Deserialize, Serialize};
 
 use super::document::invalid;

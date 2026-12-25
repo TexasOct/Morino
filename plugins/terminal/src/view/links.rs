@@ -5,7 +5,7 @@ use std::{
 };
 
 use alacritty_terminal::term::cell::Flags;
-use octarium_ui_kit::file_links::{FileTarget, LinkTarget, classify_link, file_token};
+use morino_ui_kit::file_links::{FileTarget, LinkTarget, classify_link, file_token};
 use serde::{Deserialize, Serialize};
 
 use super::{mailbox::Notice, protocol::Frame};
@@ -331,7 +331,7 @@ pub fn target(frame: &Frame, row: i64, column: u16, allow_plain_path: bool) -> O
 #[cfg(test)]
 mod tests {
     use alacritty_terminal::{Term, event::VoidListener, term::Config, vte::ansi::Processor};
-    use octarium_ui_kit::file_links::FileTarget;
+    use morino_ui_kit::file_links::FileTarget;
 
     use super::*;
     use crate::runtime::TerminalSize;

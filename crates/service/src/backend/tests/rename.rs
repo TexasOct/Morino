@@ -1,13 +1,13 @@
 //! Original rename request identity remains independent of later accepted work.
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::{
     CommandResult, SessionKey,
     commands::{SessionOpenSource, ThinkingChoice},
     events::{BackendEvent, SubscriptionPoll},
     requests::RetainedOutcome,
 };
-use octarium_domain::workspace::WorkspaceDefinition;
-use octarium_pi::process::RuntimeEventKind;
+use morino_domain::workspace::WorkspaceDefinition;
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 
@@ -63,7 +63,7 @@ fn rename_response(
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(raw)),
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -211,7 +211,7 @@ fn title_accepts_starting_and_attached_but_rejects_closed() {
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
             serde_json::json!({"type":"session_info_changed","name":"native title"}),
         )),
     });

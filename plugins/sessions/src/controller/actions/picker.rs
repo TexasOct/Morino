@@ -1,11 +1,11 @@
 //! Session-owned advertisement and retained atomic creation observer. Navigation
 //! revokes UI selection eligibility, never the original mutation or its receipt.
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey,
     snapshots::{SessionSnapshot, SettingAction, SettingChoice, SettingControl},
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTarget {

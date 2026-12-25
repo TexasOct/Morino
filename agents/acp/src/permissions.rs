@@ -11,8 +11,8 @@ use std::{
 };
 
 use agent_client_protocol::{Error, RequestCancellation, Responder, V1, v1::schema::*};
-use octarium_agent_protocol::{select_auto_approve_in, select_auto_approve_option};
-use octarium_domain::{
+use morino_agent_protocol::{select_auto_approve_in, select_auto_approve_option};
+use morino_domain::{
     self as domain,
     session::permission::{
         PermissionConsumer, PermissionDecision, PermissionOption, PermissionRequest,

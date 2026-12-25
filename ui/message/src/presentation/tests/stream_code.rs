@@ -1,6 +1,5 @@
 //! Absolute source snapshots must not promote authored Markdown into operations.
-use nsh_base::text_view::Block;
-use octarium_domain::{
+use morino_domain::{
     ActivityKind, ActivityState,
     session::{
         projection::StreamingMessage,
@@ -8,7 +7,8 @@ use octarium_domain::{
         tool::{ToolCategory, ToolPresentation},
     },
 };
-use octarium_ui_text::native::ReadingKind;
+use morino_ui_text::native::ReadingKind;
+use nsh_base::text_view::Block;
 
 use super::*;
 use crate::{
@@ -50,7 +50,7 @@ fn assert_markdown(p: &Presentation, expected: &str, code: &str) {
     assert_eq!(section.kind, ReadingKind::Markdown);
     assert!(section.label.is_empty(), "no Input heading");
     assert_eq!(section.text.as_ref(), expected, "exact ordered Source Copy");
-    let prepared = octarium_ui_text::markdown::prepare(section.text.clone().into());
+    let prepared = morino_ui_text::markdown::prepare(section.text.clone().into());
     assert_eq!(prepared.source().as_ref(), expected);
     let codes = prepared
         .document()
@@ -270,7 +270,7 @@ fn real_namespaced_workflow_fence_is_inside_its_call_not_a_second_operation() {
         {"type":"toolCall", "id":"flow", "name":"functions.subagent", "arguments":{"workflow":true}}
     ]});
     for live in [false, true] {
-        let message = octarium_pi::protocol::normalize_message(raw.clone());
+        let message = morino_pi::protocol::normalize_message(raw.clone());
         let timeline = [TimelineItem::Message(message.clone())];
         let messages = [LiveMessage::new("workflow", message).with_streaming(true)];
         let activities = BTreeMap::new();
@@ -315,7 +315,7 @@ fn real_namespaced_workflow_fence_is_inside_its_call_not_a_second_operation() {
         assert_eq!(code.formatted.as_deref(), Some("await run('你好');"));
         // An unchanged block topology must still invalidate this association
         // when authoritative adapter designation is withdrawn.
-        let mut revoked = octarium_pi::protocol::normalize_message(raw.clone());
+        let mut revoked = morino_pi::protocol::normalize_message(raw.clone());
         revoked.execution_ranges.clear();
         for facts in revoked.tool_presentations.values_mut() {
             facts.execution_sources.clear();

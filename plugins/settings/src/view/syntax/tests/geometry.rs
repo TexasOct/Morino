@@ -4,12 +4,12 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+use morino_domain::settings::locale::SupportedLocale;
+use morino_i18n::{I18n, message::UiValue};
 use nsh_core::{
     AccessibilityRole, ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId,
     ViewProps, ViewStyle, element::Root,
 };
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_i18n::{I18n, message::UiValue};
 
 use super::*;
 

@@ -1,11 +1,11 @@
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
         projection::ConversationState,
     },
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, PiEvent, decode_record, normalize_message},
 };

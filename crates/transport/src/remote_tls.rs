@@ -1,9 +1,9 @@
 //! Remote TLS 1.3 transport with server SPKI pinning and per-device mTLS certificates.
 //!
 //! Two ALPN protocols share the same TLS 1.3 listener:
-//! - `octarium-pair/1`: unauthenticated client certificate allowed, server verified via
+//! - `morino-pair/1`: unauthenticated client certificate allowed, server verified via
 //!   pinned SPKI; carries the single-use pairing request/response exchange.
-//! - `octarium-remote-tls/1`: mutual TLS required; only leaves signed by the daemon's
+//! - `morino-remote-tls/1`: mutual TLS required; only leaves signed by the daemon's
 //!   persistent client CA reach application framing.
 use std::{
     fmt::Write as _,
@@ -46,8 +46,8 @@ use crate::{
     transport::{Transport, TransportError},
 };
 
-pub const BUSINESS_ALPN: &[u8] = b"octarium-remote-tls/1";
-pub const PAIRING_ALPN: &[u8] = b"octarium-pair/1";
+pub const BUSINESS_ALPN: &[u8] = b"morino-remote-tls/1";
+pub const PAIRING_ALPN: &[u8] = b"morino-pair/1";
 
 const SERVER_NAME: &str = "morino";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -86,10 +86,10 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         padded.push(0);
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

@@ -1,4 +1,4 @@
-# octarium-acp
+# morino-acp
 
 ACP client connections over the official `agent-client-protocol` SDK. Maps accepted ACP
 updates onto the same `SessionEvent` vocabulary used by the other adapters.
@@ -83,9 +83,9 @@ Overview: [Agent](../../docs/business/agents.md).
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-acp --lib
-cargo nextest run -p octarium-acp --test connection
-cargo test -p octarium-acp --test runtime -- --test-threads=1
-cargo nextest run -p octarium-acp --test stream
-cargo test -p octarium-acp --test backend_registration -- --test-threads=1
+cargo nextest run -p morino-acp --lib
+cargo nextest run -p morino-acp --test connection
+cargo test -p morino-acp --test runtime -- --test-threads=1
+cargo nextest run -p morino-acp --test stream
+cargo test -p morino-acp --test backend_registration -- --test-threads=1
 ```

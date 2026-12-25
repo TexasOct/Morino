@@ -6,11 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     Command, ErrorCode, MessageKey, Query, QueryResult, RequestHandle, RequestPoll, SessionKey,
     UnreadCount, backend::HistoryPageOwner,
 };
-use octarium_store::workspaces::SessionReadSource;
+use morino_store::workspaces::SessionReadSource;
 
 use super::{history_pages::bind_pi_file_backend, *};
 
@@ -134,7 +134,7 @@ fn bound_pi_cold_open_keeps_a_tail_window_but_serves_exact_history_and_bookmarks
     let snapshot = public_snapshot(&mut h, &key);
     assert_eq!(
         snapshot.reading_window,
-        Some(octarium_api::snapshots::ReadingWindow {
+        Some(morino_api::snapshots::ReadingWindow {
             timeline_start: 172,
             omitted_entries: 172,
         })
@@ -377,8 +377,8 @@ fn retry_after_an_append_reads_the_new_revision_instead_of_serving_the_old_windo
 
 #[test]
 fn four_bound_pi_sessions_in_one_workspace_all_stay_cold() {
-    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-    use octarium_store::persistence::SessionBinding;
+    use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+    use morino_store::persistence::SessionBinding;
 
     let mut h = harness();
     let keys: Vec<_> = (0..4)
@@ -469,7 +469,7 @@ fn live_history_query_retains_transient_completed_without_cloning_batch() {
     assert!(matches!(
         outcome.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::TransientCompleted,
+            morino_api::requests::RetainedOutcome::TransientCompleted,
         )))
     ));
 }

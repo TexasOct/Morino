@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentDiagnostic, AgentEvent, AgentLaunchRequest, AgentStartError, ExtensionReply,
     HistoryAnchor, NativeSessionIdentity, PromptDelivery, ResponsePayload, SessionIntent,
     SessionOperation, ThinkingLevel,
@@ -28,8 +28,8 @@ use octarium_agent_protocol::{
     },
     response::{AgentCommand, CommandInventory},
 };
-use octarium_domain::session::{event::SessionEvent, permission::PermissionConsumer};
-use octarium_sync::PoisonExt;
+use morino_domain::session::{event::SessionEvent, permission::PermissionConsumer};
+use morino_sync::PoisonExt;
 use serde_json::{Value, json};
 use tokio::{
     io::{
@@ -1255,9 +1255,9 @@ impl Worker {
                         .lock_or_recover()
                         .insert(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
-                        octarium_domain::session::message::ExtensionRequest {
+                        morino_domain::session::message::ExtensionRequest {
                             id: token,
-                            method: octarium_domain::session::message::ExtensionMethod::Confirm,
+                            method: morino_domain::session::message::ExtensionMethod::Confirm,
                             title: Some(summary),
                             message: None,
                             options: vec![],

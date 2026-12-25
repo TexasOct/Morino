@@ -1,7 +1,7 @@
 //! Exclusive file-create vocabulary, separate from editor Save/Recreate.
 //! Object evidence is correlation only; live directory grants stay in the daemon.
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, files::operations};
-use octarium_domain::workspace::WorkspaceId;
+use morino_api::{BackendId, ServiceId, WorkspaceKey, files::operations};
+use morino_domain::workspace::WorkspaceId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -434,7 +434,7 @@ impl WireFileCreateReply {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
+    use morino_api::BackendId;
     use serde_json::{Value, json};
 
     use super::*;

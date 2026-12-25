@@ -7,18 +7,18 @@ use std::{
     time::Instant,
 };
 
-use nsh_core::prelude::*;
-use octarium_api::{
+use morino_api::{
     SessionKey, WorkspaceKey,
     commands::SessionInitialState,
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftTarget},
 };
-use octarium_i18n::message::MessageId;
-use octarium_ui_core::runtime::scope::ScopeStamp;
-use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
-use octarium_ui_surface::plugin::{
+use morino_i18n::message::MessageId;
+use morino_ui_core::runtime::scope::ScopeStamp;
+use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
+use morino_ui_surface::plugin::{
     FailureDisposition, GuardKind, HostBridge, HostCommand, RequestKind,
 };
+use nsh_core::prelude::*;
 use serde_json::Value;
 
 use super::SessionBinding;
@@ -314,6 +314,7 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: u64) -> An
             })
     });
     view()
+        .test_id("session-empty-draft")
         .absolute()
         .inset_0()
         .flex_col()
@@ -322,7 +323,7 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: u64) -> An
         .child(when(
             move || busy.get(),
             move || {
-                octarium_ui_kit::surface::loading_state(move || {
+                morino_ui_kit::surface::loading_state(move || {
                     copy.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDraftSendPending, &[]))
                 })
             },
@@ -417,11 +418,8 @@ fn editor(
     });
     let error = Rc::new(move |message: String| {
         let phase = host.snapshot.link_phase.get_untracked();
-        match octarium_ui_surface::plugin::evaluate_error_text(
-            RequestKind::Mutation,
-            &message,
-            phase,
-        ) {
+        match morino_ui_surface::plugin::evaluate_error_text(RequestKind::Mutation, &message, phase)
+        {
             FailureDisposition::Silent => {}
             FailureDisposition::WakeSilently => {
                 host.dispatch(HostCommand::RequestReconnect);
@@ -472,8 +470,10 @@ fn editor(
     let after = send.clone();
     effect(move || {
         if !composing.get() && commit.get() {
-            commit.set(false);
-            after();
+            untracked(|| {
+                commit.set(false);
+                after();
+            });
         }
     });
     if let Some(handle) = state.handle.clone() {

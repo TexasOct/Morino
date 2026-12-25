@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::ErrorCode;
-use octarium_protocol::{
+use morino_api::ErrorCode;
+use morino_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkTarget, FrameKind, HistoryData, Limits,
     OperationResult, Outcome, RequestId, ServerIdentity, deserialize,
 };
-use octarium_sync::PoisonExt;
-use octarium_transport::TransportError;
-use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
+use morino_sync::PoisonExt;
+use morino_transport::TransportError;
+use morino_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::{
     PendingCalls, Reply,
@@ -76,7 +76,7 @@ mod tests {
     fn history_fragments_require_a_contiguous_matching_reply() {
         let server = ServerIdentity {
             backend_id: "history-test".into(),
-            epoch: octarium_protocol::Epoch(1),
+            epoch: morino_protocol::Epoch(1),
             hostname: None,
         };
         let id = RequestId::new(&server.backend_id, server.epoch, 7);
@@ -115,11 +115,11 @@ mod tests {
     fn malformed_control_payloads_fail_closed_before_followup_eof() {
         use std::os::unix::net::UnixStream;
 
-        use octarium_protocol::{ChannelId, Epoch, Limits, WireSchemaRange, encode_payload};
-        use octarium_transport::{
+        use morino_protocol::{ChannelId, Epoch, Limits, WireSchemaRange, encode_payload};
+        use morino_transport::{
             DuplexTransport, FrameLane, Transport, UnixTransport, accept_with, connect_with,
         };
-        use octarium_wire::WIRE_SCHEMA_VERSION;
+        use morino_wire::WIRE_SCHEMA_VERSION;
 
         for kind in [
             FrameKind::Result,
@@ -138,10 +138,7 @@ mod tests {
                         hostname: None,
                     },
                     Limits::default(),
-                    WireSchemaRange::new(
-                        octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-                        WIRE_SCHEMA_VERSION,
-                    ),
+                    WireSchemaRange::new(morino_wire::MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
                     |hello| hello.check(),
                 )
                 .unwrap();
@@ -191,7 +188,7 @@ mod tests {
 
     #[test]
     fn connection_failures_classify_into_typed_invalidation_reasons() {
-        use octarium_protocol::CodecError;
+        use morino_protocol::CodecError;
 
         assert_eq!(
             invalidation_reason(&ConnectionError::Transport(TransportError::Closed)),
@@ -345,7 +342,7 @@ pub fn spawn_reader(
     }
     // Injected transports without readiness keep their blocking contract.
     thread::Builder::new()
-        .name("octarium-client-reader".to_owned())
+        .name("morino-client-reader".to_owned())
         .spawn(move || reader_loop(connection, state))
         .map(|_| ())
         .map_err(ReaderStartError::Thread)
@@ -368,7 +365,7 @@ async fn read_unix(mut reader: UnixHalf, limits: Limits, state: ReaderState) {
             Err(_) => continue,
         };
         match frame.and_then(|frame| {
-            octarium_protocol::decode_payload(&frame, &limits)
+            morino_protocol::decode_payload(&frame, &limits)
                 .map(|(header, payload)| (header.kind, payload.to_vec()))
                 .map_err(Into::into)
         }) {
@@ -462,7 +459,7 @@ fn dispatch_frame(
             }
             observer.received(Instant::now());
         }
-        FrameKind::Chunk => match octarium_protocol::decode_chunk(payload, limits) {
+        FrameKind::Chunk => match morino_protocol::decode_chunk(payload, limits) {
             Ok(frame) => {
                 let target = frame.target.clone();
                 match chunks.push(frame, now) {

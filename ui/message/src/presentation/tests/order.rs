@@ -1,7 +1,7 @@
 //! Live receive order is independent of canonical completion order.
 use std::time::{Duration, Instant};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         conversation::HistoryApplyMode,

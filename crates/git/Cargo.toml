@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "octarium-git"
+name              = "morino-git"
 version.workspace = true
 
 [dependencies]
 libc.workspace         = true
-octarium-api.workspace = true
+morino-api.workspace = true
 tempfile.workspace     = true
 
 [dev-dependencies]
-octarium-domain.workspace = true
+morino-domain.workspace = true

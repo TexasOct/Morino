@@ -4,8 +4,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use morino_sync::PoisonExt;
 use nsh_core::element::SharedString;
-use octarium_sync::PoisonExt;
 
 use super::{Definitions, document_plan};
 

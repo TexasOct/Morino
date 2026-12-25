@@ -12,7 +12,7 @@ def check(host, backend, excluded, edges, packages):
     command = [
         "cargo", "tree", "--locked", "--offline",
         "--target", "aarch64-apple-darwin", "--edges", edges,
-        "--no-default-features", "--features", f"octarium-client/{host}",
+        "--no-default-features", "--features", f"morino-client/{host}",
         "--prefix", "none", "--format", "{p}",
     ]
     for package in packages:
@@ -31,6 +31,6 @@ if __name__ == "__main__":
         ("gpui", "nsh-platform-gpui", ("nsh-platform-macos",)),
     ):
         check(host, backend, excluded, "normal,build", (
-            "octarium-client", "octarium-daemon", "octarium-supervisor",
+            "morino-client", "morino-daemon", "morino-supervisor",
         ))
-        check(host, backend, excluded, "normal,build,dev", ("octarium-client",))
+        check(host, backend, excluded, "normal,build,dev", ("morino-client",))

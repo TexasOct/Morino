@@ -5,12 +5,12 @@ use std::{
     sync::{Arc, Barrier},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, ErrorCode,
     commands::CommandResult,
     identity::{SessionKey, WorkspaceKey},
 };
-use octarium_domain::workspace::WorkspaceNameProvenance;
+use morino_domain::workspace::WorkspaceNameProvenance;
 
 use super::*;
 

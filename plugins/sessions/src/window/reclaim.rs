@@ -1,5 +1,6 @@
 //! Reclaim composers after exact retirement or under the window's soft limit.
-use octarium_api::SessionKey;
+use morino_api::SessionKey;
+use nsh_core::prelude::untracked;
 
 use super::{HostId, SessionComposerHost, SessionsWindowState};
 use crate::reading::row::SessionRow;
@@ -99,8 +100,10 @@ impl SessionsWindowState {
         for host in &removed {
             host.deactivate();
         }
-        self.hosts.update(|hosts| {
-            hosts.retain(|host| !removed.iter().any(|old| old.id == host.id));
+        untracked(|| {
+            self.hosts.update(|hosts| {
+                hosts.retain(|host| !removed.iter().any(|old| old.id == host.id));
+            });
         });
         self.host_custody
             .borrow_mut()

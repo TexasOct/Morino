@@ -3,8 +3,8 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+use morino_ui_kit::{occlusion::Occlusion, scope};
 use nsh_core::prelude::*;
-use octarium_ui_kit::{occlusion::Occlusion, scope};
 
 use crate::plugin::{GuardArbitrator, GuardKind, HostSnapshot};
 
@@ -16,6 +16,7 @@ pub(crate) struct FocusWindow {
 }
 
 impl FocusWindow {
+    #[cfg(test)]
     pub(crate) fn install() {
         scope::provide_in_scope(Self::new());
     }
@@ -156,8 +157,8 @@ impl PanelFocus {
 mod tests {
     use std::time::SystemTime;
 
+    use morino_ui_kit::occlusion::Lease;
     use nsh_core::{ApproxTextEngine, Core, Size, element::Root, time::Clock};
-    use octarium_ui_kit::occlusion::Lease;
 
     use super::*;
     use crate::plugin::test_snapshot;

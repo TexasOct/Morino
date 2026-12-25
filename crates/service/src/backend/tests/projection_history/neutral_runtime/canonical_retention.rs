@@ -4,11 +4,11 @@
 //! source. It cannot prove that the history read independently observed the
 //! producer message that an open preview already carries. Exact preview bodies
 //! therefore keep their custody across a correlated history application.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentResponse, HistoryAnchor, ResponsePayload, SessionIntent,
     SessionOperation,
 };
-use octarium_domain::{
+use morino_domain::{
     TimelineItem,
     session::{
         event::SessionEvent,

@@ -312,7 +312,7 @@ impl EventWire {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{MessageDelta, MessageVisibility};
+    use morino_domain::session::message::{MessageDelta, MessageVisibility};
     use serde_json::json;
 
     use super::*;

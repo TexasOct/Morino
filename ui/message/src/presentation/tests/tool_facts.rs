@@ -1,5 +1,5 @@
 //! Source facts are rendered, never rediscovered from tool labels or JSON.
-use octarium_domain::{
+use morino_domain::{
     ActivityKind, ActivityState,
     session::{
         message::PayloadCoverage,
@@ -39,7 +39,7 @@ fn completion(name: Option<&str>, state: ActivityState) -> NormalizedMessage {
 
 #[test]
 fn terminal_metadata_replaces_itself_and_final_absence_clears_it() {
-    use octarium_domain::session::tool::TerminalObservation;
+    use morino_domain::session::tool::TerminalObservation;
     let mut call = invocation("shell");
     let mut facts = ToolPresentation::default();
     facts.terminal = Some(TerminalObservation {

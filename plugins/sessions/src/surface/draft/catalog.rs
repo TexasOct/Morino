@@ -5,16 +5,16 @@ use choices::{
     SettingsRequest, agent_choices, model_choices, model_value, options_choices, options_value,
     thinking_choices,
 };
-use nsh_core::prelude::*;
-use octarium_api::{
+use morino_api::{
     WorkspaceKey,
     commands::{SessionInitialState, ThinkingChoice},
     snapshots::ProjectAgentSettings,
     workspace::drafts::WorkspaceDraftTarget,
 };
-use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_kit::{self as ui_kit, design::FeedbackLevel, style};
-use octarium_ui_surface::plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind};
+use morino_i18n::{I18n, message::MessageId};
+use morino_ui_kit::{self as ui_kit, design::FeedbackLevel, style};
+use morino_ui_surface::plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind};
+use nsh_core::prelude::*;
 
 use super::super::worker::SessionBinding;
 use crate::{
@@ -29,7 +29,7 @@ pub struct SettingsQuery {
     pub poll: Box<dyn Fn() -> Option<Result<ProjectAgentSettings, String>>>,
 }
 
-pub use octarium_ui_core::runtime::draft::DraftOrigin;
+pub use morino_ui_core::runtime::draft::DraftOrigin;
 pub type Discover = dyn Fn(DraftOrigin, Option<String>) -> Result<SettingsQuery, String>;
 /// The workspace owner supplies project identity and the registry transport.
 pub struct DraftCatalog {
@@ -103,7 +103,7 @@ impl Controls {
     pub(in crate::surface) fn switch_agent_for_test(self, agent: &str) {
         self.target.update(|target| {
             if let Some(target) = target {
-                target.agent = octarium_api::workspace::drafts::WorkspaceDraftAgent::Session {
+                target.agent = morino_api::workspace::drafts::WorkspaceDraftAgent::Session {
                     agent: agent.to_owned(),
                 };
                 target.settings = Default::default();
@@ -128,8 +128,10 @@ impl Controls {
             let agent = requested.get();
             let Some((provider, current)) = service.as_ref().zip(current) else {
                 effect_requested.borrow_mut().take();
-                confirmed.set(None);
-                discovery.set(Discovery::Idle);
+                untracked(|| {
+                    confirmed.set(None);
+                    discovery.set(Discovery::Idle);
+                });
                 return;
             };
             let key = (
@@ -142,17 +144,19 @@ impl Controls {
                 return;
             }
             *effect_requested.borrow_mut() = Some(key);
-            confirmed.set(None);
-            discovery.set(Discovery::Idle);
+            untracked(|| {
+                confirmed.set(None);
+                discovery.set(Discovery::Idle);
+            });
             let query = match (provider.discover)(current.clone(), agent.clone()) {
                 Ok(query) => query,
                 Err(message) => {
-                    discovery.set(Discovery::Failed(message));
+                    untracked(|| discovery.set(Discovery::Failed(message)));
                     return;
                 }
             };
             let latched_requested = effect_requested.clone();
-            discovery.set(Discovery::Loading);
+            untracked(|| discovery.set(Discovery::Loading));
             spawn(async move {
                 loop {
                     if origin.try_get().flatten().as_ref() != Some(&current)
@@ -174,7 +178,7 @@ impl Controls {
                                     (current.request, current.registry, current.project, agent);
                                 if latched.3.is_none()
                                     && let Some(resolved_target) = &next
-                                    && let octarium_api::workspace::drafts::WorkspaceDraftAgent::Session {
+                                    && let morino_api::workspace::drafts::WorkspaceDraftAgent::Session {
                                         agent: resolved,
                                     } = &resolved_target.agent
                                     && resolved == &settings.selected_agent
@@ -207,7 +211,7 @@ impl Controls {
             if *last_failure.borrow() != next {
                 if let Some(reason) = &next {
                     let phase = notify.snapshot.link_phase.get_untracked();
-                    match octarium_ui_surface::plugin::evaluate_error_text(
+                    match morino_ui_surface::plugin::evaluate_error_text(
                         RequestKind::BackgroundRead,
                         reason,
                         phase,

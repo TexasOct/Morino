@@ -2,7 +2,7 @@
 //! Consumers receive typed facts; raw envelopes remain Copy/source evidence.
 use std::path::Path;
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent,

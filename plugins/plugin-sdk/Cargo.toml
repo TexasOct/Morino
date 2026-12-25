@@ -1,0 +1,9 @@
+[package]
+edition.workspace = true
+name              = "morino-plugin-sdk"
+version.workspace = true
+
+[dependencies]
+nsh-core.workspace   = true
+serde.workspace      = true
+serde_json.workspace = true

@@ -1,7 +1,7 @@
 //! Retains a single explicit focus intent above the mounted terminal hosts.
+use morino_ui_kit::occlusion::PopupExit;
+use morino_ui_surface::frame::{Task, TaskCx, TaskPoll};
 use nsh_core::prelude::*;
-use octarium_ui_kit::occlusion::PopupExit;
-use octarium_ui_surface::frame::{Task, TaskCx, TaskPoll};
 
 use super::{Capture, Handoff, Instant, popup_status};
 
@@ -228,9 +228,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_surface::frame::{FramePhase, Task, TaskCx, TaskPoll};
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_surface::frame::{FramePhase, Task, TaskCx, TaskPoll};
 
     use super::*;
 

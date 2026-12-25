@@ -3,9 +3,9 @@
 //! When an agent product offers interactive permission prompts but does not
 //! natively advertise an unrestricted execution mode in its session options,
 //! an adapter may expose a host-enforced [`AutoApproveMode`] choice inside the
-//! normal mode [`octarium_domain::session::settings::SessionOption`].
+//! normal mode [`morino_domain::session::settings::SessionOption`].
 
-use octarium_domain::session::permission::{
+use morino_domain::session::permission::{
     PermissionOption, PermissionOptionKind, PermissionRequest,
 };
 

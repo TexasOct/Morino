@@ -1,14 +1,14 @@
 [package]
 edition.workspace = true
-name              = "octarium-ui-surface"
+name              = "morino-ui-surface"
 version.workspace = true
 
 [dependencies]
-nsh-base.workspace      = true
-nsh-core.workspace      = true
-octarium-api.workspace   = true
-octarium-domain.workspace = true
-octarium-i18n.workspace = true
-octarium-ui-kit.workspace = true
-serde.workspace         = true
-serde_json.workspace    = true
+nsh-base.workspace        = true
+nsh-core.workspace        = true
+morino-api.workspace    = true
+morino-domain.workspace = true
+morino-i18n.workspace   = true
+morino-ui-kit.workspace = true
+serde.workspace           = true
+serde_json.workspace      = true

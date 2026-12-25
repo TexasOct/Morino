@@ -4,10 +4,9 @@
 
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
-use nsh_core::prelude::*;
-use octarium_api::git::{GitChange, GitDiffContent, GitDiffSide, GitLineStats, GitWorktreeDiff};
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::{
+use morino_api::git::{GitChange, GitDiffContent, GitDiffSide, GitLineStats, GitWorktreeDiff};
+use morino_i18n::message::{MessageId, UiValue};
+use morino_ui_kit::{
     self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone},
@@ -17,6 +16,7 @@ use octarium_ui_kit::{
         weight::{self, SELECTED_ROW},
     },
 };
+use nsh_core::prelude::*;
 
 use super::{
     super::{changed_file_icon_for, changes, folder_icon_for, read_button, status, tr},
@@ -87,7 +87,7 @@ impl Preview {
     }
 
     pub(super) fn clear(self) {
-        self.patches.set(Vec::new());
+        untracked(|| self.patches.set(Vec::new()));
     }
 
     // The reader serves one side of one path at a time. Fill the initial
@@ -108,7 +108,7 @@ impl Preview {
             if let Some(diff) = live.filter(|d| matches_file(d, &selected, ignore)) {
                 patches.push(diff.clone());
             }
-            self.patches.set(patches.clone());
+            untracked(|| self.patches.set(patches.clone()));
         }
         if patches.is_empty() {
             return Some(selected);
@@ -134,7 +134,7 @@ impl Preview {
             if text.len() > 64 * 1024 || text.lines().count() > 80 {
                 return None;
             }
-            self.patches.update(|patches| patches.push(diff.clone()));
+            untracked(|| self.patches.update(|patches| patches.push(diff.clone())));
             return self.demand(selected, None, ignore, unified);
         }
         Some(next)
@@ -558,7 +558,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
         effect(move || {
             let next = pane_sync.state().diff_wrap;
             if wrap.get_untracked() != next {
-                wrap.set(next);
+                untracked(|| wrap.set(next));
             }
         });
     }
@@ -576,7 +576,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
         effect(move || {
             let next = pane_sync.state().diff_split;
             if split.get_untracked() != next {
-                split.set(next);
+                untracked(|| split.set(next));
             }
         });
     }
@@ -594,7 +594,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
         effect(move || {
             let next = pane_sync.state().ignore_whitespace;
             if ignore.get_untracked() != next {
-                ignore.set(next);
+                untracked(|| ignore.set(next));
             }
         });
     }

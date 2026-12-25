@@ -12,7 +12,7 @@ inputs:
   prefix:
     description: Global cache epoch prefix; bump to rotate all caches cleanly
     required: false
-    default: octarium-v1
+    default: morino-v1
 
 outputs:
   cache-hit:

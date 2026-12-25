@@ -1,7 +1,7 @@
 use std::{sync::atomic::AtomicUsize, thread};
 
-use octarium_api::BackendId;
-use octarium_domain::workspace::WorkspaceId;
+use morino_api::BackendId;
+use morino_domain::workspace::WorkspaceId;
 
 use super::*;
 use crate::pty::{Pty, PtyOpen};

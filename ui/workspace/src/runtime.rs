@@ -13,14 +13,14 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::runtime::{
+use morino_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use morino_domain::workspace::ProjectId;
+use morino_sync::PoisonExt;
+use morino_ui_core::runtime::{
     scope::WorkspaceCatalog,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost},
 };
-use octarium_wire::{
+use morino_wire::{
     host_paths::{
         WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,
         WireHostCreateDirectoryResult,

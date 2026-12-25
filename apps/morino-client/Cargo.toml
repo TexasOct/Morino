@@ -1,0 +1,192 @@
+[package]
+default-run       = "morino"
+edition.workspace = true
+name              = "morino-client"
+version.workspace = true
+
+# Host features pick the one `src/main.rs` entry: `appkit` = NSH macOS host
+# (default), `gpui` = GPUI Fast host. `gpui` wins when both are enabled so the
+# workspace `--all-features` gate still builds; select a single host with
+# `--no-default-features --features gpui`.
+[features]
+appkit      = ["dep:nsh-platform-macos"]
+default     = ["appkit"]
+gpui        = ["dep:nsh-platform-gpui"]
+gpui-probes = ["gpui", "dep:gpui_platform"]
+# Exposes the headless control surface the service-level suites drive.
+service-tests = []
+
+[[bin]]
+name = "morino"
+path = "src/main.rs"
+
+[[bin]]
+name = "morino-cef-helper"
+path = "src/bin/cef_helper.rs"
+
+[dependencies]
+base64.workspace     = true
+chrono               = { version = "0.4", default-features = false, features = ["std"] }
+getrandom.workspace  = true
+libc.workspace       = true
+nsh-base.workspace   = true
+nsh-core.workspace   = true
+semver               = "1"
+serde.workspace      = true
+serde_json.workspace = true
+tempfile.workspace   = true
+tokio.workspace      = true
+url.workspace        = true
+# sys-locale                        = { workspace = true, optional = true }
+
+morino-api.workspace          = true
+morino-bootstrap.workspace    = true
+morino-client-store.workspace = true
+morino-domain.workspace       = true
+morino-i18n.workspace         = true
+morino-logging.workspace      = true
+morino-paths.workspace        = true
+morino-plugin-sdk.workspace   = true
+morino-protocol.workspace     = true
+morino-sync.workspace         = true
+morino-transport.workspace    = true
+morino-ui-browser             = { workspace = true, features = ["chromium"] }
+morino-ui-core.workspace      = true
+morino-ui-files.workspace     = true
+morino-ui-git.workspace       = true
+morino-ui-kit.workspace       = true
+morino-ui-rust-demo.workspace = true
+morino-ui-sessions.workspace  = true
+morino-ui-settings.workspace  = true
+morino-ui-surface.workspace   = true
+morino-ui-syntax.workspace    = true
+morino-ui-terminal.workspace  = true
+morino-ui-workspace.workspace = true
+morino-wire.workspace         = true
+
+
+# Local daemon management is desktop-only: a mobile client attaches to remote
+# daemons and never starts, supervises or stops a local one (`lib.rs`
+# `management` seam).
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+morino-daemon-manager.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The UIKit runner and the backend its root, components and views run on.
+nsh-ios-app.workspace = true
+nsh-platform-ios      = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+alacritty_terminal    = { workspace = true }
+block2                = "0.6.2"
+nsh-platform-macos    = { workspace = true, optional = true }
+nsh-updater.workspace = true
+ureq.workspace        = true
+# Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
+nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
+# Direct platform factory for the composition probes.
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.23", default-features = false, optional = true, features = [
+    "runtime_shaders",
+] }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSAccessibility",
+    "NSAccessibilityProtocols",
+    "NSAlert",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSColor",
+    "NSCursor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSFontManager",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSLayoutManager",
+    "NSMenu",
+    "NSMenuItem",
+    "NSParagraphStyle",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSResponder",
+    "NSTextField",
+    "NSRunningApplication",
+    "NSScrollView",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSText",
+    "NSTextContainer",
+    "NSTextInputClient",
+    "NSTextStorage",
+    "NSTextView",
+    "NSTrackingArea",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSLocale",
+    "NSObjCRuntime",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSProcessInfo",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSURL",
+    "block2",
+    "objc2-core-foundation",
+] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
+    "CALayer",
+    "CAMetalLayer",
+] }
+
+[[test]]
+harness           = false
+name              = "gpui_native_edit"
+path              = "tests/gpui_native_edit/main.rs"
+required-features = ["gpui-probes"]
+
+[[test]]
+harness           = false
+name              = "gpui_native_navigation"
+path              = "tests/gpui_native_navigation/main.rs"
+required-features = ["gpui-probes"]
+
+[[test]]
+harness           = false
+name              = "gpui_composition_input"
+path              = "tests/gpui_composition_input/main.rs"
+required-features = ["gpui-probes"]
+
+[dev-dependencies]
+morino-store             = { workspace = true, features = ["test-support"] }
+morino-ui-sessions       = { workspace = true, features = ["test-support"] }
+morino-ui-files          = { workspace = true, features = ["test-support"] }
+morino-ui-git            = { workspace = true, features = ["test-support"] }
+morino-ui-terminal       = { workspace = true, features = ["test-support"] }
+morino-ui-text.workspace = true

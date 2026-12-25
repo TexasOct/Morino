@@ -1,8 +1,8 @@
 //! Project-local order reduction. This has no daemon mutation effect.
 
-use octarium_api::{BackendId, WorkspaceKey};
-use octarium_domain::workspace::{ProjectId, WorkspaceId};
-use octarium_ui_core::store::ProjectKey;
+use morino_api::{BackendId, WorkspaceKey};
+use morino_domain::workspace::{ProjectId, WorkspaceId};
+use morino_ui_core::store::ProjectKey;
 
 use super::{ProjectScope, Refusal};
 

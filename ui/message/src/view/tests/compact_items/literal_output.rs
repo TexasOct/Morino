@@ -1,7 +1,7 @@
 //! Typed canonical tool payloads use literal documents; prose keeps Markdown.
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationPhase, TimelineItem,
     session::message::{ContentBlock, NormalizedMessage},
     settings::locale::SupportedLocale,

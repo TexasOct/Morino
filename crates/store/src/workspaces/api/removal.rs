@@ -2,12 +2,12 @@
 
 use std::{collections::HashSet, sync::TryLockError, time::Instant};
 
-use octarium_api::{
+use morino_api::{
     commands::CapturedRegistryAuthority,
     error::{BackendError, ErrorCode},
 };
 #[cfg(any(test, feature = "test-support"))]
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,

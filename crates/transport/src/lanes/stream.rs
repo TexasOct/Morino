@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits, OUTPUT_PAYLOAD_BYTES};
+use morino_protocol::{FrameHeader, HEADER_BYTES, Limits, OUTPUT_PAYLOAD_BYTES};
 
 use crate::{
     lane::{DuplexTransport, FrameLane},

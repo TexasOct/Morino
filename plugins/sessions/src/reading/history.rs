@@ -1,6 +1,6 @@
 //! Published demand and status for the saved-history paging owner.
 
-use octarium_api::ErrorCode;
+use morino_api::ErrorCode;
 
 use crate::controller::mailbox::PagingView;
 

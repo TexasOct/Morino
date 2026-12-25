@@ -9,13 +9,13 @@ use std::{
     path::PathBuf,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentDiagnostic, AgentEvent, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults,
     ResponsePayload, SessionOperation, SessionSelection, SessionSettingsFacts,
     SubagentCapabilities, ThinkingLevel,
     response::{AgentCommand, AgentResponse, CommandInventory, SelectionMetadata},
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     PromptImage,
     activity::ActivityState,
     event::SessionEvent,
@@ -63,11 +63,11 @@ fn frame(kind: &str, body: Value) -> Value {
 }
 
 /// Correlation id of the adapter's own handshake request.
-pub(crate) const INITIALIZE_ID: &str = "octarium-initialize";
+pub(crate) const INITIALIZE_ID: &str = "morino-initialize";
 /// Second handshake that registers the host's steering callback.
-pub(crate) const HOOKS_ID: &str = "octarium-hooks";
+pub(crate) const HOOKS_ID: &str = "morino-hooks";
 /// Callback id named by that registration.
-pub(crate) const STEER_CALLBACK_ID: &str = "octarium-steer";
+pub(crate) const STEER_CALLBACK_ID: &str = "morino-steer";
 
 /// The session handshake. Answering it publishes commands and models.
 pub(crate) fn initialize_frame() -> Value {
@@ -1469,8 +1469,8 @@ pub(crate) fn selection_metadata(selection: &SessionSelection) -> SelectionMetad
 #[cfg(test)]
 mod tests {
     //! Wire normalization tests: real frame vocabulary, no network, no model.
-    use octarium_agent_protocol::{AgentEvent, ModelIdentity};
-    use octarium_domain::session::{
+    use morino_agent_protocol::{AgentEvent, ModelIdentity};
+    use morino_domain::session::{
         PromptImage, activity::ActivityState, projection::ConversationState, tool::ToolCategory,
     };
 

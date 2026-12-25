@@ -2,8 +2,8 @@
 
 use std::{fmt, io, sync::Arc, time::Duration};
 
-use octarium_protocol::OutputGrant;
-use octarium_transport::{
+use morino_protocol::OutputGrant;
+use morino_transport::{
     FRAME_WRITE_TIMEOUT, FrameLane, OutputConnector, Transport, TransportError,
 };
 

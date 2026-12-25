@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_api as api;
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use morino_api as api;
 
 use super::{CapturedRegistryRemoval, RegistryAccess, WorkspaceRegistryAdapter};
 use crate::persistence::{BackendState, SPLIT_STORE_WRITE_LOCK, SplitStorePaths};
@@ -17,8 +17,8 @@ mod fresh_start;
 mod naming;
 mod provisioning;
 
-use octarium_api::BackendId;
-use octarium_domain::{
+use morino_api::BackendId;
+use morino_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };

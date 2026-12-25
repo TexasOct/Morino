@@ -29,15 +29,15 @@ mod settings;
 #[path = "app_server/terminal.rs"]
 mod terminal;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent,
     AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
     Capability, ExtensionReply, HistoryAnchor, HistoryOpenLimits, HistoryPageError,
     HistoryPageLimits, ModelIdentity, NativeSessionIdentity, NativeSessionRef, PromptDelivery,
     RecordedSelection, ResponsePayload, SessionIntent, SessionSelection, ThinkingLevel,
 };
-use octarium_codex::{CodexConfig, CodexHost};
-use octarium_domain::{
+use morino_codex::{CodexConfig, CodexHost};
+use morino_domain::{
     SessionId,
     session::{event::SessionEvent, history::SessionEntryKind},
 };
@@ -553,7 +553,7 @@ fn stderr_flood_keeps_failed_tool_and_next_turn_live() {
         assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && r.success)));
         if turn == 1 {
             assert!(events.iter().any(|e| matches!(&e.kind,
-                AgentEvent::Session(SessionEvent::ToolEnd { state: octarium_domain::ActivityState::Failed, result, .. })
+                AgentEvent::Session(SessionEvent::ToolEnd { state: morino_domain::ActivityState::Failed, result, .. })
                 if result["exitCode"] == 1 && result["content"][0]["text"] == "command failed")));
         }
     }

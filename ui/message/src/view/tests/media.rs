@@ -9,17 +9,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::{
-    ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend as _,
-    element::Root,
-};
-use octarium_domain::{
+use morino_domain::{
     session::{PromptFile, message::ContentBlock, prompt::prompt_delivery_text},
     settings::locale::SupportedLocale,
 };
-use octarium_ui_text::{
+use morino_ui_text::{
     image::{ImageOverlayHost, ImageRequest},
     markdown::ImageSourceHost,
+};
+use nsh_core::{
+    ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend as _,
+    element::Root,
 };
 use tokio::runtime::Builder;
 
@@ -240,14 +240,14 @@ impl Mounted {
             .0
     }
     fn user_bubble(&self) -> Option<NodeId> {
-        let [_, r, g, b] = octarium_ui_kit::design::color(ColorRole::UserMessage)
+        let [_, r, g, b] = morino_ui_kit::design::color(ColorRole::UserMessage)
             .light
             .to_be_bytes();
         let color = nsh_core::Color::rgba(
             r,
             g,
             b,
-            (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+            (morino_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
         );
         self.styles
             .iter()
@@ -493,7 +493,7 @@ fn file_snapshots_only_render_after_opening_the_inline_tile_or_mixed_stack() {
         assert_eq!(mounted.user_bubble().is_some(), !caption.is_empty());
         assert!(!mounted.texts.values().any(|value| {
             value.contains("frozen file content")
-                || value.contains("Octarium v1 JSON")
+                || value.contains("Morino v1 JSON")
                 || value.contains("[Image: original")
         }));
         if count == 1 {

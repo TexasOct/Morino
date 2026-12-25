@@ -13,7 +13,7 @@ pub use durable_history::{
     MAX_DURABLE_HISTORY_FILES, MAX_WHOLE_TURN_EXTRA_ENTRIES,
 };
 pub use file_operations::{FileOperationJournal, FileOperationLease};
-pub use octarium_client_store::{
+pub use morino_client_store::{
     CLIENT_STATE_VERSION, ClientBackendState, ClientFlushReceipt, ClientNavigation,
     ClientPreferenceCoordinator, ClientPreferenceError, ClientPreferenceFinalization,
     ClientPreferenceFinalizeOutcome, ClientPreferenceStore, ClientPreferences, ClientStateError,

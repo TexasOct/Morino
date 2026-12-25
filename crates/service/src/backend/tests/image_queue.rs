@@ -1,6 +1,6 @@
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::commands::PromptMode;
-use octarium_pi::process::RuntimeEventKind;
+use morino_agent_protocol::AgentObservation;
+use morino_api::commands::PromptMode;
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 
@@ -70,7 +70,7 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
     h.drain_runtime();
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(morino_api::CommandResult::Delivered(_)))
     ));
     let request = h.issued("prompt");
     let wire = h
@@ -108,7 +108,7 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
             serde_json::json!({"type":"queue_update","steering":[],"followUp":[]}),
         )),
     });
@@ -150,7 +150,7 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
     ));
     let request = h.issued("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
     h.drain_runtime();
     h.reply(
         &key,

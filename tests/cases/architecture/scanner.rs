@@ -4,15 +4,15 @@ use std::{
 };
 
 // Several packages have no directory matching their package name by the
-// usual `octarium-` prefix strip, so the members this file scans are mapped
+// usual `morino-` prefix strip, so the members this file scans are mapped
 // explicitly. A missing directory is then a broken guard, not a silent pass.
 pub(super) fn member_dir(member: &str) -> &str {
-    member.strip_prefix("octarium-").unwrap_or(member)
+    member.strip_prefix("morino-").unwrap_or(member)
 }
 
 pub(super) fn workspace_root() -> PathBuf {
     // The same guard is also compiled as the client's direct architecture
-    // integration test, so account for both `tests/` and `apps/octarium-client`.
+    // integration test, so account for both `tests/` and `apps/morino-client`.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = if manifest.file_name().is_some_and(|name| name == "tests") {
         manifest.join("..")
@@ -28,14 +28,19 @@ pub(super) fn app_root(app: &str) -> PathBuf {
 
 /// The desktop client package, whose `src/` most boundary guards inspect.
 pub(super) fn client_root() -> PathBuf {
-    app_root("octarium-client")
+    app_root("morino-client")
 }
 
 pub(super) fn member_path(member: &str) -> PathBuf {
     let name = member_dir(member);
     let root = workspace_root();
     if let Some(feature) = name.strip_prefix("ui-") {
-        root.join("ui").join(feature)
+        let plugin_dir = root.join("plugins").join(feature);
+        if plugin_dir.exists() {
+            plugin_dir
+        } else {
+            root.join("ui").join(feature)
+        }
     } else {
         root.join("crates").join(name)
     }

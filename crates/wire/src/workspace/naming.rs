@@ -1,6 +1,6 @@
 //! Backend-owned naming fences; never inferred by a client from a title.
 
-use octarium_domain::workspace::{WorkspaceNameProvenance, WorkspaceNaming};
+use morino_domain::workspace::{WorkspaceNameProvenance, WorkspaceNaming};
 use serde::{Deserialize, Serialize};
 
 use crate::error::WireBackendError;

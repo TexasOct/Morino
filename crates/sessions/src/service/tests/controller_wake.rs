@@ -4,9 +4,9 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::RecordedSelection;
-use octarium_domain::{DiagnosticOrigin, SessionId, TimelineItem};
-use octarium_pi::{
+use morino_agent_protocol::RecordedSelection;
+use morino_domain::{DiagnosticOrigin, SessionId, TimelineItem};
+use morino_pi::{
     process::{RuntimeEvent, RuntimeEventKind},
     protocol::{DecodedRecord, PiEvent},
 };
@@ -34,7 +34,7 @@ fn attached(probe: &mut Harness, id: &SessionId) -> SessionResource {
 
 fn diagnostic(id: &SessionId, generation: u64, message: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        observation: morino_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::Diagnostic {
@@ -115,7 +115,7 @@ fn nonempty_poll_wakes_the_ui_and_reports_work() {
         .lock()
         .unwrap()
         .queue_poll(vec![RuntimeEvent {
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            observation: morino_agent_protocol::AgentObservation::synthetic(),
             session_id: SessionId::new("unopened"),
             generation: 1,
             kind: RuntimeEventKind::Stderr("queued".into()),

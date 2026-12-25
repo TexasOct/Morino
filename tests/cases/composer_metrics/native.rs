@@ -1,5 +1,11 @@
 use std::{cell::RefCell, ptr, rc::Rc};
 
+use morino_client::platform::native::{NativeView, composer};
+use morino_domain::session::DraftMode;
+use morino_ui_sessions::composer::{
+    binding::{Proposal, Source},
+    protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
+};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSFont, NSFontAttributeName, NSParagraphStyle,
@@ -7,12 +13,6 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
-use octarium_client::nsh::native::{NativeView, composer};
-use octarium_domain::session::DraftMode;
-use octarium_ui_sessions::composer::{
-    binding::{Proposal, Source},
-    protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
-};
 use serde_json::Value;
 
 #[path = "keyboard.rs"]

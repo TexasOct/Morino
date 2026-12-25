@@ -1,8 +1,8 @@
 //! The right drawer: segments from the catalog, width from the active spec,
 //! and the docked / overlay / bottom-sheet presentation.
 
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::design::{breakpoint::DRAWER_DOCK, dimension::WORKSPACE_MIN};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::design::{breakpoint::DRAWER_DOCK, dimension::WORKSPACE_MIN};
 
 use crate::{
     frame::state::{DIVIDER_GAP, DrawerState},

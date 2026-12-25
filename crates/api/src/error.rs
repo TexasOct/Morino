@@ -3,7 +3,7 @@ use std::{
     fmt::{Display, Formatter},
 };
 
-use octarium_domain::files::FileFingerprint;
+use morino_domain::files::FileFingerprint;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::ResourceKey;

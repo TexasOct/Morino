@@ -2,7 +2,7 @@
 use std::fmt::Display;
 #[cfg(all(test, unix))]
 mod tests;
-use octarium_api::{BackendError, ErrorCode};
+use morino_api::{BackendError, ErrorCode};
 
 #[cfg(unix)]
 mod unix;

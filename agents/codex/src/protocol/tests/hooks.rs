@@ -1,5 +1,5 @@
 //! Pinned 0.165 hook lifecycle contracts; these never execute a user hook.
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationPhase, ConversationState, session::hook::HookState,
 };
 mod retention;

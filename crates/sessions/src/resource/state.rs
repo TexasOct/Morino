@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use octarium_domain::{
+use morino_domain::{
     self as domain, ConversationPhase,
     session::{message::NormalizedMessage, permission::PermissionRequest},
 };
-use octarium_logging::{LogContext, Logger};
-use octarium_telemetry::STATE_CHANGED;
+use morino_logging::{LogContext, Logger};
+use morino_telemetry::STATE_CHANGED;
 
 use super::{
     ClosePhase, CloseRequest, CloseStateError, ComposerMode, ConversationDrafts, ConversationState,
@@ -258,8 +258,8 @@ impl SessionResource {
         if matches!(state, RuntimeState::Dormant | RuntimeState::Crashed { .. }) {
             self.omit_running_tool_timings();
         }
-        let before = octarium_telemetry::state(&self.summary.runtime_state);
-        let after = octarium_telemetry::state(&state);
+        let before = morino_telemetry::state(&self.summary.runtime_state);
+        let after = morino_telemetry::state(&state);
         self.summary.runtime_state = state;
         self.log_state_transition(before, after);
         self.observe_work_clock(Instant::now());
@@ -321,7 +321,7 @@ impl SessionResource {
         self.conversation
             .mark_runtime_attached_for_history_reconciliation();
         self.transcript_revision.retire();
-        let before = octarium_telemetry::state(&self.summary.runtime_state);
+        let before = morino_telemetry::state(&self.summary.runtime_state);
         self.summary.runtime_state = RuntimeState::Starting;
         self.log_state_transition(before, "starting");
         Ok(RuntimeLease { generation })
@@ -476,7 +476,7 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
-                    let before = octarium_telemetry::state(&self.summary.runtime_state);
+                    let before = morino_telemetry::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
                     self.log_state_transition(before, "stopping");
                     CloseRequest::ReleaseRuntime { generation }
@@ -525,7 +525,7 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
-                    let before = octarium_telemetry::state(&self.summary.runtime_state);
+                    let before = morino_telemetry::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
                     self.log_state_transition(before, "stopping");
                     Ok(StopDirective::Stop { generation })

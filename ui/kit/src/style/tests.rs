@@ -786,7 +786,7 @@ fn scrim_tokens_dim_both_light_and_dark_surfaces() {
 
 #[test]
 fn kit_primitives_and_presets_resolve_cleanly() {
-    use octarium_domain::settings::appearance::ThemePreset;
+    use morino_domain::settings::appearance::ThemePreset;
 
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();

@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::BackendId;
-use octarium_domain::workspace::WorkspaceId;
+use morino_api::BackendId;
+use morino_domain::workspace::WorkspaceId;
 
 use super::*;
 use crate::TreeProjectionKind;

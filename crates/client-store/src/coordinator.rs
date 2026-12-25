@@ -10,12 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{WorkspaceKey, commands::CapturedRegistryAuthority};
-use octarium_domain::settings::{
+use morino_api::{WorkspaceKey, commands::CapturedRegistryAuthority};
+use morino_domain::settings::{
     file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
     shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
 };
-use octarium_logging::{IdentityKind, LogContext, Logger};
+use morino_logging::{IdentityKind, LogContext, Logger};
 use tokio::{
     runtime::Handle,
     sync::mpsc::{UnboundedReceiver, UnboundedSender},
@@ -97,7 +97,7 @@ impl WriterEvidence {
     }
 }
 
-/// Optional write fence supplied by backend-side split-store tests in `octarium-store`.
+/// Optional write fence supplied by backend-side split-store tests in `morino-store`.
 pub trait WriteFence: Send + Sync {
     fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, String>;
     fn run_client_write(&self, write: &mut dyn FnMut()) -> Result<(), String>;
@@ -148,7 +148,7 @@ pub enum ClientPreferenceCommand {
     ScheduleSnapshot {
         revision: u64,
         snapshot: Box<WorkspaceSnapshot>,
-        owned_sessions: Vec<octarium_domain::SessionId>,
+        owned_sessions: Vec<morino_domain::SessionId>,
         authority: Option<CapturedRegistryAuthority>,
         fence: Option<Arc<dyn WriteFence>>,
     },
@@ -552,7 +552,7 @@ impl ClientPreferenceCoordinator {
     pub fn schedule_workspace_snapshot(
         &mut self,
         snapshot: WorkspaceSnapshot,
-        owned_sessions: Vec<octarium_domain::SessionId>,
+        owned_sessions: Vec<morino_domain::SessionId>,
     ) -> Result<u64, String> {
         let authority = self
             .snapshot_fence

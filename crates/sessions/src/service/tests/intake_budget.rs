@@ -1,9 +1,9 @@
 //! Exact intake receipts paired with the Sessions UI projection successors.
 use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use octarium_agent_protocol::{AgentEnvelope, AgentObservation};
-use octarium_domain::DiagnosticOrigin;
-use octarium_pi::protocol::{DecodedRecord, PiEvent};
+use morino_agent_protocol::{AgentEnvelope, AgentObservation};
+use morino_domain::DiagnosticOrigin;
+use morino_pi::protocol::{DecodedRecord, PiEvent};
 
 use super::{super::DrainResult, *};
 use crate::service::EVENT_QUOTA;

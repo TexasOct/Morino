@@ -1,5 +1,5 @@
 //! Startup ownership boundaries for the resident readiness continuation.
-use octarium_domain::session::PromptImage;
+use morino_domain::session::PromptImage;
 
 use super::*;
 

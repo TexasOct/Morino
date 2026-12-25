@@ -1,17 +1,17 @@
 //! One immutable observation per opening, shared by row and header menus.
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_base::ContextMenuEvents;
-use nsh_core::prelude::*;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::{
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     occlusion::{ExitState, Occlusion, Popup, PopupExit},
     style::{self, ModernStyled},
 };
+use nsh_base::ContextMenuEvents;
+use nsh_core::prelude::*;
 
 use super::{Create, CreateTarget, FileCreateKind, Open, ResourceError, Submit, TreeRow};
 use crate::{
@@ -184,11 +184,11 @@ fn path_text(
                 .ok_or(MessageId::FileResourceRootUnavailable)?
                 .to_str()
                 .ok_or(MessageId::FileResourcePathEncoding)?;
-            if !octarium_paths::remote::is_remote_absolute(root) {
+            if !morino_paths::remote::is_remote_absolute(root) {
                 return Err(MessageId::FileResourceRootUnavailable);
             }
             if target.path == FilesTreePath::Root {
-                let sep = octarium_paths::remote::separator_for(root);
+                let sep = morino_paths::remote::separator_for(root);
                 return Ok(if root.ends_with('/') || root.ends_with('\\') {
                     root.to_owned()
                 } else {
@@ -200,7 +200,7 @@ fn path_text(
                 .as_relative_path()
                 .to_str()
                 .ok_or(MessageId::FileResourcePathEncoding)?;
-            Ok(octarium_paths::remote::remote_join(root, relative))
+            Ok(morino_paths::remote::remote_join(root, relative))
         }
         _ if target.path == FilesTreePath::Root => Ok(".".to_owned()),
         _ => target
@@ -316,18 +316,18 @@ fn watch_opening(
             return;
         }
         if model.with(|m| !m.connected() || m.files_composing()) {
-            open.set(false);
+            untracked(|| open.set(false));
         } else if armed.get() {
             if let Some(original) = witness.get() {
                 if original.state() != ExitState::Waiting
                     || popup.exit().as_ref() != Some(&original)
                 {
-                    open.set(false);
+                    untracked(|| open.set(false));
                 }
             } else if let Some(original) = popup.exit() {
-                witness.set(Some(original));
+                untracked(|| witness.set(Some(original)));
             } else if popup.obscured() {
-                open.set(false);
+                untracked(|| open.set(false));
             }
         }
     });
@@ -409,7 +409,7 @@ fn inventory(
                     })
                 })
             };
-            octarium_ui_kit::menu::reactive_menu_item(Some(action.icon()), label)
+            morino_ui_kit::menu::reactive_menu_item(Some(action.icon()), label)
                 .disabled_style(move |s| {
                     s.opacity(move || style::availability_opacity(unavailable(), 1.0))
                 })
@@ -500,7 +500,7 @@ pub(super) fn context(
     let positioned = popup.clone();
     let armed = menus.armed;
     let occlusion = use_context::<Occlusion>();
-    octarium_ui_kit::occlusion::context_menu(move |event| {
+    morino_ui_kit::occlusion::context_menu(move |event| {
         if let ContextMenuEvents::Position(_, bounds, _) = event {
             positioned.set_bounds(bounds);
         }
@@ -575,8 +575,8 @@ pub(super) fn context(
 mod tests {
     use std::cell::RefCell;
 
-    use octarium_domain::workspace::WorkspaceFileId;
-    use octarium_i18n::I18n;
+    use morino_domain::workspace::WorkspaceFileId;
+    use morino_i18n::I18n;
 
     use super::{
         super::tests::{Model, model},
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn inventory_labels_and_precise_unsupported_reasons_exist_in_every_locale() {
-        use octarium_domain::settings::locale::SupportedLocale;
+        use morino_domain::settings::locale::SupportedLocale;
         let model = model();
         for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
             let mut copy = I18n::new(locale);

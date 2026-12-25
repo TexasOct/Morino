@@ -51,7 +51,7 @@ def source():
         raise RuntimeError("Formal release requires a tag push")
     tag = required("GITHUB_REF")
     workspace = tomllib.loads(Path("Cargo.toml").read_text())
-    client = tomllib.loads(Path("apps/octarium-client/Cargo.toml").read_text())
+    client = tomllib.loads(Path("apps/morino-client/Cargo.toml").read_text())
     version = workspace["workspace"]["package"]["version"]
     if client["package"]["version"] != {"workspace": True}:
         raise RuntimeError("Client Cargo version must inherit the validated version")

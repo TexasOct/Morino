@@ -1,14 +1,14 @@
 //! Recorded and opt-in isolated Pi fixtures; no runtime launch or provider calls.
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, HistoryOpenLimits, HistoryPageLimits, NativeSessionIdentity, NativeSessionRef,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{message::NormalizedMessage, projection::StreamingBlock},
 };
-use octarium_pi::agent::catalog::PiCatalog;
+use morino_pi::agent::catalog::PiCatalog;
 use serde_json::Value;
 
 #[test]
@@ -50,8 +50,8 @@ fn recorded_delta_only_stream_settles_before_canonical_history_catchup() {
 }
 
 fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
-    use octarium_domain::{ConversationState, HistoryApplyMode, TimelineItem};
-    use octarium_pi::{
+    use morino_domain::{ConversationState, HistoryApplyMode, TimelineItem};
+    use morino_pi::{
         history::entry::decode_history_batch,
         protocol::{DecodedRecord, decode_record, normalize_message},
     };
@@ -155,7 +155,7 @@ fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
 }
 
 fn is_timeline_message(message: &NormalizedMessage) -> bool {
-    use octarium_domain::session::message::{MessageRole, MessageVisibility};
+    use morino_domain::session::message::{MessageRole, MessageVisibility};
     message.visibility == MessageVisibility::Visible
         && message.role != MessageRole::CompactionSummary
         && message.detached_custom.is_none()

@@ -1,7 +1,7 @@
 //! PTY control exchanges on the authenticated lane that owns the workspace lease.
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
-use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
-use octarium_wire::{
+use morino_api::{BackendError, ErrorCode, WorkspaceKey};
+use morino_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     pty::{

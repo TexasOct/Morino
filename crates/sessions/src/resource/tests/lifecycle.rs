@@ -134,7 +134,7 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
                 1,
                 PiEvent::Diagnostic {
                     message: "late".into(),
-                    origin: octarium_domain::DiagnosticOrigin::Unspecified,
+                    origin: morino_domain::DiagnosticOrigin::Unspecified,
                 },
             ))
             .into()

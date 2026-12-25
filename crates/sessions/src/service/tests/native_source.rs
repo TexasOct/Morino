@@ -1,4 +1,4 @@
-use octarium_agent_protocol::NativeSessionRef;
+use morino_agent_protocol::NativeSessionRef;
 
 use super::*;
 

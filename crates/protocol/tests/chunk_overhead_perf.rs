@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_protocol::{
+use morino_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkFrame, ChunkTarget, FrameKind,
     Limits, decode_payload, deserialize, encode, encode_payload, serialize, split_borrowed,
 };
@@ -105,7 +105,7 @@ fn round_trip(snapshot: &Snapshot, representation: Representation) -> (Costs, us
                 encode(FrameKind::Chunk, ChannelId::CONTROL, &chunk, &limits).unwrap()
             }
             Representation::ProductionBinary => {
-                octarium_protocol::encode_chunk(&chunk, &limits).unwrap()
+                morino_protocol::encode_chunk(&chunk, &limits).unwrap()
             }
             Representation::ExperimentalRaw => {
                 let metadata = Metadata {
@@ -132,7 +132,7 @@ fn round_trip(snapshot: &Snapshot, representation: Representation) -> (Costs, us
         let decoded: ChunkFrame = match representation {
             Representation::NumericJson => deserialize(payload).unwrap(),
             Representation::ProductionBinary => {
-                octarium_protocol::decode_chunk(payload, &limits).unwrap()
+                morino_protocol::decode_chunk(payload, &limits).unwrap()
             }
             Representation::ExperimentalRaw => {
                 let length = u32::from_be_bytes(payload[..4].try_into().unwrap()) as usize;

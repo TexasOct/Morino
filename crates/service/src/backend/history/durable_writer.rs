@@ -10,9 +10,9 @@ use std::{
     thread::{Builder, JoinHandle},
 };
 
-use octarium_agent_protocol::{AgentRuntimeHost, NativeSessionRef};
-use octarium_domain::{SessionId, session::history::EntryMeta};
-use octarium_store::persistence::DurableHistoryStore;
+use morino_agent_protocol::{AgentRuntimeHost, NativeSessionRef};
+use morino_domain::{SessionId, session::history::EntryMeta};
+use morino_store::persistence::DurableHistoryStore;
 
 use crate::backend::{LocalBackendWorker, history::pages::INDEX_RECORDS};
 
@@ -229,7 +229,7 @@ impl DurableHistoryWriter {
         let store = self.store.clone();
         let inner = Arc::clone(&self.inner);
         if let Ok(spawned) = Builder::new()
-            .name("octarium-durable-history".into())
+            .name("morino-durable-history".into())
             .spawn(move || writer_loop(store, inner))
         {
             *handle = Some(spawned);

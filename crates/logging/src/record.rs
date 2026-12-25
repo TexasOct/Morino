@@ -222,7 +222,7 @@ mod tests {
     };
 
     static OPENED: EventSpec = EventSpec::new(
-        "octarium::runtime",
+        "morino::runtime",
         Level::Info,
         "runtime.operation.completed",
         "Session opened",
@@ -238,35 +238,35 @@ mod tests {
 
     static SPECS: [EventSpec; 5] = [
         EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Trace,
             "color.trace",
             "Safe trace",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Debug,
             "color.debug",
             "Safe debug",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Info,
             "color.info",
             "Safe info",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Warn,
             "color.warn",
             "Safe warn",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Error,
             "color.error",
             "Safe error",
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn action_and_operation_fields_never_collapse_to_duplicate_text_keys() {
         static BOTH: EventSpec = EventSpec::new(
-            "octarium::test",
+            "morino::test",
             Level::Info,
             "test.actions",
             "Actions",
@@ -379,7 +379,7 @@ mod tests {
             .with_reference(IdentityKind::Operation, operation.clone())
             .with_reference(IdentityKind::Request, request.clone());
         static FAILED: EventSpec = EventSpec::new(
-            "octarium::runtime",
+            "morino::runtime",
             Level::Error,
             "runtime.operation.failed",
             "Open failed",

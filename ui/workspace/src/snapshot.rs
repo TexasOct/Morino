@@ -8,15 +8,15 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     observe::summary::WorkspaceActivity,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-pub(crate) use octarium_ui_core::runtime::reconnect::ReconnectSnapshot;
-use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
-use octarium_wire::surface::WireSurfaceSnapshot;
+use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
+pub(crate) use morino_ui_core::runtime::reconnect::ReconnectSnapshot;
+use morino_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
+use morino_wire::surface::WireSurfaceSnapshot;
 use tokio::sync::Notify;
 
 pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
@@ -132,7 +132,7 @@ pub struct DaemonRow {
 }
 
 pub fn workspace_activity_rank(activity: Option<&WorkspaceActivity>) -> (u8, Reverse<usize>) {
-    use octarium_api::observe::summary::Activity;
+    use morino_api::observe::summary::Activity;
     match activity {
         Some(row) => match row.activity {
             Activity::NeedsAttention => (0, Reverse(row.running)),
@@ -598,8 +598,8 @@ impl Latest {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn preferred_available_workspace_ranks_attention_and_running_over_idle_and_archived() {
-        use octarium_api::observe::summary::{Activity, WorkspaceActivity};
+        use morino_api::observe::summary::{Activity, WorkspaceActivity};
 
         let primary = test_service("primary", 1);
         let secondary = test_service("secondary", 2);

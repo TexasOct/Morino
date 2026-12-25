@@ -1,6 +1,6 @@
 //! Command routing, request identity, pending ownership and admission errors.
 
-use octarium_agent_protocol::AgentObservation;
+use morino_agent_protocol::AgentObservation;
 
 use super::*;
 

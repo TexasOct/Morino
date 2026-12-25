@@ -3,9 +3,9 @@
 //! user boundaries conservatively fence Copy rather than fabricate a TurnId.
 use std::{collections::HashMap, sync::Arc};
 
+use morino_i18n::message::MessageId;
+use morino_ui_text::TextDocument;
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
-use octarium_ui_text::TextDocument;
 
 use super::ViewCopy;
 use crate::rows::{RowId, RowPresentation, SectionKey, TranscriptRow};
@@ -119,7 +119,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use octarium_domain::{
+    use morino_domain::{
         ConversationPhase, TimelineItem,
         session::message::{ContentBlock, MessageRole, NormalizedMessage},
         settings::locale::SupportedLocale,

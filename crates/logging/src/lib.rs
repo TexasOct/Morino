@@ -7,12 +7,12 @@
 //! ```no_run
 //! use std::time::Duration;
 //!
-//! use octarium_logging::{
+//! use morino_logging::{
 //!     EventSpec, FieldKind, FieldSpec, Level, LogContext, LoggingOptions, start,
 //! };
 //!
 //! static SAVED: EventSpec = EventSpec::new(
-//!     "octarium::files",
+//!     "morino::files",
 //!     Level::Info,
 //!     "files.save.completed",
 //!     "File save completed",
@@ -24,7 +24,7 @@
 //! });
 //! let report = guard.shutdown(Duration::from_millis(500));
 //! assert!(report.is_completed());
-//! # Ok::<(), octarium_logging::InitError>(())
+//! # Ok::<(), morino_logging::InitError>(())
 //! ```
 mod advisory;
 mod color;

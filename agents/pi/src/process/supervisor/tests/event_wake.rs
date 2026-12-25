@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, mpsc::TrySendError};
 
-use octarium_agent_protocol::AgentObservation;
+use morino_agent_protocol::AgentObservation;
 
 use super::{super::CHANNEL_CAPACITY, *};
 

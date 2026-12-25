@@ -24,9 +24,9 @@ pub use directory_stream::{
     DirectoryEntry, DirectoryFailure, DirectoryLane, DirectoryUpdate, open_directory_stream,
     supports_directory_patches,
 };
-use octarium_api::WorkspaceKey;
-use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
-use octarium_sync::PoisonExt;
+use morino_api::WorkspaceKey;
+use morino_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
+use morino_sync::PoisonExt;
 pub use replica::Disclosure;
 
 #[cfg(test)]
@@ -131,7 +131,7 @@ impl FileBrowser {
         let preferences = Arc::new(Mutex::new(preferences));
         let actor_preferences = preferences.clone();
         let worker = thread::Builder::new()
-            .name("octarium-nsh-files".into())
+            .name("morino-nsh-files".into())
             .spawn(move || {
                 let (mut watch, mut watch_error) = match watch {
                     Ok(watch) => (watch, None),
@@ -174,7 +174,7 @@ impl FileBrowser {
                 let (results, completed) = mpsc::channel();
                 let actor = thread::current();
                 if let Err(error) = thread::Builder::new()
-                    .name("octarium-files-list".into())
+                    .name("morino-files-list".into())
                     .spawn(move || {
                         while let Ok(load) = jobs.recv() {
                             let result = list(&load.path);

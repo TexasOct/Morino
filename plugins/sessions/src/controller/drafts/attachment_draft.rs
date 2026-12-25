@@ -7,13 +7,13 @@ use std::{
     sync::{Arc, mpsc::Receiver},
 };
 
-use octarium_api::{SessionKey, workspace::drafts::WorkspaceDraftAttachment};
-use octarium_domain::{
+use morino_api::{SessionKey, workspace::drafts::WorkspaceDraftAttachment};
+use morino_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputPolicy},
 };
-use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_text::image::Resolution;
+use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_ui_text::image::Resolution;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AttachmentContent {
@@ -414,7 +414,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     {
         use image::ImageEncoder as _;
         let raster =
-            octarium_ui_text::image::prepare(&bytes, Resolution::Full).map_err(|reason| {
+            morino_ui_text::image::prepare(&bytes, Resolution::Full).map_err(|reason| {
                 UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
                     .with_arg("reason", UiValue::Text(reason))
             })?;
@@ -445,7 +445,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     };
     if let Some(mime) = mime {
         // Bounded image decoder verifies dimensions/content off the native thread.
-        octarium_ui_text::image::prepare(&bytes, Resolution::Thumbnail).map_err(|reason| {
+        morino_ui_text::image::prepare(&bytes, Resolution::Thumbnail).map_err(|reason| {
             UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
                 .with_arg("reason", UiValue::Text(reason))
         })?;
@@ -481,7 +481,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
 
 /// JSON string escaping makes embedded delimiters and untrusted names unambiguous.
 pub(super) fn delivery_text(caption: &str, files: &[PromptFile]) -> String {
-    octarium_domain::session::prompt::prompt_delivery_text(caption, files)
+    morino_domain::session::prompt::prompt_delivery_text(caption, files)
 }
 
 // Native image receives only freshly encoded, bounded, oriented static PNG.
@@ -489,7 +489,7 @@ pub(super) fn delivery_text(caption: &str, files: &[PromptFile]) -> String {
 fn thumbnail(bytes: &[u8]) -> Option<Arc<str>> {
     use base64::Engine as _;
     use image::ImageEncoder as _;
-    let image = octarium_ui_text::image::prepare(bytes, Resolution::Thumbnail).ok()?;
+    let image = morino_ui_text::image::prepare(bytes, Resolution::Thumbnail).ok()?;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(
@@ -510,8 +510,8 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<str>> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_i18n::I18n;
-    use octarium_ui_text::image::Resolution;
+    use morino_i18n::I18n;
+    use morino_ui_text::image::Resolution;
 
     use super::*;
     #[test]
@@ -585,7 +585,7 @@ mod tests {
     }
     #[test]
     fn import_errors_retain_typed_reasons_for_current_locale() {
-        use octarium_domain::settings::locale::SupportedLocale;
+        use morino_domain::settings::locale::SupportedLocale;
         let error = load(AttachmentSource::ClipboardImage("invalid".into())).unwrap_err();
         assert_eq!(
             error,
@@ -631,7 +631,7 @@ mod tests {
         let png = base64::engine::general_purpose::STANDARD
             .decode(image.data.as_ref())
             .unwrap();
-        let raster = octarium_ui_text::image::prepare(&png, Resolution::Full).unwrap();
+        let raster = morino_ui_text::image::prepare(&png, Resolution::Full).unwrap();
         assert_eq!(raster.pixels(), [255, 0, 0, 255]);
     }
     #[test]

@@ -2,7 +2,7 @@
 //!
 //! The view keeps its own URL table and rendering; this module owns the
 //! contract around it. Backend calls go through the generic
-//! [`DaemonBridge`](octarium_ui_surface::plugin::DaemonBridge).
+//! [`DaemonBridge`](morino_ui_surface::plugin::DaemonBridge).
 
 use std::{
     cell::{Cell, RefCell},
@@ -10,20 +10,20 @@ use std::{
     time::Duration,
 };
 
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
-use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::BrowserTabId;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_core::ipc::request::WorkspaceRequestLane;
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_surface::{
+use morino_api::{WorkspaceKey, workspace::BrowserLinksAction};
+use morino_domain::workspace::BrowserTabId;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_core::ipc::request::WorkspaceRequestLane;
+use morino_ui_kit::design::FeedbackLevel;
+use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind},
     plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, HostBridge, HostCommand, MountMode,
-        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PendingRpc, PlacementHint,
+        AddMenuEntry, AddMenuIcon, AddMenuSection, HostBridge, HostCommand, MorinoPlugin,
+        MountMode, PanelDescriptor, PanelInstance, PanelProvider, PendingRpc, PlacementHint,
         PluginRegistry, ResourceKey, RpcError, RpcRouter, SurfaceSlot, TabPresentation,
     },
 };
+use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
 use serde_json::Value;
 
 use crate::{
@@ -83,7 +83,7 @@ fn register_links_rpc(host: HostBridge) {
         let done = cancelled.clone();
         let reply = result;
         let task = nsh_core::prelude::spawn(async move {
-            let joined = octarium_ui_core::ipc::async_runtime::spawn_with_timeout(
+            let joined = morino_ui_core::ipc::async_runtime::spawn_with_timeout(
                 Duration::from_secs(8),
                 async move { crate::ipc::browser_links(&requests, &workspace, action).await },
             )
@@ -102,7 +102,7 @@ fn register_links_rpc(host: HostBridge) {
         });
         let task_slot = Rc::new(RefCell::new(Some(task)));
         PendingRpc::new(
-            octarium_ui_surface::plugin::next_rpc_id(),
+            morino_ui_surface::plugin::next_rpc_id(),
             result.read_only(),
             Rc::new(move || {
                 cancelled.set(true);
@@ -193,7 +193,7 @@ fn links_modal_with_state(state: BrowserWindowState, host: HostBridge) -> AnyEle
     links.modal(api, host.snapshot.locale).into_element()
 }
 
-impl OctariumPlugin for BrowserPlugin {
+impl MorinoPlugin for BrowserPlugin {
     fn id(&self) -> &'static str {
         BROWSER_KIND
     }
@@ -221,6 +221,7 @@ impl PanelProvider for BrowserProvider {
         PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
             .persisted(true)
             .listed_in_sidebar(true)
+            .with_icon("globe")
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -338,25 +339,25 @@ impl PanelInstance for BrowserInstance {
 mod tests {
     use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::{
+        settings::locale::SupportedLocale,
+        workspace::{BrowserTabId, WorkspaceId},
+    };
+    use morino_i18n::I18n;
+    use morino_ui_core::ipc::request::WorkspaceRequestLane;
+    use morino_ui_surface::{
+        frame::close::CloseKind,
+        plugin::{
+            FontTokens, HostBridge, HostDependencies, HostSnapshot, LinkPhase, MountMode,
+            PluginRegistry, SurfaceSlot,
+        },
+    };
     use nsh_core::{
         ApproxTextEngine, Core,
         element::{Root, reactive::Runtime},
         prelude::{
             IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with,
-        },
-    };
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::{
-        settings::locale::SupportedLocale,
-        workspace::{BrowserTabId, WorkspaceId},
-    };
-    use octarium_i18n::I18n;
-    use octarium_ui_core::ipc::request::WorkspaceRequestLane;
-    use octarium_ui_surface::{
-        frame::close::CloseKind,
-        plugin::{
-            FontTokens, HostBridge, HostDependencies, HostSnapshot, LinkPhase, MountMode,
-            PluginRegistry, SurfaceSlot,
         },
     };
 
@@ -453,14 +454,14 @@ mod tests {
         state.set_url(
             ws.clone(),
             id.clone(),
-            octarium_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
+            morino_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
         );
         state.set_title(ws.clone(), id.clone(), "Example Docs".to_owned());
         assert_eq!(instance.persisted_label(), None);
         assert_eq!(presentation.title.get(), "Example Docs");
         assert_eq!(
             state.url(&ws, &id),
-            octarium_domain::workspace::BrowserUrl::parse("https://example.com")
+            morino_domain::workspace::BrowserUrl::parse("https://example.com")
         );
 
         instance.begin_close().unwrap();
@@ -724,7 +725,7 @@ mod tests {
 
     #[test]
     fn frame_ready_registers_browser_links_rpc_on_router() {
-        use octarium_ui_surface::{
+        use morino_ui_surface::{
             frame::{FrameServices, FrameState},
             plugin::RpcRouter,
         };

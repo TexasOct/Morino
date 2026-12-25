@@ -13,19 +13,19 @@ use std::{
     task::Waker,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendId, DraftScope, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     files::FilesClientPersistence, identity::FileKey,
 };
-use octarium_domain::{
+use morino_domain::{
     files::{DraftAdapterError, FileDraft},
     settings::file_tree::{FileTreePreferenceChange, FileTreePreferences},
     workspace::WorkspaceId,
 };
-use octarium_protocol::{Epoch, Limits, ServerIdentity};
-use octarium_sync::PoisonExt;
-use octarium_transport::{Transport, TransportError};
-use octarium_ui_core::{
+use morino_protocol::{Epoch, Limits, ServerIdentity};
+use morino_sync::PoisonExt;
+use morino_transport::{Transport, TransportError};
+use morino_ui_core::{
     ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests},
     runtime::{
         scope::{PrewarmTarget, ScopeAttachment},
@@ -33,7 +33,7 @@ use octarium_ui_core::{
         worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
     },
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{WireBootstrap, WireCapabilities},
     files::{
@@ -534,7 +534,7 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
             editor
                 .open(
                     files.snapshot().value.view.scope.unwrap(),
-                    octarium_domain::workspace::WorkspaceFileId::new("README.md").unwrap(),
+                    morino_domain::workspace::WorkspaceFileId::new("README.md").unwrap(),
                 )
                 .is_err()
         );
@@ -548,8 +548,8 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
 
 #[test]
 fn mutate_executes_rename_and_delete_for_current_scope_and_refreshes_parent() {
-    use octarium_domain::files::FileOperationError;
-    use octarium_protocol::Outcome;
+    use morino_domain::files::FileOperationError;
+    use morino_protocol::Outcome;
 
     use crate::{
         browser::FilesScope,

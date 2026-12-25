@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 #[derive(Clone)]
 pub(super) struct Wake {

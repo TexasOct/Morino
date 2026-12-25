@@ -1,6 +1,6 @@
 use std::{panic::AssertUnwindSafe, sync::atomic::AtomicUsize};
 
-use octarium_api::{
+use morino_api::{
     CommandResult, RequestId,
     commands::{SessionOpenSource, SettingsIntent},
     identity::ResourceKey,
@@ -231,7 +231,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        use octarium_domain::session::conversation::{
+        use morino_domain::session::conversation::{
             MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
         };
         let expected = vec![
@@ -254,7 +254,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
                 source: TimelineSource::History,
             }),
             TimelineItem::HistoryMessage({
-                let mut message = octarium_pi::protocol::normalize_message(
+                let mut message = morino_pi::protocol::normalize_message(
                     serde_json::json!({"role":"user","content":"First exact message\nnext line"}),
                 );
                 message.source_entry_id = Some("user".into());

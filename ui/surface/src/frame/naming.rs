@@ -1,11 +1,11 @@
 //! Presentation only. Operation owners supply validation, custody and guarded actions.
 use std::{cell::Cell, rc::Rc};
 
-use nsh_core::{element::SubmitBehavior, keymap::When, prelude::*};
-use octarium_ui_kit::{
+use morino_ui_kit::{
     self as ui_kit,
     style::{self, ColorRole, ModernStyled, dimension::DIALOG_INSET, space},
 };
+use nsh_core::{element::SubmitBehavior, keymap::When, prelude::*};
 
 use crate::frame::dialog;
 

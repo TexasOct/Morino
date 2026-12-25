@@ -1,4 +1,4 @@
-# octarium-sync
+# morino-sync
 
 Poison-tolerant lock access: the one place Morino's lock policy lives.
 
@@ -17,5 +17,5 @@ later access.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-sync --lib
+cargo nextest run -p morino-sync --lib
 ```

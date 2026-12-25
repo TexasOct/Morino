@@ -1,5 +1,5 @@
 //! Choose the namespace for retained file drafts from the observed session order.
-use octarium_api::{DraftScope, SessionKey, WorkspaceKey};
+use morino_api::{DraftScope, SessionKey, WorkspaceKey};
 
 pub fn resolve(
     workspace: &WorkspaceKey,

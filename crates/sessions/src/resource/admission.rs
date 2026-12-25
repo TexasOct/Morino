@@ -10,7 +10,7 @@
 //! default preflight as a borrowed, read-only check so a queue can admit its
 //! front event without transferring it on rejection.
 
-use octarium_domain::session::projection::{PreviewBudget, PreviewUsage};
+use morino_domain::session::projection::{PreviewBudget, PreviewUsage};
 
 use crate::runtime::AgentEnvelope;
 
@@ -27,10 +27,10 @@ pub struct RuntimePreviewAdmissionError {
 mod tests {
     use std::{path::PathBuf, time::Instant};
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationPhase, RuntimeState, SessionId, SessionSummary, StreamingMessage,
         session::{
             event::SessionEvent,

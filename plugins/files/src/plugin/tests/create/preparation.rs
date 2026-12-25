@@ -1,5 +1,5 @@
 //! Root naming consumes only the exact observation captured before the form.
-use octarium_api::ErrorCode;
+use morino_api::ErrorCode;
 
 use super::*;
 use crate::create::{

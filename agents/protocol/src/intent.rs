@@ -5,7 +5,7 @@
 //! implementation can refuse with [`crate::AgentCommandError::Unsupported`]
 //! instead of silently ignoring unknown fields.
 
-use octarium_domain::session::{
+use morino_domain::session::{
     PromptImage, model::ThinkingLevel, permission::PermissionDecision,
     settings::SessionOptionChange,
 };
@@ -97,7 +97,7 @@ mod tests {
             ),
             (
                 SessionIntent::SetOption(
-                    octarium_domain::session::settings::SessionOptionChange::new("mode", "safe"),
+                    morino_domain::session::settings::SessionOptionChange::new("mode", "safe"),
                 ),
                 SessionOperation::SetOption,
                 "set_option",
@@ -159,9 +159,9 @@ mod tests {
             assert_eq!(operation.as_str(), name);
         }
         assert_eq!(
-            SessionIntent::SetOption(
-                octarium_domain::session::settings::SessionOptionChange::new("mode", "safe")
-            )
+            SessionIntent::SetOption(morino_domain::session::settings::SessionOptionChange::new(
+                "mode", "safe"
+            ))
             .required_capability(),
             Some(Capability::SessionOptions)
         );
@@ -196,7 +196,7 @@ pub enum HistoryAnchor {
 
 /// Answer to an extension dialog, in product shape.
 ///
-/// Mirrors `octarium_domain::session::message::ExtensionRequest`: one of a chosen
+/// Mirrors `morino_domain::session::message::ExtensionRequest`: one of a chosen
 /// value, a confirmation, or a cancellation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionReply {
@@ -280,7 +280,7 @@ impl SessionIntent {
         &self,
         capabilities: AgentCapabilities,
     ) -> Result<(), AgentCommandError> {
-        use octarium_domain::session::prompt::{CommandTarget, targeted_command};
+        use morino_domain::session::prompt::{CommandTarget, targeted_command};
         let Self::Prompt { text, .. } = self else {
             return Ok(());
         };

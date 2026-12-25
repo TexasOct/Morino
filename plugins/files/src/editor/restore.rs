@@ -1,5 +1,5 @@
 //! Editor admission for a selected, persisted file tab.
-use octarium_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::WorkspaceFileId;
 
 use super::{Editor, FileNavigation};
 

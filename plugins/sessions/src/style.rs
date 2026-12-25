@@ -2,12 +2,10 @@
 //! typography, shapes, and view recipes.
 //!
 //! Shared semantic colors, base scales, elevation shadows, and generic controls
-//! live in [`octarium_ui_kit`]; this module owns only Sessions-exclusive tokens
+//! live in [`morino_ui_kit`]; this module owns only Sessions-exclusive tokens
 //! and compositions.
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, composer_shadows, composer_shadows_for,
     dimension::{COMPACT_ICON, MOBILE_ICON_MD, MOBILE_ICON_XS, READING, READING_INSET_X},
     motion, neutral, quiet_button, round_action_cap, round_action_target, row,
@@ -16,6 +14,8 @@ use octarium_ui_kit::style::{
     state::DISABLED_OPACITY,
     surface_fill, tint,
 };
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
 
 pub mod surface {
     pub const COMPOSER_INACTIVE_INK: f32 = 0.55;
@@ -37,7 +37,7 @@ pub mod shape {
 }
 
 pub mod typography {
-    use octarium_ui_kit::style::{
+    use morino_ui_kit::style::{
         TypeRole,
         typography::{FILE_FOOTER, SEGMENTED},
     };
@@ -59,8 +59,8 @@ pub mod dimension {
 
     /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
     /// sharing the same reading center axis.
-    use octarium_ui_kit::style::dimension::COMPACT_ICON;
-    use octarium_ui_kit::style::dimension::READING_INSET_X;
+    use morino_ui_kit::style::dimension::COMPACT_ICON;
+    use morino_ui_kit::style::dimension::READING_INSET_X;
 
     use super::typography::COMPOSER;
     pub const COMPOSER_MAX: f32 = 656.0;
@@ -411,17 +411,18 @@ pub fn attachment_remove() -> ButtonElement {
 const _: f32 = SM;
 
 #[cfg(test)]
+#[allow(clippy::assertions_on_constants)]
 mod tests {
     use std::collections::HashMap;
 
+    use morino_ui_kit::style::{
+        dimension::{COMPOSER_ACTION, MOBILE_COMPOSER_ACTION, MOBILE_TOUCH},
+        shape::{MOBILE_ROW, WORKSPACE_ROW},
+    };
     use nsh_core::{
         ApproxTextEngine, Core, MountItem, NodeId, Points,
         element::{Environment, Root},
         platform::{Appearance, Idiom, Os},
-    };
-    use octarium_ui_kit::style::{
-        dimension::{COMPOSER_ACTION, MOBILE_COMPOSER_ACTION, MOBILE_TOUCH},
-        shape::{MOBILE_ROW, WORKSPACE_ROW},
     };
 
     use super::*;
@@ -439,7 +440,7 @@ mod tests {
         assert_eq!(shape::MOBILE_COMPOSER, 22.0);
         assert_eq!(
             typography::COMPOSER,
-            octarium_ui_kit::style::TypeRole::new(14.0, 22.0)
+            morino_ui_kit::style::TypeRole::new(14.0, 22.0)
         );
         assert_eq!(dimension::COMPOSER_LINE_MIN, 45.0);
         assert!(dimension::MOBILE_REMOVE_TARGET > dimension::COMPOSER_REMOVE_TARGET);
@@ -447,7 +448,7 @@ mod tests {
         assert_eq!(space::MOBILE_TRANSCRIPT_X, space::MOBILE_COMPOSER_X + 4.0);
         assert_eq!(space::MOBILE_TRANSCRIPT_X % 2.0, 0.0);
         assert_eq!(space::MOBILE_COMPOSER_BOTTOM % 2.0, 0.0);
-        assert!(space::MOBILE_COMPOSER_X < octarium_ui_kit::style::space::MOBILE_PAGE_X);
+        assert!(space::MOBILE_COMPOSER_X < morino_ui_kit::style::space::MOBILE_PAGE_X);
     }
 
     #[test]

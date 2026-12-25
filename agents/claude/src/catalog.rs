@@ -11,14 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory,
     CapturedHistorySource, HistoryIndexLimits, HistoryOpenLimits, HistoryPageError,
     HistoryPageSource, ModelCatalog, NativeSessionIdentity, NativeSessionRef, SavedHistory,
     SavedOpening, SavedSession, SavedSessionBinding,
     catalog::{ExecutionSource, SavedSourceIdentity},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::catalog::{RuntimeState, SessionSummary},
 };
@@ -86,7 +86,7 @@ impl ClaudeCatalog {
         let deadline = Instant::now() + self.0.startup_timeout;
         let mut models = None;
         let mut init_permission_mode: Option<String> = None;
-        let settings_id = "octarium-catalog-settings";
+        let settings_id = "morino-catalog-settings";
         let mut settings = Value::Null;
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -194,7 +194,7 @@ impl AgentCatalog for ClaudeCatalog {
     }
 
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        // A routing hint only: Octarium never writes inside the agent's store.
+        // A routing hint only: Morino never writes inside the agent's store.
         Ok(workspace.to_path_buf())
     }
 

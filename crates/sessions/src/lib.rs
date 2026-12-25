@@ -3,7 +3,7 @@
 //! The crate owns the session lifecycle half of the local backend: the retained
 //! [`SessionResource`] projection, the [`runtime::host::SessionRuntimeHost`]
 //! execution seam, the [`service::RuntimeService`] scheduling authority, and the
-//! session logging inventory in `octarium-telemetry`.
+//! session logging inventory in `morino-telemetry`.
 
 pub mod agents;
 pub mod resource;

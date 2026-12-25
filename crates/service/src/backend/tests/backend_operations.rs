@@ -1,15 +1,15 @@
 use std::time::Duration;
 
-use octarium_agent_protocol::{ModelCatalog, ModelIdentity, ThinkingLevel};
-use octarium_api::{
+use morino_agent_protocol::{ModelCatalog, ModelIdentity, ThinkingLevel};
+use morino_api::{
     self as api, CommandResult, QueryResult,
     commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
     events::{BackendEvent, SubscriptionPoll},
     files::SaveTarget,
     identity::{RuntimeLease, SessionKey},
 };
-use octarium_domain::files::LineEnding;
-use octarium_sessions::SettingsStage;
+use morino_domain::files::LineEnding;
+use morino_sessions::SettingsStage;
 
 use super::*;
 
@@ -320,7 +320,7 @@ fn registering_a_project_persists_and_publishes_to_observers() {
 
 #[test]
 fn workspace_rename_publishes_and_retains_the_exact_naming_fence() {
-    use octarium_domain::workspace::WorkspaceNameProvenance;
+    use morino_domain::workspace::WorkspaceNameProvenance;
 
     let mut h = harness();
     let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -699,7 +699,7 @@ fn create_session_and_discover_reports_the_new_identity() {
     assert_eq!(records[0].summary.workspace_root, h.project_root);
     assert_eq!(
         records[0].summary.runtime_state,
-        octarium_domain::RuntimeState::Dormant
+        morino_domain::RuntimeState::Dormant
     );
 }
 

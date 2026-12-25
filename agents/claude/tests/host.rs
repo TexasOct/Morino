@@ -5,13 +5,13 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCommandError, AgentEvent, AgentLaunchRequest, AgentResponse, AgentRuntimeHost,
     AgentStatus, AgentStopOutcome, Capability, HistoryAnchor, ModelIdentity, NativeSessionRef,
     ResponsePayload, SessionIntent, ThinkingLevel, intent::PromptDelivery,
 };
-use octarium_claude::ClaudeHost;
-use octarium_domain::{
+use morino_claude::ClaudeHost;
+use morino_domain::{
     SessionId,
     session::{
         activity::ActivityState,
@@ -299,7 +299,7 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
         event,
         AgentEvent::SelectionChanged(selection)
             if selection.model.as_ref().is_some_and(|model| model.id == "default")
-                && selection.thinking_level == Some(octarium_domain::session::model::ThinkingLevel::Medium)
+                && selection.thinking_level == Some(morino_domain::session::model::ThinkingLevel::Medium)
     )));
 
     assert_eq!(
@@ -546,7 +546,7 @@ fn concurrent_permission_requests_are_queued_and_answered_out_of_order() {
 
 #[test]
 fn prepare_start_and_install_start_transfer_events_and_permission_channel() {
-    use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
+    use morino_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
     let fixture = Fixture::new("permission");
     let consumer = PermissionConsumer::default();
     let guard = consumer.acquire();
@@ -712,7 +712,7 @@ fn resume_requires_this_agents_own_locator() {
         host.start(
             AgentLaunchRequest::new(SessionId::new("other"), &fixture.workspace).resuming(foreign)
         ),
-        Err(octarium_agent_protocol::AgentStartError::InvalidResume { .. })
+        Err(morino_agent_protocol::AgentStartError::InvalidResume { .. })
     ));
     let _ = Capability::Approvals;
 }
@@ -769,7 +769,7 @@ fn subagent_frames_publish_a_native_snapshot() {
     assert_eq!(node.mode.as_deref(), Some("Explore"));
     assert_eq!(
         node.state,
-        octarium_domain::session::subagents::SubagentState::Complete
+        morino_domain::session::subagents::SubagentState::Complete
     );
     assert_eq!(
         node.activity
@@ -860,7 +860,7 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
         identity: snapshot.roots[0].identity.clone(),
         epoch: snapshot.epoch.clone(),
     };
-    let request = octarium_claude::new_subagent_inspection(target, 50).expect("inspection request");
+    let request = morino_claude::new_subagent_inspection(target, 50).expect("inspection request");
     let expected_request = request.request_id.clone();
     {
         let port = host.subagents().expect("observation port");
@@ -889,7 +889,7 @@ fn the_observation_port_discovers_refreshes_and_inspects() {
             _ => None,
         })
         .expect("inspection reply");
-    assert_eq!(inspection.reply.kind, "octarium.subagents.inspect-reply");
+    assert_eq!(inspection.reply.kind, "morino.subagents.inspect-reply");
     assert_eq!(inspection.reply.request_id, expected_request);
     assert_eq!(inspection.reply.target.identity.run_id, "child1");
     assert_eq!(inspection.reply.final_output.as_deref(), Some("one file"));

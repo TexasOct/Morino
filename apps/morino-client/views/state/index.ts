@@ -1,0 +1,281 @@
+import { LAYOUT } from "@morino/kit";
+import type { AppAction, SettingsCategory } from "@morino/sdk";
+import { windowSize } from "nsh";
+import {
+  MorinoCore,
+  MorinoHost,
+  MorinoI18n,
+  MorinoNotifications,
+  MorinoPreferences,
+  MorinoRuntime,
+  MorinoUpdates,
+} from "morino-client/native";
+import { dispatch } from "@/host/actions";
+import { isKeyboardVisible, isWindowForeground } from "@/host/window";
+import { installBuiltinPlugins } from "@/plugins/catalog";
+import { reorderKeys } from "@/shell/sidebar/model";
+import { defineFrontendSlice, registerFrontendAction } from "@/state/registry";
+import {
+  applyPreferencesSnapshot,
+  applyRustTheme,
+  attachLiveLocale,
+  attachLivePreferences,
+  localeVersion,
+  locales,
+  preferences,
+} from "@/state/preferences";
+import {
+  attachLiveNotifications,
+  attachLiveResize,
+  attachLiveUpdates,
+  bindSystemEnvironment,
+  notificationsReady,
+  quantizeWindowGeometry,
+  systemEnvironmentReady,
+  updatesReady,
+} from "@/state/system";
+import {
+  drawerClosing,
+  drawerOpen,
+  drawerWidthRequest,
+  getDrawerGeometry,
+  isCompactLayout,
+  isDrawerOpen,
+  isDrawerOverlay,
+  isSidebarDocked,
+  isSinglePaneLayout,
+  navigatorMode,
+  projectOrder,
+  saveSidebarOrder,
+  sessionsHeightRequest,
+  setNavigatorMode,
+  setSettingsCategory,
+  setSidebarOpen,
+  setSidebarSearch,
+  settingsCategory,
+  sidebarOpen,
+  sidebarOverlayClosing,
+  sidebarOverlayOpen,
+  sidebarSearch,
+  sidebarWidth,
+  sidebarWidthRequest,
+  toggleSidebar,
+  workspaceOrder,
+} from "@/state/layout";
+import {
+  activeWorkspace,
+  attachLiveWorkspace,
+  collapsedProjects,
+  runtimeInfo,
+  selectedHostFilter,
+  setHostFilter,
+  toggleProject,
+  workspace,
+  workspaceOverride,
+  workspaceReady,
+} from "@/state/workspace";
+import { syncCloseCustody } from "@/surface/close/custody";
+import { setFrameViewportMetrics, syncSurfaceFromCore } from "@/surface/store";
+
+export * from "@/state/layout";
+export * from "@/state/preferences";
+export * from "@/state/system";
+export * from "@/state/workspace";
+
+export function reorderProjects(moving: string, target: string, after: boolean) {
+  const current = projectOrder();
+  const next = reorderKeys(
+    [...current, ...(workspace().projects ?? []).map((project) => project.id).filter((id) => !current.includes(id))],
+    moving,
+    target,
+    after,
+  );
+  projectOrder.set(next);
+  saveSidebarOrder();
+}
+
+export function reorderWorkspaces(projectId: string, moving: string, target: string, after: boolean) {
+  const all = workspaceOrder();
+  const current =
+    all[projectId] ??
+    (workspace().workspaces ?? [])
+      .filter((entry) => entry.projectId === projectId)
+      .map((entry) => entry.key);
+  const next = reorderKeys(
+    [
+      ...current,
+      ...(workspace().workspaces ?? [])
+        .filter((entry) => entry.projectId === projectId)
+        .map((entry) => entry.key)
+        .filter((key) => !current.includes(key)),
+    ],
+    moving,
+    target,
+    after,
+  );
+  workspaceOrder.set({ ...all, [projectId]: next });
+  saveSidebarOrder();
+}
+
+defineFrontendSlice("shell", {
+  sidebarOpen,
+  sidebarOverlayOpen,
+  sidebarOverlayClosing,
+  sidebarWidthRequest,
+  sessionsHeightRequest,
+  projectOrder,
+  workspaceOrder,
+  navigatorMode,
+  drawerOpen,
+  drawerClosing,
+  drawerWidthRequest,
+  settingsCategory,
+  sidebarSearch,
+  selectedHostFilter,
+  collapsedProjects,
+  systemEnvironmentReady,
+  updatesReady,
+  notificationsReady,
+  workspaceReady,
+  workspaceOverride,
+});
+
+defineFrontendSlice("projection", {
+  preferences,
+  locales,
+  localeVersion,
+  runtimeInfo,
+  workspace,
+  activeWorkspace,
+});
+
+let pluginsInstalled = false;
+let workspaceBootStarted = false;
+
+export function initAppStore(autoConnect = true) {
+  applyRustTheme(preferences());
+  setFrameViewportMetrics(() => {
+    const sidebar = isSidebarDocked() ? sidebarWidth() : 0;
+    const drawer =
+      isDrawerOpen() && !isDrawerOverlay()
+        ? getDrawerGeometry().width + LAYOUT.cardGap
+        : 0;
+    return {
+      width: Math.max(0, quantizeWindowGeometry(windowSize().width) - sidebar - drawer - LAYOUT.canvasInset * 2),
+      height: Math.max(0, quantizeWindowGeometry(windowSize().height) - LAYOUT.windowHeaderHeight - LAYOUT.canvasInset * 2),
+      compact: isSinglePaneLayout(),
+    };
+  });
+  if (!pluginsInstalled) {
+    pluginsInstalled = true;
+    installBuiltinPlugins();
+  }
+  if (workspaceBootStarted) return;
+  workspaceBootStarted = true;
+  queueMicrotask(() => {
+    const drainCoreCommands = () => {
+      for (const command of MorinoCore.takeHostCommands()) {
+        try {
+          const payload = JSON.parse(command.payloadJson) as Record<string, unknown>;
+          void dispatch({ ...payload, type: command.action } as AppAction);
+        } catch {
+          // Malformed native payloads are ignored; the core remains authoritative.
+        }
+      }
+    };
+    setInterval(drainCoreCommands, 60);
+    setInterval(() => {
+      syncSurfaceFromCore();
+      syncCloseCustody();
+    }, 80);
+    setInterval(() => {
+      const size = windowSize();
+      MorinoCore.syncHostView(
+        size.width,
+        size.height,
+        isCompactLayout(),
+        isSinglePaneLayout(),
+        isKeyboardVisible(),
+        isWindowForeground(),
+      );
+    }, 120);
+    runtimeInfo.set(MorinoRuntime.info());
+    locales.set(MorinoI18n.supportedLocales());
+    MorinoPreferences.state()
+      .then((accessor) => {
+        attachLivePreferences(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLivePreferences(null));
+    MorinoI18n.locale()
+      .then((accessor) => {
+        attachLiveLocale(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveLocale(null));
+    MorinoHost.systemEnvironment()
+      .then((accessor) => {
+        bindSystemEnvironment(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => bindSystemEnvironment(null));
+    MorinoHost.liveResize()
+      .then((accessor) => {
+        attachLiveResize(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveResize(null));
+    MorinoUpdates.start()
+      .then((accessor) => {
+        attachLiveUpdates(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveUpdates(null));
+    MorinoNotifications.start()
+      .then((accessor) => {
+        attachLiveNotifications(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveNotifications(null));
+    void MorinoPreferences.applyCurrentTheme()
+      .then((snap) => {
+        if (snap) applyPreferencesSnapshot(snap);
+      })
+      .catch(() => {
+        applyPreferencesSnapshot(MorinoPreferences.snapshot());
+      });
+    MorinoRuntime.startWorkspace(autoConnect)
+      .then((accessor) => {
+        attachLiveWorkspace(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => {
+        // Headless tests or offline runs may not have a running daemon.
+      });
+  });
+}
+
+registerFrontendAction("ToggleSidebar", () => toggleSidebar());
+registerFrontendAction("SetSidebarOpen", (payload) => {
+  if (typeof payload === "object" && payload !== null && "open" in payload && typeof payload.open === "boolean") {
+    setSidebarOpen(payload.open);
+  }
+});
+registerFrontendAction("SetNavigatorMode", (payload) => {
+  if (typeof payload === "object" && payload !== null && "mode" in payload) {
+    if (payload.mode === "projects" || payload.mode === "activity") setNavigatorMode(payload.mode);
+  }
+});
+registerFrontendAction("SetSidebarSearch", (payload) => {
+  if (typeof payload === "object" && payload !== null && "query" in payload) {
+    setSidebarSearch(String(payload.query ?? ""));
+  }
+});
+registerFrontendAction("SetHostFilter", (payload) => {
+  if (typeof payload === "object" && payload !== null && "hostKey" in payload) {
+    setHostFilter(typeof payload.hostKey === "string" ? payload.hostKey : null);
+  }
+});
+registerFrontendAction("ToggleProject", (payload) => {
+  if (typeof payload === "object" && payload !== null && "projectId" in payload && typeof payload.projectId === "string") {
+    toggleProject(payload.projectId);
+  }
+});
+registerFrontendAction("SetSettingsCategory", (payload) => {
+  if (typeof payload === "object" && payload !== null && "category" in payload) {
+    setSettingsCategory(payload.category as SettingsCategory);
+  }
+});

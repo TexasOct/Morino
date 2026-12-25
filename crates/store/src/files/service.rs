@@ -9,14 +9,14 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 #[cfg(unix)]
 use atomic_write::unix_file;
-use octarium_domain::{
+use morino_domain::{
     files::FileOperationError,
     workspace::{
         IdentityError, ProjectId, RestorePathError, RestoredPathStatus, WorkspaceFileId,
         WorkspaceId, WorkspaceRestoreResolver,
     },
 };
-use octarium_logging::Logger;
+use morino_logging::Logger;
 mod atomic_write;
 mod edit;
 mod image;

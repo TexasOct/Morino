@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
+use morino_api::{
     Backend, CommandResult, Query, QueryResult, SessionKey,
     commands::PromptMode,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
 };
-use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use morino_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::{
     Command, ErrorCode, Harness, RequestPoll, admit_test_prompt, editor_arrival, harness,
@@ -85,7 +85,7 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
             .clone();
         if matches!(mutation, "replacement" | "aba") {
             let mut new = original.clone();
-            new.session_ids = vec![octarium_domain::SessionId::new("replacement-member")];
+            new.session_ids = vec![morino_domain::SessionId::new("replacement-member")];
             registry.update_workspace(new).unwrap();
             if mutation == "aba" {
                 registry.update_workspace(original.clone()).unwrap();

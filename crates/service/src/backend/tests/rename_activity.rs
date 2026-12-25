@@ -1,4 +1,4 @@
-use octarium_domain::RuntimeState;
+use morino_domain::RuntimeState;
 
 use super::*;
 

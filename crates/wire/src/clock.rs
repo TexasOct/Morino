@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use octarium_domain::clock::MAX_ELAPSED_MS;
+use morino_domain::clock::MAX_ELAPSED_MS;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::error::WireBackendError;

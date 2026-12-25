@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
-use octarium_domain::session::{
+use morino_domain::session::{
     conversation::{HistoryApplyMode, TimelineItem},
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
     projection::ConversationState,
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{PiEvent, normalize_message},
 };

@@ -3,8 +3,8 @@ mod discovery_scope;
 
 use std::sync::Arc;
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use morino_domain::SessionId;
 
 use crate::{
     AgentDirectory,

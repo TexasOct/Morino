@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use octarium_domain::{SessionId, workspace::ProjectId};
+use morino_domain::{SessionId, workspace::ProjectId};
 
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
 pub(in crate::persistence) const MAX_PROJECTS: usize = 16;

@@ -1,5 +1,5 @@
 //! Exact command interactions are observations, never output or new calls.
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{event::SessionEvent, tool::ToolPresentation},
 };

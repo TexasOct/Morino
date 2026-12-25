@@ -12,26 +12,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::{
-    element::{LayoutTransition, Spring},
-    prelude::*,
-};
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     format::SystemTimeZone,
     message::{MessageId, UiValue},
 };
-use octarium_ui_kit::{
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone},
     design::FeedbackLevel,
     file_links::{FileOpenHost, file_token},
     style::{self, ColorRole, ModernStyled, dimension, shape::CODE, space, typography},
 };
-use octarium_ui_text::{
+use morino_ui_text::{
     TextDocument, image,
     image::ImageRequest,
     markdown::ImageSourceHost,
     native::{self, ReadingKind},
+};
+use nsh_core::{
+    element::{LayoutTransition, Spring},
+    prelude::*,
 };
 
 use crate::{
@@ -379,8 +379,10 @@ fn standard_message(
         let is_open = open.get();
         if !disclosable.get_untracked() {
             shown.set(is_open);
-            animating.set(false);
-            top_down_height.set(None);
+            untracked(|| {
+                animating.set(false);
+                top_down_height.set(None);
+            });
             effect_upward.set(false);
             effect_last.set(0.0);
             return;
@@ -392,14 +394,16 @@ fn standard_message(
             handle.cancel();
         }
         if reduce_motion() {
-            animating.set(false);
-            top_down_height.set(None);
+            untracked(|| {
+                animating.set(false);
+                top_down_height.set(None);
+            });
             effect_upward.set(false);
             effect_last.set(0.0);
             return;
         }
         if is_open {
-            top_down_height.set(None);
+            untracked(|| top_down_height.set(None));
             effect_upward.set(false);
             effect_last.set(0.0);
             if let Some(anchor) = &effect_anchor {
@@ -412,8 +416,10 @@ fn standard_message(
                 // bottom: hold it closed for the current-commit measurement,
                 // then grow while the transcript follows by the same height so
                 // the group does not expand off-screen downward.
-                top_down_height.set(Some(0.0));
-                animating.set(true);
+                untracked(|| {
+                    top_down_height.set(Some(0.0));
+                    animating.set(true);
+                });
                 let header = header_region;
                 let list = effect_anchor.as_ref().map(|anchor| anchor.list_ref);
                 let region = reveal_region;
@@ -449,7 +455,7 @@ fn standard_message(
                 }));
             } else {
                 reveal_region.animate_layout(motion);
-                animating.set(true);
+                untracked(|| animating.set(true));
                 let task_slot = Rc::clone(&reveal_task);
                 *task_slot.borrow_mut() = Some(spawn(async move {
                     nsh_core::element::timer(Duration::from_millis(duration_ms)).await;
@@ -468,8 +474,10 @@ fn standard_message(
             // At the bottom boundary with surplus content above, shrink height
             // frame-by-frame while keeping the bottom anchored so the collapse
             // flows naturally from top to bottom.
-            top_down_height.set(Some(h0));
-            animating.set(true);
+            untracked(|| {
+                top_down_height.set(Some(h0));
+                animating.set(true);
+            });
             let task_slot = Rc::clone(&reveal_task);
             let scroll_to_end = effect_anchor
                 .as_ref()
@@ -501,10 +509,10 @@ fn standard_message(
                 }
             }));
         } else {
-            top_down_height.set(None);
+            untracked(|| top_down_height.set(None));
             let motion = LayoutTransition::spring(Spring::new(180.0));
             reveal_region.animate_layout(motion);
-            animating.set(true);
+            untracked(|| animating.set(true));
             let duration_ms = (motion.run_ms() as u64).max(1);
             let task_slot = Rc::clone(&reveal_task);
             *task_slot.borrow_mut() = Some(spawn(async move {
@@ -1373,7 +1381,7 @@ fn section_body(
                     && section.with(|section| {
                         native_payload_frame(
                             &section.kind,
-                            octarium_ui_text::ansi::project(&section.text).is_some(),
+                            morino_ui_text::ansi::project(&section.text).is_some(),
                         )
                     })
             },
@@ -1511,7 +1519,7 @@ fn payload_toggle(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
-    octarium_ui_kit::button::labeled_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
+    morino_ui_kit::button::labeled_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
         .accessibility_label(move || Some(label().into()))
         .selected(move || value.get())
         .on_press(move || value.update(|on| *on = !*on))
@@ -1763,7 +1771,7 @@ fn reading_with_code_actions(
         });
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
-        let text = octarium_ui_text::markdown::prepare("".into())
+        let text = morino_ui_text::markdown::prepare("".into())
             .render(&rich_key, file_host.clone())
             .document(move || {
                 let kind = kind.get();
@@ -1831,11 +1839,8 @@ fn reading_with_code_actions(
                     .as_ref()
                     .and_then(|host| host.cached_request(&pressed.src, &pressed.alt))
                     .or_else(|| {
-                        octarium_ui_text::markdown::decode_data_image_uri(
-                            &pressed.src,
-                            &pressed.alt,
-                        )
-                        .and_then(Result::ok)
+                        morino_ui_text::markdown::decode_data_image_uri(&pressed.src, &pressed.alt)
+                            .and_then(Result::ok)
                     });
                 if let Some(request) = request {
                     let seq = next_image_seq.get().wrapping_add(1);

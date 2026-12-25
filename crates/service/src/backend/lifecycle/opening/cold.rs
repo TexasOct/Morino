@@ -4,13 +4,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef};
-use octarium_api::{
+use morino_agent_protocol::{AgentCatalog, AgentRuntimeHost, NativeSessionRef};
+use morino_api::{
     BackendError, ErrorCode, QueryResult, SessionKey,
     requests::{RequestPhase, RetainedOutcome},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 use super::{
     ColdHistory, ColdReadingState, LoadedHistory, OpeningResult, Outcome, PreviewPending,

@@ -1,5 +1,5 @@
-use octarium_agent_protocol::AgentLaunchRequest;
-use octarium_api::{
+use morino_agent_protocol::AgentLaunchRequest;
+use morino_api::{
     self as api, CommandResult, SessionKey,
     commands::{SettingsIntent, ThinkingChoice},
     events::BackendEvent,
@@ -211,7 +211,7 @@ fn assert_expired_extension_refusal(
     version: ExtensionRequestVersion,
     expected: ErrorCode,
 ) {
-    use octarium_api::commands::ExtensionAnswer;
+    use morino_api::commands::ExtensionAnswer;
     let before = public_snapshot(h, key);
     assert!(before.conversation.pending_extension_request.is_some());
     assert!(before.conversation.pending_extension_deadline.unwrap() <= std::time::Instant::now());

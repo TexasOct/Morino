@@ -157,7 +157,7 @@ impl QuicClient {
         let connecting = {
             let _guard = runtime.enter();
             endpoint
-                .connect(address, "octarium")
+                .connect(address, "morino")
                 .map_err(|error| QuicError::Endpoint(error.to_string()))?
         };
         let connection = runtime

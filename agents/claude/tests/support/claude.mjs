@@ -373,7 +373,7 @@ function subagentTurn(toolId) {
     setTimeout(() => {
       if (!pendingHook) return;
       emit({ type: "control_request", request_id: pendingHook.requestId,
-        request: { subtype: "hook_callback", callback_id: "octarium-steer",
+        request: { subtype: "hook_callback", callback_id: "morino-steer",
           input: { session_id: session, agent_id: agent, agent_type: "Explore",
             hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "child-t1" },
           tool_use_id: "child-t1" } });
@@ -456,7 +456,7 @@ rl.on("line", (line) => {
         parentUuid: null,
         message: {
           role: "user",
-          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Octarium user" }],
+          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Morino user" }],
         },
       });
       emit({
@@ -466,7 +466,7 @@ rl.on("line", (line) => {
         uuid: uuid("toolresult"),
         message: {
           role: "user",
-          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Octarium user" }],
+          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Morino user" }],
         },
       });
       if (finishTurn) {
@@ -479,7 +479,7 @@ rl.on("line", (line) => {
       const allow = frame.response.response.behavior === "allow";
       const id = pendingPermission.tool_use_id;
       pendingPermission = null;
-      toolResult(id, !allow, allow ? "hi" : "Denied by the Octarium user");
+      toolResult(id, !allow, allow ? "hi" : "Denied by the Morino user");
     }
     return;
   }

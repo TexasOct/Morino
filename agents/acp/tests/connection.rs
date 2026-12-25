@@ -5,8 +5,8 @@ use std::{
 };
 
 use agent_client_protocol::{AcpAgentConfig, v1::schema::*};
-use octarium_acp::{AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions};
-use octarium_domain::session::{
+use morino_acp::{AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions};
+use morino_domain::session::{
     activity::ActivityState,
     permission::{PermissionConsumer, PermissionDecision},
 };
@@ -48,7 +48,7 @@ fn prompt(connection: &AcpConnection) -> u64 {
 
 #[test]
 fn input_budget_matches_the_pinned_sdk_and_exact_wire_boundaries() {
-    use octarium_domain::session::PromptImage;
+    use morino_domain::session::PromptImage;
     let mut connection = open("images");
     let budget = connection.input_policy().budget.unwrap();
     let image = PromptImage {
@@ -162,7 +162,7 @@ fn sdk_connection_streams_partial_output_without_inventing_completion() {
         assert!(
             matches!(updates[1], SessionUpdate::ToolCallUpdate(update) if update.fields.status.is_none() && update.fields.content.is_some())
         );
-        assert!(updates.iter().any(|update| matches!(update, SessionUpdate::ToolCallUpdate(update) if update.fields.status.map(octarium_acp::tool_state) == Some(expected))));
+        assert!(updates.iter().any(|update| matches!(update, SessionUpdate::ToolCallUpdate(update) if update.fields.status.map(morino_acp::tool_state) == Some(expected))));
         assert!(
             events
                 .iter()

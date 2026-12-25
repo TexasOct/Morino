@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 
 // Kilo's selected TUI route is the authority. Never infer work from PTY output.
 export default {
-  id: "octarium-terminal-observer",
+  id: "morino-terminal-observer",
   async tui(api) {
     const socket = process.env.MORINO_KILO_OBSERVER_SOCKET;
     const token = process.env.MORINO_KILO_OBSERVER_TOKEN;

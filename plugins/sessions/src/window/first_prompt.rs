@@ -4,10 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_sync::PoisonExt;
-use octarium_ui_message::rows::RowPresentation;
-use octarium_ui_surface::frame::LeafId;
+use morino_api::{ServiceId, SessionKey, WorkspaceKey};
+use morino_sync::PoisonExt;
+use morino_ui_message::rows::RowPresentation;
+use morino_ui_surface::frame::LeafId;
 
 use crate::{controller::creation::FirstPromptReceipt, reading::row::SessionRow};
 
@@ -392,8 +392,8 @@ impl FirstPromptReading {
 mod tests {
     use std::sync::Mutex;
 
-    use octarium_api::BackendId;
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::BackendId;
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 

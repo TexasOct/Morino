@@ -5,11 +5,11 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{
+use morino_api::{
     queries::SessionCommand,
     snapshots::{AgentOption, RegistrySnapshot, RegistryVersion, SessionRecord},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::catalog::{RuntimeState, SessionSummary},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},

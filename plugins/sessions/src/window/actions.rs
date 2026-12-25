@@ -1,9 +1,9 @@
 //! Session actions admitted against the accepted workspace publication.
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use morino_api::{ErrorCode, SessionKey, WorkspaceKey};
+use morino_ui_message::navigation::{Navigation, NavigationIntent};
 use nsh_core::prelude::Signal;
-use octarium_api::{ErrorCode, SessionKey, WorkspaceKey};
-use octarium_ui_message::navigation::{Navigation, NavigationIntent};
 
 use crate::{
     controller::{

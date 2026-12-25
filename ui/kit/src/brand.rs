@@ -4,8 +4,8 @@
 //! the product keys the daemon registers. Adapted agents ([`TerminalAgentKind`])
 //! also own launch paths; every other mark is display-only, so an agent the client
 //! can name but not yet drive still shows its own artwork instead of a placeholder.
+use morino_domain::workspace::TerminalAgentKind;
 use nsh_core::{element::ImageSrc, prelude::*};
-use octarium_domain::workspace::TerminalAgentKind;
 
 use crate::style::dimension;
 

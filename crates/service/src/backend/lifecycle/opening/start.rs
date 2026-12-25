@@ -5,8 +5,8 @@
 
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 
-use octarium_agent_protocol::{AgentRuntimeHost, ModelCatalogReader, SavedSession};
-use octarium_api::{
+use morino_agent_protocol::{AgentRuntimeHost, ModelCatalogReader, SavedSession};
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     backend::HistoryPageOwner,
     files::{MAX_WORKSPACE_FILE_SEARCH_LIMIT, MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES},
@@ -14,7 +14,7 @@ use octarium_api::{
     requests::{RequestPhase, RetainedOutcome},
     snapshots::ReadingWindow,
 };
-use octarium_sessions::{SettingsFailureKind, SettingsStage};
+use morino_sessions::{SettingsFailureKind, SettingsStage};
 
 use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
 use crate::backend::{
@@ -107,7 +107,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 .session_title(&saved.summary.id)?
             {
                 saved.summary.name_display = Some(Arc::from(
-                    octarium_domain::session::catalog::display_title(&title),
+                    morino_domain::session::catalog::display_title(&title),
                 ));
                 saved.summary.name = Some(title);
             }
@@ -204,8 +204,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             Command::Settings { session, intent }
                 if matches!(
                     intent,
-                    octarium_api::commands::SettingsIntent::Refresh
-                        | octarium_api::commands::SettingsIntent::Retry
+                    morino_api::commands::SettingsIntent::Refresh
+                        | morino_api::commands::SettingsIntent::Retry
                 ) && self
                     .state
                     .services

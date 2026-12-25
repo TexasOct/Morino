@@ -1,8 +1,7 @@
 //! One retained Settings document, with a flat 6-category directory.
-use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
-use octarium_domain::settings::fonts::FontTarget;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
+use morino_domain::settings::fonts::FontTarget;
+use morino_i18n::message::MessageId;
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
@@ -13,6 +12,7 @@ use octarium_ui_kit::{
         space, typography,
     },
 };
+use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
 
 use super::{
     copy::Copy,
@@ -172,6 +172,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             search_field_frame(
                 None::<fn() -> bool>,
                 search_inner_input()
+                    .test_id("settings-search")
                     .label(move || copy.text(MessageId::SettingsSearchLabel))
                     .placeholder(move || copy.text(MessageId::SettingsSearch))
                     .value(move || search.get())
@@ -221,7 +222,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             }),
         )
         .child(
-            octarium_ui_kit::style::quiet_scroll()
+            morino_ui_kit::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
                 .child(nav_list(panel.clone())),
@@ -232,6 +233,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
                 .child(
                     labeled_button(ButtonTone::Ghost, ButtonSize::Medium, "chevron-left")
+                        .test_id("settings-back")
                         .w_full()
                         .justify_start()
                         .rounded(px(shape::INPUT))
@@ -333,6 +335,14 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     let make_row = |item: Page| {
         let index = item.index();
         crate::style::settings_nav()
+            .test_id(match item {
+                Page::Appearance => "settings-cat-appearance",
+                Page::Fonts => "settings-cat-fonts",
+                Page::Syntax => "settings-cat-syntax",
+                Page::Shortcuts => "settings-cat-shortcuts",
+                Page::Language => "settings-cat-language",
+                Page::About => "settings-cat-about",
+            })
             .w_full()
             .justify_start()
             .gap(px(space::SM))
@@ -444,6 +454,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     }
     list.child(
         text(move || copy.text(MessageId::SettingsSearchEmpty))
+            .test_id("settings-search-empty")
             .modern_type(typography::SETTINGS_NOTE)
             .text_color(style::color(ColorRole::Muted))
             .p(px(space::LG))
@@ -646,7 +657,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .bg(style::surface_fill(style::SurfaceRole::Canvas))
             .child(style::quiet_scroll_x().w_full().child(row))
     });
-    let doc_scroll = octarium_ui_kit::style::quiet_scroll()
+    let doc_scroll = morino_ui_kit::style::quiet_scroll()
         .test_id("settings-document")
         .element_ref(&document.viewport)
         .on_layout(move |bounds: &Bounds<Points>| document.viewport_layout(bounds))

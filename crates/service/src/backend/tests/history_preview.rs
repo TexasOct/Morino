@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use octarium_api::{self as api, BackendError, RequestHandle};
+use morino_api::{self as api, BackendError, RequestHandle};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -155,7 +155,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     );
     assert!(preview.recorded.has_messages);
     assert!(preview.recorded.preceding_model_change.is_none());
-    use octarium_domain::session::conversation::{
+    use morino_domain::session::conversation::{
         MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
     };
     let marker = |id: &str, kind, title: &str, detail: &str, index: usize| {
@@ -187,7 +187,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
                 2
             ),
             TimelineItem::HistoryMessage({
-                let mut message = octarium_pi::protocol::normalize_message(
+                let mut message = morino_pi::protocol::normalize_message(
                     serde_json::json!({"role":"user", "content":"First exact message\nnext line"}),
                 );
                 message.source_entry_id = Some("user".into());
@@ -375,7 +375,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&calls);
     let message = "isolated preview reader refused 🦀\nsecond exact line";
-    let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
+    let policy = morino_sessions::service::HistoryPreviewPolicy::new(
         64 * 1024 * 1024,
         Arc::new(move |path, session, bytes| {
             captured
@@ -529,7 +529,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         } else {
             64 * 1024 * 1024
         };
-        let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
+        let policy = morino_sessions::service::HistoryPreviewPolicy::new(
             limit,
             Arc::new(move |_, _, _| {
                 captured.fetch_add(1, Ordering::SeqCst);
@@ -668,7 +668,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
 #[test]
 fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_eq!(
-        octarium_sessions::service::HistoryPreviewPolicy::default().max_bytes,
+        morino_sessions::service::HistoryPreviewPolicy::default().max_bytes,
         64 * 1024 * 1024
     );
     let mut h = harness();
@@ -688,7 +688,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
         entry
     )
     .into_bytes();
-    assert!(bytes.len() as u64 > octarium_domain::files::MAX_PREVIEW_BYTES);
+    assert!(bytes.len() as u64 > morino_domain::files::MAX_PREVIEW_BYTES);
     fs::write(&source, &bytes).unwrap();
     let tree = file_tree(h._dir.path());
     let query = h
@@ -709,8 +709,8 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_eq!(
         preview.conversation.timeline,
         vec![
-            octarium_domain::session::conversation::TimelineItem::HistoryMessage({
-                let mut message = octarium_pi::protocol::normalize_message(message);
+            morino_domain::session::conversation::TimelineItem::HistoryMessage({
+                let mut message = morino_pi::protocol::normalize_message(message);
                 message.source_entry_id = Some("large-user".into());
                 message
             },),
@@ -739,7 +739,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
 
 #[test]
 fn captured_decoder_policy_owns_body_failures_after_catalog_source_validation() {
-    let policy = octarium_sessions::service::HistoryPreviewPolicy::new(
+    let policy = morino_sessions::service::HistoryPreviewPolicy::new(
         64 * 1024 * 1024,
         Arc::new(|_, _, bytes| {
             assert!(bytes.ends_with(b"malformed body\n"));

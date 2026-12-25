@@ -141,7 +141,7 @@ fn initialize(
                         || !matches!(s.state, TerminalState::Running | TerminalState::Exited)
                 })
         }) {
-            confirmation.set(None);
+            untracked(|| confirmation.set(None));
         }
     });
     if let Some(worker) = &observation.worker {

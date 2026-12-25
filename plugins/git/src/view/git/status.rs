@@ -1,7 +1,7 @@
 //! Pure presentation projection of independent index and worktree states.
-use octarium_api::git::{GitChange, GitLineStats, GitPath, GitPathStatus};
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::ColorRole;
+use morino_api::git::{GitChange, GitLineStats, GitPath, GitPathStatus};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::style::ColorRole;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {

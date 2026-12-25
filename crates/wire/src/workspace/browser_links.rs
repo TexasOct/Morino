@@ -1,5 +1,5 @@
 //! Explicitly shared links, read and written only on an authenticated workspace lease.
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+use morino_domain::workspace::{BrowserTabId, BrowserUrl};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::WireWorkspaceKey;

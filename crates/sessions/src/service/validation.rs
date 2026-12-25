@@ -2,9 +2,9 @@
 
 use std::sync::TryLockError;
 
-use octarium_agent_protocol::{AgentCapabilities, Capability, SessionIntent, SubagentAction};
-use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{AgentCapabilities, Capability, SessionIntent, SubagentAction};
+use morino_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use morino_domain::SessionId;
 
 use super::{AgentRuntimeHost, CaptureAttemptError, InspectionAttemptError, RuntimeService};
 use crate::runtime::AgentCommandError;

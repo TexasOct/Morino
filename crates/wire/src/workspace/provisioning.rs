@@ -4,7 +4,7 @@
 //! daemon-owned client correlation is never supplied by or returned to a client.
 use std::path::Path;
 
-use octarium_api::{
+use morino_api::{
     self as api, BackendId, ServiceId,
     workspace::{
         drafts::{
@@ -18,7 +18,7 @@ use octarium_api::{
         },
     },
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectId, TerminalAgentKind, WorkspaceId},
 };

@@ -1,12 +1,12 @@
 use std::{sync::PoisonError, time::Instant};
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::RequestId,
     requests::{AdmittedRequest, RetainedOutcome},
 };
-use octarium_domain::session::subagents::SubagentInspectionRequest;
+use morino_domain::session::subagents::SubagentInspectionRequest;
 
 use super::{LocalBackendWorker, OwnedQuery, queue};
 use crate::backend::{

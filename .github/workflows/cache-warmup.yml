@@ -8,7 +8,7 @@ on:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '**/Cargo.toml'
-      - 'apps/octarium-client/nsh.json'
+      - 'apps/morino-client/nsh.json'
       - 'rust-toolchain.toml'
       - '.cargo/config.toml'
       - '.github/actions/rust-dist-cache/**'
@@ -78,7 +78,7 @@ jobs:
         run: |
           out="${{ runner.temp }}/morino-nsh-warmup"
           rm -rf "$out"
-          nsh package --target macos apps/octarium-client --out "$out" --id app.morino.ui
+          nsh package --target macos apps/morino-client --out "$out" --id app.morino.ui
           rm -rf "$out"
 
   linux-x64:

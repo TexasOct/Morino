@@ -1,6 +1,6 @@
 //! Backend identity and capability advertisement.
 //!
-//! `octarium-api` owns these concepts but cannot serialize them (`NonZeroUsize`,
+//! `morino-api` owns these concepts but cannot serialize them (`NonZeroUsize`,
 //! `Duration`), so the wire mirror lives here and each side maps explicitly.
 //! Field names are the wire names; renaming one is a protocol change.
 use serde::{Deserialize, Serialize};

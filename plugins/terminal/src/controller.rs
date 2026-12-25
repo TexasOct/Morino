@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use morino_api::{BackendError, WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
+use morino_domain::workspace::WorkspaceTerminalId;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::termini::Stream;
@@ -39,7 +39,7 @@ mod runtime;
 mod tests;
 mod wait;
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 use operation::Completion;
 pub use operation::{AppliedResult, OperationId};
 use runtime::Runtime;

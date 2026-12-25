@@ -1,15 +1,16 @@
+#![allow(clippy::type_complexity)]
 //! Localized Dock labels and agent evidence for one exact terminal observation.
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
-use nsh_core::prelude::*;
-use octarium_api::{WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
-use octarium_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
-use octarium_i18n::{
+use morino_api::{WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
+use morino_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
+use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::brand::AgentMark;
-use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use morino_ui_kit::brand::AgentMark;
+use morino_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
+use nsh_core::prelude::*;
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
 use crate::{controller::TerminalController, perf::Counter, pty::ProgramStatus};
@@ -90,7 +91,7 @@ impl TerminalTab {
 
     /// The identity mark this tab shows: the observed agent, else its intent.
     pub fn agent(&self) -> Option<&'static AgentMark> {
-        self.label().agent.map(octarium_ui_kit::brand::adapted_mark)
+        self.label().agent.map(morino_ui_kit::brand::adapted_mark)
     }
 
     /// The same rule for a controller view, which has no tab projection yet.
@@ -406,7 +407,7 @@ pub fn agent_product_name(kind: TerminalAgentKind) -> &'static str {
 }
 
 fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, String) {
-    use octarium_api::terminal_agents::{
+    use morino_api::terminal_agents::{
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentWork,
     };
     let title = agent
@@ -449,7 +450,7 @@ fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, Strin
         Some(id) => format!("{work} · {}", copy.tr(id, &[])),
         None => work,
     };
-    use octarium_api::terminal_agents::TerminalAgentTurn;
+    use morino_api::terminal_agents::TerminalAgentTurn;
     let turn = match agent.last_turn {
         TerminalAgentTurn::Unknown => MessageId::TerminalAgentTurnUnknown,
         TerminalAgentTurn::InProgress => MessageId::TerminalAgentTurnInProgress,

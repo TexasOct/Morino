@@ -2,16 +2,16 @@
 
 use std::time::Instant;
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::{BackendError, CommandResult, identity::RuntimeLease};
-use octarium_pi::process::RuntimeEventKind;
+use morino_agent_protocol::AgentObservation;
+use morino_api::{BackendError, CommandResult, identity::RuntimeLease};
+use morino_pi::process::RuntimeEventKind;
 use serde_json::Value;
 
 use super::*;
 
 fn snapshot(owner: &str, epoch: &str, revision: u64) -> Value {
     serde_json::json!({
-        "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":owner,
+        "kind":"morino.subagents.snapshot", "version":1, "ownerSessionUuid":owner,
         "epoch":epoch, "revision":revision,
         "coverage":{"complete":false,"modes":[],"limitations":[]},
         "roots":[], "activeExecutions":0,
@@ -25,9 +25,9 @@ fn publish(h: &mut Harness, lease: &RuntimeLease, snapshot: Option<Value>) {
         observation: AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),
         generation: lease.generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({
             "type":"extension_ui_request", "method":"setWidget",
-            "widgetKey":"octarium-subagents", "widgetLines":lines,
+            "widgetKey":"morino-subagents", "widgetLines":lines,
         }))),
     });
     h.drain_runtime();
@@ -62,12 +62,12 @@ fn refresh_waits_for_both_dispatch_and_post_admission_observation_in_either_orde
             &key,
             lease.generation,
             &receipt,
-            "octarium-subagents-observe",
+            "morino-subagents-observe",
         );
         assert_eq!(h.command_count("prompt"), before + 1);
         assert_eq!(
             h.trace.lock().unwrap().commands.last().unwrap().2["message"],
-            "/octarium-subagents-observe"
+            "/morino-subagents-observe"
         );
         if !snapshot_first {
             assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
@@ -81,8 +81,8 @@ fn refresh_waits_for_both_dispatch_and_post_admission_observation_in_either_orde
             assert!(matches!(
                 query.try_poll().unwrap(),
                 RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                    octarium_api::requests::RetainedOutcome::Pending(
-                        octarium_api::requests::RequestPhase::Executing,
+                    morino_api::requests::RetainedOutcome::Pending(
+                        morino_api::requests::RequestPhase::Executing,
                     )
                 ),))
             ));
@@ -131,7 +131,7 @@ fn refresh_requires_fresh_adopted_owner_evidence_not_cached_rejected_or_stale_fr
         &key,
         lease.generation,
         &receipt,
-        "octarium-subagents-observe",
+        "morino-subagents-observe",
     );
     assert!(
         matches!(handle.try_poll().unwrap(), RequestPoll::Pending),
@@ -173,7 +173,7 @@ fn refresh_recovers_when_the_old_child_capture_is_removed_or_rotated() {
         &key,
         lease.generation,
         &receipt,
-        "octarium-subagents-observe",
+        "morino-subagents-observe",
     );
     publish(
         &mut h,
@@ -207,7 +207,7 @@ fn refresh_retraction_clears_early_evidence_until_another_snapshot_is_adopted() 
         &key,
         lease.generation,
         &receipt,
-        "octarium-subagents-observe",
+        "morino-subagents-observe",
     );
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     publish(&mut h, &lease, Some(snapshot(&key.session.0, "epoch", 1)));
@@ -238,7 +238,7 @@ fn refresh_original_deadline_covers_discovery_and_recovery_without_replay() {
                 &key,
                 lease.generation,
                 &receipt,
-                "octarium-subagents-observe",
+                "morino-subagents-observe",
             );
         }
         let before = h.command_count("prompt");
@@ -257,7 +257,7 @@ fn refresh_original_deadline_covers_discovery_and_recovery_without_replay() {
             &key,
             lease.generation,
             &receipt,
-            "octarium-subagents-observe",
+            "morino-subagents-observe",
         );
         publish(&mut h, &lease, Some(snapshot(&key.session.0, "late", 1)));
         assert_eq!(
@@ -289,7 +289,7 @@ fn refresh_awaiting_observation_keeps_its_capacity_slot() {
             &key,
             lease.generation,
             &receipt,
-            "octarium-subagents-observe",
+            "morino-subagents-observe",
         );
         assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
         handles.push(handle);
@@ -337,7 +337,7 @@ fn refresh_runtime_retirement_settles_the_original_request_without_a_surface() {
         &key,
         lease.generation,
         &receipt,
-        "octarium-subagents-observe",
+        "morino-subagents-observe",
     );
     assert!(
         h.worker
@@ -378,7 +378,7 @@ fn backend_retirement_settles_both_refresh_phases_and_fences_late_dispatch() {
                 &key,
                 lease.generation,
                 &receipt,
-                "octarium-subagents-observe",
+                "morino-subagents-observe",
             );
         }
         let before = h.command_count("prompt");
@@ -397,7 +397,7 @@ fn backend_retirement_settles_both_refresh_phases_and_fences_late_dispatch() {
             &key,
             lease.generation,
             &receipt,
-            "octarium-subagents-observe",
+            "morino-subagents-observe",
         );
         publish(&mut h, &lease, Some(snapshot(&key.session.0, "late", 1)));
         assert_eq!(h.command_count("prompt"), before);

@@ -1,7 +1,7 @@
 //! Toolkit-independent font facts and the reading-family compatibility rule.
 //!
 //! Persistence, validation and per-target resolution live in
-//! [`octarium_domain::settings::fonts`]. What survives here is the measured
+//! [`morino_domain::settings::fonts`]. What survives here is the measured
 //! constraint the retired GPUI renderer discovered: on macOS the system UI font
 //! exposes a *virtual* family (`.SystemUIFont`) whose contextual CoreText runs a
 //! per-character wrapper undermeasures, so editing and Markdown text substitute
@@ -59,7 +59,7 @@ pub fn reading_family_for(family: &str) -> &str {
 mod tests {
     use std::path::Path;
 
-    use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
+    use morino_domain::settings::fonts::{FontPreferences, FontTarget};
 
     use super::*;
 

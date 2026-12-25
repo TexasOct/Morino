@@ -1,4 +1,4 @@
-//! Framed lanes between an Octarium client and a backend process.
+//! Framed lanes between an Morino client and a backend process.
 //!
 //! The crate has two layers:
 //! - [`transport`] and [`session`] define the contract: one complete frame per call and the
@@ -6,9 +6,9 @@
 //! - [`lanes`] contains the concrete implementations: the Unix-domain lane and the in-memory duplex
 //!   used by loopback tests.
 //!
-//! Framing, version and limits stay in `octarium-protocol`; a TCP or QUIC
+//! Framing, version and limits stay in `morino-protocol`; a TCP or QUIC
 //! implementation only adds IO and credential checks. The local endpoint
-//! profile and token are owned by `octarium-bootstrap`, not this crate.
+//! profile and token are owned by `morino-bootstrap`, not this crate.
 //!
 //! Boundary rules:
 //! - Transports block. Callers run them off the UI thread and publish results through their own

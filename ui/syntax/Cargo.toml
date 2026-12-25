@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "octarium-ui-syntax"
+name              = "morino-ui-syntax"
 version.workspace = true
 
 [dependencies]
 # `editor` only: the NSH editor highlighter trait and registration.
 nsh-base.workspace      = true
-octarium-sync.workspace = true
+morino-sync.workspace = true
 syntect                 = { version = "=5.3.0", default-features = false, features = ["default-fancy"] }
 
 [dev-dependencies]

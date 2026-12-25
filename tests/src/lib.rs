@@ -1,6 +1,6 @@
 //! Shared fixtures for the service-level suites in `cases/`.
 //!
-//! Every suite here drives real `octarium-daemon` or `octarium-supervisor`
+//! Every suite here drives real `morino-daemon` or `morino-supervisor`
 //! processes. Resolve them through [`daemon_binary`] and [`supervisor_binary`],
 //! which read the absolute paths `scripts/test_client_daemon.py` exports. A
 //! bare `cargo nextest` run has no artifact paths and fails loudly instead of
@@ -10,17 +10,17 @@ pub mod process;
 
 use std::ffi::OsString;
 
-/// Absolute path to the `octarium-daemon` binary under test.
+/// Absolute path to the `morino-daemon` binary under test.
 ///
 /// # Panics
 ///
 /// When `MORINO_TEST_DAEMON` is unset. Run the suite through
-/// `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-tests`.
+/// `python3 scripts/test_client_daemon.py -- cargo nextest run -p morino-service-tests`.
 pub fn daemon_binary() -> OsString {
     binary("MORINO_TEST_DAEMON")
 }
 
-/// Absolute path to the `octarium-supervisor` binary under test.
+/// Absolute path to the `morino-supervisor` binary under test.
 ///
 /// # Panics
 ///

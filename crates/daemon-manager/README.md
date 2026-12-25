@@ -1,4 +1,4 @@
-# octarium-daemon-manager
+# morino-daemon-manager
 
 Morino deployment adapter on top of the generic L0 `process-supervisor` infra
 crate. Business authentication belongs to the injected connector; this crate
@@ -29,6 +29,9 @@ Behavior: [运行时与生命周期](../../docs/architecture/runtime.md).
 
 ## Verify
 
+Targets (`client-rust`): `L1/daemon-manager/lib`, `L2/daemon-manager/management`.
+
 ```sh
-cargo test -p octarium-daemon-manager
+cargo nextest run -p morino-daemon-manager --lib --locked --offline
+cargo test -p morino-daemon-manager --test management --locked --offline
 ```

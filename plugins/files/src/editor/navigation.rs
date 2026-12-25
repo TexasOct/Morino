@@ -2,15 +2,15 @@
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
 use std::sync::{Arc, Mutex, Weak};
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_sync::PoisonExt;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceFileId;
+use morino_i18n::message::{MessageId, UiText};
+use morino_sync::PoisonExt;
 /// Window selection captured when the editor open was prepared.
 ///
 /// The shared activation vocabulary owns the shape; Files only names it.
-pub use octarium_ui_surface::frame::{Intent, Origin};
-use octarium_ui_surface::frame::{LeafId, OriginFacts};
+pub use morino_ui_surface::frame::{Intent, Origin};
+use morino_ui_surface::frame::{LeafId, OriginFacts};
 
 use super::{Editor, EditorAction, EditorIntent, EditorView};
 use crate::browser::FilesScope;

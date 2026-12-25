@@ -1,12 +1,12 @@
 //! Test-only composition for exercising the native adapter through Backend.
-//! Product profile and launch defaults are supplied by octarium-daemon.
+//! Product profile and launch defaults are supplied by morino-daemon.
 use std::sync::Arc;
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport,
 };
-use octarium_codex::{CodexCatalog, CodexConfig, CodexHost, KEY};
+use morino_codex::{CodexCatalog, CodexConfig, CodexHost, KEY};
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {

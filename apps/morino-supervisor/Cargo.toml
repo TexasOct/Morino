@@ -1,0 +1,11 @@
+[package]
+edition.workspace = true
+name              = "morino-supervisor"
+version.workspace = true
+
+[[bin]]
+name = "morino-supervisor"
+path = "src/main.rs"
+
+[dependencies]
+process-supervisor = { workspace = true, features = ["host"] }

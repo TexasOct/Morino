@@ -11,16 +11,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
     RequestPoll, SessionKey,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition},
     snapshots::SessionSnapshot,
 };
-use octarium_client::{LocalDaemon, RemoteWorkspace};
-use octarium_protocol::ClientIdentity;
-use octarium_service_tests::process::SpawnedDaemon;
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+use morino_client::{LocalDaemon, RemoteWorkspace};
+use morino_protocol::ClientIdentity;
+use morino_service_tests::process::SpawnedDaemon;
+use morino_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 #[track_caller]
 fn complete<T: Clone>(request: RequestHandle<T>) -> T {
@@ -104,7 +104,7 @@ fn wait_for(
 }
 
 fn users(snapshot: &SessionSnapshot) -> Vec<String> {
-    use octarium_domain::session::{
+    use morino_domain::session::{
         conversation::TimelineItem,
         message::{ContentBlock, MessageRole},
     };

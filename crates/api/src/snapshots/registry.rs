@@ -1,7 +1,7 @@
 //! Registry and session-list observations.
 use std::collections::{HashMap, HashSet};
 
-use octarium_domain::{
+use morino_domain::{
     session::catalog::SessionSummary,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
 };

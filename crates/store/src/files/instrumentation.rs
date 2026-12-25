@@ -1,8 +1,8 @@
 //! Physical save evidence and retained adoption are different facts.
 use std::path::Path;
 
-use octarium_domain::files::FileOperationError;
-use octarium_logging::{
+use morino_domain::files::FileOperationError;
+use morino_logging::{
     EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger, OpaqueRef,
 };
 const FIELDS: &[FieldSpec] = &[
@@ -42,35 +42,35 @@ const FIELDS: &[FieldSpec] = &[
     FieldSpec::new("dirty_after_adoption", FieldKind::Boolean),
 ];
 pub(super) static SAVE_WRITTEN: EventSpec = EventSpec::new(
-    "octarium::files",
+    "morino::files",
     Level::Info,
     "files.save.written",
     "Physical file write completed",
     FIELDS,
 );
 pub(super) static SAVE_FAILED: EventSpec = EventSpec::new(
-    "octarium::files",
+    "morino::files",
     Level::Error,
     "files.save.failed",
     "Physical file write failed",
     FIELDS,
 );
 pub(super) static SAVE_DISPOSITION: EventSpec = EventSpec::new(
-    "octarium::files",
+    "morino::files",
     Level::Debug,
     "files.save.disposition",
     "File save disposition observed",
     FIELDS,
 );
 pub(super) static SAVE_ADOPTED: EventSpec = EventSpec::new(
-    "octarium::files",
+    "morino::files",
     Level::Debug,
     "files.save.adopted",
     "File write result adopted",
     FIELDS,
 );
 pub(super) static SAVE_DISCARDED: EventSpec = EventSpec::new(
-    "octarium::files",
+    "morino::files",
     Level::Debug,
     "files.save.discarded",
     "Stale file write result discarded",
@@ -120,6 +120,6 @@ mod tests {
     use super::INVENTORY;
     #[test]
     fn inventory_valid() {
-        octarium_logging::validate_inventory(INVENTORY).unwrap();
+        morino_logging::validate_inventory(INVENTORY).unwrap();
     }
 }

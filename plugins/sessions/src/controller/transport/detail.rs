@@ -6,18 +6,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     ServiceId, SessionKey,
     observe::{Baseline, Interest, ResyncReason, Status, StreamId},
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_ui_core::ipc::{
+use morino_ui_core::ipc::{
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
     observe::{OpenAck, PreparedOpen},
     request::{RequestError, Requests},
     subscription::BoundSubscription,
 };
-use octarium_wire::{
+use morino_wire::{
     lifecycle::WireSubscriptionEventBody,
     observe::{OPERATION_OBSERVE_SESSION_DETAIL, Receiver, WireDelivery},
 };

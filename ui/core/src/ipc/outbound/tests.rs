@@ -1,9 +1,9 @@
 //! A pending probe gets a frame boundary without admitting another business batch.
-use octarium_protocol::{
+use morino_protocol::{
     self as protocol, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkFrame, Epoch, OperationName,
     OperationResult, Outcome, RequestId, deserialize,
 };
-use octarium_wire::catalog::OPERATION_QUERY;
+use morino_wire::catalog::OPERATION_QUERY;
 use serde_json::Value;
 
 use super::*;

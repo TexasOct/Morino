@@ -1,7 +1,7 @@
 //! The local endpoint profile shared by the daemon and its clients.
 //!
 //! This crate owns the private runtime directory, the default daemon socket,
-//! and the owner-only token file. It performs filesystem I/O; `octarium-paths`
+//! and the owner-only token file. It performs filesystem I/O; `morino-paths`
 //! remains a pure path-derivation crate.
 //!
 //! The daemon and client must derive exactly the same default socket without
@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_paths::UserPaths;
+use morino_paths::UserPaths;
 
 /// The default private directory and daemon socket for this user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,18 +100,18 @@ mod tests {
 
     #[test]
     fn socket_lives_directly_in_the_private_root() {
-        let paths = LocalPaths::from_root("/tmp/octarium-ui-test-root");
-        assert_eq!(paths.root(), Path::new("/tmp/octarium-ui-test-root"));
+        let paths = LocalPaths::from_root("/tmp/morino-ui-test-root");
+        assert_eq!(paths.root(), Path::new("/tmp/morino-ui-test-root"));
         assert_eq!(
             paths.socket(),
-            Path::new("/tmp/octarium-ui-test-root/daemon.sock")
+            Path::new("/tmp/morino-ui-test-root/daemon.sock")
         );
     }
 
     #[test]
     fn ensuring_the_root_creates_it_private() {
         let root = env::temp_dir().join(format!(
-            "octarium-bootstrap-paths-{}-{}",
+            "morino-bootstrap-paths-{}-{}",
             std::process::id(),
             std::thread::current().name().unwrap_or("test")
         ));
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn token_is_adjacent_and_must_be_owner_only() {
         let root = env::temp_dir().join(format!(
-            "octarium-bootstrap-token-{}-{}",
+            "morino-bootstrap-token-{}-{}",
             std::process::id(),
             std::thread::current().name().unwrap_or("test")
         ));

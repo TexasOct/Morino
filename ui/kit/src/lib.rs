@@ -7,6 +7,7 @@ pub mod button;
 pub mod control;
 pub mod design;
 pub mod dialog;
+pub mod exports;
 pub mod file_icons;
 pub mod file_links;
 pub mod fonts;
@@ -20,3 +21,9 @@ pub mod scope;
 pub mod style;
 pub mod surface;
 pub mod viewport;
+
+/// Shared design tokens, material policy, and icon registry exported as `morino-ui-kit/native`.
+#[nsh_core::prelude::native_module("morino-ui-kit/native")]
+pub fn native(registry: &mut nsh_core::element::Registry) {
+    exports::register(registry);
+}

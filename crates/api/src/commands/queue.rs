@@ -1,5 +1,5 @@
 //! Queue recovery, control and item-command payloads.
-use octarium_domain::session::prompt::PromptImage;
+use morino_domain::session::prompt::PromptImage;
 use serde::{Deserialize, Serialize};
 
 use super::session::PromptMode;

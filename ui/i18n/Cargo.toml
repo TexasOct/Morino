@@ -1,13 +1,13 @@
 [package]
 edition.workspace = true
-name              = "octarium-i18n"
+name              = "morino-i18n"
 version.workspace = true
 
 [dependencies]
 fluent-bundle.workspace    = true
 jiff.workspace             = true
-octarium-domain.workspace  = true
-octarium-logging.workspace = true
+morino-domain.workspace  = true
+morino-logging.workspace = true
 unic-langid.workspace      = true
 
 [dev-dependencies]

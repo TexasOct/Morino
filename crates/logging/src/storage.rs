@@ -8,12 +8,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use octarium_paths::UserPaths;
+use morino_paths::UserPaths;
 
 use crate::{delivery::Delivery, options::Retention, record::BoundedBuffer, runtime::Shared};
 
 const MANIFEST_RESERVE: u64 = 16 * 1024;
-const OWNER_MARKER: &[u8] = b"octarium-logging-v1\n";
+const OWNER_MARKER: &[u8] = b"morino-logging-v1\n";
 
 pub(crate) fn default_root() -> Option<PathBuf> {
     let path = UserPaths::discover().logs();

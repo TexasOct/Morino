@@ -1,16 +1,16 @@
 //! Git-specific layout metrics, typography, surface alphas, and view recipes.
 //!
 //! Shared semantic colors, base scales, and generic controls live in
-//! [`octarium_ui_kit`]; this module owns only Git-exclusive tokens and helpers.
+//! [`morino_ui_kit`]; this module owns only Git-exclusive tokens and helpers.
 
-use nsh_core::prelude::*;
-use octarium_ui_kit::style::{
+use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
     dimension::{BORDER, MOBILE_TREE_DEPTH},
     shape::CODE,
     typography::SECONDARY,
     weight,
 };
+use nsh_core::prelude::*;
 
 pub(crate) mod surface {
     pub(crate) const DIFF_ADD_FILL_ALPHA: f32 = 0.11;
@@ -23,14 +23,14 @@ pub(crate) mod shape {
 }
 
 pub(crate) mod typography {
-    use octarium_ui_kit::style::TypeRole;
+    use morino_ui_kit::style::TypeRole;
 
     #[allow(dead_code)]
     pub(crate) const BRANCH: TypeRole = TypeRole::new(11.5, 15.0);
 }
 
 pub(crate) mod dimension {
-    use octarium_ui_kit::style::dimension::{BORDER, FILE_TREE_DEPTH};
+    use morino_ui_kit::style::dimension::{BORDER, FILE_TREE_DEPTH};
     pub(crate) const GIT_DETAIL_STACK_AT: f32 = 460.0;
     pub(crate) const GIT_TOOLBAR_ICON: f32 = 14.0;
     /// Keep at least this much room for the file identity before wrapping actions.
@@ -122,7 +122,7 @@ mod tests {
     fn git_tree_depth_matches_shared_file_tree_depth() {
         assert_eq!(
             dimension::GIT_TREE_DEPTH,
-            octarium_ui_kit::style::dimension::FILE_TREE_DEPTH
+            morino_ui_kit::style::dimension::FILE_TREE_DEPTH
         );
         assert_eq!(dimension::GIT_TREE_DEPTH, 14.0);
     }

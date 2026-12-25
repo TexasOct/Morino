@@ -2,18 +2,18 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryPage,
     HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionRef,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationState, HistoryCursor, SessionId, TimelineItem,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
         reading::{HistoryPageBudgetMode, HistoryPageDirection},
     },
 };
-use octarium_store::persistence::{
+use morino_store::persistence::{
     DEFAULT_SINGLE_ENTRY_MAX_BYTES, DEFAULT_SOFT_PAGE_BYTES, DurableHistoryStore,
     DurablePageOutcome, DurablePageQuery, DurablePageResult,
 };
@@ -384,10 +384,10 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AgentCatalogError, CapturedHistory, ModelCatalog, SavedOpening, SavedSession,
     };
-    use octarium_domain::{
+    use morino_domain::{
         SessionId,
         session::{
             conversation::HistoryApplyMode,
@@ -416,7 +416,7 @@ mod tests {
             &self,
             _: &Path,
             _: &SessionId,
-            _: &octarium_agent_protocol::NativeSessionRef,
+            _: &morino_agent_protocol::NativeSessionRef,
         ) -> Result<SavedOpening, AgentCatalogError> {
             Err(AgentCatalogError::Unsupported)
         }
@@ -427,7 +427,7 @@ mod tests {
             &self,
             _: &Path,
             _: &SessionId,
-            _: &octarium_agent_protocol::NativeSessionRef,
+            _: &morino_agent_protocol::NativeSessionRef,
             _: &[u8],
         ) -> Result<CapturedHistory, AgentCatalogError> {
             Err(AgentCatalogError::Unsupported)

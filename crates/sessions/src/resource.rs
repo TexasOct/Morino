@@ -33,11 +33,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentResponse, Receipt, SessionSelection, observation::ObservationProducer,
     response::CommandInventory,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary,
     session::{
         activity::ObservedToolTiming,
@@ -47,7 +47,7 @@ use octarium_domain::{
         queue::QueueState,
     },
 };
-use octarium_logging::Logger;
+use morino_logging::Logger;
 mod admission;
 mod commands;
 mod history;

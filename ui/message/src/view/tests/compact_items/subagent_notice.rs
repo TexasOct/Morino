@@ -1,8 +1,8 @@
 //! Native saved/live messages use the same quiet disclosure in Session and Child.
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-use octarium_domain::{ConversationState, HistoryApplyMode, settings::locale::SupportedLocale};
-use octarium_pi::protocol::DecodedRecord;
+use morino_domain::{ConversationState, HistoryApplyMode, settings::locale::SupportedLocale};
+use morino_pi::protocol::DecodedRecord;
 
 use super::*;
 use crate::style::typography::TOOL_COMMAND;
@@ -151,7 +151,7 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
         let mut raw = entry.clone();
         raw["role"] = "custom".into();
         raw["futureEnvelope"] = serde_json::json!({"opaque":true});
-        let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(
+        let DecodedRecord::Event(event) = morino_pi::protocol::decode_record(
             serde_json::json!({"type":"message_start", "message":raw}),
         ) else {
             panic!("native message_start")
@@ -228,9 +228,7 @@ fn adjacent_native_notices_share_work_group_but_remain_individual_zero_operation
     };
     let mut state = ConversationState::default();
     state.apply_history_batch(
-        octarium_pi::history::entry::decode_history_batch(
-            serde_json::json!({"entries": fixtures()}),
-        ),
+        morino_pi::history::entry::decode_history_batch(serde_json::json!({"entries": fixtures()})),
         HistoryApplyMode::Full,
     );
     let mut p = Presentation::default();

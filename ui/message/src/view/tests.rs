@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use morino_domain::session::message::MessageRole;
 use nsh_core::{ApproxTextEngine, Core, Points, element::Root};
-use octarium_domain::session::message::MessageRole;
 
 use super::*;
 use crate::{
@@ -83,7 +83,7 @@ fn disclosure_accessible_name_keeps_real_command_status_duration_and_count() {
 
 #[test]
 fn ansi_code_and_terminal_own_one_native_frame_rich_code_owns_its_own() {
-    let ansi = octarium_ui_text::ansi::project("\u{1b}[31mfailure\u{1b}[0m").is_some();
+    let ansi = morino_ui_text::ansi::project("\u{1b}[31mfailure\u{1b}[0m").is_some();
     assert!(ansi);
     assert!(native_payload_frame(&ReadingKind::Code(None), ansi));
     assert!(native_payload_frame(&ReadingKind::Terminal, false));
@@ -96,7 +96,7 @@ fn ansi_code_and_terminal_own_one_native_frame_rich_code_owns_its_own() {
 #[test]
 fn markdown_file_link_projection_preserves_native_reading_blocks() {
     use nsh_base::text_view::{Alert, Block, Inline};
-    let prepared = octarium_ui_text::markdown::prepare(
+    let prepared = morino_ui_text::markdown::prepare(
         "## Heading [safe](https://example.test)\n\n> quote **strong**\n>\n> ## Nested\n>\n> ```rust\n> let x = 1;\n> ```\n\n> [!NOTE]\n> Keep alert\n\n- item\n\n  > nested quote\n".into(),
     );
     let original = prepared.document();
@@ -213,8 +213,8 @@ fn queued_disclosure_revalidates_identity_capability_and_descendant_state() {
 
 #[test]
 fn transcript_copy_has_bilingual_matching_arguments() {
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::message::UiValue;
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::message::UiValue;
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
         for id in [

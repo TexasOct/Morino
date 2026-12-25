@@ -4,7 +4,7 @@
 //! [`RuntimeService`] owns process scheduling, reservations, receipts and exact
 //! generation stops; the backend-owned [`SessionResource`] owns the retained
 //! conversation, settings and close phase; the durable adapters own files and
-//! the registry. This module translates the frozen `octarium_api` command/query
+//! the registry. This module translates the frozen `morino_api` command/query
 //! vocabulary into those operations and projects the results back. It never
 //! fabricates success for an operation it cannot perform.
 //!
@@ -24,14 +24,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, ErrorCode, ServiceId,
     commands::{CommandResult, ExtensionAnswer, PromptMode},
     identity::{ExtensionRequestVersion, ResourceKey, RuntimeLease, SessionKey, WorkspaceKey},
 };
-use octarium_domain::session::presentation::ComposerMode;
-use octarium_sessions::service::ExecutionFeedback;
+use morino_domain::session::presentation::ComposerMode;
+use morino_sessions::service::ExecutionFeedback;
 
 use crate::backend::LocalBackendWorker;
 

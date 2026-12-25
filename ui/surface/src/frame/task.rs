@@ -7,8 +7,8 @@
 
 use std::{any::Any, cell::RefCell, rc::Rc};
 
+use morino_i18n::message::UiText;
 use nsh_core::prelude::{ReadSignal, Signal, SignalEquals, signal_with};
-use octarium_i18n::message::UiText;
 
 use crate::frame::close::{CloseJob, CloseProgress};
 

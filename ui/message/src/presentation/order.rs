@@ -1,7 +1,7 @@
 //! Merge live observations at their reducer-owned positions, not at the tail.
 use std::{collections::HashMap, sync::Arc};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityKind, ActivityState, TimelineItem,
     session::message::{ContentBlock, MessageRole, MessageVisibility},
 };

@@ -11,7 +11,7 @@ fn natural_metrics_distinguish_compact_and_roomy_fonts() {
     let mut font = TerminalFont::default();
     assert_eq!(
         font.effective_size(),
-        f64::from(octarium_ui_kit::design::typography::CODE.size)
+        f64::from(morino_ui_kit::design::typography::CODE.size)
     );
     font.size = Some(20.0);
     assert_eq!(font.effective_size(), 20.0);

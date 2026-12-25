@@ -4,10 +4,10 @@ mod receipts;
 
 use std::{marker::PhantomData, sync::Arc};
 
-use octarium_api::ServiceId;
-use octarium_protocol::RequestId;
-use octarium_ui_core::ipc::request::{RequestError, Requests};
-use octarium_wire::{
+use morino_api::ServiceId;
+use morino_protocol::RequestId;
+use morino_ui_core::ipc::request::{RequestError, Requests};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
     workspace::provisioning::{
@@ -105,7 +105,7 @@ impl Execute {
         lane: Arc<Requests>,
         expected: &ServiceId,
     ) -> Result<Prepared<WireWorkspaceExecutionReply>, RequestError> {
-        let bootstrap: WireBootstrap = octarium_ui_core::ipc::bootstrap::read(&lane)?;
+        let bootstrap: WireBootstrap = morino_ui_core::ipc::bootstrap::read(&lane)?;
         if bootstrap
             .service
             .to_api()

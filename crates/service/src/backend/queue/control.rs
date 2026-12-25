@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, Capability};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, Capability};
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
     QueueControlRecovery, QueueRecoveryKey, QueuedText,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload},
@@ -15,11 +15,11 @@ use octarium_api::{
     requests::{RequestPhase, RetainedOutcome},
     snapshots::QueueItemSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     DiagnosticOrigin, SessionId,
     session::{DraftMode, event::SessionEvent, presentation::ClosePhase},
 };
-use octarium_sessions::{
+use morino_sessions::{
     runtime::host::{AcceptedPrompt, PendingCommand},
     service::CaptureAttemptError,
 };
@@ -783,28 +783,27 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                         .into());
                     }
                 }
-                QueueItemAction::MoveUp => {
-                    if !ordered[..pos].iter().any(|(_, p)| p.slot == target.slot) {
-                        return Err(queue_error(
-                            &lease.session,
-                            ErrorCode::StaleRevision,
-                            "queue item is already first in its lane",
-                        )
-                        .into());
-                    }
+                QueueItemAction::MoveUp
+                    if !ordered[..pos].iter().any(|(_, p)| p.slot == target.slot) =>
+                {
+                    return Err(queue_error(
+                        &lease.session,
+                        ErrorCode::StaleRevision,
+                        "queue item is already first in its lane",
+                    )
+                    .into());
                 }
-                QueueItemAction::MoveDown => {
+                QueueItemAction::MoveDown
                     if !ordered[pos + 1..]
                         .iter()
-                        .any(|(_, p)| p.slot == target.slot)
-                    {
-                        return Err(queue_error(
-                            &lease.session,
-                            ErrorCode::StaleRevision,
-                            "queue item is already last in its lane",
-                        )
-                        .into());
-                    }
+                        .any(|(_, p)| p.slot == target.slot) =>
+                {
+                    return Err(queue_error(
+                        &lease.session,
+                        ErrorCode::StaleRevision,
+                        "queue item is already last in its lane",
+                    )
+                    .into());
                 }
                 _ => {}
             }
@@ -1511,7 +1510,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                         .is_some_and(|resource| {
                             let state = &resource.summary().runtime_state;
                             state.blocks_archive()
-                                && !matches!(state, octarium_domain::RuntimeState::Starting)
+                                && !matches!(state, morino_domain::RuntimeState::Starting)
                         });
                     let steering = self
                         .state
@@ -1940,8 +1939,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
 #[cfg(test)]
 mod tests {
     //! Original UI inventory assertions now exercise the canonical matcher.
-    use octarium_domain::session::{DraftMode, PromptImage};
-    use octarium_sessions::AcceptedPrompt;
+    use morino_domain::session::{DraftMode, PromptImage};
+    use morino_sessions::AcceptedPrompt;
 
     // Adapt the original payload-return fixture to the production predicate. No
     // second inventory validation algorithm lives in the test adapter.

@@ -5,13 +5,13 @@ use std::{
     task::Poll,
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_ui_core::ipc::{
+use morino_api::WorkspaceKey;
+use morino_ui_core::ipc::{
     inbound::SubscriptionFrame,
     request::{RequestError, Requests},
     subscription::BoundSubscription,
 };
-use octarium_wire::{
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
     files::{

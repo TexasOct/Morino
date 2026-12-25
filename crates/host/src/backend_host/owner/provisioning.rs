@@ -1,8 +1,8 @@
 //! Forward a consuming original only through its already-retained workspace.
 
-use octarium_api::{BackendError, ErrorCode, ServiceId, identity::RuntimeLease};
-use octarium_service::{LocalBackend, ReservedPromptAcceptance};
-use octarium_store::workspaces::WorkspaceDispatchWinner;
+use morino_api::{BackendError, ErrorCode, ServiceId, identity::RuntimeLease};
+use morino_service::{LocalBackend, ReservedPromptAcceptance};
+use morino_store::workspaces::WorkspaceDispatchWinner;
 
 use super::{LocalBackendOwner, SlotState, WorkspaceAcquireToken};
 

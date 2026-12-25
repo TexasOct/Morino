@@ -7,8 +7,8 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use morino_domain::settings::appearance::ThemePreset;
 use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};
-use octarium_domain::settings::appearance::ThemePreset;
 
 use crate::{
     design::{
@@ -118,14 +118,14 @@ pub fn wave_dots(
             handle.cancel();
         }
         if animate.get() {
-            phase.set(0);
+            untracked(|| phase.set(0));
             *task.borrow_mut() = Some(set_interval(Duration::from_millis(180), move || {
                 phase.update(|step| {
                     *step = if *step >= 8 { 0 } else { *step + 1 };
                 });
             }));
         } else {
-            phase.set(255);
+            untracked(|| phase.set(255));
         }
     });
     let gap = (dot_size * 0.85).max(2.5);
@@ -351,42 +351,85 @@ pub fn tokens() -> Tokens {
     tokens_for_preset(None)
 }
 
-fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
+/// Semantic color role bindings exposed as NSH theme tokens.
+const THEME_COLOR_TOKENS: [(&str, ColorRole); 42] = [
+    ("background", ColorRole::Shell),
+    ("foreground", ColorRole::Text),
+    ("card", ColorRole::Pane),
+    ("card-foreground", ColorRole::Text),
+    ("popover", ColorRole::Chrome),
+    ("popover-foreground", ColorRole::Text),
+    ("primary", ColorRole::Accent),
+    ("primary-foreground", ColorRole::OnAccent),
+    ("secondary", ColorRole::Raised),
+    ("secondary-foreground", ColorRole::Text),
+    ("muted", ColorRole::Inset),
+    ("muted-foreground", ColorRole::Muted),
+    ("accent", ColorRole::Selection),
+    ("accent-foreground", ColorRole::Text),
+    ("destructive", ColorRole::Danger),
+    ("destructive-foreground", ColorRole::OnDanger),
+    ("border", ColorRole::Border),
+    ("input", ColorRole::InputBorder),
+    ("ring", ColorRole::Focus),
+    ("selection", ColorRole::Selection),
+    ("sidebar", ColorRole::Shell),
+    ("sidebar-foreground", ColorRole::Text),
+    ("sidebar-primary", ColorRole::Accent),
+    ("sidebar-primary-foreground", ColorRole::OnAccent),
+    ("sidebar-accent", ColorRole::Selection),
+    ("sidebar-accent-foreground", ColorRole::Text),
+    ("sidebar-border", ColorRole::SoftBorder),
+    ("sidebar-ring", ColorRole::Focus),
+    ("shell", ColorRole::Shell),
+    ("pane", ColorRole::Pane),
+    ("chrome", ColorRole::Chrome),
+    ("inset", ColorRole::Inset),
+    ("hover", ColorRole::Hover),
+    ("selected-row", ColorRole::SelectedRow),
+    ("composer", ColorRole::Composer),
+    ("composer-border", ColorRole::ComposerBorder),
+    ("user-message", ColorRole::UserMessage),
+    ("status-running", ColorRole::Accent),
+    ("status-done", ColorRole::Success),
+    ("status-error", ColorRole::Danger),
+    ("status-warning", ColorRole::Warning),
+    ("control-thumb", ColorRole::ControlThumb),
+];
+
+pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
     let mut theme = Theme::default();
-    for (name, role) in [
-        ("background", ColorRole::Shell),
-        ("foreground", ColorRole::Text),
-        ("card", ColorRole::Pane),
-        ("card-foreground", ColorRole::Text),
-        ("popover", ColorRole::Chrome),
-        ("popover-foreground", ColorRole::Text),
-        ("primary", ColorRole::Accent),
-        ("primary-foreground", ColorRole::OnAccent),
-        ("secondary", ColorRole::Raised),
-        ("secondary-foreground", ColorRole::Text),
-        ("muted", ColorRole::Inset),
-        ("muted-foreground", ColorRole::Muted),
-        ("accent", ColorRole::Selection),
-        ("accent-foreground", ColorRole::Text),
-        ("destructive", ColorRole::Danger),
-        ("destructive-foreground", ColorRole::OnDanger),
-        ("border", ColorRole::Border),
-        ("input", ColorRole::InputBorder),
-        ("ring", ColorRole::Focus),
-        ("selection", ColorRole::Selection),
-        ("sidebar", ColorRole::Shell),
-        ("sidebar-foreground", ColorRole::Text),
-        ("sidebar-primary", ColorRole::Accent),
-        ("sidebar-primary-foreground", ColorRole::OnAccent),
-        ("sidebar-accent", ColorRole::Selection),
-        ("sidebar-accent-foreground", ColorRole::Text),
-        ("sidebar-border", ColorRole::SoftBorder),
-        ("sidebar-ring", ColorRole::Focus),
-    ] {
+    for (name, role) in THEME_COLOR_TOKENS {
         theme.set_color(name, preset::adaptive(role, preset, 1.0));
     }
     theme.set_number("radius", shape::CONTROL);
     theme.into_tokens()
+}
+
+/// CSS color values for every semantic theme token, in NSH's `#rrggbbaa` form.
+/// Light and dark are rendered from the same Rust palette the Rust host uses.
+pub fn theme_css_vars(preset: Option<ThemePreset>) -> Vec<(&'static str, String, String)> {
+    let tokens = tokens_for_preset(preset);
+    THEME_COLOR_TOKENS
+        .iter()
+        .filter_map(|(name, _)| {
+            tokens
+                .color(name)
+                .map(|color| (*name, css_hex(color.light), css_hex(color.dark)))
+        })
+        .collect()
+}
+
+fn css_hex(color: nsh_core::color::Hsla) -> String {
+    let rgb = color.to_rgb();
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        channel(rgb.r),
+        channel(rgb.g),
+        channel(rgb.b),
+        channel(rgb.a)
+    )
 }
 
 /// Live font size overrides for this window. App text and document text have
@@ -1871,3 +1914,24 @@ pub fn kbd(text: impl Into<SharedString>) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod theme_css_tests {
+    use morino_domain::settings::appearance::ThemePreset;
+
+    use super::theme_css_vars;
+
+    #[test]
+    fn theme_css_vars_cover_every_semantic_token_with_real_alpha_and_presets() {
+        let original = theme_css_vars(Some(ThemePreset::Original));
+        assert!(original.iter().any(|(name, _, _)| *name == "shell"));
+        assert!(original.iter().any(|(name, _, _)| *name == "control-thumb"));
+        assert!(
+            original
+                .iter()
+                .any(|(name, light, _)| *name == "border" && light.len() == 9)
+        );
+        let blue = theme_css_vars(Some(ThemePreset::Blue));
+        assert_ne!(original, blue);
+    }
+}

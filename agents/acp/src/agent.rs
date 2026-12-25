@@ -1,10 +1,10 @@
 //! Reusable ACP runtime and captured discovery mechanisms.
-//! Product profiles, launch defaults and registration belong to octarium-daemon.
+//! Product profiles, launch defaults and registration belong to morino-daemon.
 mod catalog;
 mod controls;
 mod host;
 mod product;
-use octarium_agent_protocol::custody::inputs;
+use morino_agent_protocol::custody::inputs;
 mod runtime;
 
 pub use catalog::Catalog;

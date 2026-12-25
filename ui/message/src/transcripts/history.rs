@@ -1,8 +1,8 @@
 //! Read-only ancestry joining. Pages are append order, not branch authority.
 use std::collections::HashMap;
 
-use octarium_api::snapshots::SessionSnapshot;
-use octarium_domain::{
+use morino_api::snapshots::SessionSnapshot;
+use morino_domain::{
     TimelineItem,
     session::history::{EntryMeta, SessionEntry},
 };

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use octarium_api::{
+use morino_api::{
     CommandResult, SessionKey,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
 };
@@ -797,7 +797,7 @@ fn original_preparation_completion_eviction_preserves_other_subsystem_ids_and_ob
     assert!(matches!(
         expired.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            octarium_api::requests::RetainedOutcome::Expired
+            morino_api::requests::RetainedOutcome::Expired
         )))
     ));
 }

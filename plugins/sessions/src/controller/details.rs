@@ -10,14 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     observe::{CloseReason, Status},
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::{
+use morino_domain::workspace::ProjectId;
+use morino_sync::PoisonExt;
+use morino_ui_core::{
     ipc::request::{RequestError, Requests},
     store::LayoutRecord,
 };
@@ -95,7 +95,7 @@ const WARM_READINGS_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 pub const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
 
 pub(crate) fn estimate_snapshot_bytes(snapshot: &SessionSnapshot) -> usize {
-    use octarium_domain::TimelineItem;
+    use morino_domain::TimelineItem;
     let message_bytes: usize = snapshot
         .conversation
         .timeline
@@ -1113,8 +1113,8 @@ fn history_loading(snapshot: &SessionSnapshot) -> bool {
 mod tests {
     use std::num::NonZeroU64;
 
-    use octarium_api::BackendId;
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use morino_api::BackendId;
+    use morino_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
 
@@ -1205,8 +1205,8 @@ mod tests {
 
     #[test]
     fn warm_readings_evicts_lru_on_byte_budget_and_retains_single_oversized_entry() {
-        use octarium_api::snapshots::ViewportSource;
-        use octarium_domain::{
+        use morino_api::snapshots::ViewportSource;
+        use morino_domain::{
             TimelineItem,
             session::message::{ContentBlock, MessageRole, NormalizedMessage},
         };

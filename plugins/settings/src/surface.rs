@@ -2,19 +2,19 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed};
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
-        GuardKind, HostBridge, HostCommand, LifecycleEvent, MountMode, OctariumPlugin,
+        GuardKind, HostBridge, HostCommand, LifecycleEvent, MorinoPlugin, MountMode,
         PanelDescriptor, PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot,
     },
 };
+use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed};
 
 use crate::view::panel::SettingsPanel;
 
 /// The kind of the single settings panel.
-pub const SETTINGS_KIND: &str = "octarium.settings";
+pub const SETTINGS_KIND: &str = "morino.settings";
 
 /// Installs the Settings feature.
 pub struct SettingsPlugin {
@@ -27,7 +27,7 @@ impl SettingsPlugin {
     }
 }
 
-impl OctariumPlugin for SettingsPlugin {
+impl MorinoPlugin for SettingsPlugin {
     fn id(&self) -> &'static str {
         SETTINGS_KIND
     }
@@ -55,6 +55,7 @@ impl PanelProvider for SettingsProvider {
         PanelDescriptor::new(SETTINGS_KIND, SurfaceSlot::MainPage, MountMode::Inline)
             .persisted(false)
             .occludes_native(true)
+            .with_icon("settings")
     }
 
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
@@ -107,12 +108,16 @@ impl PanelInstance for SettingsInstance {
         let resource = self.resource.clone();
         nsh_core::prelude::effect(move || {
             if requests.get() != initial {
-                on_select();
+                nsh_core::prelude::untracked(|| on_select());
             }
         });
         nsh_core::prelude::effect(move || {
             if !open.get() && !disposed.get() {
-                host.dispatch(HostCommand::ClosePanel(resource.clone()));
+                let host = host.clone();
+                let resource = resource.clone();
+                nsh_core::element::spawn(async move {
+                    host.dispatch(HostCommand::ClosePanel(resource));
+                });
             }
         });
         Some(self.panel.sidebar().into_element())
@@ -142,20 +147,20 @@ impl PanelInstance for SettingsInstance {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::I18n;
+    use morino_ui_surface::{
+        frame::close::CloseKind,
+        plugin::{
+            FontTokens, HostBridge, HostDependencies, HostSnapshot, LifecycleEvent, LinkPhase,
+            MountMode, PluginRegistry, ResourceKey, SurfaceSlot,
+        },
+    };
     use nsh_core::{
         ApproxTextEngine, Core,
         element::Root,
         prelude::{
             IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with,
-        },
-    };
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::I18n;
-    use octarium_ui_surface::{
-        frame::close::CloseKind,
-        plugin::{
-            FontTokens, HostBridge, HostDependencies, HostSnapshot, LifecycleEvent, LinkPhase,
-            MountMode, PluginRegistry, ResourceKey, SurfaceSlot,
         },
     };
 

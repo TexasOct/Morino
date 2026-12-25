@@ -3,7 +3,7 @@
 //! silently presented as a contiguous terminal stream.
 use std::fmt::{Debug, Formatter};
 
-use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+use morino_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -238,8 +238,8 @@ impl WirePtyMapping {
 mod tests {
     use std::path::Path;
 
-    use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
     use crate::{
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn terminal_profiles_roundtrip_with_the_same_keys_across_wire_and_restore() {
-        use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+        use morino_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
 
         use crate::{ids, workspace::provisioning::WireTerminalAgentKind};
 
@@ -315,7 +315,7 @@ mod tests {
         ));
         assert!(matches!(
             decoded.to_api().unwrap(),
-            octarium_api::requests::RetainedOutcome::TransientCompleted
+            morino_api::requests::RetainedOutcome::TransientCompleted
         ));
         let error = WireBackendError::new(
             WireErrorCode::ResultNotRetained,
@@ -325,7 +325,7 @@ mod tests {
             serde_json::to_string(&error.code).unwrap(),
             "\"result_not_retained\""
         );
-        assert_eq!(error.to_api().code, octarium_api::ErrorCode::Unsupported);
+        assert_eq!(error.to_api().code, morino_api::ErrorCode::Unsupported);
     }
 
     #[test]

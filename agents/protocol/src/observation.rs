@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use octarium_logging::{
+use morino_logging::{
     EventSource, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger,
 };
 
@@ -206,7 +206,7 @@ pub const STATES: &[&str] = &[
     "crashed",
 ];
 pub static EVENT_OBSERVED: EventSpec = EventSpec::new(
-    "octarium::runtime::wire",
+    "morino::runtime::wire",
     Level::Trace,
     "runtime.event.observed",
     "Runtime observation routed",

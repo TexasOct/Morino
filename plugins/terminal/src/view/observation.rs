@@ -20,8 +20,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
-use octarium_sync::PoisonExt;
+use morino_api::{BackendError, ErrorCode, terminal_agents::TerminalAgentSnapshot};
+use morino_sync::PoisonExt;
 
 use self::input::{merge_tail, payload_bytes};
 use super::{

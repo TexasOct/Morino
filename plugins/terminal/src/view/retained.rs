@@ -1,9 +1,9 @@
 //! Terminal projections and lifecycle effects for a retained native mount.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use morino_i18n::I18n;
+use morino_ui_surface::frame::RetainedContent;
 use nsh_core::prelude::*;
-use octarium_i18n::I18n;
-use octarium_ui_surface::frame::RetainedContent;
 
 use super::{
     Kind, TabProjection, TerminalDock, TerminalInputRecovery, TerminalLeaf,
@@ -28,7 +28,7 @@ pub struct RetainedTerminalHost<P> {
 impl Kind {
     pub fn retained_bindings(
         &self,
-        composing: ReadSignal<bool>,
+        composing: Memo<bool>,
         read: impl Fn() -> Option<Vec<BindingView>> + 'static,
     ) -> Signal<Vec<BindingView>> {
         if perf::enabled() || crate::memory::enabled() {
@@ -101,7 +101,7 @@ impl Kind {
             let Some(placement) = host.placement.get_untracked() else {
                 return;
             };
-            retired.set(true);
+            untracked(|| retired.set(true));
             (host.close_settled)(placement);
         });
         move || terminal_body(leaf.clone(), None, translations.clone()).into_element()

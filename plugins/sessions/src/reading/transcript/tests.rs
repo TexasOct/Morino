@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use octarium_ui_kit::style::MobileSurface;
+use morino_ui_kit::style::MobileSurface;
 
 use super::scroll::{TailScroll, disclosure_scroll_target, should_pause_follow_on_upward_move};
 

@@ -4,8 +4,8 @@ use std::{
     path::Path,
 };
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
+use morino_api::{BackendId, ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceId;
 use tempfile::{TempDir, tempdir};
 
 use super::*;

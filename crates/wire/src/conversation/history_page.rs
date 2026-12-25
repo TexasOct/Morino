@@ -1,6 +1,6 @@
 //! A bounded source-order page, never a complete-history or execution claim.
-use octarium_api::SessionHistoryPage;
-use octarium_domain::session::history::HistoryPageContinuity;
+use morino_api::SessionHistoryPage;
+use morino_domain::session::history::HistoryPageContinuity;
 use serde::{Deserialize, Serialize};
 
 use super::{BorrowedSessionEntries, WireSessionEntry};
@@ -109,8 +109,8 @@ impl<'a> From<&'a SessionHistoryPage> for BorrowedSessionHistoryPage<'a> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
-    use octarium_domain::{
+    use morino_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use morino_domain::{
         SessionId,
         session::history::{EntryMeta, SessionEntry, SessionEntryKind},
         workspace::WorkspaceId,

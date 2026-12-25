@@ -1,9 +1,9 @@
-use octarium_api::{
+use morino_api::{
     CommandResult, QueryResult,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
     events::{BackendEvent, SubscriptionPoll},
 };
-use octarium_domain::HistoryApplyMode;
+use morino_domain::HistoryApplyMode;
 use serde_json::Value;
 
 use super::*;
@@ -107,7 +107,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     );
     assert_eq!(
         error.resource,
-        Some(Box::new(octarium_api::identity::ResourceKey::Session(
+        Some(Box::new(morino_api::identity::ResourceKey::Session(
             key.clone()
         )))
     );
@@ -571,7 +571,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
             );
             assert_eq!(conversation.last_entry_id.as_deref(), Some("tail"));
         } else {
-            let batch = octarium_pi::history::entry::decode_history_batch(
+            let batch = morino_pi::history::entry::decode_history_batch(
                 serde_json::json!({"entries":[{"type":"future","id":"advanced","parentId":null}],"leafId":"advanced"}),
             );
             h.worker
@@ -959,7 +959,7 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                             .conversation()
                             .timeline
                             .iter()
-                            .filter(|item| matches!(item, octarium_domain::TimelineItem::Diagnostic { message, .. } if message == "current catalog failed"))
+                            .filter(|item| matches!(item, morino_domain::TimelineItem::Diagnostic { message, .. } if message == "current catalog failed"))
                             .count(),
                         1,
                         "the deferred catalog diagnostic is retained exactly once"

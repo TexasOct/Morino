@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use agent_client_protocol::v1::schema::{self, SessionNotification};
-use octarium_domain::session::{
+use morino_domain::session::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -458,7 +458,7 @@ fn store(
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::{activity::ActivityState, message::ContentBlock};
+    use morino_domain::session::{activity::ActivityState, message::ContentBlock};
     use serde_json::{Value, json};
 
     use super::*;
@@ -467,7 +467,7 @@ mod tests {
         use std::time::Duration;
 
         use agent_client_protocol::AcpAgentConfig;
-        use octarium_domain::{ConversationState, session::history::SessionEntryKind};
+        use morino_domain::{ConversationState, session::history::SessionEntryKind};
 
         use super::*;
         use crate::{connection::SessionOptions, stream::AcpStream};
@@ -617,7 +617,7 @@ mod tests {
             assert!(state.suspended_streams.is_empty());
             assert_eq!(
                 state.phase,
-                octarium_domain::session::conversation::ConversationPhase::Failed
+                morino_domain::session::conversation::ConversationPhase::Failed
             );
             assert!(projection.refuse_prompt("same fault".into()).is_empty());
         }
@@ -771,7 +771,7 @@ mod tests {
             assert!(state.suspended_streams.is_empty());
             assert_eq!(
                 state.phase,
-                octarium_domain::session::conversation::ConversationPhase::Failed
+                morino_domain::session::conversation::ConversationPhase::Failed
             );
             assert!(stream.poisoned);
         }

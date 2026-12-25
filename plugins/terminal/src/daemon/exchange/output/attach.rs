@@ -4,14 +4,14 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::OutputGrant;
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{
+use morino_api::{BackendError, ErrorCode};
+use morino_protocol::OutputGrant;
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{
     output::{OutputStreamConnector, PendingOutputStream},
     request::{RequestError, Requests},
 };
-use octarium_wire::{pty::WirePtyOutputAttach, schema_is_supported};
+use morino_wire::{pty::WirePtyOutputAttach, schema_is_supported};
 
 use super::{Decoder, OutputEvent};
 use crate::daemon::exchange;

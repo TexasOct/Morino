@@ -1,6 +1,6 @@
 //! Correlates agent-change receipts with the session the reader can open.
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::workspace::ProjectId;
+use morino_api::{ServiceId, SessionKey, WorkspaceKey};
+use morino_domain::workspace::ProjectId;
 
 use crate::{
     controller::{AgentIntent, CreatedSession},

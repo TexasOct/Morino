@@ -1,0 +1,46 @@
+[package]
+edition.workspace = true
+name              = "morino-daemon"
+version.workspace = true
+
+[[bin]]
+name = "morino-daemon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace                   = true
+base64.workspace                   = true
+getrandom.workspace                = true
+libc.workspace                     = true
+notify.workspace                   = true
+morino-acp.workspace             = true
+morino-agent-protocol.workspace  = true
+morino-api.workspace             = true
+morino-bootstrap.workspace       = true
+morino-claude.workspace          = true
+morino-codex.workspace           = true
+morino-domain.workspace          = true
+morino-git.workspace             = true
+morino-host.workspace            = true
+morino-logging.workspace         = true
+morino-paths.workspace           = true
+morino-pi.workspace              = true
+morino-protocol.workspace        = true
+morino-store.workspace           = true
+morino-sync.workspace            = true
+morino-terminal-agents.workspace = true
+morino-transport.workspace       = true
+morino-wire.workspace            = true
+process-supervisor                 = { workspace = true, features = ["client"] }
+rust-pty.workspace                 = true
+serde.workspace                    = true
+serde_json.workspace               = true
+sha2.workspace                     = true
+tokio.workspace                    = true
+vte.workspace                      = true
+
+[dev-dependencies]
+alacritty_terminal.workspace    = true
+morino-test-support.workspace = true
+process-supervisor              = { workspace = true, features = ["host"] }
+tempfile.workspace              = true

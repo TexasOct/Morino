@@ -1,12 +1,12 @@
 //! Native bindings, never a coincident local key, establish discovery ownership.
 use std::sync::Arc;
 
-use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
-use octarium_domain::{
+use morino_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use morino_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
-use octarium_store::{persistence::SessionBinding, workspaces::WorkspaceRegistryAdapter};
+use morino_store::{persistence::SessionBinding, workspaces::WorkspaceRegistryAdapter};
 
 use crate::{
     AgentDirectory,
@@ -60,7 +60,7 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     )
     .unwrap()
     .scoped(f.registry.clone(), f.workspace.clone());
-    let before = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+    let before = morino_store::persistence::read_generation_backend_state(&f.paths, "agents")
         .unwrap()
         .unwrap();
     let saved = directory
@@ -89,7 +89,7 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     assert!(directory.routing_cache().is_empty());
     assert!(directory.confirmed_native_bindings().is_empty());
     assert_eq!(
-        octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+        morino_store::persistence::read_generation_backend_state(&f.paths, "agents")
             .unwrap()
             .unwrap(),
         before

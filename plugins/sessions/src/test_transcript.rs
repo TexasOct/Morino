@@ -1,5 +1,5 @@
-use octarium_domain::session::message::MessageRole;
-use octarium_ui_message::{
+use morino_domain::session::message::MessageRole;
+use morino_ui_message::{
     groups::ActivityGroups,
     input::{TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
@@ -13,7 +13,7 @@ pub(crate) fn projected_with_roles(
     namespace: u64,
     roles: impl IntoIterator<Item = MessageRole>,
 ) -> Vec<TranscriptRow> {
-    use octarium_domain::{
+    use morino_domain::{
         ConversationState, TimelineItem,
         session::message::{ContentBlock, NormalizedMessage},
     };

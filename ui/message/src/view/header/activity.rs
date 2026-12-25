@@ -1,8 +1,8 @@
 //! Trailing factual metadata: diagnostics/count, elapsed duration, then outcome.
+use morino_domain::ActivityState;
+use morino_i18n::format::SystemTimeZone;
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 use nsh_core::prelude::*;
-use octarium_domain::ActivityState;
-use octarium_i18n::format::SystemTimeZone;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use crate::{
     rows::{ActivityVisual, TranscriptRow},

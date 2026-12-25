@@ -4,16 +4,16 @@ use std::{
     rc::Rc,
 };
 
-use octarium_api::{ErrorCode, ServiceId, SessionKey};
-use octarium_ui_kit::{
+use morino_api::{ErrorCode, ServiceId, SessionKey};
+use morino_ui_kit::{
     design::{FeedbackLevel, breakpoint, dimension},
     file_links::FileOpenHost,
 };
-use octarium_ui_surface::{
+use morino_ui_surface::{
     frame::dialog::{Action, ConnectHostTrigger},
     plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind},
 };
-use octarium_ui_text::markdown::ImageSourceHost;
+use morino_ui_text::markdown::ImageSourceHost;
 
 use crate::{
     composer::view::{
@@ -33,9 +33,9 @@ use crate::{
 };
 mod flight;
 
+use morino_i18n::message::MessageId;
+use morino_ui_message::navigation::PublishedProjection;
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
-use octarium_ui_message::navigation::PublishedProjection;
 
 use super::worker::SessionBinding;
 
@@ -54,7 +54,20 @@ impl ConversationContext {
         let owner = Owner::current();
         let copy = self.host.snapshot.locale;
         let key = self.key.clone();
-        let published = signal(HostModel::default());
+        let published_key = key.clone();
+        let published = computed(move || {
+            let scope = scope.get();
+            let connected = connected.get();
+            store.with(|store| HostModel {
+                request: scope.request,
+                connected,
+                workspace: scope.workspace,
+                service: scope.service,
+                permission_submission: store.watermarks.permission,
+                error: None,
+                sessions: store.row(&published_key).cloned().into_iter().collect(),
+            })
+        });
         let hosts = window.hosts;
         let host = self.host.clone();
         let visible = self.host.snapshot.visible;
@@ -87,18 +100,8 @@ impl ConversationContext {
         }
         effect(move || {
             let is_visible = visible.get();
-            let scope = scope.get();
-            let model = store.with(|store| HostModel {
-                request: scope.request,
-                connected: connected.get(),
-                workspace: scope.workspace,
-                service: scope.service,
-                permission_submission: store.watermarks.permission,
-                error: None,
-                sessions: store.row(&key).cloned().into_iter().collect(),
-            });
-            let incarnation = model.sessions.first().map(|row| row.incarnation);
-            published.set(model);
+            let incarnation =
+                published.with(|model| model.sessions.first().map(|row| row.incarnation));
             let should_ensure = is_visible
                 || (!window.has_composer(&key, incarnation)
                     && window.composer_count() < HOST_SOFT_LIMIT);
@@ -130,7 +133,7 @@ impl ConversationContext {
                             }),
                             publish_error: Rc::new(move |message| {
                                 let phase = feedback.snapshot.link_phase.get_untracked();
-                                match octarium_ui_surface::plugin::evaluate_error_text(
+                                match morino_ui_surface::plugin::evaluate_error_text(
                                     RequestKind::BackgroundRead,
                                     &message,
                                     phase,
@@ -167,7 +170,7 @@ impl ConversationContext {
         computed(move || {
             hosts.with(|all| {
                 all.iter()
-                    .filter(|host| host.id.key == key)
+                    .filter(|host| host.id.key == key && host.live())
                     .cloned()
                     .collect()
             })
@@ -329,7 +332,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let preview_moved = signal(false);
     effect(move || {
         if !reading_visible.get() {
-            shown.set(None);
+            nsh_core::element::after_answer(move || shown.set(None));
         }
     });
     let history_key = source;
@@ -337,12 +340,9 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let history_has_earlier = computed(move || history.get().is_some_and(|v| v.has_earlier));
     let history_has_newer = computed(move || history.get().is_some_and(|v| v.status.has_newer));
     let history_detached = computed(move || {
-        history.get().is_some_and(|v| {
-            matches!(
-                v.join,
-                octarium_ui_message::transcripts::HistoryJoin::Invalid
-            )
-        })
+        history
+            .get()
+            .is_some_and(|v| matches!(v.join, morino_ui_message::transcripts::HistoryJoin::Invalid))
     });
     let navigation_view = computed(move || history.get().map(|v| v.navigation));
     let projection = computed(move || {
@@ -446,7 +446,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             move || {
                 let connect = use_context::<ConnectHostTrigger>();
                 let has_connect = connect.is_some();
-                octarium_ui_kit::surface::empty_state(
+                morino_ui_kit::surface::empty_state(
                     "message-square",
                     move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellNotConnected, &[])),
                     move || {
@@ -461,7 +461,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     move || has_connect,
                     move || {
                         let connect = connect.clone();
-                        octarium_ui_surface::frame::dialog::action("link", Action::Primary)
+                        morino_ui_surface::frame::dialog::action("link", Action::Primary)
                             .test_id("session-connect-host")
                             .on_press(move || {
                                 if let Some(trigger) = &connect {
@@ -483,7 +483,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     || (waiting_for_detail.get() && preview.get().is_none())
             },
             move || {
-                octarium_ui_kit::surface::loading_state(move || {
+                morino_ui_kit::surface::loading_state(move || {
                     let id = if !connected.get() && link_phase.get().is_recovering() {
                         link_phase
                             .get()

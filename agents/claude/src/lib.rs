@@ -12,10 +12,10 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, Capability, ToolDisplayProfile, process_host::ProcessHost,
 };
-use octarium_domain::session::subagents::observation::{
+use morino_domain::session::subagents::observation::{
     ObservationInspectRequest, ObservationSteerRequest, ObservationTarget,
 };
 use serde_json::Value;
@@ -112,7 +112,7 @@ impl ClaudeConfig {
         self
     }
 
-    /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    /// Delegate child process custody to an external [`morino_agent_protocol::process_host::ProcessHost`].
     pub fn with_process_host(mut self, process_host: Arc<dyn ProcessHost>) -> Self {
         self.process_host = Some(process_host);
         self
@@ -146,7 +146,7 @@ pub fn tool_profile() -> ToolDisplayProfile {
 }
 
 /// Capabilities this adapter actually implements. Declaring less is allowed;
-/// declaring more is the defect [`octarium_agent_protocol::AgentCommandError::Unsupported`]
+/// declaring more is the defect [`morino_agent_protocol::AgentCommandError::Unsupported`]
 /// makes observable.
 pub fn capabilities() -> AgentCapabilities {
     AgentCapabilities::none()

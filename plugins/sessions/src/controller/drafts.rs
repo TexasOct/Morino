@@ -5,11 +5,11 @@
 //! reach it only through the weak [`SessionHandle`].
 use std::sync::Arc;
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, ErrorCode, QueueRecoveryKey, ServiceId, SessionDraftPersistence,
     SessionKey, commands::QueuePayload, snapshots::SessionSnapshot,
 };
-use octarium_domain::session::DraftMode;
+use morino_domain::session::DraftMode;
 
 use super::custody::SessionHandle;
 use crate::composer::edits::EditAck;

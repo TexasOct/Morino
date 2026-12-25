@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalogError, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
     AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, AgentWake, Capability, Generation, HistoryAnchor, NativeSessionIdentity,
@@ -27,7 +27,7 @@ use octarium_agent_protocol::{
     observation::{ObservationOrigin, ObservationProducer},
     process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         event::SessionEvent,
@@ -46,8 +46,8 @@ use octarium_domain::{
         },
     },
 };
-use octarium_logging::LogContext;
-use octarium_sync::PoisonExt;
+use morino_logging::LogContext;
+use morino_sync::PoisonExt;
 use serde_json::Value;
 
 use crate::{
@@ -1223,7 +1223,7 @@ impl Worker {
 
     fn next_request_id(&mut self) -> String {
         self.receipt = self.receipt.saturating_add(1);
-        format!("octarium-{}", self.receipt)
+        format!("morino-{}", self.receipt)
     }
 
     fn exit(&mut self, code: Option<i32>) {
@@ -1509,7 +1509,7 @@ fn spawn(
         {
             if let Some(host) = &config.process_host {
                 let adopted = if let Some(native_id) = &expected_resume {
-                    let key = octarium_agent_protocol::process_host::AdoptionKey {
+                    let key = morino_agent_protocol::process_host::AdoptionKey {
                         agent_key: KEY.to_owned(),
                         workspace: request.workspace.clone(),
                         native_session_id: native_id.clone(),
@@ -1549,7 +1549,7 @@ fn spawn(
                             .iter()
                             .map(|arg| arg.to_string_lossy().into_owned()),
                     );
-                    let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                    let spec = morino_agent_protocol::process_host::PipesSpawnSpec {
                         id: format!("claude-{}-{seq}", std::process::id()),
                         label: KEY.to_owned(),
                         argv,
@@ -1645,7 +1645,7 @@ fn spawn(
         adopted_init,
     };
     let thread = Builder::new()
-        .name("octarium-claude-session".into())
+        .name("morino-claude-session".into())
         .spawn(move || worker.run())
         .map_err(|error| AgentStartError::Transport {
             detail: error.to_string(),

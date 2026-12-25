@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
     RequestId, RequestPoll, ServiceId, SessionKey, WorkspaceKey,
     commands::{QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot},
@@ -333,12 +333,12 @@ fn retryable(code: ErrorCode) -> bool {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use octarium_api::{
+    use morino_api::{
         BackendError, BackendId, SessionDraft, SessionDraftPersistence,
         identity::RuntimeLease,
         requests::{RequestQueue, RequestReceiver},
     };
-    use octarium_domain::{
+    use morino_domain::{
         ConversationDrafts, SessionId, session::PromptImage, workspace::WorkspaceId,
     };
 
@@ -544,7 +544,7 @@ mod tests {
                 key: key.clone(),
                 claim: claim.clone(),
                 payloads: vec![QueuePayload {
-                    mode: octarium_api::commands::PromptMode::FollowUp,
+                    mode: morino_api::commands::PromptMode::FollowUp,
                     text: "  returned  ".into(),
                     images: vec![image.clone(), image.clone()],
                 }],
@@ -617,8 +617,8 @@ mod tests {
     mod receipt_origin_tests {
         use std::num::NonZeroUsize;
 
-        use octarium_api::{BackendError, DraftScope, SessionDraft, requests::RequestQueue};
-        use octarium_domain::{
+        use morino_api::{BackendError, DraftScope, SessionDraft, requests::RequestQueue};
+        use morino_domain::{
             ConversationDrafts,
             session::{PromptFile, PromptImage},
         };
@@ -648,7 +648,7 @@ mod tests {
                     };
                     2
                 ],
-                mode: octarium_api::commands::PromptMode::FollowUp,
+                mode: morino_api::commands::PromptMode::FollowUp,
             }]
         }
         #[test]

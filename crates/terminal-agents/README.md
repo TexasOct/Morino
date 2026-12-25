@@ -1,4 +1,4 @@
-# octarium-terminal-agents
+# morino-terminal-agents
 
 Native agent CLI configuration confined to one adapter crate. It prepares launches,
 performs exact resume and reports observations for Claude Code, Codex, OpenCode
@@ -6,7 +6,7 @@ and Pi. Kilo, Copilot, Antigravity, Cursor, and Droid observe different subsets
 of native TUI signals without managed resume. See the
 [terminal profile contract](../../docs/business/code-and-terminal.md#终端内的-agent-cli).
 
-**Layer**: L2. Daemon-side; depends on `octarium-api` only.
+**Layer**: L2. Daemon-side; depends on `morino-api` only.
 
 ## Entry points
 
@@ -27,7 +27,7 @@ of native TUI signals without managed resume. See the
   `TerminalAgentResume` and `TerminalAgentObservation`.
 - Never writes user startup or configuration files. Ordinary-shell observation does not
   parse output.
-- Helper entrypoints run early in `octarium-daemon` main and never start a UI.
+- Helper entrypoints run early in `morino-daemon` main and never start a UI.
 - Observation failure leaves the terminal usable; `supported()` reports the absence.
 - Startup and probe budgets are explicit; a timeout is reported as unavailable.
 
@@ -45,14 +45,21 @@ step. This is an offline replay, not a test that the live CLI emits the hooks.
 Run just this suite with:
 
 ```sh
-cargo nextest run -p octarium-terminal-agents --lib --locked --offline -E 'test(observation_scenarios)'
+cargo nextest run -p morino-terminal-agents --lib --locked --offline -E 'test(observation_scenarios)'
 ```
 
-Run all crate tests (Rust unit and integration tests, including the Node
-observer wrapper) with:
+Targets (`agent-adapters`): `L1/terminal-agents/lib`, `L1/terminal-agents/node`, `L2/terminal-agents/node_observers`.
+
+Run the Rust unit suite with:
 
 ```sh
-cargo nextest run -p octarium-terminal-agents --locked --offline
+cargo nextest run -p morino-terminal-agents --lib --locked --offline
+```
+
+Run the Node observer contract target (`L2/terminal-agents/node_observers`) with:
+
+```sh
+cargo nextest run -p morino-terminal-agents --test node_observers --locked --offline
 ```
 
 Run only the Node observer suite directly with:

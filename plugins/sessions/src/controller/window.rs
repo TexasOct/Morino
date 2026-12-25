@@ -8,7 +8,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use octarium_domain::session::history::SessionEntry;
+use morino_domain::session::history::SessionEntry;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Absorption {
@@ -250,7 +250,7 @@ pub fn trim_prepend_bytes(
 mod tests {
     use std::ops::Range;
 
-    use octarium_domain::session::{
+    use morino_domain::session::{
         history::{EntryMeta, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
     };

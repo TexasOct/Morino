@@ -17,4 +17,4 @@ a match use the pack's default icons. The Files tree and file tabs share the
 file icon selector; links and status rows still use [Tabler](../tabler/README.md).
 
 To update the pack, replace `icons/`, `icon_themes/`, and `LICENSE` from the same
-upstream revision, update the pin here, and rerun the `octarium-ui-files` tests.
+upstream revision, update the pin here, and rerun the `morino-ui-files` tests.

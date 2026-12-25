@@ -8,8 +8,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload};
-use octarium_domain::{
+use morino_agent_protocol::{AgentObservation, AgentResponse, ResponsePayload};
+use morino_domain::{
     RuntimeState, SessionId, SessionSummary, StreamingMessage,
     session::{
         event::SessionEvent,

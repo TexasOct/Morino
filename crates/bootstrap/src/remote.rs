@@ -2,7 +2,7 @@
 //!
 //! A remote profile names the endpoint and the pinned server identity a client
 //! expects. It deliberately stores no private key and performs no TLS: the QUIC
-//! link and enrollment exchange live in `octarium-quic`, and OS credential
+//! link and enrollment exchange live in `morino-quic`, and OS credential
 //! storage is a client concern. This type is the stable input those layers share.
 use std::{error::Error, fmt};
 

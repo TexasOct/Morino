@@ -1,5 +1,5 @@
 //! A reserved fresh owner may start only its captured selection and source.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     ModelIdentity, NativeSessionIdentity, NativeSessionRef, ThinkingLevel,
 };
 

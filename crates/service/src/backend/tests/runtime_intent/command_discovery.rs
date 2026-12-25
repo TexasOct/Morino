@@ -1,13 +1,13 @@
 //! The original discovery intent owns startup and its one catalog read.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::AgentResponse;
-use octarium_api::{
+use morino_agent_protocol::AgentResponse;
+use morino_api::{
     RequestHandle,
     commands::SessionOpenSource,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_pi::protocol::DecodedRecord;
+use morino_pi::protocol::DecodedRecord;
 
 use super::*;
 
@@ -50,12 +50,10 @@ fn discover(h: &mut Harness, key: &SessionKey) -> RequestHandle<CommandResult> {
 }
 
 fn response() -> AgentResponse {
-    let DecodedRecord::Response(response) =
-        octarium_pi::protocol::decode_record(serde_json::json!({
-            "type": "response", "command": "get_commands", "success": true,
-            "data": {"commands": [{"name": "skill:actual", "source": "prompt"}]}
-        }))
-    else {
+    let DecodedRecord::Response(response) = morino_pi::protocol::decode_record(serde_json::json!({
+        "type": "response", "command": "get_commands", "success": true,
+        "data": {"commands": [{"name": "skill:actual", "source": "prompt"}]}
+    })) else {
         panic!("catalog response fixture")
     };
     AgentResponse::from(response)

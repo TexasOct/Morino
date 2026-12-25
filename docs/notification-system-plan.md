@@ -24,16 +24,16 @@
 
 现有实现中只有一个窗口级 Toast 通道：
 
-- [`WindowNotifications`](../apps/octarium-client/src/nsh/shell/notifications.rs) 持有
+- [`WindowNotifications`](../apps/morino-client/src/core/client/notifications.rs) 持有
   `ToastManager`，最多同时显示 3 条、5 秒超时、按相同文案和级别去重、可滑动关闭。
 - 来源是 `HostCommand::ShowToast`（[`ui/surface/src/plugin/command.rs`](../ui/surface/src/plugin/command.rs)）
   和关闭错误，经 [`FrameState::take_toasts`](../ui/surface/src/frame/state.rs) 在
-  [`ShellState::refresh`](../apps/octarium-client/src/nsh/shell.rs) 中取出后发布。
+  [`SurfaceCore`](../apps/morino-client/src/core/surface.rs) 刷新时取出后发布。
 - 它没有持久记录、未读状态、点击目标、系统通知权限，也不跨窗口或跨重启存在。
 - 业务事件已经在 daemon 侧提交：会话状态、权限请求、运行时失败由
-  `octarium-service` / `octarium-sessions` 拥有；绘画任务若接入，也应遵循同一模式。
+  `morino-service` / `morino-sessions` 拥有；绘画任务若接入，也应遵循同一模式。
 - 权限审批有显式的连接级响应消费者与 `RuntimeLease` 约束，见
-  [`ui/sessions/src/controller/permissions.rs`](../ui/sessions/src/controller/permissions.rs)
+  [`plugins/sessions/src/controller/permissions.rs`](../plugins/sessions/src/controller/permissions.rs)
   与[会话业务合同](business/sessions.md#权限)。任何通知入口都不能绕过这套约束。
 - 客户端已有窗口前后台事实：`ClientActivityMode`、`ShellState::window_foreground`，
   以及跨主机切换能力（`WorkspaceKey` 携带 `BackendId`，由工作区选择流程切换主机）。
@@ -82,7 +82,7 @@
 
 ## 4. 业务通知模型
 
-建议的领域值类型放在 `octarium-domain`（纯值、无 IO），例如
+建议的领域值类型放在 `morino-domain`（纯值、无 IO），例如
 `crates/domain/src/notification.rs`：
 
 ```rust
@@ -128,9 +128,9 @@ producer 在审批完成/取消/请求消失后调用 `resolve`，待处理状�
 ### 4.3 模板与本地化
 
 daemon 不持有 UI 文案。记录只存 `NotificationTemplate` 和展示参数，客户端用
-`octarium-i18n` 映射到 `MessageId`/Fluent 文案。新增一种通知时：
+`morino-i18n` 映射到 `MessageId`/Fluent 文案。新增一种通知时：
 
-1. 在 `octarium-domain` 增加模板变体（或扩展 producer 的模板常量）；
+1. 在 `morino-domain` 增加模板变体（或扩展 producer 的模板常量）；
 2. 在客户端映射表补 `MessageId`；
 3. 在 `ui/i18n/locales/en-US.ftl` 与 `zh-CN.ftl` 同步补文案，并用现有目录校验保证
    两语言不缺项；
@@ -160,15 +160,15 @@ v1 只支持一个动作：**打开目标**（`OpenTarget`）。应用内行点�
 
 | 层 | 归属 | 建议位置 |
 | --- | --- | --- |
-| 值类型与不变量 | `octarium-domain` | `crates/domain/src/notification.rs` |
-| 生产端口 | `octarium-api` | `NotificationSink`、`NotificationIntent`、通知观察值类型 |
-| 持久化 | `octarium-store` | `crates/store/src/notifications/`，独立有界 journal |
-| 运行时 | `octarium-service` | `crates/service/src/backend/notifications/`，去重、生命周期、投递发布、producer 对账 |
-| 跨进程契约 | `octarium-wire` | 通知观察 interest/patch、后端级通知命令操作 |
+| 值类型与不变量 | `morino-domain` | `crates/domain/src/notification.rs` |
+| 生产端口 | `morino-api` | `NotificationSink`、`NotificationIntent`、通知观察值类型 |
+| 持久化 | `morino-store` | `crates/store/src/notifications/`，独立有界 journal |
+| 运行时 | `morino-service` | `crates/service/src/backend/notifications/`，去重、生命周期、投递发布、producer 对账 |
+| 跨进程契约 | `morino-wire` | 通知观察 interest/patch、后端级通知命令操作 |
 
 **不把通知塞进 S2 身份 generation 文档。** 通知写入频繁且有保留/清理语义，不适合每次
 重写 registry/bindings/naming 分片。建议在 `$HOME/.morino` 下由 daemon 独占一个
-owner-only 的有界 journal（路径由 `octarium-paths` 计算），保存记录、key 索引和读取
+owner-only 的有界 journal（路径由 `morino-paths` 计算），保存记录、key 索引和读取
 状态；它不是身份或业务主数据，journal 打开失败只降级通知能力并记录诊断，不阻塞 daemon
 启动。保留策略建议按条数 + 时间双重限制（例如最近 200 条 / 30 天，未解决任务可延长），
 具体数值在实现时确定。
@@ -228,8 +228,8 @@ Task 记录绑定源状态，但 daemon 重启后旧的权限请求通常已不�
 ### 5.5 传输
 
 - 新增类型化观察 `Interest::Notifications { backend: BackendId }`，沿用
-  [`octarium-api::observe`](../crates/api/src/observe.rs) 与
-  [`octarium-wire::observe`](../crates/wire/src/observe.rs) 的快照、游标、变更、重同步
+  [`morino-api::observe`](../crates/api/src/observe.rs) 与
+  [`morino-wire::observe`](../crates/wire/src/observe.rs) 的快照、游标、变更、重同步
   机制。基线返回有界列表与计数；变更包含 upsert/resolved/read 变化和 `deliverable`。
 - 通知是 backend 级而非 workspace 级。标记已读等命令不要伪造一个 workspace 放进现有
   `WireCommandRequest`；建议新增与 registry 命令同类的 backend 级
@@ -241,8 +241,8 @@ Task 记录绑定源状态，但 daemon 重启后旧的权限请求通常已不�
 
 ## 6. 客户端投影、投递与路由
 
-客户端侧建议在 `apps/octarium-client/src/notifications/` 放与 NSH 无关的模型、观察合并、
-投递策略和路由端口；在 `apps/octarium-client/src/nsh/notifications/` 放 NSH 视图与壳层
+客户端侧建议在 `apps/morino-client/src/notifications/` 放与 NSH 无关的模型、观察合并、
+投递策略和路由端口；在 `apps/morino-client/src/platform/notifications/` 放 NSH 视图与壳层
 装配。它不需要成为新的 workspace 功能包，因为通知中心是跨工作区、跨主机的壳层能力。
 
 ### 6.1 多主机聚合
@@ -291,14 +291,12 @@ Task 记录绑定源状态，但 daemon 重启后旧的权限请求通常已不�
 如果应用是被系统通知点击冷启动的，先保存待处理激活，等目标主机连接和通知基线到达后再
 路由；通知记录已被清理时只打开通知中心，不跳向过期目标。
 
-路由由 `ShellState` 实现，复用
-[`open_search_resource` / `select_workspace`](../apps/octarium-client/src/nsh/shell.rs)
-和 `pending_resource_focus`，因此仍遵守关闭确认、输入法、模态守卫和原生视图遮挡规则。
+路由现由 TSX Shell 与 [`SurfaceCore`](../apps/morino-client/src/core/surface.rs) 实现，因此仍遵守关闭确认、输入法、模态守卫和原生视图遮挡规则。
 未来绘画资源通过 `NotificationResource` 的打开器注册接入；客户端不认识绘画内部状态。
 
 ## 7. 系统通知适配层
 
-建议在 `apps/octarium-client/src/nsh/framework/notifications.rs` 定义宿主中立的窄端口：
+建议在 `apps/morino-client/src/platform/notifications.rs` 定义宿主中立的窄端口：
 
 ```rust
 trait SystemNotifier {
@@ -368,7 +366,7 @@ macOS 实现要点：
 
 ## 10. Toast 合同保持不变
 
-现有 [`WindowNotifications`](../apps/octarium-client/src/nsh/shell/notifications.rs)
+现有 [`WindowNotifications`](../apps/morino-client/src/core/client/notifications.rs)
 继续作为窗口级 Toast 队列：
 
 - 最多 3 条、5 秒超时、相同文案/级别去重、滑动关闭、无持久化、无点击目标、无系统通知；
@@ -383,9 +381,9 @@ macOS 实现要点：
 
 ### P0：合同、持久记录与应用内通知中心
 
-- `octarium-domain` 通知值类型、模板、目标和 Event/Task 生命周期；
-- `octarium-store` 有界通知 journal；`octarium-service` 通知服务、去重、启动对账；
-- `octarium-api` / `octarium-wire` 通知观察流与 backend 级读状态命令；
+- `morino-domain` 通知值类型、模板、目标和 Event/Task 生命周期；
+- `morino-store` 有界通知 journal；`morino-service` 通知服务、去重、启动对账；
+- `morino-api` / `morino-wire` 通知观察流与 backend 级读状态命令；
 - 客户端多主机观察合并、通知中心抽屉、铃铛徽标、全部已读/单条已读；
 - 第一个 producer：会话权限等待（Task），以及一个错误/完成 Event 作为端到端样例；
 - Toast 模块改名并保持行为不变；
@@ -413,7 +411,7 @@ macOS 实现要点：
 | 传输 / 观察 | 基线/变更/重同步游标；backend 级命令鉴权，不能跨 backend 读写；多主机聚合 key 不冲突；重连基线不产生 `deliverable`；离线不自动重放读命令 |
 | 客户端策略 | 上表六种前台/后台 × 三类通知；目标可见自动已读但不解决 Task；系统未授权/无 bundle 降级；同一 id/revision 不重复弹；Resolved/已读撤回；点击切主机/打开资源/标已读；目标消失回通知中心 |
 | Toast 回归 | 仍为 3 条、5 秒、去重、无持久化、无系统通知；`ShowToast` 不创建通知记录 |
-| 架构 | 客户端不依赖 `octarium-store`；`ui/*` 不依赖传输；通知由 daemon 拥有；按[工程约定](engineering.md)跑 `cargo test -p octarium-service-tests --test architecture` |
+| 架构 | 客户端不依赖 `morino-store`；`ui/*` 不依赖传输；通知由 daemon 拥有；按[工程约定](engineering.md)跑 `cargo test -p morino-service-tests --test architecture` |
 | 原生人工验收 | 签名 macOS `.app`：首次授权/拒绝/重新授权、前后台/隐藏/最小化、点击与冷启动、Dock 徽标、Resolved 撤回、深浅色、减少动态效果、VoiceOver、原生视图遮挡；无头测试不替代此项 |
 
 定向测试至少覆盖受影响 crate 的 `cargo nextest run -p <crate> --lib`；跨进程合同变更按

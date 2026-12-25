@@ -1,7 +1,7 @@
 //! Typed semantic copy requests shared by the body and application shell.
 use std::rc::Rc;
 
-use octarium_i18n::{
+use morino_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
@@ -142,7 +142,7 @@ pub fn localize_terminal_page_text(copy: &mut I18n, message: TerminalPageText) -
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::settings::locale::SupportedLocale;
+    use morino_domain::settings::locale::SupportedLocale;
 
     use super::*;
 

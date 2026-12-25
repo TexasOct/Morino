@@ -1,0 +1,7 @@
+[package]
+edition.workspace = true
+name              = "morino-ui-rust-demo"
+version.workspace = true
+
+[dependencies]
+morino-plugin-sdk.workspace = true

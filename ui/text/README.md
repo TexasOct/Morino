@@ -1,8 +1,8 @@
-# octarium-ui-text
+# morino-ui-text
 
 Selectable rich text and bounded image painting for NSH.
 
-**Layer**: UI shared. Depends on `octarium-ui-kit` and `octarium-sync`.
+**Layer**: UI shared. Depends on `morino-ui-kit` and `morino-sync`.
 
 ## Entry points
 
@@ -25,5 +25,5 @@ Selectable rich text and bounded image painting for NSH.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-text --lib
+cargo nextest run -p morino-ui-text --lib
 ```

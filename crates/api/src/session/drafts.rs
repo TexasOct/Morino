@@ -1,5 +1,5 @@
 //! Client-local composer persistence. Never sent to Backend or a wire peer.
-use octarium_domain::session::conversation::ConversationDrafts;
+use morino_domain::session::conversation::ConversationDrafts;
 
 use crate::{
     commands::QueueRecoveryKey,

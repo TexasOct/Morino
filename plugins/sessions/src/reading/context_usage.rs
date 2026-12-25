@@ -1,6 +1,6 @@
 //! Read-only composer telemetry, projected from the admitted detail lane.
-use octarium_api::{commands::ModelChoice, snapshots::SessionSnapshot};
-use octarium_domain::session::usage::TokenUsage;
+use morino_api::{commands::ModelChoice, snapshots::SessionSnapshot};
+use morino_domain::session::usage::TokenUsage;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TokenBreakdown {

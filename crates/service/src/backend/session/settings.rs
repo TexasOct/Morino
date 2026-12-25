@@ -1,5 +1,5 @@
 //! Composer settings projection shared by snapshot queries, events and fixtures.
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
     identity::SessionKey,
@@ -8,7 +8,7 @@ use octarium_api::{
         SettingsControls, SettingsSnapshot,
     },
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     projection::ConversationState,
     settings::{SessionOption, SessionOptionChange, SessionOptionKind},
 };
@@ -362,13 +362,13 @@ fn user_facing_setting_failure(failure: &BackendError) -> String {
 mod tests {
     use std::path::Path;
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, ServiceId, SessionKey, WorkspaceKey,
         commands::ModelChoice,
         identity::RuntimeLease,
         snapshots::{AgentOption, ModelOption, Selection, SessionSettingsAvailability},
     };
-    use octarium_domain::{
+    use morino_domain::{
         SessionId,
         session::settings::{SessionOption, SessionOptionChoice},
         workspace::{ProjectId, WorkspaceId},

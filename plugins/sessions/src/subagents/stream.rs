@@ -8,7 +8,7 @@ use std::{
     hash::Hasher,
 };
 
-use octarium_domain::{
+use morino_domain::{
     HistoryApplyMode, TimelineItem,
     session::{
         activity::ActivityItem,
@@ -21,7 +21,7 @@ use octarium_domain::{
     },
 };
 // ---- markdown view helper (removed with the GPUI renderer, 2026-11-09) ----
-// use octarium_ui_text::markdown;
+// use morino_ui_text::markdown;
 
 /// Streams `Debug` output directly into a hasher.
 pub struct DebugDigest<'a, H>(&'a mut H);
@@ -491,7 +491,7 @@ fn tail_projections(
 /// Admit one exact tool ID/name from the replayed history so a live update can
 /// settle it. History may own the invocation while only its output is live.
 fn apply_execution(conversation: &mut ConversationState, evidence: &ChildMessageEvidence) {
-    use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
+    use morino_domain::session::{event::SessionEvent, message::ContentBlock};
     for event in &evidence.execution {
         if let SessionEvent::ToolUpdate {
             tool_call_id: id,
@@ -563,7 +563,7 @@ fn apply_execution(conversation: &mut ConversationState, evidence: &ChildMessage
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::subagents::observation::ObservationInspectReply;
+    use morino_domain::session::subagents::observation::ObservationInspectReply;
     use serde_json::json;
 
     use super::*;
@@ -572,7 +572,7 @@ mod tests {
     fn pinned_attempt_ignores_successor_records_during_live_handoff() {
         let inspection = ObservationInspection {
             reply: serde_json::from_value(json!({
-                "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
                 "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
                 "fields":{"task":"absent","transcript":"available","output":"absent"},
                 "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -582,7 +582,7 @@ mod tests {
                     {"key":"one","role":"assistant","kind":"text","text":"A","phase":"complete","canonicalId":"A"},
                     {"key":"two","role":"toolResult","kind":"toolResult","text":"progress","phase":"streaming"}]}
             })).unwrap(),
-            history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"A","entries":[
+            history: Some(morino_pi::history::entry::decode_history_batch(json!({"leafId":"A","entries":[
                 {"type":"message","id":"A","parentId":null,"message":{"role":"assistant","content":"A"}},
                 {"type":"message","id":"B","parentId":"A","message":{"role":"user","content":"resume"}}
             ]}))), source: String::new(),
@@ -594,7 +594,7 @@ mod tests {
     fn content_loss_recovers_only_from_adopted_active_ancestry() {
         let mut inspection = ObservationInspection {
             reply: serde_json::from_value(json!({
-                "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
                 "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
                 "fields":{"task":"absent","transcript":"available","output":"absent"},
                 "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -607,7 +607,7 @@ mod tests {
             {"type":"message","id":"lost","parentId":null,"message":{"role":"assistant","content":"same"}},
             {"type":"message","id":"other","parentId":null,"message":{"role":"assistant","content":"same"}}
         ]);
-        inspection.history = Some(octarium_pi::history::entry::decode_history_batch(
+        inspection.history = Some(morino_pi::history::entry::decode_history_batch(
             json!({"entries":entries,"leafId":"other"}),
         ));
         assert!(
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn live_only_revision_includes_message_identity_and_commit_receipts() {
         let mut reply: ObservationInspectReply = serde_json::from_value(json!({
-            "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+            "kind":"morino.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
             "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
             "fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},

@@ -1,12 +1,12 @@
 //! Latest accepted editor intent, independent of opening and transcript identity.
 use std::{collections::HashMap, num::NonZeroU64, sync::Arc};
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     identity::{EditorTextVersion, RuntimeLease},
     snapshots::EditorTextObservation,
 };
-use octarium_domain::{RuntimeState, SessionId, session::presentation::ClosePhase};
+use morino_domain::{RuntimeState, SessionId, session::presentation::ClosePhase};
 
 use crate::backend::LocalBackendWorker;
 

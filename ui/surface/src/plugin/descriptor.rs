@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::design::dimension::{PANE_MIN_HEIGHT, WORKSPACE_MIN};
+use morino_i18n::message::MessageId;
+use morino_ui_kit::design::dimension::{PANE_MIN_HEIGHT, WORKSPACE_MIN};
 
 /// Where a panel may appear.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -201,6 +201,11 @@ impl PanelDescriptor {
 
     pub fn occludes_native(mut self, occludes: bool) -> Self {
         self.occludes_native = occludes;
+        self
+    }
+
+    pub fn with_icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
         self
     }
 

@@ -8,8 +8,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_core::runtime::scope::BackendRequests;
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_ui_core::runtime::scope::BackendRequests;
 
 use crate::{
     local_summary::{CompletedSweep, Scan, Sweep, WorkspaceLocation},
@@ -233,9 +233,9 @@ impl Registration<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use octarium_api::{BackendError, BackendId, ErrorCode};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_core::ipc::request::RequestError;
+    use morino_api::{BackendError, BackendId, ErrorCode};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_core::ipc::request::RequestError;
 
     use super::*;
     use crate::{port::PreparedGit, setup::SetupStep};

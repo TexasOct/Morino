@@ -9,13 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, CommandResult, ErrorCode, MessageKey, ServiceId, SessionReadState, UnreadCount,
 };
-use octarium_domain::{ConversationSnapshot, SessionId};
-use octarium_sessions::resource::RetainedOwner;
-use octarium_store::workspaces::{SessionReadRegistry, SessionReadSource};
+use morino_domain::{ConversationSnapshot, SessionId};
+use morino_sessions::resource::RetainedOwner;
+use morino_store::workspaces::{SessionReadRegistry, SessionReadSource};
 
 use crate::backend::LocalBackendWorker;
 
@@ -104,7 +104,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 return Err(missing());
             }
             let meta = parents.get(id).ok_or_else(missing)?;
-            use octarium_domain::session::history::CanonicalEntryKind;
+            use morino_domain::session::history::CanonicalEntryKind;
             if meta.canonical_kind == CanonicalEntryKind::Unknown {
                 return Err(missing());
             }
@@ -205,7 +205,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         let latest = branch.and_then(|entries| {
             entries
                 .last()
-                .filter(|entry_id| octarium_api::is_valid_entry_id(entry_id))
+                .filter(|entry_id| morino_api::is_valid_entry_id(entry_id))
                 .map(|entry_id| MessageKey {
                     session: source.session.clone(),
                     source_epoch: source.source_epoch,

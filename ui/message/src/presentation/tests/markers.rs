@@ -1,4 +1,4 @@
-use octarium_domain::{MarkerKind, TimelineMarker, TimelineSource};
+use morino_domain::{MarkerKind, TimelineMarker, TimelineSource};
 
 use super::*;
 

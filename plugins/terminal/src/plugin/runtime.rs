@@ -9,9 +9,9 @@ use std::{
     task::Waker,
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_ui_core::runtime::worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin};
+use morino_api::{ServiceId, WorkspaceKey};
+use morino_domain::workspace::WorkspaceTerminalId;
+use morino_ui_core::runtime::worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin};
 
 use crate::{
     binding::{BindingOwner, Retained},
@@ -57,7 +57,7 @@ impl<O: BindingOwner + Send + Sync + 'static> TerminalFeature<O> {
 
 impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O> {
     fn id(&self) -> &'static str {
-        "octarium.terminal"
+        "morino.terminal"
     }
 
     fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {

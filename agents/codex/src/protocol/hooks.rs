@@ -1,7 +1,7 @@
 //! Codex lifecycle observations are not tool receipts or approval authority.
 use std::{collections::VecDeque, path::Path, time::Duration};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         event::SessionEvent,

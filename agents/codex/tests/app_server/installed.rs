@@ -1,8 +1,8 @@
 //! Native App Server with an isolated local Responses peer, not model-quality acceptance.
 use std::{fs::Permissions, panic::AssertUnwindSafe, path::Path};
 
-use octarium_codex::CodexCatalog;
-use octarium_domain::{
+use morino_codex::CodexCatalog;
+use morino_domain::{
     ConversationState, TimelineItem,
     session::message::{ContentBlock, MessageDelta},
 };

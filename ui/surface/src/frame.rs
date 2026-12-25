@@ -1,5 +1,5 @@
-//! The Workspace Frame engine: tiling, retained native layer, drawer,
-//! arbitration, close custody and the persisted layout.
+//! The Workspace Frame engine: tiling, drawer, arbitration, close custody,
+//! shared sidebar menu services, and the persisted layout.
 
 mod activation;
 pub mod activity;
@@ -10,19 +10,17 @@ pub mod dialog;
 mod drag;
 mod drawer;
 mod focus;
+mod menu;
 mod naming;
 mod native;
 mod persistence;
 mod projection;
 mod retained_content;
-mod retained_layer;
 mod splitter;
 mod stage;
 mod state;
 mod tab;
-mod tab_strip;
 mod task;
-mod tiling;
 mod workspace;
 
 pub use activation::{Intent, Origin, OriginFacts, Prepared, Step};
@@ -35,6 +33,7 @@ pub use drag::{
 };
 pub use drawer::{DOCK_THRESHOLD, DrawerLayoutMode, DrawerSegment, DrawerStage};
 pub use focus::PanelFocus;
+pub use menu::{add_menu_rows, add_menu_rows_with_placement};
 pub use naming::{
     InlineNamingOptions, NamingForm, inline_naming, naming_dialog, tab_inline_naming,
 };
@@ -45,8 +44,7 @@ pub use persistence::{
 };
 pub use projection::{Boundary, Placements, Projection, Rect};
 pub use retained_content::{RetainedContent, RetainedLayerBody, RetainedLayers};
-pub use retained_layer::{RetainedLayerHost, RetainedProjection, RetainedSlot};
-pub use splitter::{ResizeLimits, SplitterLayout, hairline_splitter, pane_splitter, splitter};
+pub use splitter::{ResizeLimits, SplitterLayout, hairline_splitter, splitter};
 pub use stage::{ResourceStagePlacement, SpatialSlot, StageId, StageState};
 pub use state::{
     DEFAULT_COMPANION_SPLIT_RATIO, DIVIDER_GAP, DrawerState, FrameError, FrameServices, FrameState,
@@ -54,12 +52,10 @@ pub use state::{
     StageGeometry, TilingNode, TuckedTab,
 };
 pub use tab::{PollResult, Preparation, SettlePhase};
-pub use tab_strip::{add_menu_rows, add_menu_rows_with_placement};
 pub use task::{
     BoxedTask, FramePhase, Receipt, Task, TaskCx, TaskPoll, TaskQueue, downcast, erase,
 };
-pub use tiling::{PaneCardModel, TabModel, pane_cards};
-pub use workspace::{FrameLayers, WorkspaceFrame};
+pub use workspace::WorkspaceFrame;
 
 #[cfg(test)]
 mod tests;

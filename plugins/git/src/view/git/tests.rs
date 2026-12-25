@@ -1,11 +1,11 @@
 use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
-use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_api::{
+use morino_api::{
     self as api, BackendId, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview,
 };
-use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
-use octarium_ui_surface::plugin::LinkPhase;
+use morino_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use morino_ui_surface::plugin::LinkPhase;
+use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 
 use super::{header::GitHeader, *};
 use crate::{
@@ -97,7 +97,7 @@ thread_local! {
     static PANE: RefCell<Option<GitPaneBinding>> = const { RefCell::new(None) };
     static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
-    static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
+    static FEEDBACK: RefCell<Vec<morino_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
     static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
     static REFUSE_NEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static HEADER_WIDTH: RefCell<Option<Signal<f32>>> = const { RefCell::new(None) };
@@ -292,7 +292,7 @@ fn mounted_sidebar_reports_admission_failure_through_window_feedback() {
     FEEDBACK.with(|slot| {
         assert_eq!(
             slot.borrow().as_slice(),
-            &[octarium_i18n::message::UiText::verbatim(BUSY)]
+            &[morino_i18n::message::UiText::verbatim(BUSY)]
         )
     });
     ui.press(refresh);
@@ -570,7 +570,7 @@ fn tiled_topology_shows_branch_rank_and_derivation_inside_the_rail() {
                     remote: false,
                 };
                 let topic = GitBranch {
-                    reference: "refs/heads/octarium/topic".into(),
+                    reference: "refs/heads/morino/topic".into(),
                     oid: tip.oid.clone(),
                     current: true,
                     upstream: None,
@@ -615,8 +615,8 @@ fn tiled_topology_shows_branch_rank_and_derivation_inside_the_rail() {
     ui.set_view(GitPaneView::Topology);
     // The rail names the parent and keeps the divergence readable.
     assert!(ui.has("From"));
-    assert!(ui.has("octarium/topic"));
-    ui.press(ui.target("octarium/topic"));
+    assert!(ui.has("morino/topic"));
+    ui.press(ui.target("morino/topic"));
     // The detail explains the same relationship with words, not just colours.
     assert!(ui.has("Ahead"));
     assert!(ui.has("Behind"));
@@ -833,7 +833,7 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
     FEEDBACK.with(|slot| {
         assert!(
             slot.borrow()
-                .contains(&octarium_i18n::message::UiText::verbatim(
+                .contains(&morino_i18n::message::UiText::verbatim(
                     "Fixture page failure"
                 ))
         );
@@ -2290,7 +2290,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     FEEDBACK.with(|slot| {
         assert!(
             slot.borrow()
-                .contains(&octarium_i18n::message::UiText::verbatim("refresh failed"))
+                .contains(&morino_i18n::message::UiText::verbatim("refresh failed"))
         )
     });
     ui.update(|| {

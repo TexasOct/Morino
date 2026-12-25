@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use nsh_core::prelude::{ReadSignal, SignalEquals, signal_with};
+use nsh_core::prelude::{IntoReactive, Reactive, ReadSignal, SignalEquals, signal_with};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -219,7 +219,7 @@ pub struct LinkFacts {
     /// The connection epoch, which changes when the link reconnects.
     pub epoch: Option<u64>,
     /// Live connection state, when the client publishes one.
-    pub connected: Option<ReadSignal<bool>>,
+    pub connected: Option<Reactive<bool>>,
 }
 
 impl LinkFacts {
@@ -233,8 +233,8 @@ impl LinkFacts {
         self
     }
 
-    pub fn connected(mut self, connected: ReadSignal<bool>) -> Self {
-        self.connected = Some(connected);
+    pub fn connected(mut self, connected: impl IntoReactive<bool>) -> Self {
+        self.connected = Some(connected.into_reactive());
         self
     }
 }
@@ -286,14 +286,15 @@ impl DaemonBridge {
     }
 
     /// Live connection state, when the client publishes one.
-    pub fn connected(&self) -> Option<ReadSignal<bool>> {
-        self.facts.connected
+    pub fn connected(&self) -> Option<Reactive<bool>> {
+        self.facts.connected.clone()
     }
 
     /// Live state if known, else whether the bridge has a transport at all.
     pub fn is_connected(&self) -> bool {
         self.facts
             .connected
+            .as_ref()
             .map(|connected| connected.get())
             .unwrap_or(self.available)
     }

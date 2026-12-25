@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use octarium_domain::SessionId;
-use octarium_sessions::resource::SessionResource;
+use morino_domain::SessionId;
+use morino_sessions::resource::SessionResource;
 
 use crate::backend::{
     lifecycle::OpeningState,

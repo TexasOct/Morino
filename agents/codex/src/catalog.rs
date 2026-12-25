@@ -4,13 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentLaunchRequest, AvailableModel, CapturedHistory,
     HistoryOpenLimits, HistoryPageError, HistoryPageSource, ModelCatalog, NativeSessionIdentity,
     NativeSessionRef, RecordedSelection, SavedHistory, SavedOpening, SavedSession,
     catalog::ExecutionSource,
 };
-use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+use morino_domain::{RuntimeState, SessionId, SessionSummary};
 use serde_json::{Value, json};
 
 use crate::{CodexConfig, protocol::Projection, runtime::CatalogConnection, storage};

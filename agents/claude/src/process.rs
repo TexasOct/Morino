@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::process_host::AgentHandoffMeta;
-use octarium_sync::PoisonExt;
+use morino_agent_protocol::process_host::AgentHandoffMeta;
+use morino_sync::PoisonExt;
 
 /// Grace between closing the agent's input and forcing a kill.
 pub(crate) const GRACEFUL_STOP: Duration = Duration::from_millis(700);
@@ -216,14 +216,14 @@ pub(crate) fn spawn<C: Send + 'static>(
     {
         let channel = Arc::clone(&channel);
         std::thread::Builder::new()
-            .name("octarium-claude-stdout".into())
+            .name("morino-claude-stdout".into())
             .spawn(move || read_stdout(stdout, line_tx, &channel))
             .map_err(|error| error.to_string())?;
     }
     {
         let channel = Arc::clone(&channel);
         std::thread::Builder::new()
-            .name("octarium-claude-stderr".into())
+            .name("morino-claude-stderr".into())
             .spawn(move || {
                 for line in BufReader::new(stderr).lines() {
                     let Ok(line) = line else { break };
@@ -247,7 +247,7 @@ pub(crate) fn spawn<C: Send + 'static>(
 #[cfg(unix)]
 pub(crate) enum ChildBacking {
     Local(Child),
-    Supervised(Box<dyn octarium_agent_protocol::process_host::HostedProcess>),
+    Supervised(Box<dyn morino_agent_protocol::process_host::HostedProcess>),
 }
 
 #[cfg(not(unix))]
@@ -295,14 +295,14 @@ fn start_pipe_readers<C: Send + 'static>(
     {
         let channel = Arc::clone(&channel);
         std::thread::Builder::new()
-            .name("octarium-claude-stdout".into())
+            .name("morino-claude-stdout".into())
             .spawn(move || read_stdout(stdout, line_tx, &channel))
             .map_err(|error| error.to_string())?;
     }
     {
         let channel = Arc::clone(&channel);
         std::thread::Builder::new()
-            .name("octarium-claude-stderr".into())
+            .name("morino-claude-stderr".into())
             .spawn(move || {
                 for line in BufReader::new(stderr).lines() {
                     let Ok(line) = line else { break };
@@ -321,8 +321,8 @@ fn start_pipe_readers<C: Send + 'static>(
 
 #[cfg(unix)]
 pub(crate) fn spawn_supervised<C: Send + 'static>(
-    host: &dyn octarium_agent_protocol::process_host::ProcessHost,
-    spec: octarium_agent_protocol::process_host::PipesSpawnSpec,
+    host: &dyn morino_agent_protocol::process_host::ProcessHost,
+    spec: morino_agent_protocol::process_host::PipesSpawnSpec,
     commands: Receiver<C>,
 ) -> Result<(ChildBacking, StdinWriter, Pipes<C>), String> {
     let stdio = host.spawn_pipes(spec)?;
@@ -340,7 +340,7 @@ pub(crate) fn spawn_supervised<C: Send + 'static>(
 
 #[cfg(unix)]
 pub(crate) fn from_adopted<C: Send + 'static>(
-    adopted: octarium_agent_protocol::process_host::AdoptedPipes,
+    adopted: morino_agent_protocol::process_host::AdoptedPipes,
     commands: Receiver<C>,
 ) -> Result<(ChildBacking, StdinWriter, Pipes<C>, AgentHandoffMeta), String> {
     let pipes = start_pipe_readers(
@@ -541,11 +541,11 @@ impl<C> Owned<C> {
                 }
             }
             #[cfg(unix)]
-            Some(ChildBacking::Supervised(proc)) => {
-                if !proc.is_handoff() {
-                    let _ = proc.close(200);
-                }
+            Some(ChildBacking::Supervised(proc)) if !proc.is_handoff() => {
+                let _ = proc.close(200);
             }
+            #[cfg(unix)]
+            Some(ChildBacking::Supervised(_)) => {}
             None => {}
         }
     }

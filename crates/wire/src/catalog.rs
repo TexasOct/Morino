@@ -4,7 +4,7 @@
 //! the daemon does not serve is answered with `Unsupported`, never with a
 //! fabricated success.
 
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 
 use crate::{error::WireBackendError, ids::WirePath};
 mod bootstrap;

@@ -6,9 +6,9 @@
 //! retained row observes the send that armed it.
 use std::{cell::RefCell, collections::HashMap};
 
+use morino_api::{SessionKey, commands::PromptMode};
+use morino_ui_message::view::SendFlightHost;
 use nsh_core::prelude::*;
-use octarium_api::{SessionKey, commands::PromptMode};
-use octarium_ui_message::view::SendFlightHost;
 
 use crate::window::SessionComposerHost;
 
@@ -127,15 +127,18 @@ pub(super) fn observe(
             }
         };
         if left {
-            host.expecting_fresh_user.set(false);
+            untracked(|| host.expecting_fresh_user.set(false));
         }
         let Some(active_key) = active_key else {
             return;
         };
-        let current_host =
-            hosts.with(|list| list.iter().find(|item| item.id.key == active_key).cloned());
+        let current_host = hosts.with(|list| {
+            list.iter()
+                .find(|item| item.id.key == active_key && item.live())
+                .cloned()
+        });
         let Some(current_host) = current_host else {
-            host.expecting_fresh_user.set(false);
+            untracked(|| host.expecting_fresh_user.set(false));
             return;
         };
         let composer = &current_host.composer;
@@ -157,8 +160,8 @@ pub(super) fn observe(
             decide(track, observed)
         };
         match decision {
-            Decision::Arm => host.expecting_fresh_user.set(true),
-            Decision::Disarm => host.expecting_fresh_user.set(false),
+            Decision::Arm => untracked(|| host.expecting_fresh_user.set(true)),
+            Decision::Disarm => untracked(|| host.expecting_fresh_user.set(false)),
             Decision::Idle => {}
         }
     });

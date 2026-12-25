@@ -13,7 +13,7 @@ use agent_client_protocol::{
         SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, StopReason,
     },
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},

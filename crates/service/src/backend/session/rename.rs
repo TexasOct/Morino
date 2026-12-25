@@ -1,14 +1,14 @@
 //! Native rename custody is process-local, not a restart-durable saved-name receipt.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
-use octarium_api::{
+use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionIntent};
+use morino_api::{
     BackendError, CommandResult, ErrorCode,
     identity::{RequestId, RuntimeLease},
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::SessionId;
-use octarium_sessions::resource::RetainedOwner;
+use morino_domain::SessionId;
+use morino_sessions::resource::RetainedOwner;
 
 use crate::{
     REQUEST_CAPACITY,

@@ -6,9 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentEvent, AgentLaunchRequest, AgentRuntimeHost};
-use octarium_claude::{ClaudeConfig, ClaudeHost};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{AgentEvent, AgentLaunchRequest, AgentRuntimeHost};
+use morino_claude::{ClaudeConfig, ClaudeHost};
+use morino_domain::SessionId;
 
 pub const SESSION: &str = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 

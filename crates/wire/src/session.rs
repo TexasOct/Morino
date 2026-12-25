@@ -7,7 +7,7 @@
 
 use std::num::NonZeroU64;
 
-use octarium_api::{
+use morino_api::{
     commands::{
         DeliveryReceipt, ExtensionAnswer, InitialModel, ModelChoice, PreparedOpening, PromptMode,
         QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueueItemAction,
@@ -22,7 +22,7 @@ use octarium_api::{
         ReleaseProgress, SessionCommandInventory, SessionSnapshot,
     },
 };
-use octarium_domain::session::{
+use morino_domain::session::{
     catalog::{RuntimeState, SessionSummary},
     permission::{PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest},
     queue::{QueuePauseReason, QueueState},

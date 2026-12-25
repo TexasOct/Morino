@@ -1,10 +1,10 @@
 //! Client-side framing for the binary PTY stream.
 use std::io;
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputMessage};
-use octarium_ui_core::ipc::output::{OUTPUT_WRITE_TIMEOUT, OutputHalf, OutputStreamError};
-use octarium_wire::{pty::WirePtyOutputMetadata, schema_is_supported};
+use morino_api::{BackendError, ErrorCode};
+use morino_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputMessage};
+use morino_ui_core::ipc::output::{OUTPUT_WRITE_TIMEOUT, OutputHalf, OutputStreamError};
+use morino_wire::{pty::WirePtyOutputMetadata, schema_is_supported};
 
 pub mod attach;
 

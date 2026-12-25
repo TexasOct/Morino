@@ -115,6 +115,7 @@ pub struct Limits {
     /// See [`MAX_BULK_FRAME`].
     pub max_bulk_frame: u32,
     /// Largest reassembled object, independent of the per-frame limits.
+    #[serde(default = "legacy_max_chunked_bytes")]
     pub max_chunked_bytes: u32,
     /// See [`MAX_IN_FLIGHT`].
     pub max_in_flight: u16,
@@ -126,6 +127,11 @@ pub struct Limits {
     pub max_subscriptions: u16,
     /// See [`MAX_REQUEST_HISTORY`].
     pub max_request_history: u32,
+}
+
+/// Legacy peers omit the object ceiling; they used the former 16 MiB cap.
+fn legacy_max_chunked_bytes() -> u32 {
+    16 << 20
 }
 
 impl Limits {

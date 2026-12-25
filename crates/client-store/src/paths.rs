@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_api::BackendId;
+use morino_api::BackendId;
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVATION_VERSION: u32 = 1;

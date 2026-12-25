@@ -1,14 +1,14 @@
 //! Exact, read-only member observation bound to the original control lane.
 use std::{collections::HashMap, sync::Arc, thread, time::Duration};
 
-use octarium_api::{
+use morino_api::{
     ServiceId, WorkspaceKey,
     observe::{
         Baseline, Interest, Status,
         summary::{Inventory, WorkspaceActivity, reduce_activity},
     },
 };
-use octarium_ui_core::{
+use morino_ui_core::{
     ipc::{
         inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
         observe::{OpenAck, PreparedOpen},
@@ -17,7 +17,7 @@ use octarium_ui_core::{
     },
     runtime::clock::AwakeDeadline,
 };
-use octarium_wire::{
+use morino_wire::{
     lifecycle::WireSubscriptionEventBody,
     observe::{OPERATION_OBSERVE_MEMBERS, Receiver},
 };

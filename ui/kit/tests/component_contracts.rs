@@ -1,4 +1,4 @@
-use octarium_ui_kit::{
+use morino_ui_kit::{
     button::{ButtonSize, ButtonTone},
     dialog::DialogAction,
 };

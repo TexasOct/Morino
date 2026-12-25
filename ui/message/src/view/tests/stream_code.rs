@@ -1,15 +1,15 @@
 //! Copy uses production source projection, including incomplete Markdown fences.
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-use nsh_core::{
-    ApproxTextEngine, Core, MountItem, Points, clipboard::ClipboardBackend, element::Root,
-};
-use octarium_domain::{
+use morino_domain::{
     ConversationPhase, TimelineItem,
     session::{
         message::{ContentBlock, NormalizedMessage},
         projection::StreamingMessage,
     },
+};
+use nsh_core::{
+    ApproxTextEngine, Core, MountItem, Points, clipboard::ClipboardBackend, element::Root,
 };
 
 use super::*;

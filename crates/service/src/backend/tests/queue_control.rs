@@ -1,11 +1,11 @@
-use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
-use octarium_api::{
+use morino_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use morino_api::{
     self as api,
     commands::{PromptMode, SettingsIntent},
 };
-use octarium_domain::session::presentation::ComposerMode;
-use octarium_pi::process::RuntimeEventKind;
-use octarium_sessions::{resource::RoutedEvent, service::RoutedExecutionEvent};
+use morino_domain::session::presentation::ComposerMode;
+use morino_pi::process::RuntimeEventKind;
+use morino_sessions::{resource::RoutedEvent, service::RoutedExecutionEvent};
 use serde_json::Value;
 
 use super::*;
@@ -76,7 +76,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
         observation: AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(
+        kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(
             serde_json::json!({"type":"response","id":issued,"command":"clear_queue","success":true,"data":queue_text()}),
         )),
     };
@@ -543,7 +543,7 @@ fn queue_control_foreign_unknown_wrong_kind_and_stale_generation_cannot_authoriz
     h.reply(&other, foreign_generation, &clear, true, Some(queue_text()));
     h.reply(&key, foreign_generation, &clear, true, Some(queue_text()));
     h.trace.lock().unwrap().events.push(RuntimeEvent { observation: AgentObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
+session_id: key.session.clone(), generation: lease.generation, kind: RuntimeEventKind::Record(morino_pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
     h.drain_runtime();
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.command_count("abort"), 0);

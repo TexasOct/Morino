@@ -14,11 +14,11 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use octarium_agent_protocol::{AgentCatalog, AgentCatalogError};
-use octarium_api::{
+use morino_agent_protocol::{AgentCatalog, AgentCatalogError};
+use morino_api::{
     BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
 };
-use octarium_domain::SessionId;
+use morino_domain::SessionId;
 
 /// Captured service and workspace identity, validated before admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,7 +122,7 @@ impl ExecutionReservations {
     pub fn new(capacity: NonZeroUsize) -> Self {
         Self::new_with_catalog(
             capacity,
-            Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
+            Arc::new(morino_pi::agent::catalog::PiCatalog::default()),
         )
     }
     pub fn with_catalog(catalog: Arc<dyn AgentCatalog>) -> Self {
@@ -589,13 +589,13 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_agent_protocol::{
+    use morino_agent_protocol::{
         AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, ExtensionReply,
         NativeSessionRef, Receipt, RecordedSelection, SessionIntent,
     };
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_pi as pi;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
+    use morino_pi as pi;
     use serde_json::Value;
 
     use super::*;
@@ -614,13 +614,13 @@ mod tests {
             time::Duration,
         };
 
-        use octarium_agent_protocol::{
+        use morino_agent_protocol::{
             AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult,
             ExtensionReply, NativeSessionRef, Receipt, RecordedSelection,
         };
-        use octarium_api::BackendId;
-        use octarium_domain::workspace::WorkspaceId;
-        use octarium_pi as pi;
+        use morino_api::BackendId;
+        use morino_domain::workspace::WorkspaceId;
+        use morino_pi as pi;
         use serde_json::Value;
 
         use super::super::*;
@@ -828,7 +828,7 @@ mod tests {
             fn send(
                 &mut self,
                 _: &SessionId,
-                command: octarium_agent_protocol::SessionIntent,
+                command: morino_agent_protocol::SessionIntent,
             ) -> Result<Receipt, AgentCommandError> {
                 let command = pi::agent::commands::encode_intent(command)?;
 
@@ -929,7 +929,7 @@ mod tests {
                 retained
                     .send(
                         owner.session(),
-                        octarium_agent_protocol::SessionIntent::ReadSelection
+                        morino_agent_protocol::SessionIntent::ReadSelection
                     )
                     .map(|receipt| receipt.0)
                     .unwrap(),

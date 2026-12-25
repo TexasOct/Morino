@@ -5,12 +5,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
     WorkspaceKey,
 };
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };

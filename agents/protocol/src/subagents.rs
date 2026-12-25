@@ -1,6 +1,6 @@
 //! Optional active subagent transport. Passive facts remain ordinary session
 //! events under `SubagentEvents`; absence of this port never suppresses them.
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
 };

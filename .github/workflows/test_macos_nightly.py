@@ -190,7 +190,7 @@ class NightlyPredecessorTests(unittest.TestCase):
         }
         notary_assets = [{"name": name} for name in sorted(nightly.FORMAL_NOTARY_EVIDENCE)]
         for assets in (
-            [{"name": "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828-macos-arm64-appkit.dmg"}],

@@ -1,6 +1,6 @@
-use octarium_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, NativeSessionRef};
-use octarium_api::BackendId;
-use octarium_domain::{
+use morino_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, NativeSessionRef};
+use morino_api::BackendId;
+use morino_domain::{
     SessionId,
     workspace::{
         ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
@@ -60,7 +60,7 @@ fn fixture() -> (TempDir, BackendState, WorkspaceId) {
 
 #[test]
 fn browser_links_survive_current_shard_round_trip() {
-    use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
+    use morino_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 
     let (_, mut state, workspace) = fixture();
     let link = SharedBrowserLink {
@@ -121,7 +121,9 @@ fn composer_round_trips_in_both_formats_and_is_pruned_with_membership() {
     let choices = SessionComposerSettings {
         model: Some(ModelIdentity::new("provider", "model")),
         thinking: Some("opaque".to_string().into()),
-        options: vec![octarium_domain::session::settings::SessionOptionChange::new("mode", "plan")],
+        options: vec![morino_domain::session::settings::SessionOptionChange::new(
+            "mode", "plan",
+        )],
     };
     state
         .mutate(|candidate| {

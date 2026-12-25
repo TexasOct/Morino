@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use octarium_api::{BackendId, WorkspaceKey, workspace::drafts::ClientWindowId};
-use octarium_domain::workspace::ProjectId;
+use morino_api::{BackendId, WorkspaceKey, workspace::drafts::ClientWindowId};
+use morino_domain::workspace::ProjectId;
 
 pub mod layout;
 pub mod lifecycle;

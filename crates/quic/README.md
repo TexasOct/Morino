@@ -1,9 +1,9 @@
-# octarium-quic
+# morino-quic
 
 QUIC endpoint, identity pinning and a framed lane for a remote backend.
 
-**Layer**: L2. Transport mechanics only: `octarium-protocol` owns frames and handshake,
-`octarium-wire` owns payloads.
+**Layer**: L2. Transport mechanics only: `morino-protocol` owns frames and handshake,
+`morino-wire` owns payloads.
 
 ## Entry points
 
@@ -12,7 +12,7 @@ QUIC endpoint, identity pinning and a framed lane for a remote backend.
 | `endpoint.rs` | client/server endpoint construction, ALPN |
 | `identity.rs` | certificate generation and SPKI pin verification |
 | `session.rs` | connection setup and lifetime |
-| `stream.rs` | one bidirectional stream exposed as an `octarium_transport::Transport` |
+| `stream.rs` | one bidirectional stream exposed as an `morino_transport::Transport` |
 | `error.rs` | transport-level failures |
 
 ## Boundaries
@@ -27,6 +27,6 @@ QUIC endpoint, identity pinning and a framed lane for a remote backend.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-quic --lib
-cargo nextest run -p octarium-quic --test quic_handshake
+cargo nextest run -p morino-quic --lib
+cargo nextest run -p morino-quic --test quic_handshake
 ```

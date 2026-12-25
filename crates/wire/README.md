@@ -1,7 +1,7 @@
-# octarium-wire
+# morino-wire
 
 Typed business vocabulary shared by a client and a daemon: the versioned cross-process
-boundary. Depends on `octarium-api` only to convert; re-exports no backend trait,
+boundary. Depends on `morino-api` only to convert; re-exports no backend trait,
 handle, toolkit type or transport object.
 
 **Layer**: L2. Every request, result and event is a tagged enum with owned data.
@@ -31,11 +31,11 @@ handle, toolkit type or transport object.
 - The payload schema travels on every request and on bootstrap. A peer outside
   `MIN_WIRE_SCHEMA_VERSION..=WIRE_SCHEMA_VERSION` is refused, not guessed; `Hello`/`Ready`
   negotiate the highest common schema.
-- The catalog is closed on purpose. Adding an `octarium_api` variant does not
+- The catalog is closed on purpose. Adding an `morino_api` variant does not
   publish it here.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-wire --lib
+cargo nextest run -p morino-wire --lib
 ```

@@ -1,7 +1,7 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
 use std::time::{Duration, Instant};
 
-use octarium_domain::{
+use morino_domain::{
     DiagnosticOrigin,
     session::{
         activity::{ActivityTiming, ObservedToolTiming},
@@ -24,7 +24,7 @@ mod tool_outputs;
 
 use std::{cell::Cell, collections::BTreeMap};
 
-use octarium_domain::{
+use morino_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::message::{ContentBlock, MessageRole, NormalizedMessage},
 };

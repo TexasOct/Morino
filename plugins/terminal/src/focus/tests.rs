@@ -88,9 +88,9 @@ fn ready_cancels_when_hidden_blocked_or_expired() {
 }
 
 mod revalidation {
-    use octarium_api::{BackendId, ServiceId};
-    use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_surface::plugin::{InstanceKey, ResourceKey};
+    use morino_api::{BackendId, ServiceId};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_surface::plugin::{InstanceKey, ResourceKey};
 
     use super::super::*;
 
@@ -200,7 +200,7 @@ mod revalidation {
         assert_eq!(focus.leaf, 0);
         assert_eq!(
             focus.target,
-            octarium_domain::workspace::FocusTarget::Terminal
+            morino_domain::workspace::FocusTarget::Terminal
         );
     }
 }

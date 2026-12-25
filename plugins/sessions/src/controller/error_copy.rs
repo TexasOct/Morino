@@ -1,8 +1,8 @@
 //! Centralized user-facing error separation so internal runtime ownership
 //! and transport jargon never leak to UI copy.
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_i18n::message::{MessageId, UiText};
+use morino_api::{BackendError, ErrorCode};
+use morino_i18n::message::{MessageId, UiText};
 
 const FORBIDDEN_TERMS: &[&str] = &[
     "stalegeneration",
@@ -20,7 +20,7 @@ const FORBIDDEN_TERMS: &[&str] = &[
 ];
 
 pub(crate) fn contains_internal_jargon(text: &str) -> bool {
-    if octarium_ui_surface::plugin::contains_internal_jargon(text) {
+    if morino_ui_surface::plugin::contains_internal_jargon(text) {
         return true;
     }
     let lower = text.to_ascii_lowercase();

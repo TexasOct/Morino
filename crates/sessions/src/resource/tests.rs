@@ -3,13 +3,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentObservation;
-use octarium_domain::{
+use morino_agent_protocol::AgentObservation;
+use morino_domain::{
     RuntimeState, SessionId, SessionSummary,
     session::message::{ContentBlock, MessageRole, NormalizedMessage},
     workspace::WorkspaceId,
 };
-use octarium_pi::{
+use morino_pi::{
     process::{RuntimeEvent, RuntimeEventKind},
     protocol::{DecodedRecord, PiEvent, RpcResponse},
 };

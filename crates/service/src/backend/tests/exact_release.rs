@@ -1,14 +1,14 @@
 use std::{panic::AssertUnwindSafe, time::Instant};
 
-use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
-use octarium_api::{
+use morino_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use morino_api::{
     CommandResult, QueryResult,
     events::{BackendEvent, SubscriptionPoll},
     identity::ResourceKey,
     requests::RetainedOutcome,
 };
-use octarium_pi::process::RuntimeEventKind;
-use octarium_sessions::service::STOP_TIMEOUT;
+use morino_pi::process::RuntimeEventKind;
+use morino_sessions::service::STOP_TIMEOUT;
 
 use super::*;
 use crate::OUTCOME_CAPACITY;

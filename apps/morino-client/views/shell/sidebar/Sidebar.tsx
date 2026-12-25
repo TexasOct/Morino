@@ -1,0 +1,480 @@
+import { Icon, LAYOUT, MOTION_CLASS, TYPE } from "@morino/kit";
+import { computed, Scroll, signal, Text, token, View, windowSize } from "nsh";
+import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
+import { CoreMainPageNavigation, CoreSidebarSections, MorinoCore, type ProjectSummary } from "morino-client/native";
+import { dispatch } from "@/host/actions";
+import { runCommand } from "@/host/commands";
+import { getHostContext } from "@/host/context";
+import { archivesDialogOpen } from "@/shell/dialogs";
+import {
+  getHostFilter,
+  getNavigatorMode,
+  getPreferences,
+  getProjectOrder,
+  getSessionsResizeStep,
+  getSidebarSearch,
+  getSidebarWidthRange,
+  getWorkspaceOrder,
+  isCompactLayout,
+  isSettingsOpen,
+  isSidebarFullscreen,
+  isSidebarOverlay,
+  resetSessionsHeight,
+  resetSidebarWidth,
+  sessionsHeight,
+  sessionsHeightRange,
+  setSessionsHeight,
+  setSidebarWidth,
+  sidebarDisplayWidth,
+  sidebarWidth,
+  t,
+  toggleQuickAppearance,
+  workspace,
+} from "@/state";
+import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { getOpenPanels } from "@/surface/store";
+import { ResizeGrip } from "@/surface/views/ResizeGrip";
+import { bindSidebarDragRoot } from "./drag";
+import { activityGroups, filterProjects, flattenSearchResults, searchSidebarResults, type SearchResult } from "./model";
+import { SidebarDragLayer, UpdateBanner, ViewSwitcher } from "./SidebarControls";
+import { SidebarProjectGroup } from "./SidebarProjectGroup";
+import { SidebarWorkspaceRow } from "./SidebarWorkspaceRow";
+import { WorkspaceOpenPanels } from "./WorkspaceOpenPanels";
+
+function useOrderedProjects(): ProjectSummary[] {
+  const order = getProjectOrder();
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const list = filterProjects(workspace(), getHostFilter(), getSidebarSearch()).slice();
+  if (rank.size > 0) {
+    list.sort((a, b) => {
+      const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }
+  return list;
+}
+
+function activateSearchResult(result: SearchResult) {
+  if (result.kind === "workspace" && result.workspaceKey) {
+    void dispatch({ type: "SwitchWorkspace", workspaceKey: result.workspaceKey });
+  } else if (result.panelId) {
+    void dispatch({ type: "FocusPanel", resource: result.panelId });
+  }
+  void dispatch({ type: "SetSidebarSearch", query: "" });
+}
+
+
+/** Shell navigation column hosting the Settings panel navigation (mount_navigation parity). */
+export function SettingsSidebar(props: { fullWidth?: boolean } = {}) {
+  const host = getHostContext();
+  const settingsNavWidth = () => {
+    const width = windowSize().width;
+    if (width <= LAYOUT.denseBreakpoint) return 195;
+    return Math.max(180, Math.min(262.5, width * 0.127));
+  };
+  return (
+    <View
+      testID="settings-navigation"
+      class="relative flex-col flex-none min-h-0"
+      style={{ width: props.fullWidth ? "100%" : sidebarDisplayWidth() === 256 ? settingsNavWidth() : sidebarDisplayWidth() }}
+    >
+      <CoreMainPageNavigation kind="morino.settings" />
+      <ResizeGrip
+        testID="sidebar-resize-grip"
+        label={t("shell-resize-navigation")}
+        axis="x"
+        value={sidebarWidth}
+        min={() => getSidebarWidthRange().minWidth}
+        max={() => getSidebarWidthRange().maxWidth}
+        step={10}
+        disabled={isSurfaceBlocked()}
+        onChange={setSidebarWidth}
+        class="absolute top-0 bottom-0"
+        style={{ position: "absolute", right: -5, top: 0, bottom: 0, width: 10 }}
+      />
+    </View>
+  );
+}
+
+/** Rust-parity transparent Dia workspace sidebar (`apps/morino-client/src/nsh/sidebar.rs`). */
+export function Sidebar() {
+  const searchIndex = signal(0);
+  const addHovered = signal(false);
+  const footerHover = signal<string | null>(null);
+  const queryActive = () => getSidebarSearch().trim().length > 0;
+  const filteredProjects = computed(() => useOrderedProjects());
+  const activityGroupsModel = computed(() =>
+    activityGroups(
+      workspace(),
+      getHostFilter(),
+      getSidebarSearch(),
+      getProjectOrder(),
+      getWorkspaceOrder(),
+    ),
+  );
+  const searchWorkspaceResults = computed(() =>
+    searchSidebarResults(workspace(), getSidebarSearch(), getOpenPanels()).workspaces,
+  );
+  const searchPanelResults = computed(() =>
+    searchSidebarResults(workspace(), getSidebarSearch(), getOpenPanels()).panels,
+  );
+  const flatSearch = computed(() =>
+    flattenSearchResults(workspace(), getSidebarSearch(), getOpenPanels()),
+  );
+  const clampedSearchIndex = () => {
+    const list = flatSearch();
+    if (list.length === 0) return 0;
+    return Math.max(0, Math.min(list.length - 1, searchIndex()));
+  };
+  const moveSearchSelection = (delta: number) => {
+    const list = flatSearch();
+    if (list.length === 0) return;
+    searchIndex.set(Math.max(0, Math.min(list.length - 1, clampedSearchIndex() + delta)));
+  };
+  const confirmSearchSelection = () => {
+    const item = flatSearch()[clampedSearchIndex()];
+    if (item) activateSearchResult(item);
+  };
+
+  return (
+    <View
+      testID="sidebar"
+      class="relative flex-col flex-none min-h-0"
+      style={{ width: sidebarDisplayWidth() }}
+    >
+      {/* Row 1: Full-width search bar */}
+      <If when={!isSettingsOpen()}>
+      <View class="px-[8.25px] pt-1 pb-1.5">
+        <View
+          testID="sidebar-search-bar"
+          class="w-full h-8 flex-row items-center gap-1 rounded-[8px] bg-foreground/5 px-2 transition-colors duration-[130ms] ease-out focus-within:bg-primary/20"
+        >
+          <Icon name="search" size={12} tintColor={token("muted-foreground")} />
+          <Input
+            testID="sidebar-search"
+            value={getSidebarSearch()}
+            placeholder={t("navigator-search-placeholder")}
+            accessibilityLabel={t("navigator-search-placeholder")}
+            onChange={({ value }) => {
+              searchIndex.set(0);
+              void dispatch({ type: "SetSidebarSearch", query: value });
+            }}
+            onKeyDown={(e: { key: string; preventDefault?: () => void }) => {
+              if (e.key === "ArrowDown") { e.preventDefault?.(); moveSearchSelection(1); }
+              else if (e.key === "ArrowUp") { e.preventDefault?.(); moveSearchSelection(-1); }
+              else if (e.key === "Enter") { e.preventDefault?.(); confirmSearchSelection(); }
+              else if (e.key === "Escape") { e.preventDefault?.(); void dispatch({ type: "SetSidebarSearch", query: "" }); }
+            }}
+            class={`flex-1 min-w-0 bg-transparent ${TYPE.workspace} text-foreground`}
+          />
+          <If when={getSidebarSearch().length > 0}>
+            <BaseButton
+              testID="sidebar-search-clear"
+              accessibilityLabel={t("navigator-search-clear")}
+              onPress={() => void dispatch({ type: "SetSidebarSearch", query: "" })}
+              class="h-[26px] w-[26px] items-center justify-center rounded-[8px] hover:bg-foreground/6"
+            >
+              <Icon name="close" size={12} tintColor={token("muted-foreground")} />
+            </BaseButton>
+          </If>
+        </View>
+      </View>
+      </If>
+
+      {/* Row 2: View switcher + Add Project button (hidden while searching) */}
+      <If when={!queryActive()}>
+      <View class="flex-row items-center justify-between gap-1.5 px-[8.25px] pb-1.5">
+        <ViewSwitcher />
+        <BaseButton
+          testID="sidebar-add-project"
+          accessibilityLabel={t("navigator-add-project")}
+          onPress={() => void dispatch({ type: "RequestAddProject" })}
+          class={`h-[30px] flex-row items-center gap-1 rounded-[8px] px-2 ${MOTION_CLASS.button} ${addHovered() ? "bg-foreground/5" : ""}`}
+          onMouseEnter={() => addHovered.set(true)}
+          onMouseLeave={() => addHovered.set(false)}
+        >
+          <Icon name="folder-plus" size={12} tintColor={token(addHovered() ? "foreground" : "muted-foreground")} />
+          <Text class={`${TYPE.workspace} ${addHovered() ? "text-foreground" : "text-muted-foreground"}`} style={{ lineHeight: 17.6175, fontWeight: 500 }}>{t("navigator-add-project")}</Text>
+        </BaseButton>
+      </View>
+      </If>
+
+      <Scroll class="flex-1 min-w-0 min-h-0" contentClass="px-2 pb-2" scrollbar={false}>
+        <If
+          when={queryActive()}
+          else={
+        <If
+          when={getNavigatorMode() === "projects"}
+          else={
+            <If
+              when={activityGroupsModel().length > 0}
+              else={
+                <View class="items-center justify-center gap-2 px-3 py-10">
+                  <Icon name="list" size={20} tintColor={token("muted-foreground")} />
+                  <Text class={`${TYPE.small} text-muted-foreground text-center`}>
+                    {workspace().connected ? t("navigator-search-empty") : t("workspace-loading")}
+                  </Text>
+                </View>
+              }
+            >
+              <View testID="sidebar-activity-list" class="gap-2">
+                <Each of={activityGroupsModel()} key={(group) => group.activity}>
+                  {(group) => (
+                    <View class="flex-col gap-0.5">
+                      <View class="flex-row items-center gap-1 px-2 pt-2 pb-1">
+                        <Icon
+                          name={
+                            group().activity === "error"
+                              ? "triangle-alert"
+                              : group().activity === "running"
+                                ? "circle-gauge"
+                                : group().activity === "done"
+                                  ? "circle-check-big"
+                                  : "circle-check"
+                          }
+                          size={12}
+                          tintColor={token(
+                            group().activity === "error"
+                              ? "status-error"
+                              : group().activity === "running"
+                                ? "status-running"
+                                : group().activity === "done"
+                                  ? "status-done"
+                                  : "muted-foreground",
+                          )}
+                        />
+                        <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ lineHeight: 16 }}>
+                          {t(group().labelKey)}
+                        </Text>
+                      </View>
+                      <Each of={group().rows} key={(ws) => ws.key}>
+                        {(ws) => <SidebarWorkspaceRow ws={ws} mode={() => "activity"} />}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          }
+        >
+          <If
+            when={filteredProjects().length > 0}
+            else={
+              <View class="items-center justify-center gap-2 px-3 py-10">
+                <Icon
+                  name={workspace().connected ? "folder" : "server"}
+                  size={20}
+                  tintColor={token("muted-foreground")}
+                />
+                <Text class={`${TYPE.small} text-muted-foreground text-center`}>
+                  {workspace().connected
+                    ? t("navigator-search-empty")
+                    : workspace().linkPhase === "connecting"
+                      ? t("workspace-loading")
+                      : t("shell-not-connected")}
+                </Text>
+              </View>
+            }
+          >
+            <View class="flex-col">
+              <Each of={filteredProjects()} key={(project) => project.id}>
+                {(project, idx) => <SidebarProjectGroup project={project} first={() => idx() === 0} />}
+              </Each>
+            </View>
+          </If>
+        </If>
+          }
+        >
+          <View testID="sidebar-search-results" class="flex-col gap-2">
+            <If when={flatSearch().length === 0}>
+              <View class="items-center justify-center gap-2 px-3 py-10">
+                <Icon name="search" size={20} tintColor={token("muted-foreground")} />
+                <Text class={`${TYPE.small} text-muted-foreground text-center`}>
+                  {t("navigator-search-empty")}
+                </Text>
+              </View>
+            </If>
+            <If when={searchWorkspaceResults().length > 0}>
+              <Text class={`px-2 pt-1 ${TYPE.micro} font-medium text-muted-foreground`}>
+                {t("navigator-search-group-workspaces")}
+              </Text>
+              <Each of={searchWorkspaceResults()} key={(ws) => ws.key}>
+                {(ws) => {
+                  const index = () => flatSearch().findIndex((entry) => entry.kind === "workspace" && entry.id === ws().key);
+                  const result = () => flatSearch()[index()];
+                  return (
+                    <BaseButton
+                      testID={`sidebar-search-workspace-${ws().key}`}
+                      selected={clampedSearchIndex() === index()}
+                      onPress={() => { const item = result(); if (item) activateSearchResult(item); }}
+                      class={`flex-col items-stretch gap-0.5 rounded-[8px] px-2 py-1.5 ${MOTION_CLASS.row} ${
+                        clampedSearchIndex() === index() ? "bg-selected-row" : "hover:bg-hover/65"
+                      }`}
+                    >
+                      <Text class={`${TYPE.mobileMeta} text-foreground`} style={{ numberOfLines: 1 }}>
+                        {ws().title}
+                      </Text>
+                      <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                        {ws().projectTitle}
+                      </Text>
+                    </BaseButton>
+                  );
+                }}
+              </Each>
+            </If>
+            <If when={searchPanelResults().length > 0}>
+              <Text class={`px-2 pt-1 ${TYPE.micro} font-medium text-muted-foreground`}>
+                {t("navigator-search-group-sessions")}
+              </Text>
+              <Each of={searchPanelResults()} key={(panel) => panel.id}>
+                {(panel) => {
+                  const index = () => flatSearch().findIndex((entry) => entry.kind === "panel" && entry.id === panel().id);
+                  return (
+                    <BaseButton
+                      testID={`sidebar-search-panel-${panel().id}`}
+                      selected={clampedSearchIndex() === index()}
+                      onPress={() => activateSearchResult(panel())}
+                      class={`flex-col items-stretch gap-0.5 rounded-[8px] px-2 py-1.5 ${MOTION_CLASS.row} ${
+                        clampedSearchIndex() === index() ? "bg-selected-row" : "hover:bg-hover/65"
+                      }`}
+                    >
+                      <Text class={`${TYPE.mobileMeta} text-foreground`} style={{ numberOfLines: 1 }}>
+                        {panel().title}
+                      </Text>
+                      <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                        {panel().subtitle}
+                      </Text>
+                    </BaseButton>
+                  );
+                }}
+              </Each>
+            </If>
+          </View>
+        </If>
+      </Scroll>
+
+      {/* Row 4: Current Workspace open tabs section, vertically resizable. */}
+      <If when={!isSidebarFullscreen()}>
+      <View
+        testID="sidebar-sessions"
+        ref={bindSidebarDragRoot}
+        class="relative flex-col flex-none min-h-0"
+        style={{ height: sessionsHeight() }}
+      >
+        <If when={!isCompactLayout()}>
+          <ResizeGrip
+            testID="sessions-resize-grip"
+            label={t("shell-resize-sessions")}
+            axis="y"
+            invert={true}
+            value={sessionsHeight}
+            min={() => sessionsHeightRange().minHeight}
+            max={() => sessionsHeightRange().maxHeight}
+            step={getSessionsResizeStep()}
+            disabled={isSurfaceBlocked()}
+            onChange={setSessionsHeight}
+            onReset={resetSessionsHeight}
+            class="absolute left-0 right-0"
+            style={{ position: "absolute", left: 0, right: 0, top: -5, height: 10 }}
+          />
+        </If>
+        <View class="h-px" />
+        <Scroll class="flex-1 min-w-0 min-h-0" contentClass="gap-0.5 px-[8.25px] pb-2" scrollbar={false}>
+          <If when={workspace().selectedWorkspaceKey !== null || MorinoCore.hasWorkspace()} else={<WorkspaceOpenPanels />}>
+            <CoreSidebarSections />
+          </If>
+        </Scroll>
+        <SidebarDragLayer />
+      </View>
+      </If>
+
+      <UpdateBanner />
+
+      {/* Row 5: Rust-parity borderless 3-icon footer: [Settings] [Archive] [Theme] */}
+      <View class="flex-col flex-none">
+        <View class="h-px" />
+        <View class="flex-col gap-[7.5px] px-[8.25px] py-[7.5px]">
+          <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
+            <BaseButton
+              testID="sidebar-reconnect"
+              accessibilityLabel={t("shell-reconnect")}
+              onPress={() => void dispatch({ type: "RequestReconnect" })}
+              class={`w-full h-[30px] flex-row items-center justify-center rounded-[8px] hover:bg-foreground/5 ${MOTION_CLASS.button}`}
+            >
+              <Text class={`${TYPE.sidebarFooter} text-muted-foreground`} style={{ lineHeight: 18 }}>
+                {t("shell-reconnect")}
+              </Text>
+            </BaseButton>
+          </If>
+          <View class="flex-row items-center justify-start gap-1">
+            <BaseButton
+              testID="open-settings"
+              selected={isSettingsOpen()}
+              accessibilityLabel={t("settings-title")}
+              onPress={() => void runCommand("shell.settings")}
+              onMouseEnter={() => footerHover.set("settings")}
+              onMouseLeave={() => footerHover.set(null)}
+              class={`items-center justify-center rounded-[8px] ${MOTION_CLASS.iconButton} ${
+                isSettingsOpen() ? "bg-selected-row" : footerHover() === "settings" ? "bg-foreground/6" : ""
+              }`}
+              style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
+            >
+              <Icon
+                name="settings"
+                size={16}
+                tintColor={token(isSettingsOpen() || footerHover() === "settings" ? "foreground" : "muted-foreground")}
+              />
+            </BaseButton>
+            <BaseButton
+              testID="sidebar-refresh"
+              accessibilityLabel={t("navigator-daemon-archives")}
+              onPress={() => void dispatch({ type: "RequestArchives" })}
+              onMouseEnter={() => footerHover.set("archive")}
+              onMouseLeave={() => footerHover.set(null)}
+              class={`items-center justify-center rounded-[8px] ${MOTION_CLASS.iconButton} ${
+                archivesDialogOpen() ? "bg-selected-row" : footerHover() === "archive" ? "bg-foreground/6" : ""
+              }`}
+              style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
+            >
+              <Icon name="inbox" size={16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "foreground" : "muted-foreground")} />
+            </BaseButton>
+            <BaseButton
+              testID="sidebar-theme-toggle"
+              accessibilityLabel={t("settings-theme")}
+              onPress={toggleQuickAppearance}
+              onMouseEnter={() => footerHover.set("theme")}
+              onMouseLeave={() => footerHover.set(null)}
+              class={`items-center justify-center rounded-[8px] ${MOTION_CLASS.iconButton} ${
+                getPreferences().appearance === "dark" ? "bg-selected-row" : footerHover() === "theme" ? "bg-foreground/6" : ""
+              }`}
+              style={{ width: LAYOUT.sidebarFooterButton, height: LAYOUT.sidebarFooterButton }}
+            >
+              <Icon
+                name="sun"
+                size={16}
+                tintColor={token(getPreferences().appearance === "dark" || footerHover() === "theme" ? "foreground" : "muted-foreground")}
+              />
+            </BaseButton>
+          </View>
+        </View>
+      </View>
+      <If when={!isSidebarOverlay()}>
+        <ResizeGrip
+          testID="sidebar-resize-grip"
+          label={t("shell-resize-navigation")}
+          axis="x"
+          value={sidebarWidth}
+          min={() => getSidebarWidthRange().minWidth}
+          max={() => getSidebarWidthRange().maxWidth}
+          step={10}
+          disabled={isSurfaceBlocked()}
+          onChange={setSidebarWidth}
+          onReset={resetSidebarWidth}
+          class="absolute top-0 bottom-0 right-0"
+          style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 9 }}
+        />
+      </If>
+    </View>
+  );
+}

@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "octarium-client-store"
+name              = "morino-client-store"
 version.workspace = true
 
 [features]
@@ -10,11 +10,11 @@ test-support = []
 anyhow.workspace           = true
 errno.workspace            = true
 libc.workspace             = true
-octarium-api.workspace     = true
-octarium-domain.workspace  = true
-octarium-logging.workspace = true
-octarium-paths.workspace   = true
-octarium-sync.workspace    = true
+morino-api.workspace     = true
+morino-domain.workspace  = true
+morino-logging.workspace = true
+morino-paths.workspace   = true
+morino-sync.workspace    = true
 redb.workspace             = true
 serde.workspace            = true
 serde_json.workspace       = true

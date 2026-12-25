@@ -7,7 +7,7 @@
 //! commands. Launch defaults, display names and capabilities stay with the
 //! registration that composes this descriptor.
 
-use octarium_agent_protocol::AutoApproveMode;
+use morino_agent_protocol::AutoApproveMode;
 
 /// Static product descriptor for a host-enforced unrestricted approval mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Decode dedicated widgets before they reach the generic extension shelf.
 use std::collections::{HashMap, HashSet};
 
-use octarium_domain::session::{
+use morino_domain::session::{
     history::HistoryBatch,
     subagents::{
         ChildSessionHistory, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, ObservationCompanion,

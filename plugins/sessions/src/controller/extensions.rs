@@ -5,15 +5,15 @@
 //! incarnation, request id and version and is never replayed automatically.
 use std::time::Instant;
 
-use octarium_api::{
+use morino_api::{
     BackendHandle, BackendSnapshot, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey, WorkspaceKey,
     commands::ExtensionAnswer,
     identity::{EventCursor, ExtensionRequestVersion, RuntimeLease},
     snapshots::SessionSnapshot,
 };
-use octarium_domain::session::message::{ExtensionMethod, ExtensionRequest};
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use morino_domain::session::message::{ExtensionMethod, ExtensionRequest};
+use morino_i18n::message::{MessageId, UiText, UiValue};
 
 use super::SessionController;
 
@@ -316,15 +316,15 @@ impl ExtensionResponses {
 }
 
 fn answer_matches(method: ExtensionMethod, answer: &ExtensionAnswer) -> bool {
-    match (method, answer) {
-        (_, ExtensionAnswer::Cancel) => true,
-        (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(_)) => true,
-        (
-            ExtensionMethod::Select | ExtensionMethod::Input | ExtensionMethod::Editor,
-            ExtensionAnswer::Text(_),
-        ) => true,
-        _ => false,
-    }
+    matches!(
+        (method, answer),
+        (_, ExtensionAnswer::Cancel)
+            | (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(_))
+            | (
+                ExtensionMethod::Select | ExtensionMethod::Input | ExtensionMethod::Editor,
+                ExtensionAnswer::Text(_),
+            )
+    )
 }
 
 impl SessionController {
@@ -406,7 +406,7 @@ impl SessionController {
 mod tests {
     use std::num::NonZeroU64;
 
-    use octarium_api::{BackendError, snapshots::OpeningSnapshot};
+    use morino_api::{BackendError, snapshots::OpeningSnapshot};
     use serde_json::Value;
 
     use super::*;

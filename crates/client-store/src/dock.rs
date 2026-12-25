@@ -7,11 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use octarium_domain::workspace::{
+pub use morino_domain::workspace::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,
     SideDockSnapshot, encode_open_panel, encode_panel_snapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::model::ThinkingLevel,
     workspace::{

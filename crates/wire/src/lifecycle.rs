@@ -7,7 +7,7 @@
 
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
-use octarium_api::{
+use morino_api::{
     BackendError, Cancellation, ErrorCode, QueryResult,
     commands::{ModelChoice, ThinkingChoice},
     identity::{EventCursor, RuntimeLease},
@@ -18,7 +18,7 @@ use octarium_api::{
         SettingsStage,
     },
 };
-use octarium_domain::{
+use morino_domain::{
     session::{
         prompt::{PromptContentBudget, PromptInputPolicy},
         settings::{SessionOption, SessionOptionChoice, SessionOptionKind},

@@ -1,5 +1,5 @@
 //! Retain the source leaf's Sessions selection after moving a Dock tab.
-use octarium_api::SessionKey;
+use morino_api::SessionKey;
 
 /// An outer `None` keeps the selection. An inner `None` clears it.
 pub fn source_selection_after_drag<'a>(

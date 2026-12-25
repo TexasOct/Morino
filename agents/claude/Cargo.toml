@@ -1,16 +1,16 @@
 [package]
 edition.workspace = true
-name              = "octarium-claude"
+name              = "morino-claude"
 version.workspace = true
 
 [dependencies]
 getrandom.workspace               = true
 libc.workspace                    = true
 nix.workspace                     = true
-octarium-agent-protocol.workspace = true
-octarium-domain.workspace         = true
-octarium-logging.workspace        = true
-octarium-sync.workspace           = true
+morino-agent-protocol.workspace = true
+morino-domain.workspace         = true
+morino-logging.workspace        = true
+morino-sync.workspace           = true
 serde_json.workspace              = true
 sha2.workspace                    = true
 

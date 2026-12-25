@@ -1,8 +1,8 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
 use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use octarium_agent_protocol::{RecordedSelection, SessionIntent};
-use octarium_domain::SessionId;
+use morino_agent_protocol::{RecordedSelection, SessionIntent};
+use morino_domain::SessionId;
 
 use super::{
     super::{LIFECYCLE_QUOTA, START_TIMEOUT},

@@ -9,7 +9,7 @@ promotion to the foreground. `runtime` provides `WorkspaceHandle` /
 `WorkspaceRuntime` covering workspace archive, project/workspace rename,
 workspace creation, host settings, local TLS, and draft worktrees.
 `workers::WorkspaceWorkers` owns the mounted
-[`octarium_ui_core::runtime::worker::WorkerPlugin`](../core/README.md) list and
+[`morino_ui_core::runtime::worker::WorkerPlugin`](../core/README.md) list and
 dispatches lifecycle events to it through the client's `WorkerHost`; the runtime
 never holds a feature registry or a global handle table. `controller`, `observation`, `snapshot` (multi-daemon registry/workspace
 authority queries), `draft` (pre-workspace draft host/origin projections and
@@ -51,5 +51,5 @@ public provisioning operations still await a product entry point. `transport`
 provides the workspace command queue, query queues, permission registration,
 and queue-recovery exchanges used by the client `Backend`.
 
-Run `cargo nextest run -p octarium-ui-workspace --lib --locked --offline` and
-`cargo nextest run -p octarium-ui-workspace --test workspace_owner --locked --offline`.
+Run `cargo nextest run -p morino-ui-workspace --lib --locked --offline` and
+`cargo nextest run -p morino-ui-workspace --test workspace_owner --locked --offline`.

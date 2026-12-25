@@ -4,8 +4,8 @@
 //! through the injected [`SourceFiles`].
 use std::sync::Arc;
 
-use octarium_api::{files::FilesClientPersistence, identity::FileKey};
-use octarium_domain::{
+use morino_api::{files::FilesClientPersistence, identity::FileKey};
+use morino_domain::{
     files::{
         EditableText, FileDraft, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,
         FileSaveRequest, FileStatRequest, is_image_path,

@@ -4,11 +4,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
-use octarium_sync::PoisonExt;
-use octarium_ui_core::ipc::{async_runtime, lease::Revocable, output::OutputCancel};
-use octarium_wire::{
+use morino_api::{BackendError, ErrorCode};
+use morino_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
+use morino_sync::PoisonExt;
+use morino_ui_core::ipc::{async_runtime, lease::Revocable, output::OutputCancel};
+use morino_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
 };
@@ -24,7 +24,7 @@ use super::{
 
 mod input;
 pub(super) use input::InputWriter;
-pub(crate) use octarium_ui_core::ipc::lease::LeaseScope;
+pub(crate) use morino_ui_core::ipc::lease::LeaseScope;
 #[cfg(feature = "test-support")]
 #[path = "../../tests/support/daemon_output_fixture.rs"]
 pub mod fixture;
@@ -80,7 +80,7 @@ impl Shared {
 }
 
 impl Revocable for Shared {
-    fn revoke_deferred(&self, error: String) -> Option<octarium_ui_core::ipc::lease::Wake> {
+    fn revoke_deferred(&self, error: String) -> Option<morino_ui_core::ipc::lease::Wake> {
         Shared::revoke_deferred(self, error)
     }
 }

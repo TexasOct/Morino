@@ -1,4 +1,4 @@
-use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
+use morino_domain::{session::identity::SessionId, workspace::WorkspaceId};
 
 use super::{
     demand::DemandManager,

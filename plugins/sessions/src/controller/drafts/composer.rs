@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, QueueRecoveryKey,
     RequestHandle, RequestPoll, ServiceId, SessionDelivery, SessionDraft, SessionDraftPersistence,
     SessionKey,
@@ -17,11 +17,11 @@ use octarium_api::{
     session_delivery,
     snapshots::SessionSnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputError},
 };
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use morino_i18n::message::{MessageId, UiText, UiValue};
 
 use super::attachment_draft::{
     self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
@@ -1707,11 +1707,11 @@ fn settle_visible_queue(drafts: &mut ConversationDrafts, source: DraftMode) {
     drafts.replace_if_matches(source, &text, &images, String::new(), Vec::new());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_snapshot(key: &SessionKey) -> SessionSnapshot {
     SessionSnapshot {
         key: key.clone(),
-        summary: octarium_domain::SessionSummary {
+        summary: morino_domain::SessionSummary {
             id: key.session.clone(),
             session_file: None,
             workspace_root: Default::default(),
@@ -1719,10 +1719,10 @@ pub fn test_snapshot(key: &SessionKey) -> SessionSnapshot {
             name_display: None,
             first_message: None,
             last_activity: 0,
-            runtime_state: octarium_domain::RuntimeState::Idle,
+            runtime_state: morino_domain::RuntimeState::Idle,
             unread_activity: false,
         },
-        opening: Some(octarium_api::snapshots::OpeningSnapshot {
+        opening: Some(morino_api::snapshots::OpeningSnapshot {
             incarnation: 1,
             history_loading: false,
             history_error: None,
@@ -1740,11 +1740,11 @@ pub fn test_snapshot(key: &SessionKey) -> SessionSnapshot {
         reading_window: None,
         read_state: Default::default(),
         transcript: Default::default(),
-        conversation: octarium_domain::ConversationSnapshot::from(
-            &octarium_domain::ConversationState::default(),
+        conversation: morino_domain::ConversationSnapshot::from(
+            &morino_domain::ConversationState::default(),
         ),
         settings: Default::default(),
-        runtime: octarium_domain::RuntimeState::Idle,
+        runtime: morino_domain::RuntimeState::Idle,
         queue: Vec::new(),
         queue_state: None,
     }
@@ -1757,13 +1757,13 @@ mod tests {
         sync::{Mutex, atomic::AtomicUsize},
     };
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, QueueRecoveryKey, RequestId, WorkspaceKey,
         commands::QueuePayload,
         requests::{RequestQueue, RequestReceiver},
         snapshots::{EditorTextObservation, InputCapabilities},
     };
-    use octarium_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
+    use morino_domain::{SessionId, session::PromptImage, workspace::WorkspaceId};
 
     use super::*;
 
@@ -2068,7 +2068,7 @@ mod tests {
                 service: service.clone(),
                 sequence,
             },
-            lease: octarium_api::identity::RuntimeLease {
+            lease: morino_api::identity::RuntimeLease {
                 service,
                 session: key.clone(),
                 generation: 3,
@@ -2491,7 +2491,7 @@ mod tests {
     }
 
     mod queue_edit_tests {
-        use octarium_api::{
+        use morino_api::{
             QueueRecoveryKey, RequestId, identity::RuntimeLease, snapshots::InputCapabilities,
         };
 
@@ -2521,7 +2521,7 @@ mod tests {
                 ..Composers::without_persistence()
             };
             let mut snapshot = test_snapshot(&key);
-            snapshot.runtime = octarium_domain::RuntimeState::Running;
+            snapshot.runtime = morino_domain::RuntimeState::Running;
             snapshot.input_capabilities = Some(InputCapabilities::new(true, true, false));
             let service = ServiceId {
                 backend: key.workspace.backend.clone(),
@@ -2540,7 +2540,7 @@ mod tests {
             };
             assert!(composers.import_edited_item(
                 &proof,
-                &[octarium_api::commands::QueuePayload {
+                &[morino_api::commands::QueuePayload {
                     text: " selected steer\n".into(),
                     images: vec![
                         PromptImage {
@@ -2575,7 +2575,7 @@ mod tests {
     mod attachment_tests {
         use std::{num::NonZeroUsize, sync::mpsc::SyncSender};
 
-        use octarium_api::{
+        use morino_api::{
             QueueRecoveryKey, RequestId, commands::DeliveryReceipt, identity::RuntimeLease,
             requests::RequestQueue, snapshots::SessionSettingsAvailability,
         };
@@ -2653,7 +2653,7 @@ mod tests {
                 "text files must not masquerade as images"
             );
             let (caption, files) =
-                octarium_domain::session::prompt::split_prompt_files(&text).unwrap();
+                morino_domain::session::prompt::split_prompt_files(&text).unwrap();
             assert_eq!(caption, state.drafts.prompt);
             assert_eq!(files, vec![file(), file()]);
             let new = state.attachments.allocate();
@@ -2929,7 +2929,7 @@ mod tests {
         }
         #[test]
         fn final_json_framing_budget_not_raw_file_size_gates_import_and_send() {
-            use octarium_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+            use morino_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
             let (key, mut state, _) = super::local_state();
             let (_, complete) = job(&mut state, DraftMode::Prompt);
             state.imports[0].policy = Some(PromptInputPolicy::new(
@@ -2992,7 +2992,7 @@ mod tests {
             };
             assert!(state.stage_recovery(
                 &recovery,
-                &[octarium_api::commands::QueuePayload {
+                &[morino_api::commands::QueuePayload {
                     text: "returned".into(),
                     images: vec![],
                     mode: PromptMode::Prompt
@@ -3015,7 +3015,7 @@ mod tests {
             ..Composers::without_persistence()
         };
         let mut running = test_snapshot(&key);
-        running.runtime = octarium_domain::RuntimeState::Running;
+        running.runtime = morino_domain::RuntimeState::Running;
         running.input_capabilities = Some(InputCapabilities::new(true, true, false));
         assert!(composers.reconcile(&running, None, false));
         let follow = composers.view(&running, None);

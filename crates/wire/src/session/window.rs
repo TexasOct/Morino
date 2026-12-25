@@ -1,5 +1,5 @@
 //! Explicit observer history windows. Execution state and originals stay with the daemon.
-use octarium_api::snapshots::{ReadingWindow, SessionSnapshot};
+use morino_api::snapshots::{ReadingWindow, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::WireSessionSnapshot;
@@ -55,7 +55,7 @@ impl WireSessionSnapshot {
 mod tests {
     use std::{sync::Arc, time::Instant};
 
-    use octarium_api::{
+    use morino_api::{
         BackendId, MessageKey, ServiceId, SessionKey, SessionReadState, UnreadCount, WorkspaceKey,
         commands::PromptMode,
         identity::{QueueItemId, RuntimeLease},
@@ -63,7 +63,7 @@ mod tests {
             InputCapabilities, OpeningSnapshot, QueueItemSnapshot, SessionCommandInventory,
         },
     };
-    use octarium_domain::{
+    use morino_domain::{
         RuntimeState, SessionId, SessionSummary, TimelineItem,
         session::{
             history::{CanonicalEntryKind, EntryMeta, SessionEntry, SessionEntryKind},
@@ -485,7 +485,7 @@ mod tests {
             expected.conversation.timeline = source.conversation.timeline[start..].to_vec();
             expected.conversation.timeline_sequences =
                 source.conversation.timeline_sequences[start..].to_vec();
-            expected.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            expected.reading_window = Some(morino_api::snapshots::ReadingWindow {
                 timeline_start: start as u64,
                 // This fixture has timeline rows but no saved entry metadata.
                 omitted_entries: 0,
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn referenced_completed_output_is_retained_without_a_byte_limit() {
-        use octarium_domain::session::activity::{ActivityItem, ActivityKind, ActivityState};
+        use morino_domain::session::activity::{ActivityItem, ActivityKind, ActivityState};
         let mut source = snapshot();
         let call = NormalizedMessage::new(
             MessageRole::Assistant,
@@ -637,7 +637,7 @@ mod tests {
     fn history_windowing_preserves_exact_input_queue_occurrences_and_controls() {
         use std::num::NonZeroU64;
 
-        use octarium_domain::session::queue::{QueuePauseReason, QueueState};
+        use morino_domain::session::queue::{QueuePauseReason, QueueState};
 
         let mut source = snapshot();
         let lease = RuntimeLease {

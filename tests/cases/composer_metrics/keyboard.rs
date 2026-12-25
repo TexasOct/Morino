@@ -1,16 +1,16 @@
 //! Real AppKit key events: editing remains NSTextView's responsibility.
-use objc2::{ClassType, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
-use objc2_foundation::{NSPoint, NSRange, NSString};
-use octarium_api::{BackendId, SessionKey, WorkspaceKey};
-use octarium_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
-use octarium_ui_sessions::composer::{
+use morino_api::{BackendId, SessionKey, WorkspaceKey};
+use morino_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
+use morino_ui_sessions::composer::{
     binding::{Proposal, Source},
     protocol::{
         CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent, EditorRequest,
         EditorSnapshot, EventKind, Selection,
     },
 };
+use objc2::{ClassType, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::{NSPoint, NSRange, NSString};
 
 use super::Fixture;
 

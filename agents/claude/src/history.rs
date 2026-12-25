@@ -8,8 +8,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use octarium_agent_protocol::{AgentCatalogError, ModelIdentity, RecordedSelection};
-use octarium_domain::session::{
+use morino_agent_protocol::{AgentCatalogError, ModelIdentity, RecordedSelection};
+use morino_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, HistoryReconciliation, MessageRole, NormalizedMessage},
@@ -524,7 +524,7 @@ pub(crate) fn source_identity(bytes: &[u8]) -> Option<SourceIdentity> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::{ContentBlock, MessageRole};
+    use morino_domain::session::message::{ContentBlock, MessageRole};
     use serde_json::Value;
 
     use super::*;

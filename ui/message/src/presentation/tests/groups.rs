@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use octarium_domain::{
+use morino_domain::{
     ActivityState,
     session::{
         conversation::{

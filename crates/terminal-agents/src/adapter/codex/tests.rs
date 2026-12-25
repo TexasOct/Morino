@@ -1,4 +1,4 @@
-use octarium_domain::workspace::TerminalAgentKind;
+use morino_domain::workspace::TerminalAgentKind;
 
 use super::*;
 use crate::adapter::{adapter, resume};

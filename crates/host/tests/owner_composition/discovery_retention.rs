@@ -1,10 +1,10 @@
 //! Catalog discovery is not durable session retention.
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentRegistration, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
 };
-use octarium_agents::test_support::Fake;
-use octarium_api::{BackendError, SessionKey};
-use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use morino_agents::test_support::Fake;
+use morino_api::{BackendError, SessionKey};
+use morino_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::*;
 
@@ -111,7 +111,7 @@ fn archived_project_discovery_is_read_only_and_retains_only_the_selected_native(
         ),
         "{result:?}"
     );
-    let persisted = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+    let persisted = morino_store::persistence::read_generation_backend_state(&f.paths, "agents")
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -228,7 +228,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
         "{result:?}"
     );
     assert_eq!(trace.discoveries.lock().unwrap().len(), discoveries);
-    let persisted = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+    let persisted = morino_store::persistence::read_generation_backend_state(&f.paths, "agents")
         .unwrap()
         .unwrap();
     assert_eq!(

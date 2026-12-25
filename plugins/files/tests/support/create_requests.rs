@@ -9,26 +9,26 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendId, ServiceId, WorkspaceKey,
     files::operations::{
         FileObjectIdentity, FileOperationAuthority, FileOperationIntent, FileOperationRecord,
         FileOperationStatus,
     },
 };
-use octarium_domain::workspace::WorkspaceId;
-use octarium_protocol::{
+use morino_domain::workspace::WorkspaceId;
+use morino_protocol::{
     ChannelId, Epoch, ErrorBody, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
     ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
-use octarium_transport::{DuplexTransport, Transport, UnixTransport, accept_with};
-use octarium_ui_core::ipc::{
+use morino_transport::{DuplexTransport, Transport, UnixTransport, accept_with};
+use morino_ui_core::ipc::{
     bootstrap::ConnectedLane,
     control_lane::ControlLane,
     inbound::{Invalidation, InvalidationReason},
     request::Requests,
 };
-use octarium_wire::{
+use morino_wire::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
     files::create::{
@@ -124,7 +124,7 @@ impl ScriptedRequests {
         let lane = UnixTransport::from_stream(client_stream)
             .into_lane(Duration::from_secs(5))
             .unwrap();
-        let hello = octarium_ui_core::ipc::hello("ui-files-test", "0.1.0");
+        let hello = morino_ui_core::ipc::hello("ui-files-test", "0.1.0");
         let (connected, _) =
             ConnectedLane::connect(lane, &hello, Some(&service), |_| Vec::new(), |_, _| {})
                 .unwrap();

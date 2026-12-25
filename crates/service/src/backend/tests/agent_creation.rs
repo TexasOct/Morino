@@ -1,14 +1,14 @@
 //! Project preference and fresh-session ownership share the registry commit.
 use std::{num::NonZeroUsize, path::PathBuf};
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, SettingsDiscovery,
 };
-use octarium_agents::{
+use morino_agents::{
     AgentDirectory,
     test_support::{Fixture, Trace, fixture, registry},
 };
-use octarium_api::{
+use morino_api::{
     Capabilities, CommandResult, LocalLifetimePolicy,
     commands::{
         PromptMode, SessionInitialState, SessionOpenSource, SettingsIntent, ThinkingChoice,
@@ -16,7 +16,7 @@ use octarium_api::{
     identity::ResourceKey,
     snapshots::{BackendSnapshot, SessionSnapshot, SettingAction},
 };
-use octarium_store::persistence::BackendState;
+use morino_store::persistence::BackendState;
 
 use super::*;
 
@@ -132,7 +132,7 @@ impl AgentCreationHarness {
 
 #[test]
 fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() {
-    use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
+    use morino_domain::session::settings::{SessionOption, SessionOptionChange};
 
     let mut h = agent_creation_harness();
     let initial = SessionInitialState {
@@ -219,7 +219,7 @@ fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() 
     assert_eq!(selection.model.unwrap().id, "first-model");
     assert_eq!(
         selection.thinking,
-        Some(octarium_agent_protocol::ThinkingLevel::Off)
+        Some(morino_agent_protocol::ThinkingLevel::Off)
     );
     assert_eq!(selection.options, saved.options);
     let CommandResult::SessionCreated(other) = h

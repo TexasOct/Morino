@@ -1,4 +1,4 @@
-use octarium_api::workspace::{
+use morino_api::workspace::{
     drafts::{
         ClientWindowId, WorkspaceDraft, WorkspaceDraftAcceptance, WorkspaceDraftAgent,
         WorkspaceDraftContent, WorkspaceDraftExecution, WorkspaceDraftHandoff, WorkspaceDraftId,
@@ -8,7 +8,7 @@ use octarium_api::workspace::{
     },
     provisioning::WorkspaceReservationState,
 };
-use octarium_domain::workspace::ProjectId;
+use morino_domain::workspace::ProjectId;
 use serde_json::Value;
 
 use super::*;

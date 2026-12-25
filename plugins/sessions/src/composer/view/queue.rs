@@ -1,12 +1,10 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
 use std::cell::RefCell;
 
-use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
-use octarium_api::{SessionKey, commands::QueueItemAction, identity::QueueItemId};
-use octarium_domain::session::queue::QueuePauseReason;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{
+use morino_api::{SessionKey, commands::QueueItemAction, identity::QueueItemId};
+use morino_domain::session::queue::QueuePauseReason;
+use morino_i18n::message::{MessageId, UiText};
+use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
@@ -18,7 +16,10 @@ use octarium_ui_kit::{
     },
     surface::spinner,
 };
-use octarium_ui_message::style::dimension::USER_MESSAGE_METADATA_HEIGHT;
+use morino_ui_message::style::dimension::USER_MESSAGE_METADATA_HEIGHT;
+use nsh_base::ButtonElement;
+use nsh_core::element::reactive::{LinkedSignal, linked_signal};
+use nsh_core::prelude::*;
 
 use super::{ComposerFeedback, Translations, tr};
 use crate::{
@@ -102,14 +103,17 @@ pub(super) fn status(
 ) -> impl IntoElement {
     let current = state.current();
     let active_key = computed(move || current.get().map(|row| row.key.clone()));
-    let editing: Signal<Option<(QueueItemId, String)>> = signal(None);
-    let expanded: Signal<Option<QueueItemId>> = signal(None);
-    let composing_edit = signal(false);
-    effect(move || {
-        let _ = active_key.get();
-        editing.set(None);
-        expanded.set(None);
-        composing_edit.set(false);
+    let editing: LinkedSignal<Option<(QueueItemId, String)>> = linked_signal(move || {
+        active_key.get();
+        None
+    });
+    let expanded: LinkedSignal<Option<QueueItemId>> = linked_signal(move || {
+        active_key.get();
+        None
+    });
+    let composing_edit: LinkedSignal<bool> = linked_signal(move || {
+        active_key.get();
+        false
     });
     let rows = computed(move || {
         current
@@ -547,7 +551,7 @@ pub(super) fn status(
                                         move || {
                                             matches!(
                                                 capture.get().card.mode,
-                                                octarium_api::commands::PromptMode::Steer
+                                                morino_api::commands::PromptMode::Steer
                                             )
                                         },
                                         move || {
@@ -983,12 +987,11 @@ pub(super) fn status(
                                                     })
                                                     .disabled(save_disabled)
                                                     .on_press(move || {
-                                                        let draft = editing.with_untracked(|slot| {
-                                                            slot.as_ref()
-                                                                .filter(|(id, _)| id == &save_id)
-                                                                .map(|(_, text)| text.clone())
-                                                                .unwrap_or_default()
-                                                        });
+                                                        let draft = editing
+                                                            .get_untracked()
+                                                            .filter(|(id, _)| id == &save_id)
+                                                            .map(|(_, text)| text)
+                                                            .unwrap_or_default();
                                                         let trimmed = draft.trim();
                                                         if trimmed.is_empty() && image_count == 0 {
                                                             return;
@@ -1127,16 +1130,16 @@ mod tests {
         sync::Arc,
     };
 
-    use nsh_core::{
-        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
-    };
-    use octarium_api::{
+    use morino_api::{
         BackendId, ServiceId, SessionKey, WorkspaceKey,
         commands::PromptMode,
         identity::{QueueItemId, RuntimeLease},
     };
-    use octarium_domain::{RuntimeState, SessionId, session::DraftMode, workspace::WorkspaceId};
-    use octarium_i18n::I18n;
+    use morino_domain::{RuntimeState, SessionId, session::DraftMode, workspace::WorkspaceId};
+    use morino_i18n::I18n;
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
+    };
 
     use super::{
         super::{ComposerFeedback, ComposerOptions},
@@ -1242,7 +1245,7 @@ mod tests {
         //! Count production property callbacks and assert live control behavior together.
         use std::collections::HashMap;
 
-        use octarium_i18n::{I18n, message::UiText};
+        use morino_i18n::{I18n, message::UiText};
 
         use super::*;
         use crate::composer::NATIVE_COMPONENT;
@@ -1761,7 +1764,7 @@ mod tests {
     }
     #[test]
     fn mounted_permission_shows_command_and_agent_choices_without_submitting_on_disclosure() {
-        use octarium_domain::session::permission::{
+        use morino_domain::session::permission::{
             PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
         };
 
@@ -1905,7 +1908,7 @@ mod tests {
 
     #[test]
     fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_notify() {
-        use octarium_api::snapshots::{SettingAction, SettingConnection, SettingControl};
+        use morino_api::snapshots::{SettingAction, SettingConnection, SettingControl};
         PANEL.set(true);
         TOASTS.with(|toasts| toasts.borrow_mut().clear());
         let mut core = Core::new(ApproxTextEngine, Size::new(Points(390.0), Points(600.0)));
@@ -2294,8 +2297,8 @@ mod tests {
     }
     #[test]
     fn queue_row_uses_composer_fill_and_retains_hover_in_both_appearances() {
+        use morino_ui_kit::design;
         use nsh_core::{element::Environment, platform::Appearance, tailwind::state::HOVERED};
-        use octarium_ui_kit::design;
 
         STACK_COUNT.set(Some(1));
         for dark in [false, true] {

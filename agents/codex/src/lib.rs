@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{AgentCapabilities, Capability, process_host::ProcessHost};
-use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
+use morino_agent_protocol::{AgentCapabilities, Capability, process_host::ProcessHost};
+use morino_domain::session::settings::{SessionOption, SessionOptionChoice};
 
 mod catalog;
 mod content;

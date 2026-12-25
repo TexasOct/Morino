@@ -1,12 +1,12 @@
 //! Mounted native text adapter. Documents retain source/preparation; NSH owns
 //! selection, focus and measured block layout. Cumulative Markdown updates bind
 //! to one TextView instead of recreating the whole native subtree on each token.
+use morino_ui_kit::file_links::FileOpenHost;
 use nsh_base::{
     TextViewCodeAction, TextViewLinkPressEvent, TextViewLinks, text_view,
     text_view::{Block, CodeBlock, Document},
 };
 use nsh_core::prelude::*;
-use octarium_ui_kit::file_links::FileOpenHost;
 
 use crate::{TextDocument, markdown};
 

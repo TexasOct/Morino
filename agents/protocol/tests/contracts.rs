@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::{
+use morino_agent_protocol::{
     AgentCapabilities, AgentCommandError, AgentEnvelope, AgentEvent, AgentFactory, AgentIdentity,
     AgentKey, AgentLaunchRequest, AgentObservation, AgentProfile, AgentRegistration, AgentRegistry,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome,
@@ -11,7 +11,7 @@ use octarium_agent_protocol::{
     ModelCatalog, ModelDefaults, ModelIdentity, NativeSessionRef, PromptDelivery, Receipt,
     RegistryError, SessionIntent, ThinkingLevel, ToolDisplayProfile, select_auto_approve_option,
 };
-use octarium_domain::{SessionId, session::tool::ToolCategory};
+use morino_domain::{SessionId, session::tool::ToolCategory};
 
 struct FakeProfile;
 
@@ -323,7 +323,7 @@ impl AgentRuntimeHost for WakingHost {
 
 #[test]
 fn command_inventory_bounds_and_compares_argument_hints() {
-    use octarium_agent_protocol::response::{AgentCommand, CommandInventory};
+    use morino_agent_protocol::response::{AgentCommand, CommandInventory};
     let command = |name: &str, hint: String| AgentCommand {
         name: name.into(),
         description: None,
@@ -412,7 +412,7 @@ fn wake_runs_only_after_the_event_is_drainable() {
 
 #[test]
 fn auto_approve_selection_prefers_allow_once_and_refuses_reject_only() {
-    use octarium_domain::session::permission::{
+    use morino_domain::session::permission::{
         PermissionOption, PermissionOptionKind, PermissionRequest,
     };
 

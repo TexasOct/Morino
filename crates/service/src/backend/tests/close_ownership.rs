@@ -1,7 +1,7 @@
 //! Connection EOF abandons only uncommitted session-close custody.
 use std::time::Instant;
 
-use octarium_api::{CommandResult, SessionCloseOwner, SessionKey, identity::PreparationToken};
+use morino_api::{CommandResult, SessionCloseOwner, SessionKey, identity::PreparationToken};
 
 use super::{preparation::hold_poll, *};
 use crate::backend::lifecycle::SESSION_CLOSE_PREPARATION_TTL;

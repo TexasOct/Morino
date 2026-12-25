@@ -1,13 +1,13 @@
 //! Profile connection custody through the public daemon catalog.
-use octarium_api::identity::BackendId;
-use octarium_client::{
+use morino_api::identity::BackendId;
+use morino_client::{
     LocalDaemon,
     daemon::{
         ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
     },
     service_tests::scripted_registry_daemon,
 };
-use octarium_service_tests::process::SpawnedDaemon;
+use morino_service_tests::process::SpawnedDaemon;
 
 fn id(value: &str) -> ProfileId {
     ProfileId::parse(value).unwrap()
@@ -30,7 +30,7 @@ fn store() -> (tempfile::TempDir, ProfileStore) {
 
 #[test]
 fn profile_connect_allows_an_unrelated_edit_during_first_trust() {
-    use octarium_wire::ids::{WireBackendId, WireServiceId};
+    use morino_wire::ids::{WireBackendId, WireServiceId};
 
     let (root, store) = store();
     let profile = id("secondary");

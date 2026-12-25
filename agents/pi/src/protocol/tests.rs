@@ -1,4 +1,4 @@
-use octarium_domain::session::message::{
+use morino_domain::session::message::{
     ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
     MessageRole, MessageVisibility,
 };

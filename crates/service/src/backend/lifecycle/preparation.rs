@@ -4,20 +4,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, Command, ErrorCode, RequestId, RequestPoll, SessionCloseOwner, SessionKey,
     WorkspaceKey,
     commands::CapturedRegistryAuthority,
     identity::RuntimeLease,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     workspace::{ProjectMetadata, WorkspaceDefinition},
 };
-use octarium_sessions::service::CaptureAttemptError;
-use octarium_store::workspaces::RegistryAccess;
+use morino_sessions::service::CaptureAttemptError;
+use morino_store::workspaces::RegistryAccess;
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
 use crate::{

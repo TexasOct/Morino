@@ -11,13 +11,13 @@ use std::{
 #[cfg(feature = "test-support")]
 use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::session::DraftMode;
-use octarium_sync::PoisonExt;
+use morino_api::{ServiceId, SessionKey, WorkspaceKey};
+use morino_domain::session::DraftMode;
+use morino_sync::PoisonExt;
 #[cfg(feature = "test-support")]
-use octarium_ui_core::runtime::scope::ScopeStamp;
-use octarium_ui_core::runtime::scope::Scoped;
-use octarium_ui_sessions_demand::DemandSlotAlias;
+use morino_ui_core::runtime::scope::ScopeStamp;
+use morino_ui_core::runtime::scope::Scoped;
+use morino_ui_sessions_demand::DemandSlotAlias;
 use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
@@ -95,7 +95,7 @@ pub struct SessionsHandle {
 }
 
 // Keep alias local so struct signature stays concise.
-mod octarium_ui_sessions_demand {
+mod morino_ui_sessions_demand {
     use crate::controller::details::DemandSlot;
     pub(super) type DemandSlotAlias = DemandSlot;
 }
@@ -204,7 +204,7 @@ impl SessionsHandle {
 
     pub(crate) fn take_for_scope(
         &self,
-        scope: &octarium_ui_core::runtime::scope::ScopeStamp,
+        scope: &morino_ui_core::runtime::scope::ScopeStamp,
     ) -> Option<SessionsPublication> {
         self.publication
             .try_take_if(|pending| pending.matches(scope))
@@ -213,7 +213,7 @@ impl SessionsHandle {
 
     pub(crate) fn snapshot_for_scope(
         &self,
-        scope: &octarium_ui_core::runtime::scope::ScopeStamp,
+        scope: &morino_ui_core::runtime::scope::ScopeStamp,
     ) -> Option<SessionsPublication> {
         self.publication
             .snapshot_if(|current| current.matches(scope))

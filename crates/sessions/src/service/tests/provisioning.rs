@@ -1,13 +1,13 @@
 //! Consuming reserved dispatch through actual registry custody and queued workers.
 use std::num::NonZeroUsize;
 
-use octarium_agent_protocol::{AvailableModel, SessionSelection, ThinkingLevel};
-use octarium_api::{
+use morino_agent_protocol::{AvailableModel, SessionSelection, ThinkingLevel};
+use morino_api::{
     BackendError, ErrorCode,
     commands::CommandResult,
     workspace::{drafts::*, provisioning::*},
 };
-use octarium_store::{
+use morino_store::{
     persistence::SplitStorePaths,
     workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner, WorkspaceRegistryAdapter},
 };

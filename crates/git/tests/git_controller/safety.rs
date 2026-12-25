@@ -3,11 +3,11 @@ use std::{
     process::Command,
 };
 
-use octarium_api::{
+use morino_api::{
     error::ErrorCode,
     git::{GitMutation, GitWorktreeCheckout},
 };
-use octarium_git::GitCancellation;
+use morino_git::GitCancellation;
 
 use super::support::{Repository, controller, git, path};
 
@@ -290,7 +290,7 @@ fn raw_filename_roundtrips_when_the_filesystem_supports_it() {
         return;
     }
     let controller = repo.controller();
-    let path = octarium_api::git::GitPath::new(name.to_vec()).unwrap();
+    let path = morino_api::git::GitPath::new(name.to_vec()).unwrap();
     assert!(
         controller
             .status(&GitCancellation::default())

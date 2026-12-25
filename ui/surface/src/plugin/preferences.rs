@@ -1,7 +1,7 @@
 //! Client-global preference projections exposed to feature plugins via `FrameServices`.
 
+use morino_domain::settings::{fonts::TerminalLineHeight, shortcuts::ShortcutPreferences};
 use nsh_core::prelude::Memo;
-use octarium_domain::settings::{fonts::TerminalLineHeight, shortcuts::ShortcutPreferences};
 
 /// Reactive client typography and shortcut preferences registered by the settings plugin.
 #[derive(Clone, Copy)]

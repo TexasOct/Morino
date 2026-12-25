@@ -1,10 +1,10 @@
-use octarium_domain::session::{
+use morino_domain::session::{
     activity::ActivityState,
     conversation::ConversationPhase,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
     projection::{ConversationState, StreamingBlock},
 };
-use octarium_pi::protocol::PiEvent;
+use morino_pi::protocol::PiEvent;
 use serde_json::json;
 
 #[test]

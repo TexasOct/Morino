@@ -1,16 +1,16 @@
 use std::{sync::atomic::AtomicUsize, time::Instant};
 
-use octarium_agent_protocol::{ModelIdentity, ThinkingLevel};
-use octarium_api::{
+use morino_agent_protocol::{ModelIdentity, ThinkingLevel};
+use morino_api::{
     CommandResult, RequestHandle, SessionKey,
     commands::SessionOpenSource,
     events::{BackendEvent, SubscriptionPoll},
     identity::ResourceKey,
     requests::{RequestPhase, RetainedOutcome},
 };
-use octarium_domain::{DiagnosticOrigin, RuntimeState};
-use octarium_pi::protocol::PiEvent;
-use octarium_sessions::service::START_TIMEOUT;
+use morino_domain::{DiagnosticOrigin, RuntimeState};
+use morino_pi::protocol::PiEvent;
+use morino_sessions::service::START_TIMEOUT;
 
 use super::*;
 

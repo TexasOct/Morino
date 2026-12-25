@@ -1,4 +1,4 @@
-# octarium-ui-browser
+# morino-ui-browser
 
 The plugin owns Chromium initialization, browser tabs, private navigation,
 the toolbar and page view, and the workspace links modal.
@@ -11,7 +11,7 @@ the toolbar and page view, and the workspace links modal.
 | `src/surface.rs` | `BrowserPlugin`, `PanelProvider`/`PanelInstance` registration, window URL integration and tests |
 | `src/window.rs` | `BrowserWindowState` (`urls` and `titles`), `BrowserScope`, and the narrow `BrowserApi` host port |
 | `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
-| `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `octarium-ui-core::ipc` |
+| `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `morino-ui-core::ipc` |
 | `src/component.rs` | native component, property, command and event names |
 | `src/chromium.rs`, `src/chromium/` | CEF initialization, profile, helper entry point, event pump, native views and shutdown |
 | `src/view.rs` | shared feedback and translation helpers |
@@ -58,12 +58,12 @@ README for the bundle contract.
 - Browser tabs are client-owned and never open a daemon stream or backend
   execution path.
 - Window layout, active selection checks and workspace link RPCs cross through
-  `BrowserApi` rather than reaching into `octarium-client` internals.
+  `BrowserApi` rather than reaching into `morino-client` internals.
 - Notification toasts are delivered through the optional `BrowserFeedback` UI
   context installed by the client feedback seam.
-- `nsh-base`, `octarium-ui-kit` and `octarium-ui-surface` own the visual and
+- `nsh-base`, `morino-ui-kit` and `morino-ui-surface` own the visual and
   plugin contracts; this crate owns the browser implementation.
 
 ```sh
-cargo nextest run -p octarium-ui-browser --lib --locked --offline
+cargo nextest run -p morino-ui-browser --lib --locked --offline
 ```

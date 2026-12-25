@@ -1,15 +1,15 @@
 //! Off-thread captured-source validation; no canonical session registration.
 use std::{path::PathBuf, sync::Arc};
 
-use octarium_agent_protocol::{AgentCatalog, AgentCatalogError, ModelIdentity};
-use octarium_api::{
+use morino_agent_protocol::{AgentCatalog, AgentCatalogError, ModelIdentity};
+use morino_api::{
     BackendError, ErrorCode, QueryResult, RecordedHistorySelection, SessionHistoryPreview,
     SessionHistoryPreviewSource,
     commands::{ModelChoice, ThinkingChoice},
     identity::SessionKey,
 };
-use octarium_domain::{ConversationSnapshot, ConversationState, HistoryApplyMode};
-use octarium_sessions::service::HistoryPreviewPolicy;
+use morino_domain::{ConversationSnapshot, ConversationState, HistoryApplyMode};
+use morino_sessions::service::HistoryPreviewPolicy;
 
 use crate::files::WorkspaceService;
 

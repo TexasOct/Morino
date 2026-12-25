@@ -1,0 +1,244 @@
+import { Button, Icon, TYPE } from "@morino/kit";
+import { computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
+import { Button as BaseButton, Dialog as ModalDialog, Input } from "nsh/base";
+import { MorinoRuntime } from "morino-client/native";
+import { dispatch } from "@/host/actions";
+import { hostDotClass } from "@/hosts/model";
+import { archiveHostFilter, archiveQuery, archivesDialogOpen, closeAddProjectDialog, closeArchivesDialog } from "@/shell/dialogs";
+import { t, workspace } from "@/state";
+import { useOcclusion } from "@/surface/guards/occlusion";
+import { archiveProjection } from "./lifecycle";
+
+const archiveRestoringKey = signal<string | null>(null);
+const archiveActionError = signal("");
+const archiveSearchComposing = signal(false);
+
+function ArchiveHostDot(props: { idx: number; online: boolean }) {
+  return (
+    <View
+      class={`flex-none rounded-full ${hostDotClass(props.idx)}`}
+      style={{
+        width: 6,
+        height: 6,
+        opacity: props.online ? 1 : 0.4,
+      }}
+    />
+  );
+}
+
+export function ArchiveModal() {
+  const open = () => archivesDialogOpen();
+  useOcclusion("archives", open);
+  const projection = computed(() =>
+    archiveProjection(workspace(), archiveQuery(), archiveHostFilter()),
+  );
+  const selectedHostLabel = computed(() => {
+    const filter = archiveHostFilter();
+    if (!filter) return t("navigator-host-all");
+    const chip = projection().chips.find((entry) => entry.key === filter);
+    if (chip) return chip.label;
+    const host = (workspace().hosts ?? []).find((entry) => entry.key === filter);
+    return host?.hostname || host?.label || filter;
+  });
+  const restore = async (key: string) => {
+    if (archiveRestoringKey() !== null) return;
+    archiveRestoringKey.set(key);
+    archiveActionError.set("");
+    try {
+      const ok = await dispatch({ type: "RestoreWorkspace", workspaceKey: key });
+      if (!ok) archiveActionError.set(t("navigator-host-observation-unavailable"));
+    } finally {
+      archiveRestoringKey.set(null);
+    }
+  };
+  const dismiss = () => {
+    if (archiveRestoringKey() !== null || archiveSearchComposing()) return;
+    closeAddProjectDialog();
+    closeArchivesDialog();
+  };
+  effect(() => {
+    if (!open()) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      archiveActionError.set("");
+      archiveSearchComposing.set(false);
+      MorinoRuntime.refreshArchives();
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  return (
+    <ModalDialog
+      testID="archive-dialog"
+      open={open()}
+      accessibilityLabel={t("navigator-daemon-archives")}
+      onOpenChange={(event) => {
+        if (!event.open) dismiss();
+      }}
+      animation="fade"
+      backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
+      class="m-auto flex-col w-[620px] max-w-full max-h-[600px] overflow-hidden rounded-[16px] border border-border/70 bg-popover shadow-lg"
+    >
+      <View class="flex-col w-full max-h-[600px] min-h-0">
+        {/* Header: inbox marker + title + localized subtitle + top-right close button */}
+        <View class="flex-row flex-none items-center gap-3 px-5 py-4 border-b border-border/40">
+          <View class="h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-inset border border-border/50">
+            <Icon name="inbox" size={16} tintColor={token("muted-foreground")} />
+          </View>
+          <View class="flex-col flex-1 min-w-0 gap-0.5">
+            <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+              {t("navigator-daemon-archives")}
+            </Text>
+            <Text testID="archive-host-subtitle" class={`${TYPE.workspaceMetadata} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+              {t("navigator-archive-subtitle", { host: selectedHostLabel() })}
+            </Text>
+          </View>
+          <BaseButton
+            testID="archive-dialog-close"
+            disabled={archiveRestoringKey() !== null || archiveSearchComposing()}
+            accessibilityLabel={t("session-list-close")}
+            onPress={dismiss}
+            class="h-7 w-7 flex-none items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+          >
+            <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+          </BaseButton>
+        </View>
+
+        {/* Controls: search input with leading search icon + scrollable host filter pills */}
+        <View class="flex-col flex-none gap-2.5 px-5 py-3">
+          <View class="flex-row items-center gap-2 h-9 rounded-[10px] border border-input bg-composer px-3">
+            <Icon name="search" size={14} tintColor={token("muted-foreground")} />
+            <Input
+              testID="archive-dialog-search"
+              value={archiveQuery()}
+              placeholder={t("navigator-archive-search-placeholder")}
+              accessibilityLabel={t("navigator-archive-search-placeholder")}
+              onChange={({ value }) => { if (archiveQuery() !== value) archiveQuery.set(value); }}
+              onBlur={() => archiveSearchComposing.set(false)}
+              class={`flex-1 min-w-0 h-full bg-transparent ${TYPE.bodySmall} text-foreground`}
+            />
+          </View>
+          <Scroll horizontal scrollbar={false} class="w-full" contentClass="flex-row items-center gap-1.5">
+            <BaseButton
+              testID="archive-host-chip-all"
+              accessibilityLabel={t("navigator-host-all")}
+              onPress={() => archiveHostFilter.set(null)}
+              class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border px-2.5 ${archiveHostFilter() === null ? "border-primary/40 bg-selected-row" : "border-border/45 bg-inset/60 hover:bg-hover"}`}
+            >
+              <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === null ? "text-foreground font-medium" : "text-muted-foreground"}`}>
+                {t("navigator-host-all")}
+              </Text>
+            </BaseButton>
+            <Each of={projection().chips} key={(chip) => chip.key}>
+              {(chip) => (
+                <BaseButton
+                  testID={`archive-host-chip-${chip().key}`}
+                  accessibilityLabel={chip().label}
+                  onPress={() => archiveHostFilter.set(chip().key)}
+                  class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border px-2.5 ${archiveHostFilter() === chip().key ? "border-primary/40 bg-selected-row" : "border-border/45 bg-inset/60 hover:bg-hover"}`}
+                >
+                  <ArchiveHostDot idx={chip().idx} online={chip().connected} />
+                  <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === chip().key ? "text-foreground font-medium" : "text-muted-foreground"}`}>
+                    {chip().label}
+                  </Text>
+                </BaseButton>
+              )}
+            </Each>
+          </Scroll>
+        </View>
+
+        {/* Results list */}
+        <Scroll class="flex-1 min-h-0 max-h-[380px]" contentClass="flex-col gap-2 px-5 pb-5 pt-1">
+          <View testID="archive-dialog-list" class="flex-col gap-2">
+            <If when={projection().error !== null}>
+              <View testID="archive-dialog-error" class="flex-row items-center justify-between gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2.5">
+                <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                  <Icon name="alert-circle" size={14} tintColor={token("destructive")} />
+                  <Text class={`${TYPE.workspaceMetadata} text-destructive flex-1`}>{projection().error ?? ""}</Text>
+                </View>
+                <Button
+                  testID="archive-dialog-retry"
+                  variant="secondary"
+                  size="sm"
+                  label={t("navigator-host-profiles-reload")}
+                  onPress={() => MorinoRuntime.refreshArchives()}
+                />
+              </View>
+            </If>
+            <If when={archiveActionError().length > 0}>
+              <Text testID="archive-action-error" class={`${TYPE.workspaceMetadata} text-destructive`}>
+                {archiveActionError()}
+              </Text>
+            </If>
+            <If
+              when={projection().loading}
+              else={
+                <If
+                  when={projection().entries.length > 0}
+                  else={
+                    <If when={projection().error === null}>
+                      <View testID="archive-dialog-empty" class="flex-col items-center justify-center gap-2 py-10">
+                        <Icon
+                          name={archiveQuery().trim() || archiveHostFilter() !== null ? "search" : "inbox"}
+                          size={18}
+                          tintColor={token("muted-foreground")}
+                        />
+                        <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
+                          {archiveQuery().trim() || archiveHostFilter() !== null
+                            ? t("navigator-archive-no-matches")
+                            : t("navigator-archive-empty")}
+                        </Text>
+                      </View>
+                    </If>
+                  }
+                >
+                  <Each of={projection().entries} key={(entry) => entry.key}>
+                    {(entry) => (
+                      <View class="flex-row items-center justify-between gap-3 rounded-[12px] bg-inset/60 border border-border/35 px-3.5 py-3">
+                        <View class="flex-col gap-1 flex-1 min-w-0">
+                          <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                            {entry().title}
+                          </Text>
+                          <View class="flex-row items-center gap-1.5 min-w-0">
+                            <ArchiveHostDot idx={entry().hostIdx} online={entry().online} />
+                            <Text class={`${TYPE.workspaceMetadata} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                              {entry().hostLabel}
+                            </Text>
+                            <Text class={`${TYPE.workspaceMetadata} text-muted-foreground/70`} style={{ numberOfLines: 1 }}>
+                              {entry().projectTitle}
+                            </Text>
+                          </View>
+                        </View>
+                        <BaseButton
+                          testID={`archive-restore-${entry().key}`}
+                          disabled={!entry().online || archiveRestoringKey() !== null}
+                          onPress={() => void restore(entry().key)}
+                          class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border border-border/50 bg-secondary px-3 ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : "hover:bg-hover"}`}
+                        >
+                          <Icon name="undo-2" size={12} tintColor={token("foreground")} />
+                          <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                            {entry().online ? t("navigator-restore-workspace") : t("navigator-host-offline")}
+                          </Text>
+                        </BaseButton>
+                      </View>
+                    )}
+                  </Each>
+                </If>
+              }
+            >
+              <View testID="archive-dialog-loading" class="flex-col items-center justify-center gap-2 py-10">
+                <Icon name="loader-circle" size={18} tintColor={token("muted-foreground")} />
+                <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
+                  {t("navigator-archive-loading")}
+                </Text>
+              </View>
+            </If>
+          </View>
+        </Scroll>
+      </View>
+    </ModalDialog>
+  );
+}
+

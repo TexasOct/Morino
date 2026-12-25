@@ -1,8 +1,8 @@
 //! Original controller projection cases driven by the composed Backend owner.
-use octarium_agent_protocol::AgentObservation;
-use octarium_api::SessionKey;
-use octarium_domain::{ActivityState, TimelineItem};
-use octarium_pi::{
+use morino_agent_protocol::AgentObservation;
+use morino_api::SessionKey;
+use morino_domain::{ActivityState, TimelineItem};
+use morino_pi::{
     self as pi,
     process::RuntimeEventKind,
     protocol::{DecodedRecord, PiEvent},
@@ -295,7 +295,7 @@ fn get_state_updates_the_session_name_and_file() {
     );
     assert_eq!(
         resource.runtime_state().clone(),
-        octarium_domain::RuntimeState::Starting
+        morino_domain::RuntimeState::Starting
     );
 }
 

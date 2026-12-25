@@ -1,5 +1,5 @@
 //! Copy and status rules for the file create/delete dialogs.
-use octarium_i18n::message::MessageId;
+use morino_i18n::message::MessageId;
 
 use super::FileCreateKind;
 

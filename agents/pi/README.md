@@ -1,4 +1,4 @@
-# octarium-pi
+# morino-pi
 
 Pi boundary: RPC/JSONL codecs, subprocess transport and lifecycle, saved-history
 decoding, activity adapters, tool presentation and offline SDK model discovery.
@@ -35,7 +35,9 @@ Extension contract and current evidence: [Agent](../../docs/business/agents.md#å
 
 ## Verify
 
+Targets (`agent-adapters`): `L1/pi/lib`, `L1/pi/node`, `L2/pi/architecture`, `L2/pi/domain_projection`. Installed/fixture targets (`L4/pi/node-installed`, `L4/pi/history_pages`) are explicit L4 runs.
+
 ```sh
-cargo nextest run -p octarium-pi --lib
-node --test agents/pi/tests/node/installed/*.test.mjs
+cargo nextest run -p morino-pi --lib --locked --offline
+node --test agents/pi/tests/node/liveness.test.mjs agents/pi/tests/node/observer-extension.test.mjs agents/pi/tests/node/offline-settings.test.mjs agents/pi/tests/node/process-safety.test.mjs agents/pi/tests/node/source-layout.test.mjs agents/pi/tests/node/subagents_bridge.test.mjs
 ```

@@ -15,11 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use morino_ui_kit::file_links::{FileOpenSink, LinkTarget};
 use nsh_base::{
     Terminal, TerminalAnsi, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalPalette,
     TerminalProps,
 };
-use octarium_ui_kit::file_links::{FileOpenSink, LinkTarget};
 
 use super::{
     PanelFocus, TerminalFont,
@@ -164,7 +164,7 @@ fn relayout_inset(measured: Memo<Metrics>) -> Signal<f32> {
     effect(move || {
         let next = measured.get();
         if previous.replace(next) != next {
-            inset.set(2.0 - inset.get_untracked());
+            untracked(|| inset.set(2.0 - inset.get_untracked()));
         }
     });
     inset
@@ -734,7 +734,7 @@ impl Grid {
                 self.terminal_focused(),
                 cwd.as_deref(),
             ) {
-                let id = format!("octarium-terminal-command-{serial}");
+                let id = format!("morino-terminal-command-{serial}");
                 drop(nsh_core::element::show_notification(
                     nsh_core::notifications::Notification::new(id, title, body),
                 ));

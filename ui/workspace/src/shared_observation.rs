@@ -8,8 +8,8 @@ use std::{
     },
 };
 
-use octarium_api::WorkspaceKey;
-use octarium_sync::PoisonExt;
+use morino_api::WorkspaceKey;
+use morino_sync::PoisonExt;
 use tokio::{
     runtime::Handle,
     sync::{OwnedMutexGuard, oneshot},
@@ -140,8 +140,8 @@ impl<W: Send + Sync + 'static> SharedObservations<W> {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::BackendId;
-    use octarium_domain::workspace::WorkspaceId;
+    use morino_api::BackendId;
+    use morino_domain::workspace::WorkspaceId;
 
     use super::*;
 

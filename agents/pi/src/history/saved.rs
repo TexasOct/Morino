@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::{
         history::{HistoryBatch, SessionEntryKind},

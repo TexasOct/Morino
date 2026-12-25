@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-use octarium_ui_core::runtime::worker::RuntimeEnv;
+use morino_ui_core::runtime::worker::RuntimeEnv;
 
 use crate::{
     create::coordinator::Coordinator,

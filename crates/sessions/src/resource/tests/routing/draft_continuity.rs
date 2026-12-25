@@ -1,5 +1,5 @@
-use octarium_domain::RuntimeState;
-use octarium_pi::{
+use morino_domain::RuntimeState;
+use morino_pi::{
     process::RuntimeEventKind,
     protocol::{DecodedRecord, PiEvent, decode_record},
 };

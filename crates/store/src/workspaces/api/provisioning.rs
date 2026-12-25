@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, ErrorCode,
     identity::RuntimeLease,
     workspace::{
@@ -15,7 +15,7 @@ use octarium_api::{
         },
     },
 };
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::{RegistryMutation, WorkspaceRegistryAdapter};
 use crate::persistence::{BackendStateError, SPLIT_STORE_WRITE_LOCK};

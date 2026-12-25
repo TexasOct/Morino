@@ -2,7 +2,7 @@
 """Build, sign, package, and install the formal Morino iOS app on a physical device.
 
 The mobile client is client-only (`target_os = "ios"` excludes daemon, supervisor,
-and `octarium-daemon-manager`). Physical iOS builds default to online attach mode so
+and `morino-daemon-manager`). Physical iOS builds default to online attach mode so
 SpringBoard launches can pair and connect to remote Morino desktop hosts.
 
 Usage:
@@ -34,7 +34,7 @@ OUT = ROOT / "target/distribution/morino-client-ios"
 APP = OUT / "Morino.app"
 IPA = OUT / "Morino.ipa"
 ENTITLEMENTS = OUT / "Morino.entitlements"
-PACKAGE = "octarium-client"
+PACKAGE = "morino-client"
 BIN = "morino"
 TRIPLE = "aarch64-apple-ios"
 BUNDLE_ID = "app.morino.client"

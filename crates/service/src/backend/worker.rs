@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, QueryResult, RequestPoll,
     events::BackendEvent,
     files::SaveTarget,
@@ -15,14 +15,14 @@ use octarium_api::{
     requests::{RequestReceiver, RequestSequence},
     snapshots::RegistrySnapshot,
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState, SessionId,
     files::LineEnding,
     session::{event::SessionEvent, presentation::ClosePhase},
 };
-use octarium_logging::{self as logging, LogScope};
-use octarium_sessions::{SettingsStage, service::RoutedExecutionEvent};
-use octarium_telemetry::{
+use morino_logging::{self as logging, LogScope};
+use morino_sessions::{SettingsStage, service::RoutedExecutionEvent};
+use morino_telemetry::{
     DISPOSITION, OP_COMPLETED, OP_FAILED, PROMPT_CANCELLED, PROMPT_DELIVERED, PROMPT_FAILED,
     PROMPT_SUPERSEDED, RESTORE_OPENED,
 };
@@ -128,8 +128,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         let Some(logger) = self.state.services.runtime.logger() else {
             return;
         };
-        let failure = octarium_telemetry::command_failure(result);
-        let reason = failure.map(octarium_telemetry::reason).unwrap_or("none");
+        let failure = morino_telemetry::command_failure(result);
+        let reason = failure.map(morino_telemetry::reason).unwrap_or("none");
         let spec = if !won {
             &DISPOSITION
         } else if prompt && (result.is_err() || matches!(result, Ok(CommandResult::Delivered(_)))) {
@@ -154,12 +154,12 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         };
         let context = match result {
             Ok(CommandResult::Delivered(receipt)) => {
-                octarium_telemetry::delivered_context(logger, receipt)
+                morino_telemetry::delivered_context(logger, receipt)
             }
             Ok(CommandResult::RuntimeAttached { lease }) => {
-                octarium_telemetry::attached_context(logger, request, lease)
+                morino_telemetry::attached_context(logger, request, lease)
             }
-            _ => octarium_telemetry::request_context(logger, request),
+            _ => morino_telemetry::request_context(logger, request),
         };
         let operation = self
             .inner
@@ -180,7 +180,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 f.label("reason", reason);
                 f.label("kind", kind);
                 f.label("operation", operation);
-                f.label("result", octarium_telemetry::result_kind(result));
+                f.label("result", morino_telemetry::result_kind(result));
                 f.label(
                     "phase",
                     if completion
@@ -216,7 +216,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             });
             if failure.is_some_and(|err| err.code == ErrorCode::UnknownOutcome) {
                 logging::event!(
-                    &octarium_telemetry::RUNTIME_OPERATION_UNKNOWN_OUTCOME,
+                    &morino_telemetry::RUNTIME_OPERATION_UNKNOWN_OUTCOME,
                     |f: &mut logging::EventFields| {
                         f.label("operation", operation);
                         f.label("reason", "unknown_outcome");
@@ -411,7 +411,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                         let observation = event.observation.clone();
                         let routed = Some(resource.route_runtime_event(event));
                         if let Some(routed) = routed {
-                            if matches!(routed, octarium_sessions::resource::RoutedEvent::Applied) {
+                            if matches!(routed, morino_sessions::resource::RoutedEvent::Applied) {
                                 self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
                                 if let Some(event) = manual_event {
                                     self.observe_manual_compact(&id, generation, &event);
@@ -441,10 +441,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                 }
                             }
                             if extension_arrived
-                                && matches!(
-                                    routed,
-                                    octarium_sessions::resource::RoutedEvent::Applied
-                                )
+                                && matches!(routed, morino_sessions::resource::RoutedEvent::Applied)
                             {
                                 self.state
                                     .interaction
@@ -452,11 +449,11 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                     .arrived(id.clone(), generation);
                             }
                             let editor_updated = editor_text.map(|text| {
-                                matches!(routed, octarium_sessions::resource::RoutedEvent::Applied)
+                                matches!(routed, morino_sessions::resource::RoutedEvent::Applied)
                                     && self.record_editor_text(&id, generation, text)
                             });
                             let updated = match routed {
-                                octarium_sessions::resource::RoutedEvent::RpcResponse(response) => {
+                                morino_sessions::resource::RoutedEvent::RpcResponse(response) => {
                                     self.project_observed_session_response(
                                         &id,
                                         generation,
@@ -464,19 +461,19 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                         Some(&observation),
                                     )
                                 }
-                                octarium_sessions::resource::RoutedEvent::SelectionChanged(
+                                morino_sessions::resource::RoutedEvent::SelectionChanged(
                                     selection,
                                 ) => self.project_observed_selection_changed(
                                     &id, generation, *selection,
                                 ),
-                                octarium_sessions::resource::RoutedEvent::PromptDispatched(
+                                morino_sessions::resource::RoutedEvent::PromptDispatched(
                                     receipt,
                                 ) => self
                                     .state
                                     .services
                                     .runtime
                                     .consume_dispatched_prompt(&id, generation, &receipt),
-                                octarium_sessions::resource::RoutedEvent::Rejected(_) => false,
+                                morino_sessions::resource::RoutedEvent::Rejected(_) => false,
                                 _ => editor_updated.unwrap_or(true),
                             };
                             if selection_feedback && updated {
@@ -1091,8 +1088,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_observe_stop(
         &self,
-        lease: &octarium_api::identity::RuntimeLease,
-    ) -> Option<octarium_sessions::service::TestStopObservation> {
+        lease: &morino_api::identity::RuntimeLease,
+    ) -> Option<morino_sessions::service::TestStopObservation> {
         self.validate_session(&lease.session).ok()?;
         self.state.services.runtime.test_observe_stop(lease)
     }
@@ -1100,8 +1097,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_capture_next_stop(
         &mut self,
-        lease: octarium_api::identity::RuntimeLease,
-        sender: std::sync::mpsc::SyncSender<octarium_sessions::service::WorkerJob>,
+        lease: morino_api::identity::RuntimeLease,
+        sender: std::sync::mpsc::SyncSender<morino_sessions::service::WorkerJob>,
     ) {
         self.validate_session(&lease.session)
             .expect("actual retained session");
@@ -1159,10 +1156,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Test seam: replace the offline catalog reader so a failing read path can
     /// be driven deterministically.
     #[cfg(test)]
-    pub(crate) fn set_offline_reader(
-        &mut self,
-        reader: octarium_agent_protocol::ModelCatalogReader,
-    ) {
+    pub(crate) fn set_offline_reader(&mut self, reader: morino_agent_protocol::ModelCatalogReader) {
         self.state.services.offline_reader = reader;
     }
 }

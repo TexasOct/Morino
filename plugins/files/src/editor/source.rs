@@ -4,8 +4,8 @@
 //! Every call may block and runs on the editor's I/O thread, never the actor
 //! or UI thread. Draft recovery is not here: the editor consults the existing
 //! `FilesClientPersistence` before it asks for source text.
-use octarium_api::{BackendId, WorkspaceKey, files::SaveTarget};
-use octarium_domain::{
+use morino_api::{BackendId, WorkspaceKey, files::SaveTarget};
+use morino_domain::{
     files::{
         EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest,
         FileSaveTarget,
@@ -33,7 +33,7 @@ pub trait SourceFiles: Send + Sync {
 
 use std::sync::Arc;
 
-use octarium_ui_core::ipc::request::Requests;
+use morino_ui_core::ipc::request::Requests;
 
 use crate::file_access::{AccessError, FileAccess, LoadedText};
 
@@ -144,7 +144,7 @@ impl SourceFiles for CapturedSource {
     }
 
     fn load_image(&self, file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
-        octarium_ui_core::ipc::async_runtime::block_on(self.load_image_async(file))
+        morino_ui_core::ipc::async_runtime::block_on(self.load_image_async(file))
     }
 
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {

@@ -120,6 +120,20 @@ impl Lease {
     pub fn new() -> Self {
         Self::make(use_context::<CoverageObserver>(), true)
     }
+    /// Creates a full-window modal lease bound to an explicit `Occlusion` owner.
+    pub fn for_owner(owner: Occlusion) -> Self {
+        let lease = Self(Rc::new(LeaseState {
+            owner: Some(owner),
+            active: Cell::new(false),
+            observer: None,
+            focus_observer: None,
+            region: Cell::new(None),
+            full_window: true,
+        }));
+        let cleanup_lease = lease.clone();
+        cleanup(move || cleanup_lease.set(false));
+        lease
+    }
     /// A focus guard with no visual coverage (the actual regions are measured separately).
     pub fn focus_only() -> Self {
         Self::make(None, false)

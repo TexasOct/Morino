@@ -1,5 +1,5 @@
-use octarium_agent_protocol::AgentRuntimeHost;
-use octarium_api::{identity::RequestId, requests::RetainedOutcome};
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::{identity::RequestId, requests::RetainedOutcome};
 
 mod history;
 mod interaction;

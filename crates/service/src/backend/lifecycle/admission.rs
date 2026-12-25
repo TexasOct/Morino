@@ -3,9 +3,9 @@
 //! Avoids duplicating lifecycle/ownership checks across prompt, settings, queue,
 //! permission, history, close and release handlers.
 
-use octarium_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
-use octarium_api::{BackendError, ErrorCode, Query, identity::SessionKey};
-use octarium_sessions::service::{CaptureAttemptError, ConnectionLifecycle};
+use morino_agent_protocol::{AgentRuntimeHost, SettingsDiscovery};
+use morino_api::{BackendError, ErrorCode, Query, identity::SessionKey};
+use morino_sessions::service::{CaptureAttemptError, ConnectionLifecycle};
 
 use crate::backend::LocalBackendWorker;
 
@@ -61,8 +61,8 @@ impl SessionOperationKind {
         Self::ReleaseSession,
     ];
 
-    pub(in crate::backend) fn for_command(command: &octarium_api::Command) -> Option<Self> {
-        use octarium_api::{
+    pub(in crate::backend) fn for_command(command: &morino_api::Command) -> Option<Self> {
+        use morino_api::{
             Command,
             commands::{PromptMode, SettingsChange, SettingsIntent},
         };

@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use octarium_domain::{
+use morino_domain::{
     SessionId,
     session::subagents::observation::{
         OBSERVATION_KIND, ObservationCoverage, ObservationFreshness, ObservationIdentity,
@@ -204,7 +204,7 @@ fn load(parent: &Path, owner: &SessionId) -> Result<Option<RetainedObservation>,
 mod tests {
     use std::path::PathBuf;
 
-    use octarium_domain::{
+    use morino_domain::{
         SessionId,
         session::subagents::observation::{
             ObservationEvent, ObservationFreshness, RetainedObservation,

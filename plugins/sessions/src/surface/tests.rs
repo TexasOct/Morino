@@ -1,7 +1,7 @@
 use std::{
     any::Any,
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -11,26 +11,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::{
-    ApproxTextEngine, Core,
-    element::{Root, reactive::Runtime},
-    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
-};
-use octarium_api::{
+use morino_api::{
     BackendError, BackendHandle, BackendId, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     commands::ModelChoice,
     snapshots::{AgentOption, ModelOption, ProjectAgentSettings, Selection, SettingsSnapshot},
 };
-use octarium_domain::{
+use morino_domain::{
     RuntimeState, SessionId, SessionSummary,
     session::permission::PermissionRequest,
     settings::locale::SupportedLocale,
     workspace::{ProjectId, WorkspaceId},
 };
-use octarium_i18n::{I18n, message::MessageId};
-use octarium_protocol::{Epoch, Limits, ServerIdentity};
-use octarium_transport::Transport;
-use octarium_ui_core::{
+use morino_i18n::{I18n, message::MessageId};
+use morino_protocol::{Epoch, Limits, ServerIdentity};
+use morino_transport::Transport;
+use morino_ui_core::{
     ipc::{
         control_lane::ControlLane,
         outbound::Outbound,
@@ -42,16 +37,21 @@ use octarium_ui_core::{
         worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
     },
 };
-use octarium_ui_kit as ui_kit;
-use octarium_ui_surface::{
+use morino_ui_kit as ui_kit;
+use morino_ui_surface::{
     frame::{FrameServices, FrameState, WorkspaceFrame, close::CloseKind},
     plugin::{
-        DemandKey, DrawerSpec, GuardKind, GuardLease, HostBridge, HostCommand, HostDependencies,
-        HostSnapshot, MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider,
-        PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        DemandKey, GuardKind, GuardLease, HostBridge, HostCommand, HostDependencies, HostSnapshot,
+        MorinoPlugin, MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
-use octarium_ui_text::markdown::ImageLoadSink;
+use morino_ui_text::markdown::ImageLoadSink;
+use nsh_core::{
+    ApproxTextEngine, Core,
+    element::{Root, reactive::Runtime},
+    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
+};
 use tokio::{runtime::Builder, sync::Notify};
 
 use super::{
@@ -65,9 +65,8 @@ use crate::{
         workspace::client::tests::CommandBackend,
     },
     plugin::{SessionsHandle, SessionsPublication, SessionsSlot},
-    reading::transcript::{ReadingState, TranscriptContext},
     runtime::SessionsWorkspaceOwner,
-    window::{HostId, HostModel, tab::SessionTabSnapshot},
+    window::tab::SessionTabSnapshot,
 };
 
 fn snapshot() -> HostSnapshot {
@@ -141,7 +140,7 @@ fn seeded() -> SessionsPlugin {
 
 #[test]
 fn a_cold_session_tab_restores_its_saved_label_until_a_row_arrives() {
-    use octarium_domain::workspace::{SessionTabLabel, TerminalAgentKind};
+    use morino_domain::workspace::{SessionTabLabel, TerminalAgentKind};
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -239,113 +238,6 @@ fn the_session_plugin_owns_demand_guard_and_close() {
     drop(instance);
     assert!(!host.guards().is_active(GuardKind::ImeComposition));
     assert_eq!(host.demands().references(&demand), 0);
-}
-
-#[component]
-fn SessionHarness() -> impl IntoElement {
-    use nsh_core::prelude::*;
-
-    let mut registry = PluginRegistry::new();
-    let plugin = seeded();
-    let second = SessionKey {
-        session: SessionId::new("s2"),
-        ..key()
-    };
-    super::shared_state(&plugin.state)
-        .window
-        .store
-        .update(|store| {
-            let mut row = store.rows[0].clone();
-            row.key = second.clone();
-            row.title = "Review".into();
-            store.rows.push(row);
-        });
-    registry.install(&plugin).unwrap();
-    let mut state = FrameState::new(
-        registry,
-        snapshot(),
-        FrameServices::default(),
-        [0., 0., 900., 700.],
-    );
-    let primary = state.ensure_primary(0).unwrap().unwrap();
-    assert_eq!(primary.resource, crate::window::identity::resource(&key()));
-    let other = state
-        .open_panel(
-            SurfaceSlot::Tiling,
-            crate::window::identity::resource(&second),
-            PlacementHint::ActivePane,
-        )
-        .unwrap();
-    state.focus_instance(&primary);
-    let revision = signal(0_u64);
-    let frame = Rc::new(RefCell::new(WorkspaceFrame::new(state)));
-    let content = WorkspaceFrame::mount(frame.clone(), revision.read_only());
-    view()
-        .w_full()
-        .h_full()
-        .on_layout(move |bounds: &Bounds<Points>| {
-            let rect = [0., 0., bounds.size.width.0, bounds.size.height.0];
-            if frame.borrow().state().viewport() != rect {
-                let mut frame = frame.borrow_mut();
-                let narrow = rect[2] < 500.;
-                frame.state_mut().set_viewport(rect);
-                frame
-                    .state_mut()
-                    .focus_instance(if narrow { &other } else { &primary });
-                assert_eq!(frame.state().instance_facts(&primary).visible, !narrow);
-                assert_eq!(frame.state().instance_facts(&other).visible, narrow);
-                frame.sync();
-                drop(frame);
-                revision.update(|value| *value += 1);
-            }
-        })
-        .child(content)
-}
-
-#[test]
-fn the_frame_retains_each_native_composer_across_tab_switches_and_resizes() {
-    use nsh_core::{MountItem, element::JsEvent};
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(900.0), Points(700.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<SessionHarness>(|| ()));
-    let mut editors = HashSet::new();
-    for width in [900., 460., 1100.] {
-        core.set_viewport(nsh_core::Size::new(Points(width), Points(700.0)));
-        for _ in 0..8 {
-            let mut events = Vec::new();
-            core.take_events(&mut events);
-            for event in events {
-                if let JsEvent::LayoutListener {
-                    host,
-                    id,
-                    listener,
-                    frame,
-                } = event
-                {
-                    core.component_layout(host, id, &listener, frame);
-                }
-            }
-            core.run_component_tasks();
-            let Some(batch) = core.commit() else { continue };
-            for item in batch.items {
-                match item {
-                    MountItem::Component { id, name }
-                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
-                    {
-                        assert!(editors.insert(id));
-                    }
-                    MountItem::Delete { id } => {
-                        assert!(!editors.contains(&id), "native editor was disposed")
-                    }
-                    _ => {}
-                }
-            }
-        }
-        assert_eq!(editors.len(), 2, "expected one retained editor per session");
-    }
 }
 
 #[component]
@@ -565,12 +457,12 @@ fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
 
 #[test]
 fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
-    use nsh_core::prelude::{SharedString, use_context};
-    use octarium_ui_kit::file_links::FileOpenHost;
-    use octarium_ui_text::{
+    use morino_ui_kit::file_links::FileOpenHost;
+    use morino_ui_text::{
         image::ImageRequest,
         markdown::{ImageLoadFuture, ImageSourceHost},
     };
+    use nsh_core::prelude::{SharedString, use_context};
 
     thread_local! {
         static CONTEXTS_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -623,9 +515,9 @@ fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
 
 #[test]
 fn session_tab_status_lights_follow_runtime_completion_read_decay_and_workspace_rollup() {
+    use morino_ui_kit::style::StatusLight;
+    use morino_ui_surface::frame::activity::Outcome;
     use nsh_core::prelude::signal;
-    use octarium_ui_kit::style::StatusLight;
-    use octarium_ui_surface::frame::activity::Outcome;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -821,13 +713,13 @@ fn sessions_slot_snapshot_if_rehydrates_matching_scope_after_pending_consumed() 
 
 #[test]
 fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
+    use morino_api::{Backend, Command, CommandResult, ServiceId};
+    use morino_transport::TransportError;
     use nsh_core::{
         EventKind, EventPayload, MountItem, NodeId, PayloadValue, Size,
         element::JsEvent,
         prelude::{Element, ParentElement, Signal, Styled, element_ref, signal, view},
     };
-    use octarium_api::{Backend, Command, CommandResult, ServiceId};
-    use octarium_transport::TransportError;
 
     struct DummyTransport;
     impl Transport for DummyTransport {
@@ -1565,297 +1457,6 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
 }
 
 #[test]
-fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_drawer_toggle_resize_and_pane_switches()
- {
-    use nsh_core::{MountItem, element::JsEvent, prelude::*};
-
-    struct StubDrawerProvider;
-    struct StubDrawerInstance;
-    impl PanelInstance for StubDrawerInstance {
-        fn mount(&self) -> AnyElement {
-            view().test_id("stub-right-drawer").into_element()
-        }
-    }
-    impl PanelProvider for StubDrawerProvider {
-        fn descriptor(&self) -> PanelDescriptor {
-            PanelDescriptor::new(
-                "mock.tools.drawer",
-                SurfaceSlot::RightDrawer,
-                MountMode::Inline,
-            )
-            .with_drawer(DrawerSpec::new(
-                "mock.tools.drawer",
-                MessageId::ShellInspectorGit,
-                "git",
-                10,
-            ))
-        }
-        fn instantiate(&self, _: ResourceKey, _: HostBridge) -> Box<dyn PanelInstance> {
-            Box::new(StubDrawerInstance)
-        }
-    }
-
-    thread_local! {
-        static CAPTURED_ROWS: RefCell<Option<Vec<crate::reading::row::SessionRow>>> =
-            const { RefCell::new(None) };
-    }
-
-    #[component]
-    fn SplitDrawerComposerHarness() -> impl IntoElement {
-        let mut registry = PluginRegistry::new();
-        let plugin = seeded();
-        let second = SessionKey {
-            session: SessionId::new("s2"),
-            ..key()
-        };
-        let state_binding = super::shared_state(&plugin.state);
-        state_binding.window.store.update(|store| {
-            let mut row = store.rows[0].clone();
-            row.key = second.clone();
-            row.title = "Review".into();
-            row.incarnation = Some(1);
-            store.rows.push(row);
-        });
-        registry.install(&plugin).unwrap();
-        registry
-            .register_provider(Rc::new(StubDrawerProvider))
-            .unwrap();
-
-        let mut state = FrameState::new(
-            registry,
-            snapshot(),
-            FrameServices::default(),
-            [0., 0., 1280., 800.],
-        );
-        let first = state.ensure_primary(0).unwrap().unwrap();
-        let companion = state
-            .open_panel(
-                SurfaceSlot::Tiling,
-                crate::window::identity::resource(&second),
-                PlacementHint::Companion,
-            )
-            .unwrap();
-        state.focus_instance(&first);
-        let revision = signal(0_u64);
-        let frame = Rc::new(RefCell::new(WorkspaceFrame::new(state)));
-        let content = WorkspaceFrame::mount(frame.clone(), revision.read_only());
-        let resize_frame = frame.clone();
-        let toggle_drawer = frame.clone();
-        let close_drawer = frame.clone();
-        let switch_first = frame.clone();
-        let switch_second = frame;
-        view()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .on_layout(move |bounds: &Bounds<Points>| {
-                let rect = [0., 0., bounds.size.width.0, bounds.size.height.0];
-                if resize_frame.borrow().state().viewport() != rect {
-                    {
-                        let mut f = resize_frame.borrow_mut();
-                        f.state_mut().set_viewport(rect);
-                        f.sync();
-                    }
-                    revision.update(|n| *n += 1);
-                }
-            })
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Toggle Drawer Open")
-                    .on_press(move || {
-                        {
-                            let mut f = toggle_drawer.borrow_mut();
-                            f.state_mut()
-                                .apply_command(None, HostCommand::ShowDrawer("mock.tools.drawer"))
-                                .unwrap();
-                            f.sync();
-                        }
-                        revision.update(|n| *n += 1);
-                    }),
-            )
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Close Drawer Now")
-                    .on_press(move || {
-                        {
-                            let mut f = close_drawer.borrow_mut();
-                            f.state_mut().close_drawer();
-                            f.sync();
-                        }
-                        revision.update(|n| *n += 1);
-                    }),
-            )
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Focus Second")
-                    .on_press(move || {
-                        {
-                            let mut f = switch_second.borrow_mut();
-                            f.state_mut().focus_instance(&companion);
-                            f.sync();
-                        }
-                        revision.update(|n| *n += 1);
-                    }),
-            )
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Focus First")
-                    .on_press(move || {
-                        {
-                            let mut f = switch_first.borrow_mut();
-                            f.state_mut().focus_instance(&first);
-                            f.sync();
-                        }
-                        revision.update(|n| *n += 1);
-                    }),
-            )
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Capture Rows")
-                    .on_press(move || {
-                        CAPTURED_ROWS.with(|slot| {
-                            *slot.borrow_mut() =
-                                Some(crate::store::rows(state_binding.window.store));
-                        });
-                    }),
-            )
-            .child(content)
-    }
-
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(1280.0), Points(800.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<SplitDrawerComposerHarness>(|| ()));
-
-    let mut editors = HashSet::new();
-    let mut labels = HashMap::new();
-    let drain = |core: &mut Core<ApproxTextEngine>,
-                 editors: &mut HashSet<nsh_core::NodeId>,
-                 labels: &mut HashMap<String, nsh_core::NodeId>| {
-        for _ in 0..8 {
-            let mut events = Vec::new();
-            core.take_events(&mut events);
-            for event in events {
-                if let JsEvent::LayoutListener {
-                    host,
-                    id,
-                    listener,
-                    frame,
-                } = event
-                {
-                    core.component_layout(host, id, &listener, frame);
-                }
-            }
-            core.run_component_tasks();
-            let Some(batch) = core.commit() else { continue };
-            for item in batch.items {
-                match item {
-                    MountItem::Component { id, name }
-                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
-                    {
-                        assert!(editors.insert(id), "native composer remounted unexpectedly");
-                    }
-                    MountItem::ViewProps { id, props } => {
-                        if let Some(lbl) = props.accessibility.label {
-                            labels.insert(lbl.to_string(), id);
-                        }
-                    }
-                    MountItem::Delete { id } => {
-                        assert!(!editors.contains(&id), "native composer was disposed");
-                    }
-                    _ => {}
-                }
-            }
-        }
-    };
-
-    drain(&mut core, &mut editors, &mut labels);
-    assert_eq!(editors.len(), 2);
-
-    // Toggle drawer open -> resize -> rapid focus switch s2 -> s1 -> close drawer -> resize back.
-    core.component_event(
-        labels["Toggle Drawer Open"],
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    );
-    drain(&mut core, &mut editors, &mut labels);
-    core.set_viewport(nsh_core::Size::new(Points(820.0), Points(800.0)));
-    drain(&mut core, &mut editors, &mut labels);
-    core.component_event(
-        labels["Focus Second"],
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    );
-    core.component_event(
-        labels["Focus First"],
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    );
-    drain(&mut core, &mut editors, &mut labels);
-    core.component_event(
-        labels["Close Drawer Now"],
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    );
-    core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(800.0)));
-    drain(&mut core, &mut editors, &mut labels);
-    assert_eq!(editors.len(), 2);
-
-    // Verify generation/incarnation receipt isolation on HostModel::project across sessions:
-    core.component_event(
-        labels["Capture Rows"],
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None,
-    );
-    drain(&mut core, &mut editors, &mut labels);
-    let rows = CAPTURED_ROWS.with(|slot| slot.borrow_mut().take().unwrap());
-    let s1 = key();
-    let s2 = SessionKey {
-        session: SessionId::new("s2"),
-        ..s1.clone()
-    };
-    let projected_s1 = HostModel::project(
-        1,
-        true,
-        Some(&s1.workspace.clone()),
-        None,
-        5,
-        None,
-        &rows,
-        &HostId {
-            key: s1.clone(),
-            incarnation: rows
-                .iter()
-                .find(|r| r.key == s1)
-                .and_then(|r| r.incarnation),
-        },
-        false,
-    );
-    let projected_stale_incarnation = HostModel::project(
-        1,
-        true,
-        Some(&s1.workspace.clone()),
-        None,
-        5,
-        None,
-        &rows,
-        &HostId {
-            key: s1,
-            incarnation: Some(999),
-        },
-        false,
-    );
-    assert_eq!(projected_s1.sessions.len(), 1);
-    assert_ne!(projected_s1.sessions[0].key, s2);
-    assert!(
-        projected_stale_incarnation.sessions.is_empty(),
-        "stale incarnation must fence late receipts"
-    );
-}
-
-#[test]
 fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
     use nsh_core::{
         Core, MountItem, NodeId, Points, Size,
@@ -2041,7 +1642,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
 
     struct MockTerminalPlugin;
 
-    impl OctariumPlugin for MockTerminalPlugin {
+    impl MorinoPlugin for MockTerminalPlugin {
         fn id(&self) -> &'static str {
             MOCK_TERMINAL_KIND
         }
@@ -2341,245 +1942,6 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         EventKind::Press,
         &EventPayload::None,
     ));
-}
-
-#[test]
-fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_transcript() {
-    use nsh_core::{MountItem, NodeId, Size, prelude::*};
-    use octarium_ui_message::{
-        rows::TranscriptRow,
-        transcripts::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker},
-    };
-
-    struct DefaultDividerInstance;
-
-    impl PanelInstance for DefaultDividerInstance {
-        fn mount(&self) -> AnyElement {
-            view().into_element()
-        }
-    }
-
-    struct DefaultDividerProvider;
-
-    impl PanelProvider for DefaultDividerProvider {
-        fn descriptor(&self) -> PanelDescriptor {
-            PanelDescriptor::new("mock.default_pane", SurfaceSlot::Tiling, MountMode::Inline)
-        }
-
-        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
-            Box::new(DefaultDividerInstance)
-        }
-    }
-
-    struct DefaultDividerPlugin;
-
-    impl OctariumPlugin for DefaultDividerPlugin {
-        fn id(&self) -> &'static str {
-            "mock.default_pane"
-        }
-
-        fn register(&self, registry: &mut PluginRegistry) {
-            registry
-                .register_provider(Rc::new(DefaultDividerProvider))
-                .unwrap();
-        }
-    }
-
-    #[component]
-    fn SplitSessionAndTerminalHarness() -> impl IntoElement {
-        let plugin = SessionsPlugin::new();
-        let state = super::shared_state(&plugin.state);
-        let ws = WorkspaceKey {
-            backend: BackendId::parse("local").unwrap(),
-            workspace: WorkspaceId::parse("ws-fade").unwrap(),
-        };
-        let service = ServiceId {
-            backend: ws.backend.clone(),
-            epoch: 1,
-        };
-        let s1 = SessionKey {
-            workspace: ws.clone(),
-            session: SessionId::new("s-fade"),
-        };
-        let mut row = crate::reading::row::SessionRow::from_snapshot(
-            &crate::controller::test_snapshot(&s1),
-            Default::default(),
-            0,
-        );
-        row.title = "Fade Session".into();
-        state.scope.set(ScopeStamp {
-            request: 1,
-            service: Some(service),
-            workspace: Some(ws),
-        });
-        state.window.store.update(|store| store.rows = vec![row]);
-
-        let mut registry = PluginRegistry::new();
-        registry.install(&plugin).unwrap();
-        registry.install(&DefaultDividerPlugin).unwrap();
-        let mut frame_state = FrameState::new(
-            registry,
-            snapshot(),
-            FrameServices::default(),
-            [0.0, 0.0, 1200.0, 800.0],
-        );
-        frame_state
-            .open_panel(
-                SurfaceSlot::Tiling,
-                crate::window::identity::resource(&s1),
-                PlacementHint::ActivePane,
-            )
-            .unwrap();
-        frame_state
-            .open_panel(
-                SurfaceSlot::Tiling,
-                ResourceKey::new("mock.default_pane", "pane-right"),
-                PlacementHint::SplitRight,
-            )
-            .unwrap();
-        WorkspaceFrame::new(frame_state).render()
-    }
-
-    let mut frame_core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
-    frame_core.set_components(nsh_base::registry());
-    frame_core.mount_root(&Root::new::<SplitSessionAndTerminalHarness>(|| ()));
-
-    let mut headers = HashSet::<NodeId>::new();
-    let mut dividers = HashSet::<NodeId>::new();
-    let mut parents = HashMap::<NodeId, NodeId>::new();
-    for _ in 0..8 {
-        frame_core.run_component_tasks();
-        if let Some(batch) = frame_core.commit() {
-            for item in batch.items {
-                match item {
-                    MountItem::Insert { parent, child, .. } => {
-                        parents.insert(child, parent);
-                    }
-                    MountItem::ViewProps { id, props } => match props.test_id.as_deref() {
-                        Some("pane-header") => {
-                            headers.insert(id);
-                        }
-                        Some("pane-header-divider") => {
-                            dividers.insert(id);
-                        }
-                        _ => {}
-                    },
-                    _ => {}
-                }
-            }
-        }
-    }
-    assert_eq!(
-        headers.len(),
-        2,
-        "both session and terminal panes mount headers"
-    );
-    assert_eq!(
-        dividers.len(),
-        1,
-        "only the non-session (terminal) pane should keep pane-header-divider"
-    );
-    let divider_id = *dividers.iter().next().unwrap();
-    assert!(headers.contains(&parents[&divider_id]));
-
-    #[component]
-    fn ReadingFadingEdgeHarness() -> impl IntoElement {
-        let session_key = key();
-        let captured = (session_key.clone(), None, Some(1));
-        let source = computed({
-            let captured = captured.clone();
-            move || Some(captured.clone())
-        });
-        let rows = computed(|| Arc::new(Vec::<TranscriptRow>::new()));
-        let reading = ReadingState::new(element_ref());
-        let inset = computed(|| 16.0_f32);
-        let copy = snapshot().locale;
-        let excerpt = Arc::new(CapturedViewport {
-            following: Some(true),
-            bookmark: None,
-            rows: vec![CapturedRow {
-                speaker: ProseSpeaker::User,
-                blocks: vec![CapturedProse {
-                    location: ProseLocation {
-                        entry_id: Arc::from("e1"),
-                        block_index: 0,
-                    },
-                    text: Arc::from("Preview prompt"),
-                }],
-            }],
-            anchor: ProseLocation {
-                entry_id: Arc::from("e1"),
-                block_index: 0,
-            },
-            intra: 0.0,
-        });
-
-        view()
-            .flex_col()
-            .w(px(600.0))
-            .h(px(600.0))
-            .child(
-                crate::reading::transcript::transcript_with_handoff_autofill(
-                    captured,
-                    TranscriptContext {
-                        source,
-                        rows,
-                        reading,
-                        active: Some(computed(|| true)),
-                        paging: None,
-                        message_navigation: None,
-                        inset,
-                        copy,
-                    },
-                    None,
-                    |_| view(),
-                ),
-            )
-            .child(crate::reading::transcript::captured_reading(
-                excerpt,
-                inset,
-                || {},
-                || {},
-            ))
-    }
-
-    let mut reading_core = Core::new(ApproxTextEngine, Size::new(Points(600.0), Points(600.0)));
-    reading_core.set_components(nsh_base::registry());
-    reading_core.mount_root(&Root::new::<ReadingFadingEdgeHarness>(|| ()));
-    let expected = ui_kit::style::reading_fading_edge();
-    let mut matching_fading_edges = 0_usize;
-    let mut overlay_fades = Vec::new();
-    for _ in 0..8 {
-        reading_core.run_component_tasks();
-        if let Some(batch) = reading_core.commit() {
-            for item in batch.items {
-                match item {
-                    MountItem::ScrollBehavior { behavior, .. } => {
-                        if behavior.fading_edge == expected {
-                            matching_fading_edges += 1;
-                        }
-                    }
-                    MountItem::ViewProps { props, .. } => {
-                        if matches!(
-                            props.test_id.as_deref(),
-                            Some("reading-fade-top" | "reading-fade-bottom")
-                        ) {
-                            overlay_fades.push(props.test_id);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    assert_eq!(
-        matching_fading_edges, 2,
-        "both transcript list and captured preview should apply reading_fading_edge()"
-    );
-    assert!(
-        overlay_fades.is_empty(),
-        "transcript and captured preview must not mount opaque fade overlay nodes: {overlay_fades:?}"
-    );
 }
 
 #[test]

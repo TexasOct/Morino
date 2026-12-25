@@ -9,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use octarium_sync::PoisonExt;
+use morino_sync::PoisonExt;
 
 use super::{
     CLOSE_GRACE, TerminalReceipt, TerminalReceiptKind, TerminalScope, TerminalState, Worker,

@@ -1,4 +1,4 @@
-# octarium-ui-core
+# morino-ui-core
 
 Headless, NSH-free foundational core for the Morino client.
 
@@ -12,11 +12,11 @@ Headless, NSH-free foundational core for the Morino client.
 
 ## Boundaries
 
-- Depends only on headless shared crates (`octarium-api`, `octarium-client-store`, `octarium-domain`, `octarium-protocol`, `octarium-sync`, `octarium-transport`, `octarium-wire`).
-- Never depends on `nsh-*`, `octarium-ui-surface`, `octarium-ui-kit`, `octarium-ui-workspace`, or any UI feature crate.
+- Depends only on headless shared crates (`morino-api`, `morino-client-store`, `morino-domain`, `morino-protocol`, `morino-sync`, `morino-transport`, `morino-wire`).
+- Never depends on `nsh-*`, `morino-ui-surface`, `morino-ui-kit`, `morino-ui-workspace`, or any UI feature crate.
 
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-core --lib
+cargo nextest run -p morino-ui-core --lib
 ```

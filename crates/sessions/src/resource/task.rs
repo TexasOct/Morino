@@ -2,8 +2,8 @@
 //! command ACK, nor settlement alone is proof that a task succeeded.
 use std::num::NonZeroU64;
 
-use octarium_api::observe::summary::{TaskEvidence, Work};
-use octarium_domain::session::{event::SessionEvent, message::MessageRole};
+use morino_api::observe::summary::{TaskEvidence, Work};
+use morino_domain::session::{event::SessionEvent, message::MessageRole};
 
 use super::SessionResource;
 
@@ -77,7 +77,7 @@ impl SessionResource {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::message::NormalizedMessage;
+    use morino_domain::session::message::NormalizedMessage;
     use serde_json::Value;
 
     use super::*;

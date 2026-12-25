@@ -9,13 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
+use morino_api::{
     BackendError, Cancellation, CommandResult, PermissionDecisionOwner, QueueRecoveryOwner,
     SessionCloseOwner,
     identity::RequestId,
     requests::{Completion, RequestPhase},
 };
-use octarium_logging::{LogScope, OperationOrigin};
+use morino_logging::{LogScope, OperationOrigin};
 
 use crate::OUTCOME_CAPACITY;
 
@@ -221,7 +221,7 @@ impl CommandCompletion {
             self.timing.execution_started.store(true, Ordering::Release);
         }
         if matches!(result, Ok(false))
-            && matches!(self.inner.handle().try_poll(),Ok(octarium_api::RequestPoll::Ready(Err(error)))if error.code==octarium_api::ErrorCode::Cancelled)
+            && matches!(self.inner.handle().try_poll(),Ok(morino_api::RequestPoll::Ready(Err(error)))if error.code==morino_api::ErrorCode::Cancelled)
         {
             self.mark_no_effect();
         }
@@ -242,7 +242,7 @@ impl Deref for CommandCompletion {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use octarium_api::{
+    use morino_api::{
         identity::{BackendId, ServiceId},
         requests::RequestQueue,
     };

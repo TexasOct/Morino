@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use octarium_domain::session::event::SessionEvent;
+use morino_domain::session::event::SessionEvent;
 use serde_json::{Value, json};
 
 use super::{Projection, token};
@@ -45,7 +45,7 @@ impl Projection {
             crate::tools::facts(item).ok_or("invocation receipt without command facts")?;
         let tool_call_id = crate::tools::key(&self.thread, turn, call);
         let mut presentation = crate::tools::presentation(item);
-        presentation.state = Some(octarium_domain::ActivityState::Succeeded);
+        presentation.state = Some(morino_domain::ActivityState::Succeeded);
         if let Some(terminal) = self.terminals.get(&key) {
             Self::enrich_terminal(&mut presentation, terminal);
         }
@@ -72,7 +72,7 @@ impl Projection {
             SessionEvent::ToolEnd {
                 tool_call_id,
                 tool_name,
-                state: octarium_domain::ActivityState::Succeeded,
+                state: morino_domain::ActivityState::Succeeded,
                 result,
                 is_error: false,
                 execution_duration: None,

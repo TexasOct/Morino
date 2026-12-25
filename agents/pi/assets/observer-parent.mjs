@@ -264,7 +264,7 @@ export default function parentObserver(pi, registerChildren) {
         process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 50
           ? "/tmp"
           : tmpdir();
-      directory = fs.mkdtempSync(join(temporary, "octarium-observer-"));
+      directory = fs.mkdtempSync(join(temporary, "morino-observer-"));
       fs.chmodSync(directory, 0o700);
       endpoint = join(directory, "events.sock");
       const grant = { endpoint, owner: owner(), token };

@@ -15,7 +15,7 @@ use std::{
 
 use nsh_core::{
     element::{EngineId, engine_id},
-    prelude::{Memo, Signal, Stored, computed, signal, stored},
+    prelude::{Memo, Signal, Stored, computed, signal, stored, untracked},
 };
 
 /// What a lease blocks.
@@ -173,7 +173,7 @@ impl GuardArbitrator {
         }
         // Release the `Stored` borrow before notifying: observers read it.
         if let Some(signal) = self.version.try_with(|version| version.signal) {
-            signal.set(version);
+            untracked(|| signal.set(version));
         }
     }
 }
@@ -212,7 +212,7 @@ impl Drop for GuardLease {
         }
         // The borrow is gone, and a disposed or torn-down signal is never touched.
         if let Some(signal) = self.version.try_with(|version| version.signal) {
-            signal.set(next);
+            untracked(|| signal.set(next));
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Source-owned tool adaptation. Native tool names never leak into generic logic.
 use std::collections::BTreeMap;
 
-use octarium_agent_protocol::ToolDisplayProfile;
-use octarium_domain::session::{
+use morino_agent_protocol::ToolDisplayProfile;
+use morino_domain::session::{
     message::ContentBlock,
     tool::{ToolCategory, ToolPresentation},
 };
@@ -211,7 +211,7 @@ pub(crate) fn valid_image(mime_type: &str, encoded_len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use octarium_domain::session::tool::ToolCategory;
+    use morino_domain::session::tool::ToolCategory;
 
     use super::*;
 

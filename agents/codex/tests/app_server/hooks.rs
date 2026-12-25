@@ -1,4 +1,4 @@
-use octarium_domain::{
+use morino_domain::{
     ActivityState, ConversationSnapshot, ConversationState, HistoryApplyMode, TimelineItem,
     session::{
         history::CanonicalEntryKind,

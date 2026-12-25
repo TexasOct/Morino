@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentEvent, AgentObservation};
-use octarium_api::{BackendError, CommandResult};
-use octarium_domain::session::subagents::SubagentState;
-use octarium_pi::{self as pi, process::RuntimeEventKind};
+use morino_agent_protocol::{AgentEvent, AgentObservation};
+use morino_api::{BackendError, CommandResult};
+use morino_domain::session::subagents::SubagentState;
+use morino_pi::{self as pi, process::RuntimeEventKind};
 
 use super::*;
 
@@ -48,7 +48,7 @@ fn child_steering_dispatches_exact_target_without_parent_draft_or_conversation_c
         &key,
         lease.generation,
         &discovery,
-        "octarium-subagents-steer",
+        "morino-subagents-steer",
     );
     let RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched {
         lease: returned,
@@ -110,7 +110,7 @@ fn child_steering_retains_original_completion_across_both_unsent_lock_phases() {
             generation: lease.generation,
             kind: RuntimeEventKind::Record(pi::protocol::decode_record(serde_json::json!({
                 "type":"response", "id":receipt, "command":"get_commands", "success":true,
-                "data":{"commands":[{"name":"octarium-subagents-steer","source":"extension"}]}
+                "data":{"commands":[{"name":"morino-subagents-steer","source":"extension"}]}
             }))),
         },
         Some("get_commands"),
@@ -285,14 +285,14 @@ fn independent_inspections_and_steering_share_owner_without_cross_cancellation_o
         &key,
         lease.generation,
         &read_discovery,
-        "octarium-subagents-inspect",
+        "morino-subagents-inspect",
     );
     reply_observation_discovery(
         &mut h,
         &key,
         lease.generation,
         &control_discovery,
-        "octarium-subagents-steer",
+        "morino-subagents-steer",
     );
     assert!(matches!(
         read.try_poll().unwrap(),
@@ -330,7 +330,7 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
         &key,
         lease.generation,
         &discovery,
-        "octarium-subagents-steer",
+        "morino-subagents-steer",
     );
     assert!(matches!(
         handle.try_poll().unwrap(),
@@ -366,7 +366,7 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
         &key,
         lease.generation,
         &discovery,
-        "octarium-subagents-steer",
+        "morino-subagents-steer",
     );
     assert!(
         matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched { request: returned, .. })) if returned == request)

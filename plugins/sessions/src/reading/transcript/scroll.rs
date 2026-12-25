@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use morino_ui_kit::style::space;
 use nsh_core::prelude::{Point, Points};
-use octarium_ui_kit::style::space;
 
 use super::{
     HistoryLoad,
@@ -1112,9 +1112,9 @@ pub(super) fn disclosure_scroll_target(actual: f32, pending: f32, delta: f32) ->
 
 #[cfg(test)]
 mod tests {
+    use morino_domain::session::message::MessageRole;
+    use morino_ui_message::rows::RowId;
     use nsh_core::prelude::*;
-    use octarium_domain::session::message::MessageRole;
-    use octarium_ui_message::rows::RowId;
 
     use super::*;
 

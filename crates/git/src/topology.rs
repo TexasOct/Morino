@@ -2,7 +2,7 @@
 //! parents here are inferred from shared commit ancestry, not reflog guesses.
 use std::{collections::HashMap, path::Path};
 
-use octarium_api::{
+use morino_api::{
     BackendError,
     git::{GitBranch, GitBranchNode, GitBranchTopology, GitCommit},
 };

@@ -5,11 +5,9 @@
 //! the host callback.
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_i18n::message::UiText;
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_surface::plugin::{
-    FailureDisposition, LinkPhase, RequestKind, evaluate_error_text,
-};
+use morino_i18n::message::UiText;
+use morino_ui_kit::design::FeedbackLevel;
+use morino_ui_surface::plugin::{FailureDisposition, LinkPhase, RequestKind, evaluate_error_text};
 
 pub mod git;
 

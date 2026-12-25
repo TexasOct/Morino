@@ -1,5 +1,5 @@
 //! User display projection, shared by settled, live and direct row rendering.
-use octarium_domain::session::message::ContentBlock;
+use morino_domain::session::message::ContentBlock;
 use serde_json::Value;
 
 use super::presentation::{ProseBlock, prose_blocks};
@@ -13,9 +13,9 @@ pub(crate) fn user_prose_blocks(blocks: &[ContentBlock], command: Option<&str>) 
         if let ContentBlock::Text(text) = block {
             let text_without_notes = has_image.then(|| strip_image_resize_notes(text)).flatten();
             let text = text_without_notes.unwrap_or(text);
-            let frame = octarium_domain::session::prompt::split_prompt_files(text);
+            let frame = morino_domain::session::prompt::split_prompt_files(text);
             let caption = frame.as_ref().map_or(text, |(caption, _)| *caption);
-            let caption = octarium_domain::display::user_text(caption);
+            let caption = morino_domain::display::user_text(caption);
             if (frame.is_none() && text_without_notes.is_none()) || !caption.trim().is_empty() {
                 projected.push(ProseBlock {
                     literal_json: serde_json::from_str::<Value>(&caption).is_ok(),

@@ -1,6 +1,6 @@
 //! Recorded producer ordering through the public Pi decoder and domain reducer.
 //! This is an offline compatibility control, not exact producer-ID handoff proof.
-use octarium_domain::{
+use morino_domain::{
     ConversationState, HistoryApplyMode, TimelineItem,
     session::{
         conversation::ConversationPhase,
@@ -9,7 +9,7 @@ use octarium_domain::{
         projection::ConversationSnapshot,
     },
 };
-use octarium_pi::{
+use morino_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, PiEvent, decode_record},
 };

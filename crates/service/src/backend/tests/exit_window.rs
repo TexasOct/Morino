@@ -1,11 +1,11 @@
 //! Deterministic P0 exit-window regression tests at the LocalBackend business seam.
 
-use octarium_agent_protocol::{AgentLaunchRequest, AgentObservation};
-use octarium_api::{
+use morino_agent_protocol::{AgentLaunchRequest, AgentObservation};
+use morino_api::{
     CommandResult,
     identity::{RuntimeLease, SessionKey},
 };
-use octarium_pi::process::RuntimeEventKind;
+use morino_pi::process::RuntimeEventKind;
 
 use super::*;
 

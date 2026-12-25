@@ -9,13 +9,14 @@ use morino_paths::private::{DeploymentLock, ensure_private_directory, validate_p
 
 use super::{ProfileCatalog, ProfileError};
 
-const DOCUMENT: &str = "daemon-profiles-v1.json";
+const DOCUMENT: &str = "profiles.json";
+const LOCK: &str = "profiles.lock";
 const MAX_BYTES: usize = 64 * 1024;
 
 pub(super) fn lock(directory: &Path) -> Result<DeploymentLock, ProfileError> {
     prepare_directory(directory, sync_directory)?;
     Ok(DeploymentLock::acquire(
-        &directory.join("daemon-profiles-v1.lock"),
+        &directory.join(LOCK),
     )?)
 }
 

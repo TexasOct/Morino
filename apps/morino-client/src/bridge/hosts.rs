@@ -17,7 +17,6 @@ use crate::{
         PairInput, default_device_name, discover_nearby_hosts, pair_with_host,
         parse_host_port_override,
     },
-    persistence::preferences::client_directory,
     runtime::{ProfileChange, WorkspaceHandle},
 };
 
@@ -466,7 +465,7 @@ impl MorinoHosts {
             bridge.error = None;
             bridge.completed_host = None;
             bridge.waiting_host = Some(label.clone());
-            let dir = client_directory();
+            let dir = crate::persistence::preferences::paired_credentials_directory();
             let (tx, rx) = mpsc::sync_channel(1);
             bridge.pair_rx = Some((label, rx));
             std::thread::spawn(move || {
@@ -530,7 +529,7 @@ impl MorinoHosts {
             bridge.error = None;
             bridge.completed_host = None;
             bridge.waiting_host = Some(label.clone());
-            let dir = client_directory();
+            let dir = crate::persistence::preferences::paired_credentials_directory();
             let (tx, rx) = mpsc::sync_channel(1);
             bridge.pair_rx = Some((label, rx));
             std::thread::spawn(move || {

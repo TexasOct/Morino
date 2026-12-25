@@ -101,7 +101,7 @@ pub(crate) fn install(
     // preference store is reached.
     let directory = crate::persistence::preferences::client_directory();
     let local_directory = directory.clone();
-    let syntax_directory = directory.join("syntax-resources");
+    let syntax_directory = directory.join("syntax");
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let open_preferences = crate::persistence::preferences::open_profile_preferences(
         crate::core::process::profile(),

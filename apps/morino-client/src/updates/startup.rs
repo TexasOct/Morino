@@ -12,7 +12,7 @@ const STARTUP_LOCK: &str = "desktop.lock";
 /// launches do not race update swaps or shared client storage.
 pub(crate) fn enter() -> io::Result<DeploymentLock> {
     let user = UserPaths::discover();
-    let directory = user.root().join("update-coordination");
+    let directory = user.update_coordination();
     ensure_private_directory(&directory)?;
     DeploymentLock::acquire_shared(&directory.join(STARTUP_LOCK))
 }

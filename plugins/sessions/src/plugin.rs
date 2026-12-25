@@ -47,7 +47,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
     let wake_notify = env.worker_notify.clone();
     init = init.with_wake(Arc::new(move || wake_notify.notify_one()));
     let inbox = init.into_inbox();
-    let draft_root = env.client_directory.join("session-drafts-v1");
+    let draft_root = env.client_directory.join("drafts/sessions");
     let draft_runtime = runtime.clone();
     let draft_factory = DraftFactory::new(move |key| {
         SessionDraftStore::new(
@@ -89,7 +89,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
     };
 
     let viewport_cache = viewport_cache::Cache::memory();
-    let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.clone());
+    let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.join("sessions"));
 
     let _ = env.request.load(Ordering::Acquire);
     let feature = SessionsFeature::<O>::new(

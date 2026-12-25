@@ -138,7 +138,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
     assert_eq!(ws_a.workspace, ws_b.workspace);
 
     let client_dir = directory.path().join("client");
-    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    let store = ProfileStore::new(client_dir.join("hosts")).unwrap();
     let remote_id = ProfileId::parse("remote-b").unwrap();
     store
         .edit(
@@ -401,7 +401,7 @@ fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local()
     let control = daemon.control();
     let service = control.daemon_service_id().unwrap();
     let client = directory.path().join("client");
-    let store = ProfileStore::new(client.clone()).unwrap();
+    let store = ProfileStore::new(client.join("hosts")).unwrap();
     let startup = ProfileId::parse("startup-host").unwrap();
     store
         .edit(

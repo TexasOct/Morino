@@ -23,7 +23,7 @@ pub const BACKEND_BINDINGS_DIR_NAME: &str = "bindings";
 pub const BACKEND_BINDINGS_FILE_NAME: &str = "session_bindings.json";
 pub const BACKEND_NAMING_DIR_NAME: &str = "naming";
 pub const BACKEND_NAMING_FILE_NAME: &str = "workspace_naming.json";
-pub const CLIENT_STATE_FILE_NAME: &str = "client-state-v4.json";
+pub const CLIENT_STATE_FILE_NAME: &str = "preferences.json";
 pub const CLIENT_DRAFTS_DIR_NAME: &str = "client-drafts";
 pub const MAX_GENERATION_BYTES: usize = 128;
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
@@ -99,15 +99,28 @@ impl Error for ActivationError {}
 #[derive(Clone, Debug)]
 pub struct SplitStorePaths {
     root: PathBuf,
+    durable_history_dir: Option<PathBuf>,
 }
 
 impl SplitStorePaths {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            durable_history_dir: None,
+        }
+    }
+
+    pub fn with_durable_history_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.durable_history_dir = Some(directory.into());
+        self
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn durable_history_dir(&self) -> Option<&Path> {
+        self.durable_history_dir.as_deref()
     }
 
     pub fn activation_path(&self) -> PathBuf {

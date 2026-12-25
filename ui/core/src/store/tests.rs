@@ -693,7 +693,7 @@ mod disk {
             )))
             .unwrap();
         assert!(matches!(first.wait(WAIT), FlushOutcome::Durable { .. }));
-        let root = dir.path().join("client-presentation");
+        let root = dir.path().join("layout");
         let document = root.join("presentation.json");
         let temporary = root.join(".presentation.tmp");
         let durable_bytes = fs::read(&document).unwrap();
@@ -728,7 +728,7 @@ mod disk {
     #[test]
     fn corrupt_foreign_or_duplicate_key_documents_fail_closed_without_rewrite() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("client-presentation");
+        let root = dir.path().join("layout");
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("presentation.json");

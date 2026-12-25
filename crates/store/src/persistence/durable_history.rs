@@ -189,7 +189,12 @@ impl DurableHistoryStore {
     }
 
     pub fn for_split_store(paths: &SplitStorePaths) -> Self {
-        Self::new(paths.root().join(DURABLE_HISTORY_DIR_NAME))
+        Self::new(
+            paths
+                .durable_history_dir()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| paths.root().join(DURABLE_HISTORY_DIR_NAME)),
+        )
     }
 
     pub fn root(&self) -> &Path {

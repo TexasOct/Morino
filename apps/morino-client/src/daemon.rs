@@ -374,7 +374,14 @@ impl From<InvalidProfileId> for ProfileError {
 #[derive(Clone)]
 pub struct ProfileStore {
     directory: PathBuf,
+    credentials_dir: PathBuf,
 }
+pub(crate) fn profile_store() -> Result<ProfileStore, ProfileError> {
+    ProfileStore::new(crate::persistence::preferences::hosts_directory()).map(|store| {
+        store.with_credentials_dir(crate::persistence::preferences::paired_credentials_directory())
+    })
+}
+
 impl ProfileStore {
     pub fn new(directory: PathBuf) -> Result<Self, ProfileError> {
         if !directory.is_absolute()
@@ -386,7 +393,15 @@ impl ProfileStore {
                 "client profile directory must be absolute without parent traversal",
             ));
         }
-        Ok(Self { directory })
+        let credentials_dir = directory.join("paired-credentials");
+        Ok(Self {
+            directory,
+            credentials_dir,
+        })
+    }
+    pub(crate) fn with_credentials_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.credentials_dir = directory.into();
+        self
     }
     pub fn load(&self) -> Result<ProfileCatalog, ProfileError> {
         storage::read(&self.directory)
@@ -442,7 +457,7 @@ impl ProfileStore {
             Ok(())
         })?;
         if let Some(device_id) = removed_device_id {
-            let _ = credentials::CredentialStore::new(&self.directory).remove(&device_id);
+            let _ = credentials::CredentialStore::new(&self.credentials_dir).remove(&device_id);
         }
         Ok(catalog)
     }
@@ -505,7 +520,7 @@ impl ProfileStore {
         catalog.validate()?;
         storage::write(&self.directory, &catalog)?;
         if let Some(device_id) = superseded_device_id {
-            let _ = credentials::CredentialStore::new(&self.directory).remove(&device_id);
+            let _ = credentials::CredentialStore::new(&self.credentials_dir).remove(&device_id);
         }
         Ok((id, catalog))
     }

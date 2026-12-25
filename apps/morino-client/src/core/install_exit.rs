@@ -87,8 +87,7 @@ pub(crate) fn commit_staged_update(
     )?;
     // Best-effort hot reload so the running daemon picks up the updated bundle
     // binary while `morino-supervisor` keeps live PTYs and agents alive.
-    let state_dir =
-        std::path::PathBuf::from(morino_paths::UserPaths::discover().data()).join("manager/local");
+    let state_dir = morino_paths::UserPaths::discover().supervisor_runtime();
     if let Err(error) = morino_daemon_manager::reload_deployment(&state_dir)
         && error.kind() != morino_daemon_manager::FailureKind::Unavailable
     {

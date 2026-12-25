@@ -17,7 +17,7 @@ use super::{
     document::{Document, Key},
 };
 
-const NAMESPACE: &str = "client-presentation";
+const NAMESPACE: &str = "layout";
 const STEM: &str = "presentation";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 

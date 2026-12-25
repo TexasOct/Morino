@@ -376,7 +376,7 @@ pub struct CompletedPairing {
 /// atomically with `0600` mode, and return the ready-to-save `ProfileDraft`.
 pub fn pair_with_host(
     input: PairInput,
-    client_directory: &Path,
+    credentials_directory: &Path,
 ) -> Result<CompletedPairing, String> {
     let expected_pin = parse_pin_hex(&input.pin).map_err(|e| format!("Invalid host pin: {e}"))?;
     let (client_key, csr) =
@@ -425,7 +425,7 @@ pub fn pair_with_host(
                 client_cert_der_b64,
                 client_key_der_b64: STANDARD.encode(client_key.key_der()),
             };
-            CredentialStore::new(client_directory)
+            CredentialStore::new(credentials_directory)
                 .save(&creds)
                 .map_err(|e| format!("Could not save device credentials: {e}"))?;
             let resolved_port = if input.port != 0 {

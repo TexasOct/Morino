@@ -28,7 +28,7 @@ pub(crate) enum DaemonTarget {
         server_pin: String,
         device_id: String,
         expected_backend: Option<String>,
-        client_directory: PathBuf,
+        credentials_directory: PathBuf,
     },
     #[cfg(test)]
     Connector(Arc<dyn crate::ipc::BusinessConnector>),
@@ -69,12 +69,12 @@ impl DaemonTarget {
 
     #[cfg(test)]
     pub(crate) fn from_profile_record(record: &ProfileRecord) -> Result<Self, ProfileError> {
-        Self::from_profile_record_in(record, &crate::persistence::preferences::client_directory())
+        Self::from_profile_record_in(record, &crate::persistence::preferences::paired_credentials_directory())
     }
 
     pub(crate) fn from_profile_record_in(
         record: &ProfileRecord,
-        client_directory: &Path,
+        credentials_directory: &Path,
     ) -> Result<Self, ProfileError> {
         let expected_backend = record
             .expected_backend
@@ -110,7 +110,7 @@ impl DaemonTarget {
                     server_pin: server_pin.clone(),
                     device_id: device_id.clone(),
                     expected_backend,
-                    client_directory: client_directory.to_path_buf(),
+                    credentials_directory: credentials_directory.to_path_buf(),
                 })
             }
             endpoint if endpoint.remote_tcp().is_some() => {
@@ -185,7 +185,7 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     // configuration: they are resolved beside the running executable on every
     // launch, so an upgrade, a moved app or a copied home keeps working and no
     // environment variable can redirect which binary the client starts.
-    let launch = crate::management::LocalLaunch::new(
+    let mut launch = crate::management::LocalLaunch::new(
         crate::management::bundled_daemon(),
         crate::management::bundled_supervisor(),
         paths.data(),
@@ -195,6 +195,11 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     // A packaged app inherits the launcher's minimal `PATH`; everything the user
     // installed lives on their login shell's path instead.
     .with_path(morino_bootstrap::launch_path());
+    if !paths.legacy_layout() {
+        launch = launch
+            .with_state_dir(paths.supervisor_runtime())
+            .with_layout_root(paths.root());
+    }
     LocalProfile::managed(default_socket_path(), launch)
 }
 

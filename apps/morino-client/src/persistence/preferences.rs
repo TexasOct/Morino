@@ -26,11 +26,23 @@ pub(crate) fn client_directory() -> PathBuf {
     UserPaths::discover().client().to_path_buf()
 }
 
+pub(crate) fn preferences_path(directory: &Path) -> PathBuf {
+    directory.join("preferences.json")
+}
+
+pub(crate) fn paired_credentials_directory() -> PathBuf {
+    UserPaths::discover().paired_credentials()
+}
+
+pub(crate) fn hosts_directory() -> PathBuf {
+    client_directory().join("hosts")
+}
+
 /// Read-only local settings bootstrap. No daemon identity, registry or live
 /// workspace authority is needed for these client-global fields.
 pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, String> {
     let document =
-        ClientPreferenceStore::read_local_document(&directory.join("client-state-v4.json"))
+        ClientPreferenceStore::read_local_document(&preferences_path(directory))
             .map_err(|error| error.to_string())?;
     Ok(
         document.map_or_else(Default::default, |document| SettingsPreferences {
@@ -73,7 +85,7 @@ pub fn open_profile_preferences(
 pub fn open_device_local_preferences(
     directory: PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
-    let path = directory.join("client-state-v4.json");
+    let path = preferences_path(&directory);
     move || ClientPreferenceStore::device_local(&path).map_err(|e| e.to_string())
 }
 
@@ -82,7 +94,7 @@ pub fn open_remote_preferences(
     directory: &Path,
     backend_id: BackendId,
 ) -> Result<ClientPreferenceStore, String> {
-    let document_path = directory.join("client-state-v4.json");
+    let document_path = preferences_path(directory);
     build_remote_preference_store(control, document_path, backend_id, None)
 }
 
@@ -91,7 +103,7 @@ pub(crate) fn open_remote_preferences_for_workspace(
     directory: &Path,
     workspace: &Arc<RemoteWorkspace>,
 ) -> Result<ClientPreferenceStore, String> {
-    let document_path = directory.join("client-state-v4.json");
+    let document_path = preferences_path(directory);
     build_remote_preference_store(
         control,
         document_path,
@@ -161,7 +173,7 @@ pub struct DeviceFileTreePreferences {
 #[cfg(any(test, feature = "service-tests"))]
 impl DeviceFileTreePreferences {
     pub fn load(directory: &Path) -> Self {
-        let path = directory.join("client-state-v4.json");
+        let path = preferences_path(directory);
         let initial = ClientPreferenceStore::read_local_document(&path)
             .ok()
             .flatten()
@@ -270,7 +282,7 @@ mod tests {
     #[test]
     fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("client-state-v4.json");
+        let path = preferences_path(dir.path());
         assert_eq!(
             load_local_preferences(dir.path()).unwrap(),
             Default::default()
@@ -310,7 +322,7 @@ mod tests {
     #[test]
     fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("client-state-v4.json");
+        let path = preferences_path(dir.path());
         let backend = BackendId::parse("settings-import").unwrap();
         let registry = || {
             Ok(RegistrySnapshot {
@@ -346,7 +358,7 @@ mod tests {
     #[test]
     fn public_bootstrap_initializes_once_only_when_missing_and_preserves_existing_bytes() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("client-state-v4.json");
+        let path = preferences_path(directory.path());
         let backend = BackendId::parse("settings-import").unwrap();
         let peer = ScriptedControl::empty();
         let store =
@@ -370,7 +382,7 @@ mod tests {
         let backend = BackendId::parse("settings-import").unwrap();
         let peer = ScriptedControl::empty();
         let store = open_remote_preferences(&peer.control, directory.path(), backend).unwrap();
-        let path = directory.path().join("client-state-v4.json");
+        let path = preferences_path(directory.path());
         let before = std::fs::read(&path).unwrap();
         // Replace only the fixture's endpoint: the store's cloned callback still
         // carries the original ClientControl and must reject a foreign handshake.
@@ -452,7 +464,7 @@ mod tests {
     fn public_bootstrap_invalid_captured_registry_preserves_valid_existing_document() {
         let directory = tempfile::tempdir().unwrap();
         let backend = BackendId::parse("settings-import").unwrap();
-        let path = directory.path().join("client-state-v4.json");
+        let path = preferences_path(directory.path());
         let document = ClientStateV4::new("remote-client-v1".into(), backend.clone());
         let before = serde_json::to_vec(&document).unwrap();
         std::fs::write(&path, &before).unwrap();

@@ -1,7 +1,7 @@
 //! Persistent key/value storage for the TSX shell and plugin UI state.
 //!
 //! JSON values are stored as JSON strings keyed by plugin/framework key in
-//! `<client directory>/tsx-shell-storage.json`. Headless test runners keep the
+//! `<client directory>/shell/tsx-storage.json`. Headless test runners keep the
 //! store in process memory so tests never touch the user's real client state.
 
 use std::{
@@ -44,7 +44,7 @@ fn store() -> &'static Mutex<Store> {
 }
 
 fn storage_path() -> PathBuf {
-    crate::persistence::preferences::client_directory().join("tsx-shell-storage.json")
+    crate::persistence::preferences::client_directory().join("shell/tsx-storage.json")
 }
 
 fn ensure_loaded(store: &mut Store) {

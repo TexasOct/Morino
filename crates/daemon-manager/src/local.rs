@@ -361,7 +361,11 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
         .env_clear()
         .envs(config.launch.environment())
         .env("MORINO_UI_DATA_DIR", config.launch.data())
-        .env("MORINO_SESSION_DIR", config.launch.sessions())
+        .env("MORINO_SESSION_DIR", config.launch.sessions());
+    if let Some(root) = config.launch.layout_root() {
+        command.env("MORINO_HOME", root);
+    }
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);

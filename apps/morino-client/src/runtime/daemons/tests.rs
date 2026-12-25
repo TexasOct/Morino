@@ -95,7 +95,7 @@ fn secondary_dial_does_not_publish_after_registration_is_replaced() {
     for pinned in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let client_directory = root.path().join("client");
-        let store = ProfileStore::new(client_directory.clone()).unwrap();
+        let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
         let id = ProfileId::parse("secondary").unwrap();
         let backend = BackendId::parse("secondary-backend").unwrap();
         let service = ServiceId { backend, epoch: 7 };
@@ -189,7 +189,7 @@ fn stalled_secondary_dial_does_not_block_other_hosts_or_publish_after_disconnect
 
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let mut primary = BackendOwner::new(
         LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
@@ -332,7 +332,7 @@ fn host_profile_crud_works_offline_and_refuses_stale_edits() {
         .unwrap()
         .unwrap();
     assert!(removed.profiles.is_empty());
-    assert_eq!(ProfileStore::new(client).unwrap().load().unwrap(), removed);
+    assert_eq!(ProfileStore::new(client.join("hosts")).unwrap().load().unwrap(), removed);
     connection.stop();
 }
 
@@ -474,7 +474,7 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
 fn startup_sync_catalog_failure_schedules_keepalive_reconnect() {
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let id = ProfileId::parse("missing-host").unwrap();
     let backend = BackendId::parse("missing-backend").unwrap();
     let added = store
@@ -512,7 +512,7 @@ fn startup_sync_catalog_failure_schedules_keepalive_reconnect() {
 fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let id = ProfileId::parse("offline-host").unwrap();
     let backend = BackendId::parse("offline-backend").unwrap();
     let added = store
@@ -567,7 +567,7 @@ fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
 fn probe_offline_accelerates_verified_secondary_and_skips_explicit_disconnect() {
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let auto_id = ProfileId::parse("auto-host").unwrap();
     let manual_id = ProfileId::parse("manual-host").unwrap();
     let auto_backend = BackendId::parse("auto-backend").unwrap();
@@ -633,7 +633,7 @@ fn probe_offline_accelerates_verified_secondary_and_skips_explicit_disconnect() 
 fn probe_backend_now_wakes_only_matching_offline_verified_secondary() {
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let id = ProfileId::parse("remote-host").unwrap();
     let backend = BackendId::parse("remote-backend").unwrap();
     let other_backend = BackendId::parse("other-backend").unwrap();
@@ -701,7 +701,7 @@ fn observation_lost_schedules_keepalive_retry_and_preserves_hints() {
 fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_observation_retry() {
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
-    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let store = ProfileStore::new(client_directory.join("hosts")).unwrap();
     let id = ProfileId::parse("mobile-remote").unwrap();
     let backend = BackendId::parse("mobile-backend").unwrap();
     let added = store

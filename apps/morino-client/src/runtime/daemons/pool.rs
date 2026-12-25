@@ -35,7 +35,7 @@ use super::{
 use crate::{
     daemon::{
         DaemonTarget, ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId,
-        ProfileRecord, ProfileStore,
+        ProfileRecord,
     },
     ipc::ClientControl,
     management::LocalProfile,
@@ -77,11 +77,15 @@ impl DaemonPool {
         let id = self.startup_profile.take();
         let socket = primary.local_socket().map(Path::to_path_buf);
         let client_directory = primary.client_directory().to_path_buf();
+        let profiles_directory = primary.profiles_directory().to_path_buf();
+        let credentials_directory = primary.credentials_directory().to_path_buf();
         primary.disconnect();
         // An explicit launch remains attach-only, including its local fallback.
-        *primary = BackendOwner::new(
+        *primary = BackendOwner::new_in(
             LocalProfile::attach(crate::default_socket_path()),
-            client_directory.clone(),
+            client_directory,
+            profiles_directory,
+            credentials_directory,
         );
         let cached = std::mem::take(&mut self.primary_cached);
         let hostname = self.primary_hostname.take();
@@ -92,7 +96,7 @@ impl DaemonPool {
         self.last_primary_backend = None;
         // On Disconnect the profile remains saved. Retain its read-only snapshot,
         // but never hand it to a registration whose endpoint or pin was changed.
-        if let Ok(catalog) = ProfileStore::new(client_directory).and_then(|store| store.load()) {
+        if let Ok(catalog) = primary.profile_store().and_then(|store| store.load()) {
             self.reconcile_catalog(catalog, primary);
             if let Some(sec) = self
                 .secondary
@@ -249,7 +253,7 @@ impl DaemonPool {
     }
 
     pub(in crate::runtime) fn sync_catalog(&mut self, primary: &BackendOwner) {
-        let Ok(store) = ProfileStore::new(primary.client_directory().to_path_buf()) else {
+        let Ok(store) = primary.profile_store() else {
             return;
         };
         let Ok(catalog) = store.load() else {
@@ -334,7 +338,7 @@ impl DaemonPool {
         revision: u64,
         change: ProfileChange,
     ) -> Result<ProfileCatalog, ProfileError> {
-        let store = ProfileStore::new(primary.client_directory().to_path_buf())?;
+        let store = primary.profile_store()?;
         let catalog = store.load()?;
         if catalog.revision != revision {
             return Err(ProfileError::Conflict);
@@ -390,7 +394,7 @@ impl DaemonPool {
                 expected_backend,
                 result,
             } => {
-                let saved = ProfileStore::new(primary.client_directory().to_path_buf())
+                let saved = primary.profile_store()
                     .and_then(|store| store.add_paired(draft, expected_backend))
                     .map_err(|error| error.to_string());
                 match saved {
@@ -451,7 +455,7 @@ impl DaemonPool {
                 self.sync_catalog(primary);
             }
             Command::LoadProfiles { result } => {
-                let reply = ProfileStore::new(primary.client_directory().to_path_buf())
+                let reply = primary.profile_store()
                     .and_then(|store| store.load())
                     .map_err(|error| error.to_string());
                 let _ = result.try_send(reply);
@@ -490,7 +494,7 @@ impl DaemonPool {
         primary: &BackendOwner,
     ) -> Result<(), String> {
         let draft = crate::daemon::ProfileDraft::from_url(label, url).map_err(|e| e.to_string())?;
-        let store = ProfileStore::new(primary.client_directory().to_path_buf())
+        let store = primary.profile_store()
             .map_err(|e| e.to_string())?;
         let catalog = store.load().map_err(|e| e.to_string())?;
         let edit = if catalog.get(id).is_some() {
@@ -586,7 +590,7 @@ impl DaemonPool {
                 .is_some_and(|control| control.client().closed_reason().is_none())
                 && let Some(backend) = sec.backend_id()
             {
-                let result = ProfileStore::new(primary.client_directory().to_path_buf())
+                let result = primary.profile_store()
                     .and_then(|store| store.validate_dial(&sec.record, backend));
                 match result {
                     Ok(_) => {
@@ -620,7 +624,7 @@ impl DaemonPool {
             );
         }
         let target =
-            match DaemonTarget::from_profile_record_in(&attempted, primary.client_directory()) {
+            match DaemonTarget::from_profile_record_in(&attempted, primary.credentials_directory()) {
                 Ok(target) => target,
                 Err(error) => {
                     let message = error.to_string();
@@ -637,7 +641,12 @@ impl DaemonPool {
             self.dirty = true;
             return Err(message);
         }
-        let mut owner = BackendOwner::new_target(target, primary.client_directory().to_path_buf());
+        let mut owner = BackendOwner::new_target_in(
+            target,
+            primary.client_directory().to_path_buf(),
+            primary.profiles_directory().to_path_buf(),
+            primary.credentials_directory().to_path_buf(),
+        );
         let sec = &mut self.secondary[index];
         let reconnect = reconnect || sec.reconnect.next_at.take().is_some();
         sec.explicitly_disconnected = false;
@@ -676,7 +685,7 @@ impl DaemonPool {
         if self.active_backend_used_by_other(&service.backend, &attempted.id) {
             return Err(ProfileError::DuplicateBackend.to_string());
         }
-        let installed = ProfileStore::new(primary.client_directory().to_path_buf())
+        let installed = primary.profile_store()
             .and_then(|store| store.validate_dial(attempted, &service.backend))
             .map_err(|error| error.to_string())?;
         let backend = service.backend.clone();

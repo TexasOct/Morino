@@ -43,7 +43,10 @@ impl Host {
         epoch: Epoch,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self> {
-        let paths = SplitStorePaths::new(&config.data_dir);
+        let mut paths = SplitStorePaths::new(&config.data_dir);
+        if let Some(directory) = config.runtime_history_dir {
+            paths = paths.with_durable_history_dir(directory);
+        }
         let capacity = NonZeroUsize::new(WORKSPACE_CAPACITY).expect("non-zero workspace capacity");
         let owner = LocalBackendOwner::open(
             &paths,

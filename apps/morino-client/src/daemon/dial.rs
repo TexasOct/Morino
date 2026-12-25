@@ -131,13 +131,13 @@ struct PairedTlsConnector {
     server_pin: String,
     device_id: String,
     expected_backend: Option<String>,
-    client_directory: PathBuf,
+    credentials_directory: PathBuf,
     identity: ClientIdentity,
 }
 
 impl BusinessConnector for PairedTlsConnector {
     fn connect(&self) -> Result<BusinessConnection, RemoteError> {
-        let creds = CredentialStore::new(&self.client_directory)
+        let creds = CredentialStore::new(&self.credentials_directory)
             .load(&self.device_id)
             .map_err(|error| {
                 RemoteError::Unauthorized(format!("paired device credentials unavailable: {error}"))
@@ -378,14 +378,14 @@ pub(crate) fn connect_target(
             server_pin,
             device_id,
             expected_backend,
-            client_directory,
+            credentials_directory,
         } => ClientControl::connect_with_connector(Arc::new(PairedTlsConnector {
             endpoints: endpoints.clone(),
             port: *port,
             server_pin: server_pin.clone(),
             device_id: device_id.clone(),
             expected_backend: expected_backend.clone(),
-            client_directory: client_directory.clone(),
+            credentials_directory: credentials_directory.clone(),
             identity: ClientIdentity {
                 name: client_name.to_owned(),
                 version: client_version.to_owned(),

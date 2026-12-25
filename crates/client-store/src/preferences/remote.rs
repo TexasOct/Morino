@@ -166,7 +166,11 @@ impl ClientPreferenceStore {
             super::write_client_state_atomic(&path, &state)?;
         }
         Ok(Self {
-            paths: SplitStorePaths::new(path.parent().unwrap_or_else(|| Path::new("."))),
+            paths: SplitStorePaths::new(
+                path.parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join("store"),
+            ),
             generation: CLIENT_GENERATION.into(),
             remote: Some(source),
             local: None,
@@ -196,7 +200,11 @@ impl ClientPreferenceStore {
             state.validate_local()?;
         }
         Ok(Self {
-            paths: SplitStorePaths::new(path.parent().unwrap_or_else(|| Path::new("."))),
+            paths: SplitStorePaths::new(
+                path.parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join("store"),
+            ),
             generation: CLIENT_GENERATION.into(),
             remote: None,
             local: Some(LocalClientStore { path, backend }),

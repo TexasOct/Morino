@@ -31,9 +31,10 @@ const PROBE_LIMIT: usize = 64 * 1024;
 /// Environment variables a local launch may inherit from the client.
 ///
 /// Only configuration travels; credential stores stay with the native agents.
-pub const INHERITED: [&str; 15] = [
+pub const INHERITED: [&str; 16] = [
     "HOME",
     "USERPROFILE",
+    "MORINO_HOME",
     "PATH",
     "TMPDIR",
     "TEMP",

@@ -105,7 +105,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn open_bookmarks(root: PathBuf) -> Self {
-        let store = PrivateBlobStore::new(root.join("session-bookmarks-v1"), BUDGET);
+        let store = PrivateBlobStore::new(root.join("bookmarks"), BUDGET);
         let bytes = store.load().ok().flatten();
         Self {
             store: Some(Arc::new(store)),

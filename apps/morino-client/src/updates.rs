@@ -846,14 +846,14 @@ fn build_runtime_config() -> Option<RuntimeConfig> {
         .into_iter()
         .filter(|key| base.public_key.as_deref() != Some(key.as_str()))
         .collect();
-    let client_dir = crate::persistence::preferences::client_directory();
+    let paths = morino_paths::UserPaths::discover();
     Some(RuntimeConfig {
         base,
         raw_bytes,
         extra_keys,
         platform: nsh_updater::platform(),
-        downloads_dir: client_dir.join("updates/downloads"),
-        channel_file: Some(client_dir.join("updates/channel-v1")),
+        downloads_dir: paths.updater_cache(),
+        channel_file: Some(paths.updater_channel_file()),
         fetch: Box::new(transport::fetch_bytes),
         download_file: Box::new(transport::download_to_file),
         fetch_patch: Box::new(transport::fetch_verified_bytes),

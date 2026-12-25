@@ -111,6 +111,7 @@ pub struct DaemonState {
     pub(crate) pty: PtyService,
     pub(crate) files: FileService,
     pub(crate) surface: SurfaceService,
+    worktrees_root: PathBuf,
     file_operations: FileOperationJournal,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
@@ -202,6 +203,7 @@ impl DaemonState {
         service: ServiceId,
         container: Option<process_supervisor::container::client::ContainerClient>,
     ) -> Self {
+        let worktrees_root = owner.paths().root().join("worktrees");
         let file_operations = FileOperationJournal::new(
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
@@ -239,6 +241,7 @@ impl DaemonState {
             pty,
             files: FileService::default(),
             surface,
+            worktrees_root,
             file_operations,
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -258,6 +261,15 @@ impl DaemonState {
     pub(crate) fn with_store_lock(mut self, lock: StoreLock) -> Self {
         self.store_lock = Some(lock);
         self
+    }
+
+    pub(crate) fn with_worktrees_root(mut self, root: PathBuf) -> Self {
+        self.worktrees_root = root;
+        self
+    }
+
+    pub(crate) fn worktrees_root(&self) -> &Path {
+        &self.worktrees_root
     }
 
     pub(crate) fn with_process_host(mut self, process_host: Option<Arc<dyn ProcessHost>>) -> Self {

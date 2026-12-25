@@ -84,6 +84,8 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
         .arg(&deployment)
         .arg("--socket")
         .arg(&socket)
+        .arg("--worker")
+        .arg(launch.daemon())
         .env_clear()
         .envs(environment)
         .stdin(Stdio::null())

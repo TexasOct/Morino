@@ -1,8 +1,9 @@
 //! Owner-only per-device mTLS credential storage for paired remote hosts.
 //!
-//! Credentials live under `<client_dir>/paired-credentials/<device_id>.json` with
-//! `0700` directory and `0600` file permissions, written atomically via temp file
-//! and rename. They are deleted when the corresponding profile is removed.
+//! Credentials live under the caller-selected owner-only directory as
+//! `<device_id>.json` with `0700` directory and `0600` file permissions, written
+//! atomically via temp file and rename. They are deleted when the corresponding
+//! profile is removed.
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -13,7 +14,6 @@ use std::{
 use morino_paths::private::{ensure_private_directory, validate_private_directory};
 use serde::{Deserialize, Serialize};
 
-const CREDENTIALS_DIR: &str = "paired-credentials";
 const MAX_CREDENTIAL_BYTES: usize = 32 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -47,9 +47,9 @@ pub(crate) struct CredentialStore {
 }
 
 impl CredentialStore {
-    pub(crate) fn new(client_directory: &Path) -> Self {
+    pub(crate) fn new(directory: &Path) -> Self {
         Self {
-            dir: client_directory.join(CREDENTIALS_DIR),
+            dir: directory.to_path_buf(),
         }
     }
 

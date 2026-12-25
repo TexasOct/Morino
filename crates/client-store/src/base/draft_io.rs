@@ -153,7 +153,7 @@ mod tests {
         );
         assert_eq!(sandbox_root.as_deref(), Some(app_support.as_path()));
 
-        for leaf in ["client-presentation", "surface-frame"] {
+        for leaf in ["layout"] {
             let target = app_support.join("Morino").join("client").join(leaf);
             let mut synced = Vec::new();
             private_directory_with_sandbox_and_sync(

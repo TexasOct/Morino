@@ -760,6 +760,8 @@ mod tests {
             StartupConfig {
                 session_root_override: Some(dir.path().join("sessions")),
                 data_dir: dir.path().to_path_buf(),
+                runtime_history_dir: None,
+                worktrees_dir: None,
             },
             Epoch(2),
             crate::agents::fixture_dependencies(),

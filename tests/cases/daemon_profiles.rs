@@ -24,7 +24,7 @@ fn local(label: &str, socket: &str) -> ProfileDraft {
 
 fn store() -> (tempfile::TempDir, ProfileStore) {
     let root = tempfile::tempdir().unwrap();
-    let store = ProfileStore::new(root.path().join("client")).unwrap();
+    let store = ProfileStore::new(root.path().join("client/hosts")).unwrap();
     (root, store)
 }
 
@@ -119,7 +119,7 @@ fn two_local_registrations_connect_disconnect_and_remove_independently() {
         )
         .unwrap(),
     );
-    let store = ProfileStore::new(root.path().join("client")).unwrap();
+    let store = ProfileStore::new(root.path().join("client/hosts")).unwrap();
     let first = store
         .edit(
             0,

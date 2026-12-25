@@ -18,8 +18,8 @@ use morino_ui_surface::frame::{FrameLayoutDocument, SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch::Sender;
 
-const NAMESPACE: &str = "surface-frame";
-const STEM: &str = "layout";
+const NAMESPACE: &str = "layout";
+const STEM: &str = "surface-frame";
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_WORKSPACES: usize = 64;
 

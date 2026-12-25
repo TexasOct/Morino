@@ -25,5 +25,9 @@ use std::process::ExitCode;
 compile_error!("enable a client host feature: `appkit` (default) or `gpui`");
 
 fn main() -> ExitCode {
+    if let Err(error) = morino_bootstrap::layout::ensure_current_layout() {
+        eprintln!("morino layout upgrade failed: {error}");
+        return ExitCode::FAILURE;
+    }
     morino_client::platform::run()
 }

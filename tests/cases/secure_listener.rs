@@ -283,7 +283,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
     let client_dir = dir.path().join("client");
     std::fs::create_dir_all(&client_dir).unwrap();
     let pref_dir = client_dir.clone();
-    let pair_dir = client_dir.clone();
+    let pair_dir = client_dir.join("paired-credentials");
     let pair_input = PairInput {
         endpoints: vec!["127.0.0.1".into()],
         port: pairing.port,
@@ -454,7 +454,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         token: None,
         device_name: "Phone via Mac".into(),
     };
-    let nested_pair_dir = nested_dir.clone();
+    let nested_pair_dir = nested_dir.join("paired-credentials");
     let nested_thread = thread::spawn(move || pair_with_host(nested_input, &nested_pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
     let nested_request_id = loop {
@@ -1216,7 +1216,7 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
     let peer_dir = dir.path().join("peer-client");
     std::fs::create_dir_all(&peer_dir).unwrap();
     let pref_dir = peer_dir.clone();
-    let pair_dir = peer_dir.clone();
+    let pair_dir = peer_dir.join("paired-credentials");
     let pair_input = PairInput {
         endpoints: vec!["127.0.0.1".into()],
         port: pairing.port,
@@ -1481,7 +1481,7 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
     // Start a fresh pairing session for the real iOS client directory under `Library/Application Support/Morino`.
     let pairing = host_control.pairing_begin(&service).unwrap();
     let client_dir = ios_client_directory(&container);
-    let pair_dir = client_dir.clone();
+    let pair_dir = client_dir.join("paired-credentials");
     let ios_input = PairInput {
         endpoints: vec!["127.0.0.1".into()],
         port: pairing.port,
@@ -1530,7 +1530,7 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
         0o600
     );
 
-    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    let store = ProfileStore::new(client_dir.join("hosts")).unwrap();
     assert_eq!(store.load().unwrap().profiles.len(), 0);
     let conn = Connection::start_isolated(anchor_socket.clone(), client_dir.clone()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);

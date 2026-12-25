@@ -22,7 +22,7 @@ pub(in crate::backend) fn resolve(
     if !matches!(base.len(), 40 | 64) || !base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WireBackendError::invalid("A full base commit is required"));
     }
-    let path = allocate(&daemon.data_root(), &controller.repository().worktree_root)
+    let path = allocate(daemon.worktrees_root(), &controller.repository().worktree_root)
         .map_err(|error| WireBackendError::invalid(format!("Cannot allocate worktree: {error}")))?;
     let name = path
         .file_name()
@@ -40,14 +40,26 @@ pub(in crate::backend) fn resolve(
     ))
 }
 
-fn allocate(data: &Path, source: &Path) -> io::Result<PathBuf> {
-    let data = fs::canonicalize(data)?;
-    if data.starts_with(fs::canonicalize(source)?) {
+fn allocate(worktrees: &Path, source: &Path) -> io::Result<PathBuf> {
+    match fs::symlink_metadata(worktrees) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "worktrees directory must not be a symlink",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            morino_paths::private::ensure_private_directory(worktrees)?;
+        }
+        Err(error) => return Err(error),
+    }
+    let directory = fs::canonicalize(worktrees)?;
+    if directory.starts_with(fs::canonicalize(source)?) {
         return Err(io::Error::other(
-            "the daemon data directory is inside the source checkout",
+            "the managed worktree directory is inside the source checkout",
         ));
     }
-    let directory = data.join("worktrees");
     // The directory may exist from an older release or a manual setup with
     // broader permissions. Validate its authority and tighten it to owner-only
     // instead of making every managed worktree allocation fail.
@@ -107,7 +119,8 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let path = allocate(&data, &source).unwrap();
+        let directory = data.join("worktrees");
+        let path = allocate(&directory, &source).unwrap();
 
         assert_eq!(
             path.parent(),
@@ -129,6 +142,6 @@ mod tests {
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
         std::os::unix::fs::symlink(&elsewhere, data.join("worktrees")).unwrap();
 
-        assert!(allocate(&data, &source).is_err());
+        assert!(allocate(&data.join("worktrees"), &source).is_err());
     }
 }

@@ -42,6 +42,8 @@ pub(in crate::runtime) enum SurfaceUpdate {
 pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
+    profiles_directory: PathBuf,
+    credentials_directory: PathBuf,
     members: Option<Members>,
     next_members: Option<Instant>,
     surface: Option<SurfaceStream>,
@@ -55,6 +57,20 @@ impl BackendOwner {
         Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
 
+    pub(crate) fn new_in(
+        profile: LocalProfile,
+        client_directory: PathBuf,
+        profiles_directory: PathBuf,
+        credentials_directory: PathBuf,
+    ) -> Self {
+        Self::new_target_in(
+            DaemonTarget::from_local_profile(profile),
+            client_directory,
+            profiles_directory,
+            credentials_directory,
+        )
+    }
+
     #[cfg(test)]
     pub(in crate::runtime) fn new_with_connector(
         connector: Arc<dyn crate::ipc::BusinessConnector>,
@@ -64,9 +80,27 @@ impl BackendOwner {
     }
 
     pub(in crate::runtime) fn new_target(target: DaemonTarget, client_directory: PathBuf) -> Self {
+        let profiles_directory = client_directory.join("hosts");
+        let credentials_directory = client_directory.join("paired-credentials");
+        Self::new_target_in(
+            target,
+            client_directory,
+            profiles_directory,
+            credentials_directory,
+        )
+    }
+
+    pub(in crate::runtime) fn new_target_in(
+        target: DaemonTarget,
+        client_directory: PathBuf,
+        profiles_directory: PathBuf,
+        credentials_directory: PathBuf,
+    ) -> Self {
         Self {
             link: DaemonLink::new(target),
             client_directory,
+            profiles_directory,
+            credentials_directory,
             members: None,
             next_members: None,
             surface: None,
@@ -237,6 +271,21 @@ impl BackendOwner {
 
     pub(in crate::runtime) fn client_directory(&self) -> &Path {
         &self.client_directory
+    }
+
+    pub(in crate::runtime) fn profiles_directory(&self) -> &Path {
+        &self.profiles_directory
+    }
+
+    pub(in crate::runtime) fn credentials_directory(&self) -> &Path {
+        &self.credentials_directory
+    }
+
+    pub(in crate::runtime) fn profile_store(
+        &self,
+    ) -> Result<crate::daemon::ProfileStore, crate::daemon::ProfileError> {
+        crate::daemon::ProfileStore::new(self.profiles_directory.clone())
+            .map(|store| store.with_credentials_dir(self.credentials_directory.clone()))
     }
 }
 

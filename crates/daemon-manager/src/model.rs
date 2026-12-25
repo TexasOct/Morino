@@ -70,6 +70,8 @@ pub struct LocalLaunch {
     supervisor: PathBuf,
     data: PathBuf,
     sessions: PathBuf,
+    state_dir: Option<PathBuf>,
+    layout_root: Option<PathBuf>,
     environment: BTreeMap<String, String>,
 }
 impl LocalLaunch {
@@ -84,6 +86,8 @@ impl LocalLaunch {
             supervisor: supervisor.into(),
             data: data.into(),
             sessions: sessions.into(),
+            state_dir: None,
+            layout_root: None,
             environment: BTreeMap::new(),
         }
     }
@@ -116,6 +120,21 @@ impl LocalLaunch {
     }
     pub fn sessions(&self) -> &Path {
         &self.sessions
+    }
+    /// Runtime deployment directory owned by the supervisor. When omitted,
+    /// isolated fixtures keep the legacy `<data>/manager/local` location.
+    pub fn with_state_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.state_dir = Some(directory.into());
+        self
+    }
+    /// Explicit layout root shared with the spawned daemon; when omitted the
+    /// daemon derives its root from `HOME` and any legacy overrides.
+    pub fn with_layout_root(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.layout_root = Some(directory.into());
+        self
+    }
+    pub(crate) fn layout_root(&self) -> Option<&Path> {
+        self.layout_root.as_deref()
     }
     pub(crate) fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
@@ -178,7 +197,11 @@ impl LocalProfile {
     pub(crate) fn directory(&self) -> Result<PathBuf, ManagementError> {
         self.launch
             .as_ref()
-            .map(|l| l.data.join("manager/local"))
+            .map(|l| {
+                l.state_dir
+                    .clone()
+                    .unwrap_or_else(|| l.data.join("manager/local"))
+            })
             .ok_or_else(|| {
                 ManagementError::new(
                     FailureKind::Denied,

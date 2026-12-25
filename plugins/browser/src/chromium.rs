@@ -76,7 +76,7 @@ pub(crate) fn available() -> bool {
 }
 
 fn profile_directory(client_dir: &Path) -> Result<PathBuf, &'static str> {
-    let directory = client_dir.join("chromium");
+    let directory = client_dir.join("browser/profile");
     morino_paths::private::ensure_private_directory(&directory)
         .map_err(|_| "could not create the Chromium profile directory")?;
     Ok(directory)

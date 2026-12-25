@@ -12,6 +12,7 @@
 //! and trust inputs before the QUIC link is opened. It performs no business
 //! operations and does not start a daemon by itself.
 pub mod environment;
+pub mod layout;
 pub mod local;
 pub mod remote;
 

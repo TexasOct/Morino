@@ -74,7 +74,7 @@ fn invalid_or_future_documents_are_preserved_not_replaced_with_defaults() {
     ] {
         let (_root, store) = store();
         std::fs::create_dir_all(&store.directory).unwrap();
-        let path = store.directory.join("daemon-profiles-v1.json");
+        let path = store.directory.join("profiles.json");
         std::fs::write(&path, bytes).unwrap();
         assert!(store.load().is_err());
         assert!(
@@ -276,7 +276,7 @@ fn first_save_syncs_ancestors_and_a_failed_sync_is_not_acknowledged() {
         }
     })
     .unwrap_err();
-    assert!(!store.directory.join("daemon-profiles-v1.json").exists());
+    assert!(!store.directory.join("profiles.json").exists());
     assert_eq!(visited.borrow()[0], store.directory);
     let retried = RefCell::new(Vec::new());
     storage::prepare_directory(&store.directory, |path| {
@@ -382,7 +382,7 @@ fn locked_store_refuses_a_competing_writer_and_uses_private_files() {
         )
         .unwrap();
     assert_eq!(
-        std::fs::metadata(store.directory.join("daemon-profiles-v1.json"))
+        std::fs::metadata(store.directory.join("profiles.json"))
             .unwrap()
             .permissions()
             .mode()
@@ -476,23 +476,29 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
     let _unlock = UnlockGuard(container.clone());
 
     let home_os = container.as_os_str().to_os_string();
-    let client_dir =
-        UserPaths::from_ios_environment(|name| (name == "HOME").then(|| home_os.clone()))
-            .client()
-            .to_path_buf();
+    let paths = UserPaths::from_ios_environment(|name| (name == "HOME").then(|| home_os.clone()));
+    let client_dir = paths.client().to_path_buf();
+    let profile_dir = client_dir.join("hosts");
+    let credentials_dir = paths.paired_credentials();
     let app_support = library.join("Application Support");
     let morino = app_support.join("Morino");
-    assert_eq!(client_dir, morino.join("client"));
+    assert_eq!(client_dir, morino.join("data/client"));
 
     let visited = RefCell::new(Vec::new());
-    storage::prepare_directory_with_sandbox(&client_dir, Some(&app_support), |path| {
+    storage::prepare_directory_with_sandbox(&profile_dir, Some(&app_support), |path| {
         visited.borrow_mut().push(path.to_path_buf());
         Ok(())
     })
     .unwrap();
     assert_eq!(
         *visited.borrow(),
-        vec![client_dir.clone(), morino.clone(), app_support.clone()]
+        vec![
+            profile_dir.clone(),
+            client_dir.clone(),
+            morino.join("data"),
+            morino.clone(),
+            app_support.clone()
+        ]
     );
 
     let creds = credentials::PairedCredentials {
@@ -501,18 +507,18 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
         client_cert_der_b64: "AQID".into(),
         client_key_der_b64: "BAUG".into(),
     };
-    let cred_store = credentials::CredentialStore::new(&client_dir);
+    let cred_store = credentials::CredentialStore::new(&credentials_dir);
     cred_store.save(&creds).unwrap();
-    let cred_path = client_dir
-        .join("paired-credentials")
-        .join("ios-device-1.json");
+    let cred_path = credentials_dir.join("ios-device-1.json");
     assert_eq!(
         std::fs::metadata(&cred_path).unwrap().permissions().mode() & 0o777,
         0o600
     );
     assert_eq!(cred_store.load("ios-device-1").unwrap(), creds);
 
-    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    let store = ProfileStore::new(profile_dir)
+        .unwrap()
+        .with_credentials_dir(credentials_dir);
     let backend = BackendId::parse("paired-backend").unwrap();
     let (profile_id, saved) = store
         .add_paired(
@@ -532,7 +538,7 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
     assert_eq!(store.load().unwrap(), saved);
     assert!(saved.get(&profile_id).is_some());
 
-    let legacy_err = credentials::CredentialStore::new(&container.join(".morino/client"))
+    let legacy_err = credentials::CredentialStore::new(&container.join(".morino/client/paired-credentials"))
         .save(&creds)
         .unwrap_err();
     assert_eq!(legacy_err.kind(), io::ErrorKind::PermissionDenied);

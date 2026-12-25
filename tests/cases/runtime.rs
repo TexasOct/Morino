@@ -764,7 +764,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                     },
                 )
                 .unwrap();
-            if let Some(entry) = Cache::open_bookmarks(client_dir.clone()).get(&key)
+            if let Some(entry) = Cache::open_bookmarks(client_dir.join("sessions")).get(&key)
                 && (following || entry.capture.bookmark.is_some())
                 && verify(&entry.source)
             {
@@ -886,7 +886,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         return;
     }
     if !following {
-        let target = Cache::open_bookmarks(client_dir.clone())
+        let target = Cache::open_bookmarks(client_dir.join("sessions"))
             .get(&key)
             .unwrap()
             .capture

@@ -56,9 +56,15 @@ impl Connection {
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
-        Self::start_with_profile(
+        let paths = morino_paths::UserPaths::discover();
+        let client_directory = crate::persistence::preferences::client_directory();
+        let profiles_directory = crate::persistence::preferences::hosts_directory();
+        let credentials_directory = paths.paired_credentials();
+        Self::start_with_paths(
             profile,
-            crate::persistence::preferences::client_directory(),
+            client_directory,
+            profiles_directory,
+            credentials_directory,
             startup_profile,
             local_ready,
             installer,
@@ -96,7 +102,35 @@ impl Connection {
         local_ready: Arc<AtomicBool>,
         installer: ClientInstaller,
     ) -> std::io::Result<Self> {
-        let backend = BackendOwner::new(profile, client_directory.clone());
+        let profiles_directory = client_directory.join("hosts");
+        let credentials_directory = client_directory.join("paired-credentials");
+        Self::start_with_paths(
+            profile,
+            client_directory,
+            profiles_directory,
+            credentials_directory,
+            startup_profile,
+            local_ready,
+            installer,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_paths(
+        profile: LocalProfile,
+        client_directory: PathBuf,
+        profiles_directory: PathBuf,
+        credentials_directory: PathBuf,
+        startup_profile: Option<ProfileId>,
+        local_ready: Arc<AtomicBool>,
+        installer: ClientInstaller,
+    ) -> std::io::Result<Self> {
+        let backend = BackendOwner::new_in(
+            profile,
+            client_directory.clone(),
+            profiles_directory,
+            credentials_directory,
+        );
         Self::start_worker(
             backend,
             client_directory,

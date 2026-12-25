@@ -69,6 +69,10 @@ fn main() -> Result<()> {
         return health::run(args);
     }
     let listen = listen_config()?;
+    if let Err(error) = morino_bootstrap::layout::ensure_current_layout() {
+        eprintln!("morino-daemon layout upgrade failed: {error}");
+        return Err(anyhow!("layout upgrade failed: {error}"));
+    }
 
     // `--help` and native hooks exit above without creating log files. A
     // failed logging start degrades to stderr rather than blocking the daemon.
@@ -118,6 +122,10 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
+    let worktrees_dir = config
+        .worktrees_dir
+        .clone()
+        .unwrap_or_else(|| config.data_dir.join("worktrees"));
     let store_lock = StoreLock::acquire(&config.data_dir)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
     let container = std::env::var_os(process_supervisor::CONTAINER_SOCKET_ENV)
@@ -157,7 +165,8 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let mut state =
         DaemonState::new_with_container(owner, info, capabilities, service.clone(), container)
             .with_store_lock(store_lock)
-            .with_process_host(host_trait);
+            .with_process_host(host_trait)
+            .with_worktrees_root(worktrees_dir);
     if state.pty.is_supervised() {
         let adopted = runtime.block_on(state.pty.adopt_from_supervisor(service));
         if adopted > 0 {
@@ -177,7 +186,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         let backend_id = state.info().backend_id.clone();
         let registry = state.member_registry();
         let (control, listener) = remote_tls::Service::new(
-            state.data_root().join("remote-tls"),
+            morino_paths::UserPaths::discover().remote_tls(),
             backend_id,
             Arc::new(move || {
                 registry

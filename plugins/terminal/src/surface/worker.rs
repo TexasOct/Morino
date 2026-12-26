@@ -17,8 +17,8 @@ use morino_ui_kit::style::StatusLight;
 use morino_ui_surface::{
     frame::{activity::Ledger, close::CloseJob},
     plugin::{
-        HandedOffWorker, HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot, Worker,
-        WorkerCx, WorkerHandle, WorkerRegistry,
+        ClientPreferencesService, HandedOffWorker, HostBridge, HostCommand, PlacementHint,
+        ResourceKey, SurfaceSlot, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
     },
 };
 use nsh_core::prelude::{
@@ -31,7 +31,8 @@ use crate::{
     binding::{BindingOwner, BindingView, SavedTerminal},
     controller::TerminalState,
     plugin::TerminalHandle,
-    view::{ActivityScope, WindowMounts, activity},
+    runtime::TerminalSize,
+    view::{ActivityScope, TerminalFont, WindowMounts, activity, estimate_terminal_size},
 };
 
 pub(super) type SharedState = Rc<OnceCell<Rc<TerminalBinding>>>;
@@ -39,7 +40,17 @@ pub(super) type SharedState = Rc<OnceCell<Rc<TerminalBinding>>>;
 const BACKEND_ACTIVITY_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 pub(super) trait TerminalBackend: 'static {
+    fn revision(&self) -> u64 {
+        0
+    }
     fn create(&self, agent: Option<TerminalAgentKind>) -> Result<BindingView, String>;
+    fn create_with_size(
+        &self,
+        agent: Option<TerminalAgentKind>,
+        _initial_size: TerminalSize,
+    ) -> Result<BindingView, String> {
+        self.create(agent)
+    }
     fn launch_if_idle(&self, request: u64) -> Result<(), String>;
     fn saved(&self, request: u64) -> Option<SavedTerminal>;
     fn restore(
@@ -69,10 +80,22 @@ pub(super) trait TerminalBackend: 'static {
 }
 
 impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
+    fn revision(&self) -> u64 {
+        TerminalHandle::revision(self)
+    }
+
     fn create(&self, agent: Option<TerminalAgentKind>) -> Result<BindingView, String> {
+        self.create_with_size(agent, TerminalSize::default())
+    }
+
+    fn create_with_size(
+        &self,
+        agent: Option<TerminalAgentKind>,
+        initial_size: TerminalSize,
+    ) -> Result<BindingView, String> {
         let binding = self.admission().create(agent)?;
         let view = BindingView::from(&binding);
-        binding.launch()?;
+        binding.launch_with_size(initial_size)?;
         Ok(view)
     }
 
@@ -168,10 +191,12 @@ pub(super) struct TerminalBinding {
     pub activity: Stored<Signal<TerminalActivity>>,
     reading_requests: RefCell<HashSet<u64>>,
     last_backend_activity_poll: Cell<Option<Instant>>,
+    last_backend_revision: Cell<u64>,
 }
 
 impl TerminalBinding {
     pub(super) fn new(backend: Option<Rc<dyn TerminalBackend>>) -> Rc<Self> {
+        let initial_revision = backend.as_ref().map_or(0, |b| b.revision());
         let binding = Rc::new(Self {
             backend,
             mounts: WindowMounts::default(),
@@ -183,6 +208,7 @@ impl TerminalBinding {
             )),
             reading_requests: RefCell::new(HashSet::new()),
             last_backend_activity_poll: Cell::new(None),
+            last_backend_revision: Cell::new(initial_revision),
         });
         let weak = Rc::downgrade(&binding);
         effect(move || {
@@ -348,9 +374,11 @@ impl TerminalBinding {
         let Some(backend) = &self.backend else {
             return Err("Terminal worker unavailable".to_owned());
         };
-        let binding = backend.create(agent)?;
+        let initial_size = initial_terminal_size(host, placement);
+        let binding = backend.create_with_size(agent, initial_size)?;
         let request = binding.request;
         let resource_key = binding.scope.terminal().as_str().to_owned();
+        self.last_backend_revision.set(backend.revision());
         self.binding_version
             .update(|version| *version = version.wrapping_add(1));
         host.dispatch(HostCommand::OpenPanel {
@@ -361,14 +389,53 @@ impl TerminalBinding {
         Ok(request)
     }
 
-    fn poll(&self, scope: &ScopeStamp) {
+    pub(super) fn poll(&self, scope: &ScopeStamp) {
+        let mut changed = false;
         if self.scope.with_untracked(|old| !old.matches(scope)) {
             self.scope.set(scope.clone());
+            changed = true;
         }
-        self.binding_version
-            .update(|version| *version = version.wrapping_add(1));
+        if let Some(backend) = &self.backend {
+            let revision = backend.revision();
+            if self.last_backend_revision.replace(revision) != revision {
+                changed = true;
+            }
+        }
+        if changed {
+            self.binding_version
+                .update(|version| *version = version.wrapping_add(1));
+        }
         self.sync_backend_activity();
     }
+}
+
+fn initial_terminal_size(host: &HostBridge, placement: PlacementHint) -> TerminalSize {
+    let Some(mut bounds) = host.snapshot.bounds.get_untracked() else {
+        return TerminalSize::default();
+    };
+    match placement {
+        PlacementHint::SplitRight => bounds[2] *= 0.5,
+        PlacementHint::SplitDown => bounds[3] *= 0.5,
+        _ => {}
+    }
+    bounds[3] -= morino_ui_kit::design::dimension::PANE_HEADER;
+    let font = if let Some(prefs) = host.service::<ClientPreferencesService>() {
+        let (size, line_height) = prefs.mono_typography.get_untracked();
+        TerminalFont {
+            family: Some(prefs.mono_font_family.get_untracked()),
+            size: Some(f64::from(size)),
+            line_height_scale: line_height,
+        }
+    } else {
+        let mono = host.snapshot.font_tokens.get_untracked().mono;
+        TerminalFont {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            family: Some(morino_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
+            size: Some(f64::from(mono.size)),
+            ..TerminalFont::default()
+        }
+    };
+    estimate_terminal_size(bounds, &font)
 }
 
 pub(super) fn shared_state(slot: &SharedState) -> Rc<TerminalBinding> {

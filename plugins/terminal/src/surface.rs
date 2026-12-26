@@ -836,16 +836,17 @@ impl PanelInstance for TerminalInstance {
             accessibility: self.accessibility,
             dirty: self.dirty,
             decoration: Rc::new(move || {
-                let mut leading = view()
+                view()
                     .flex_row()
                     .flex_none()
                     .items_center()
                     .gap(px(TAB_MARK_GAP))
-                    .child(style::status_glyph(status, "terminal"));
-                if let Some(kind) = agent.get() {
-                    leading = leading.child(ui_kit::brand::agent_icon(kind));
-                }
-                leading.into_element()
+                    .child(style::status_glyph(status, "terminal"))
+                    .child(dynamic(move || match agent.get() {
+                        Some(kind) => ui_kit::brand::agent_icon(kind).into_element(),
+                        None => view().into_element(),
+                    }))
+                    .into_element()
             }),
         })
     }

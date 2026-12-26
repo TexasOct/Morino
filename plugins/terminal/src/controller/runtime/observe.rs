@@ -75,8 +75,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut barrier_sent = false;
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let mut snapshot_since: Option<Instant> = None;
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let mut last_output: Option<Instant> = None;
     loop {
         if crate::memory::enabled() {
             state
@@ -113,7 +111,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 snapshot_since.get_or_insert_with(Instant::now);
             } else {
                 snapshot_since = None;
-                last_output = None;
             }
         }
         for _ in 0..INPUT_QUEUE {
@@ -210,20 +207,14 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 #[cfg(any(target_os = "macos", target_os = "ios"))]
                 let snapshot_waiting = if let Some(since) = snapshot_since {
                     let now = Instant::now();
-                    let debounce = last_output.is_none_or(|at| {
-                        now.saturating_duration_since(at) >= Duration::from_millis(40)
-                    });
-                    let ready = if fresh_parser {
-                        now.saturating_duration_since(since) >= Duration::from_millis(400)
-                    } else {
-                        debounce
-                            && now.saturating_duration_since(since) >= Duration::from_millis(40)
-                            || now.saturating_duration_since(since) >= Duration::from_millis(400)
-                    };
+                    let elapsed = now.saturating_duration_since(since);
+                    let in_sync = parser.sync_bytes_count() > 0;
+                    let ready = (!fresh_parser && !in_sync)
+                        || (elapsed >= Duration::from_millis(50) && !in_sync)
+                        || elapsed >= Duration::from_millis(200);
                     if ready {
                         publish_snapshot(state, term);
                         snapshot_since = None;
-                        last_output = None;
                         false
                     } else {
                         true
@@ -427,16 +418,14 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         }
         parsed(remote, cursor, &parser)?;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if !output.bytes.is_empty() {
-            last_output = Some(Instant::now());
-        }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if let Some(since) = snapshot_since
-            && Instant::now().saturating_duration_since(since) >= Duration::from_millis(400)
-        {
-            publish_snapshot(state, term);
-            snapshot_since = None;
-            last_output = None;
+        if let Some(since) = snapshot_since {
+            let elapsed = Instant::now().saturating_duration_since(since);
+            if (!fresh_parser && parser.sync_bytes_count() == 0)
+                || elapsed >= Duration::from_millis(200)
+            {
+                publish_snapshot(state, term);
+                snapshot_since = None;
+            }
         }
         if !remote.event_driven() && output.bytes.len() < READ_LIMIT {
             // The next turn is the sooner of the poll interval and the

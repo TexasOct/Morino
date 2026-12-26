@@ -1271,3 +1271,88 @@ fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_lis
     assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
     assert_eq!(*list_backend.retired.borrow(), vec![req]);
 }
+
+#[test]
+fn poll_skips_binding_version_bump_when_scope_and_revision_are_unchanged() {
+    use std::cell::Cell;
+
+    struct RevisionBackend(Cell<u64>);
+    impl TerminalBackend for RevisionBackend {
+        fn revision(&self) -> u64 {
+            self.0.get()
+        }
+        fn create(
+            &self,
+            _agent: Option<TerminalAgentKind>,
+        ) -> Result<crate::binding::BindingView, String> {
+            Err("unused".into())
+        }
+        fn launch_if_idle(&self, _request: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn saved(&self, _request: u64) -> Option<SavedTerminal> {
+            None
+        }
+        fn restore(
+            &self,
+            _binding_request: u64,
+            _authority_request: u64,
+            _workspace: &WorkspaceKey,
+            _observation_service: &ServiceId,
+            _saved: SavedTerminal,
+        ) -> Result<Option<crate::binding::BindingView>, String> {
+            Err("unused".into())
+        }
+        fn binding(&self, _request: u64) -> Option<crate::binding::BindingView> {
+            None
+        }
+        fn active_bindings(&self) -> Vec<crate::binding::BindingView> {
+            Vec::new()
+        }
+        fn close_state(&self, _request: u64) -> Option<TerminalState> {
+            None
+        }
+        fn unopened(&self, _request: u64) -> bool {
+            false
+        }
+        fn admit_close(
+            &self,
+            _request: u64,
+            _prompt: bool,
+        ) -> Result<Option<Box<dyn CloseJob>>, String> {
+            Ok(None)
+        }
+    }
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let backend_id = BackendId::parse("local").unwrap();
+    let scope = ScopeStamp {
+        request: 1,
+        service: Some(ServiceId {
+            backend: backend_id.clone(),
+            epoch: 1,
+        }),
+        workspace: Some(WorkspaceKey {
+            backend: backend_id,
+            workspace: WorkspaceId::parse("ws-rev").unwrap(),
+        }),
+    };
+    let backend = Rc::new(RevisionBackend(Cell::new(5)));
+    let binding = TerminalBinding::new(Some(backend.clone()));
+
+    let before = binding.binding_version.get_untracked();
+    binding.poll(&scope);
+    let after_scope = binding.binding_version.get_untracked();
+    assert_eq!(after_scope, before + 1);
+
+    // Same scope and same backend revision -> no bump.
+    binding.poll(&scope);
+    binding.poll(&scope);
+    assert_eq!(binding.binding_version.get_untracked(), after_scope);
+
+    // Backend revision advances -> single bump.
+    backend.0.set(6);
+    binding.poll(&scope);
+    assert_eq!(binding.binding_version.get_untracked(), after_scope + 1);
+}

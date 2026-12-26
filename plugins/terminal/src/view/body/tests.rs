@@ -311,7 +311,7 @@ fn disposing_terminal_owner_does_not_write_disposed_same_owner_pin() {
     let (owner, (pin, observed)) = create_root(|| {
         let pin = signal(false);
         let leaf = leaf().with_composing(pin);
-        let observed = Observation::new(None, true, None, None);
+        let observed = Observation::new(None, true, None, None, None);
         install_retirement(&leaf, &observed);
         publish_composition(&observed, Some(pin), true);
         (pin, observed)
@@ -349,7 +349,7 @@ fn composition_is_leaf_local_retained_and_retired_events_cannot_clear_a_new_owne
     let (outer, (old_pin, new_pin)) = create_root(|| (signal(false), signal(false)));
     let (old_owner, old) = create_root(|| {
         let leaf = leaf().with_composing(old_pin);
-        let observed = Observation::new(None, true, None, None);
+        let observed = Observation::new(None, true, None, None, None);
         install_retirement(&leaf, &observed);
         observed
     });
@@ -418,7 +418,7 @@ fn tab_uses_honest_closing_even_after_launching_or_exit() {
     ] {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
-        let (owner, observed) = create_root(|| Observation::new(None, true, None, None));
+        let (owner, observed) = create_root(|| Observation::new(None, true, None, None, None));
         observed.status.set(Some(status(previous, 7, false)));
         assert_ne!(observed.tab_state.get(), TerminalTabState::Closing);
         observed
@@ -472,7 +472,7 @@ fn close_requests_only_a_confirmation_and_composition_blocks_operations() {
     let _entered = runtime.enter();
     let (owner, (leaf, observed, actions, tab)) = create_root(|| {
         let leaf = leaf();
-        let observed = Observation::new(None, true, None, None);
+        let observed = Observation::new(None, true, None, None, None);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         observed
             .status
@@ -512,7 +512,7 @@ fn external_confirmation_preserves_composition_generation_and_retirement_guards(
     let _entered = runtime.enter();
     let (owner, (leaf, observed, actions)) = create_root(|| {
         let leaf = leaf().with_external_confirmation();
-        let observed = Observation::new(None, true, None, None);
+        let observed = Observation::new(None, true, None, None, None);
         install_retirement(&leaf, &observed);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         observed
@@ -913,7 +913,7 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
         let (leaf, gate) = running_leaf();
         let leaf = leaf.with_external_input_recovery();
         let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
-        let observed = Observation::new(None, true, Some(worker), None);
+        let observed = Observation::new(None, true, Some(worker), None, None);
         install_retirement(&leaf, &observed);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         let recovery = terminal_input_recovery(leaf.clone(), None);
@@ -1317,7 +1317,7 @@ fn close_while_hidden_retains_a_final_screen_for_idle_reactivation() {
 
 fn running_fixture() -> (TerminalLeaf, Arc<CloseGate>, Observation, TerminalActions) {
     let (leaf, gate) = running_leaf();
-    let observed = Observation::new(None, true, None, None);
+    let observed = Observation::new(None, true, None, None, None);
     install_retirement(&leaf, &observed);
     *leaf.observation.borrow_mut() = Some(observed.clone());
     observed.status.set(Some(status(
@@ -1380,7 +1380,7 @@ fn recovered_admission_clears_rejection_but_never_acknowledges_io_failure() {
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     {
-        let (owner, observed) = create_root(|| Observation::new(None, true, None, None));
+        let (owner, observed) = create_root(|| Observation::new(None, true, None, None, None));
         observed.failure.set(Some(
             "Terminal input queue is full. Input was not sent.".into(),
         ));
@@ -1579,14 +1579,14 @@ fn entry_projection_is_identity_specific_and_pending_is_one_shot() {
     let _entered = runtime.enter();
     let (owner, (observed, attached, launch, attach)) = create_root(|| {
         let launch_leaf = leaf();
-        let observed = Observation::new(None, true, None, None);
+        let observed = Observation::new(None, true, None, None, None);
         *launch_leaf.observation.borrow_mut() = Some(observed.clone());
         observed
             .status
             .set(Some(status(TerminalState::Idle, 0, true)));
         let launch = terminal_actions(launch_leaf, None, copy());
         let attach_leaf = leaf();
-        let attached = Observation::new(Some(42), true, None, None);
+        let attached = Observation::new(Some(42), true, None, None, None);
         attached
             .status
             .set(Some(status(TerminalState::Idle, 0, true)));
@@ -1634,7 +1634,7 @@ fn retiring_owner_stops_worker_and_releases_action_capabilities_without_process_
         let original = leaf();
         let leaf = TerminalLeaf::new(original.controller, original.scope, opener.clone());
         let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
-        let observed = Observation::new(None, true, Some(worker.clone()), None);
+        let observed = Observation::new(None, true, Some(worker.clone()), None, None);
         install_retirement(&leaf, &observed);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         let actions = terminal_actions(leaf.clone(), None, copy());
@@ -1796,4 +1796,71 @@ fn returning_from_settings_only_restores_the_selected_grid_once() {
     assert_eq!(requests.len(), 2, "focus requests at frames {requests:?}");
     assert!(requests[0] < 15 && requests[1] >= 25);
     assert_eq!(ENTERED.get(), 2);
+}
+
+#[test]
+fn initial_status_seeds_launching_when_admitted_and_running_once_started() {
+    let base = leaf();
+    assert!(
+        observation::Status::initial_for(&base.controller).is_none(),
+        "unlaunched idle controller stays None/NotStarted"
+    );
+
+    let gate = Arc::new(CloseGate::default());
+    base.controller
+        .launch_once(910, base.scope.clone(), Arc::new(GatedOpen(gate)))
+        .unwrap();
+    let initial =
+        observation::Status::initial_for(&base.controller).expect("admitted launch seeds status");
+    assert!(
+        matches!(
+            initial.state,
+            TerminalState::Launching | TerminalState::Running
+        ),
+        "admitted launch must not flash Idle/NotStarted, got {:?}",
+        initial.state
+    );
+    assert!(!initial.can_start);
+
+    wait_for(|| {
+        base.controller
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Running)
+    });
+    let running = observation::Status::initial_for(&base.controller).expect("running status");
+    assert_eq!(running.state, TerminalState::Running);
+}
+
+#[test]
+fn worker_claims_pointer_custody_before_publishing_first_generation_frame() {
+    let (leaf, _gate) = running_leaf();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
+
+    let mut frame = None;
+    wait_for(|| {
+        if let Some(update) = worker.poll()
+            && let Some(notice) = update.frame
+        {
+            frame = super::super::mailbox::resolve(notice);
+        }
+        frame.is_some()
+    });
+    let frame = frame.unwrap();
+    let resize = super::super::protocol::Event {
+        mount: frame.mount,
+        sequence: 1,
+        generation: frame.generation,
+        stroke_revision: 0,
+        command: super::super::protocol::Command::Resize {
+            rows: 30,
+            columns: 100,
+            width: 8,
+            height: 18,
+        },
+    };
+    assert!(
+        worker.submit_resize(resize),
+        "pointer custody must already be ready when first generation frame publishes"
+    );
 }

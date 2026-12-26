@@ -52,6 +52,7 @@ pub struct Admission<'a, O> {
     slot: &'a Mutex<Option<Binding<Arc<O>>>>,
     registry: &'a Mutex<Registry<Arc<O>>>,
     live_terminals: &'a Mutex<Option<LiveTerminals>>,
+    revision: &'a AtomicU64,
 }
 
 impl<'a, O: BindingOwner> Admission<'a, O> {
@@ -60,13 +61,19 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         slot: &'a Mutex<Option<Binding<Arc<O>>>>,
         registry: &'a Mutex<Registry<Arc<O>>>,
         live_terminals: &'a Mutex<Option<LiveTerminals>>,
+        revision: &'a AtomicU64,
     ) -> Self {
         Self {
             request,
             slot,
             registry,
             live_terminals,
+            revision,
         }
+    }
+
+    fn bump_revision(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
     }
 
     pub fn restore_identity(&self, workspace: WorkspaceKey, id: WorkspaceTerminalId) {
@@ -124,6 +131,7 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
             .slot
             .lock()
             .map_err(|_| "Terminal registry unavailable")? = Some(terminal);
+        self.bump_revision();
         for binding in rebound {
             let _ = binding.launch_if_idle();
         }
@@ -142,6 +150,7 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         {
             entry.identities.insert(binding.scope.terminal().clone());
         }
+        self.bump_revision();
         Ok(binding)
     }
 
@@ -177,14 +186,16 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         observation_service: &ServiceId,
         saved: SavedTerminal,
     ) -> Result<Binding<Arc<O>>, String> {
-        self.with_authority(
+        let binding = self.with_authority(
             Some((authority_request, workspace, observation_service)),
             |registry, current, opener| {
                 registry.ensure_saved(current, opener, binding_request, saved, |owner| {
                     Self::check_owner(owner)
                 })
             },
-        )
+        )?;
+        self.bump_revision();
+        Ok(binding)
     }
 
     pub fn active_bindings(&self) -> Option<Vec<Binding<Arc<O>>>> {

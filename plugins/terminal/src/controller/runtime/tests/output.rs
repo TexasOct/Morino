@@ -155,6 +155,7 @@ fn snapshot_request_compacts_the_live_replay_journal() {
     let runtime = Runtime::observe_with(
         Box::new(EventPty(shared.clone())),
         WorkspaceTerminalId::new(),
+        TerminalSize::default(),
         Arc::new(crate::images::Store::default()),
         Some(stream.clone()),
     )

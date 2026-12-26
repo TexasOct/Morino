@@ -1,7 +1,10 @@
 //! Shared Terminal bindings retained by the native and worker registrations.
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex, atomic::AtomicU64},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use morino_api::{ServiceId, WorkspaceKey};
@@ -23,6 +26,7 @@ struct State<O> {
     slot: Mutex<Option<Binding<Arc<O>>>>,
     registry: Mutex<Registry<Arc<O>>>,
     live_terminals: Mutex<Option<LiveTerminals>>,
+    revision: AtomicU64,
 }
 
 impl<O> Default for Retained<O> {
@@ -31,6 +35,7 @@ impl<O> Default for Retained<O> {
             slot: Mutex::default(),
             registry: Mutex::default(),
             live_terminals: Mutex::default(),
+            revision: AtomicU64::new(0),
         }))
     }
 }
@@ -42,12 +47,21 @@ impl<O> Clone for Retained<O> {
 }
 
 impl<O: BindingOwner> Retained<O> {
+    pub fn revision(&self) -> u64 {
+        self.0.revision.load(Ordering::Acquire)
+    }
+
+    fn bump_revision(&self) {
+        self.0.revision.fetch_add(1, Ordering::Release);
+    }
+
     pub fn admission<'a>(&'a self, request: &'a AtomicU64) -> Admission<'a, O> {
         Admission::new(
             request,
             &self.0.slot,
             &self.0.registry,
             &self.0.live_terminals,
+            &self.0.revision,
         )
     }
 
@@ -63,6 +77,7 @@ impl<O: BindingOwner> Retained<O> {
                 service,
                 identities,
             });
+            self.bump_revision();
         }
     }
 
@@ -76,20 +91,27 @@ impl<O: BindingOwner> Retained<O> {
             && let Some(entry) = live.as_mut()
             && &entry.workspace == workspace
             && &entry.service == service
+            && entry.identities.insert(id)
         {
-            entry.identities.insert(id);
+            self.bump_revision();
         }
     }
 
     pub fn clear_live_terminals_for(&self, workspace: Option<&WorkspaceKey>) {
         if let Ok(mut live) = self.0.live_terminals.lock() {
-            match workspace {
-                None => *live = None,
+            let cleared = match workspace {
+                None => live.take().is_some(),
                 Some(ws) => {
                     if live.as_ref().is_some_and(|entry| &entry.workspace == ws) {
                         *live = None;
+                        true
+                    } else {
+                        false
                     }
                 }
+            };
+            if cleared {
+                self.bump_revision();
             }
         }
     }
@@ -112,6 +134,7 @@ impl<O: BindingOwner> Retained<O> {
     pub fn retire_binding(&self, request: u64) {
         if let Ok(mut registry) = self.0.registry.lock() {
             registry.retire_binding(request);
+            self.bump_revision();
         }
     }
 
@@ -132,6 +155,7 @@ impl<O: BindingOwner> Retained<O> {
             && let Some(binding) = slot.take()
         {
             binding.controller.set_display_active(false);
+            self.bump_revision();
         }
     }
 
@@ -150,6 +174,7 @@ impl<O: BindingOwner> Retained<O> {
             .lock()
             .map_err(|_| "Terminal registry unavailable")?
             .clear_current();
+        self.bump_revision();
         Ok(())
     }
 
@@ -157,6 +182,7 @@ impl<O: BindingOwner> Retained<O> {
         self.clear_live_terminals_for(Some(workspace));
         if let Ok(mut registry) = self.0.registry.lock() {
             registry.withdraw_current(workspace);
+            self.bump_revision();
         }
     }
 

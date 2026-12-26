@@ -40,6 +40,7 @@ pub use body::{
 };
 pub use dock::{Observation, TerminalDock, TerminalDockActions};
 pub use mounts::WindowMounts;
+pub(crate) use nsh::estimate_terminal_size;
 use nsh_core::prelude::*;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;

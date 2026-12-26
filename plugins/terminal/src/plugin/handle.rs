@@ -31,6 +31,10 @@ impl<O> Clone for TerminalHandle<O> {
 }
 
 impl<O: BindingOwner> TerminalHandle<O> {
+    pub fn revision(&self) -> u64 {
+        self.retained.revision()
+    }
+
     pub fn admission(&self) -> Admission<'_, O> {
         self.retained.admission(&self.request)
     }

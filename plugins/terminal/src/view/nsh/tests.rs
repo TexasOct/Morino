@@ -295,3 +295,194 @@ fn nsh_terminal_palette_provides_high_contrast_light_and_dark_ansi() {
     );
     assert_ne!(light.foreground, dark.foreground);
 }
+
+#[test]
+fn estimate_terminal_size_handles_valid_and_degenerate_bounds() {
+    use nsh_core::{ApproxTextEngine, Core, element::Root};
+
+    thread_local! {
+        static RESULT: std::cell::RefCell<Option<(
+            crate::runtime::TerminalSize,
+            crate::runtime::TerminalSize,
+            crate::runtime::TerminalSize,
+            crate::runtime::TerminalSize,
+        )>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn Fixture() -> impl IntoElement {
+        let font = TerminalFont {
+            family: Some("monospace".into()),
+            size: Some(13.0),
+            ..TerminalFont::default()
+        };
+        RESULT.with(|slot| {
+            *slot.borrow_mut() = Some((
+                estimate_terminal_size([0.0, 0.0, 0.0, 0.0], &font),
+                estimate_terminal_size([0.0, 0.0, f32::NAN, 500.0], &font),
+                estimate_terminal_size([0.0, 0.0, 10.0, 10.0], &font),
+                estimate_terminal_size([0.0, 0.0, 1200.0, 800.0], &font),
+            ));
+        });
+        view()
+    }
+
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(1200.0), px(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+    core.run_component_tasks();
+    core.commit();
+
+    let (zero, nan, tiny, large) = RESULT
+        .with(|slot| slot.borrow_mut().take())
+        .expect("result");
+    let default = crate::runtime::TerminalSize::default();
+    assert_eq!(zero, default);
+    assert_eq!(nan, default);
+    assert_eq!(tiny, default);
+    assert!(large.columns > 80 && large.rows > 24);
+}
+
+#[test]
+fn submit_resize_rejects_until_custody_is_ready_and_retries_without_losing_sequence() {
+    use std::sync::Arc;
+
+    use morino_api::{BackendId, WorkspaceKey};
+    use morino_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+
+    use crate::{
+        controller::{TerminalController, TerminalScope},
+        pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+        runtime::TerminalSize,
+    };
+
+    struct SimplePty;
+    impl Pty for SimplePty {
+        fn id(&self) -> u64 {
+            1
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            Ok(PtyRead {
+                bytes: Vec::new(),
+                next: 0,
+                status: PtyStatus::Running,
+                gap: false,
+                replay_prelude: Vec::new(),
+                program_status: None,
+                agent: None,
+            })
+        }
+        fn write(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    struct SimpleOpener;
+    impl PtyOpen for SimpleOpener {
+        fn open_terminal(
+            &self,
+            _: TerminalSize,
+            _: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn Pty>, String> {
+            Ok(Box::new(SimplePty))
+        }
+        fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+            Ok(Box::new(SimplePty))
+        }
+    }
+
+    let controller = TerminalController::start().unwrap();
+    let scope = TerminalScope::new(
+        WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        WorkspaceTerminalId::new(),
+    );
+    controller.launch(1, scope, Arc::new(SimpleOpener)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !controller
+        .latest()
+        .is_some_and(|v| v.state == crate::controller::TerminalState::Running)
+    {
+        assert!(Instant::now() < deadline, "mock PTY did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let generation = controller.generation();
+    let held_lease = controller.try_claim_pointer(generation, u64::MAX).unwrap();
+
+    let worker = Worker::start(controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
+    let mut frame = None;
+    while frame.is_none() {
+        assert!(Instant::now() < deadline, "worker did not publish frame");
+        if let Some(update) = worker.poll()
+            && let Some(notice) = update.frame
+        {
+            frame = mailbox::resolve(notice);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let frame = frame.unwrap();
+    let make_resize = || Event {
+        mount: frame.mount,
+        sequence: 1,
+        generation: frame.generation,
+        stroke_revision: 0,
+        command: Command::Resize {
+            rows: 40,
+            columns: 120,
+            width: 8,
+            height: 18,
+        },
+    };
+    assert!(
+        !worker.submit_resize(make_resize()),
+        "resize must be rejected while another mount owns pointer custody"
+    );
+    drop(held_lease);
+
+    let mut admitted = false;
+    while !admitted {
+        assert!(Instant::now() < deadline, "resize retry did not succeed");
+        admitted = worker.submit_resize(make_resize());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(admitted, "same sequence must remain usable after rejection");
+}
+
+#[test]
+fn fresh_replay_and_live_burst_constants_cover_initial_frames() {
+    let stream = Stream::default();
+    stream.reset(b"hello");
+    stream.append(&vec![b'x'; 48 * 1024]);
+    let (epoch, snapshot, len) = stream.marker();
+    assert_eq!(epoch, 1);
+    assert!(!snapshot);
+    assert!(len <= DIRECT_REPLAY_MAX_BYTES);
+
+    // Coalesce reads across > 32 KiB chunks in one live budget.
+    let mut offset = 0;
+    let mut total = 0;
+    let mut pending = Vec::new();
+    loop {
+        let read = stream.read(epoch, offset, false);
+        pending.extend_from_slice(&read.bytes);
+        total += read.bytes.len();
+        offset = read.offset;
+        if read.bytes.is_empty() || total >= LIVE_CATCH_UP_BYTES {
+            break;
+        }
+    }
+    assert_eq!(pending.len(), len);
+    assert!(total > 32 * 1024);
+}

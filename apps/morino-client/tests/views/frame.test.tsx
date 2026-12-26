@@ -297,3 +297,15 @@ test("responsive compact layout uses single-pane projection and floating overlay
   await app.waitFor("id:drawer-overlay-scrim", { state: "gone" });
   await app.waitFor("id:session-mounts-1");
 });
+
+test("RetainedLayer does not remount retained panel on repeated title updates", async () => {
+  const app = await open("./fixtures/RetainedTitleHarness.tsx", { width: 800, height: 600 });
+  await app.waitFor("id:retained-probe-mounts-1");
+
+  for (let i = 1; i <= 5; i += 1) {
+    await app.press("id:bump-retained-title");
+    await app.waitFor(`Spinner ${i}`);
+  }
+  assertEq(app.count("id:retained-probe-mounts-1"), 1, "retained panel stays at mount 1");
+  assertEq(app.count("id:retained-probe-mounts-2"), 0, "repeated title updates must not remount a retained panel");
+});

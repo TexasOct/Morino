@@ -29,11 +29,17 @@ use crate::{tab::TabCopy, window::BrowserApi};
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;
 const INLINE_HEADER_BREAKPOINT: f32 = 480.0;
+#[allow(dead_code)]
 const HEADER_RESERVE_BASE: f32 = 300.0;
+#[allow(dead_code)]
 const HEADER_LINKS_RESERVE: f32 = 26.0;
+#[allow(dead_code)]
 const HEADER_DEVTOOLS_RESERVE: f32 = 26.0;
+#[allow(dead_code)]
 const HEADER_URL_DEFAULT: f32 = 260.0;
+#[allow(dead_code)]
 const HEADER_URL_MIN: f32 = 140.0;
+#[allow(dead_code)]
 const HEADER_URL_MAX: f32 = 620.0;
 
 fn tool_button(icon: &str) -> ButtonElement {
@@ -46,6 +52,7 @@ fn tool_button(icon: &str) -> ButtonElement {
         .child(tool_icon(icon))
 }
 
+#[allow(dead_code)]
 fn header_tool_button(icon: &str) -> ButtonElement {
     icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon).h(px(dimension::DENSE_CONTROL_HEIGHT))
 }
@@ -121,6 +128,7 @@ impl BrowserChrome {
         width == 0.0 || width >= INLINE_HEADER_BREAKPOINT
     }
 
+    #[allow(dead_code)]
     fn url_width(&self, has_links: bool) -> f32 {
         let width = self.pane_width.get();
         if width <= 0.0 {
@@ -370,6 +378,7 @@ impl BrowserChrome {
     }
 
     /// Leading pane-header controls: navigation buttons and responsive pill URL bar.
+    #[allow(dead_code)]
     pub(crate) fn header_leading(&self) -> AnyElement {
         let this = self.clone();
         let show = self.clone();
@@ -401,6 +410,7 @@ impl BrowserChrome {
     }
 
     /// Trailing pane-header actions: Web Inspector (when available) and workspace links.
+    #[allow(dead_code)]
     pub(crate) fn header_badge(&self) -> AnyElement {
         let this = self.clone();
         let show = self.clone();

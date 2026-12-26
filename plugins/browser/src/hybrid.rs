@@ -39,6 +39,20 @@ pub fn webview_available() -> bool {
 #[module]
 pub struct BrowserBackend;
 
+fn default_scheme_for_schemeless(trimmed: &str) -> &'static str {
+    let authority = trimmed.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    if crate::engine::policy::is_loopback_dev_host(host) {
+        "http"
+    } else {
+        "https"
+    }
+}
+
 #[module]
 impl BrowserBackend {
     /// Normalizes and validates a raw URL string using Morino's domain `BrowserUrl` rules.
@@ -50,7 +64,7 @@ impl BrowserBackend {
         let candidate = if trimmed.contains("://") {
             trimmed.to_owned()
         } else {
-            format!("https://{trimmed}")
+            format!("{}://{trimmed}", default_scheme_for_schemeless(trimmed))
         };
         BrowserUrl::parse(&candidate)
             .map(|parsed| parsed.as_str().to_owned())
@@ -201,7 +215,7 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
                 let normalized = if raw_url.contains("://") {
                     raw_url.to_owned()
                 } else {
-                    format!("https://{raw_url}")
+                    format!("{}://{raw_url}", default_scheme_for_schemeless(raw_url))
                 };
                 self.browser_urls
                     .borrow_mut()
@@ -231,4 +245,45 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
 /// Constructs the Browser crate's Rust plugin backend for host registration.
 pub fn rust_plugin() -> Box<dyn MorinoRustPlugin> {
     Box::new(BrowserHybridPlugin::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BrowserBackend;
+
+    #[test]
+    fn normalize_url_defaults_loopback_to_http_and_remote_to_https() {
+        assert!(BrowserBackend::normalize_url("   ".into()).is_err());
+        assert_eq!(
+            BrowserBackend::normalize_url("localhost:3000".into()).unwrap(),
+            "http://localhost:3000/"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("127.0.0.1:5173/app".into()).unwrap(),
+            "http://127.0.0.1:5173/app"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("[::1]:8080".into()).unwrap(),
+            "http://[::1]:8080/"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("app.localhost:4000".into()).unwrap(),
+            "http://app.localhost:4000/"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("example.com".into()).unwrap(),
+            "https://example.com/"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("http://example.com/path".into()).unwrap(),
+            "http://example.com/path"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("https://localhost:8443".into()).unwrap(),
+            "https://localhost:8443/"
+        );
+        assert!(BrowserBackend::normalize_url("file:///etc/passwd".into()).is_err());
+        assert!(BrowserBackend::normalize_url("javascript:alert(1)".into()).is_err());
+        assert!(BrowserBackend::normalize_url("https://user:pass@example.com".into()).is_err());
+    }
 }

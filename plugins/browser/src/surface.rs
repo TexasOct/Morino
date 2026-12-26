@@ -306,11 +306,13 @@ impl PanelInstance for BrowserInstance {
     }
 
     fn header_leading(&self) -> Option<AnyElement> {
-        Some(self.chrome.header_leading())
+        // Rendered by TSX `renderHeaderLeading`.
+        None
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        Some(self.chrome.header_badge())
+        // Rendered by TSX `renderHeaderActions`.
+        None
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
@@ -338,7 +340,7 @@ impl PanelInstance for BrowserInstance {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::HashSet, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     use morino_api::{BackendId, WorkspaceKey};
     use morino_domain::{
@@ -623,9 +625,7 @@ mod tests {
     }
 
     #[component]
-    fn BrowserHeaderHarness() -> impl IntoElement {
-        use nsh_core::element::ParentElement;
-
+    fn BrowserHeaderDeferredHarness() -> impl IntoElement {
         let workspace = WorkspaceKey {
             backend: BackendId::parse("backend").unwrap(),
             workspace: WorkspaceId::new(),
@@ -640,51 +640,20 @@ mod tests {
         let provider = registry.provider(BROWSER_KIND).unwrap();
         let id = BrowserTabId::new();
         let instance = provider.instantiate(tab::resource(&id), host);
-        let leading = instance.header_leading().expect("browser header leading");
-        let badge = instance.header_badge().expect("browser header badge");
-        let body = instance.mount();
+        assert!(instance.header_leading().is_none());
+        assert!(instance.header_badge().is_none());
         nsh_core::prelude::view()
-            .child(leading)
-            .child(badge)
-            .child(body)
     }
 
     #[test]
-    fn browser_header_hosts_controls_and_omits_body_toolbar_on_desktop() {
+    fn browser_instance_defers_header_chrome_to_tsx() {
         let mut core = Core::new(
             ApproxTextEngine,
             nsh_core::Size::new(Points(900.0), Points(700.0)),
         );
-        let env = nsh_core::element::Environment {
-            os: nsh_core::platform::Os::MacOs,
-            idiom: nsh_core::platform::Idiom::Desktop,
-            ..Default::default()
-        };
-        core.set_environment(env);
         core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<BrowserHeaderHarness>(|| ()));
-        let mut test_ids = HashSet::new();
-        while let Some(batch) = core.commit() {
-            for item in batch.items {
-                if let nsh_core::MountItem::ViewProps { props, .. } = item
-                    && let Some(id) = props.test_id
-                {
-                    test_ids.insert(id.to_string());
-                }
-            }
-        }
-        assert!(
-            test_ids.contains("browser-header-leading"),
-            "expected browser-header-leading, got test_ids: {test_ids:?}"
-        );
-        assert!(
-            test_ids.contains("browser-header-address"),
-            "expected browser-header-address, got test_ids: {test_ids:?}"
-        );
-        assert!(
-            !test_ids.contains("browser-body-toolbar"),
-            "body toolbar should be omitted on desktop header mode, got test_ids: {test_ids:?}"
-        );
+        core.mount_root(&Root::new::<BrowserHeaderDeferredHarness>(|| ()));
+        while core.commit().is_some() {}
     }
 
     #[component]

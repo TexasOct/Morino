@@ -660,11 +660,11 @@ impl PluginNativeView for WebViewComponent {
         if name == component::INITIAL_URL
             && !self.initial_loaded
             && let Some(url) = value.and_then(Value::as_str)
+            && !url.trim().is_empty()
+            && url != "about:blank"
         {
             self.initial_loaded = true;
-            if !url.trim().is_empty() && url != "about:blank" {
-                self.load_url(url);
-            }
+            self.load_url(url);
         }
     }
 
